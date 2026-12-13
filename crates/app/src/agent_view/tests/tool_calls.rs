@@ -514,4 +514,61 @@ fn a_command_says_what_it_did_once(cx: &mut TestAppContext) {
     );
     // A command that only starts with the letters runs as any other.
     assert_eq!(line("Rancher status", Completed, cx), "Ran Rancher status");
+    // Already-phrased execute titles (as Devin emits) never get a second "Ran " verb.
+    assert_eq!(
+        line("Searched for mod in ./crates/app", Completed, cx),
+        "Searched for mod in crates/app"
+    );
+    assert_eq!(
+        line("Read lines 110-240 in ./crates/app/lib.rs", Completed, cx),
+        "Read lines 110-240 in crates/app/lib.rs"
+    );
+    // An abbreviated binary title ("Ran git") expands to its full `raw_input.command`.
+    let expanded = view.read_with(cx, |view, cx| {
+        let mut call = ToolCall::new(
+            acp::ToolCallId::new("git"),
+            "Ran git".into(),
+            acp::ToolKind::Execute,
+            Completed,
+        );
+        call.raw_input = Some("```json\n{\"command\": \"git status && git log -n 5\"}\n```".into());
+        let (kind, sentence) = view.tool_call_kind(&call, cx);
+        view.tool_call_line(&call, &kind, sentence.as_ref(), cx)
+            .plain_text()
+    });
+    assert_eq!(expanded, "Ran git status && git log -n 5");
+}
+
+/// Opening a tool call that has no output shows its input JSON right away instead of a blank
+/// card containing only a collapsed "Input" toggle.
+#[gpui::test]
+fn a_tool_call_without_output_opens_directly_to_its_input(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut search = ToolCall::new(
+        acp::ToolCallId::new("search-empty"),
+        "Search for 'foo'".into(),
+        acp::ToolKind::Search,
+        acp::ToolCallStatus::Completed,
+    );
+    search.raw_input = Some("```json\n{\"query\": \"foo\", \"path\": \"crates/app\"}\n```".into());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Search it".into()),
+                Entry::ToolCall(search),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let row = cx.debug_bounds("tool-call-row-1").expect("the search row");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    settle_motion(cx);
+    assert!(
+        cx.debug_bounds("tool-call-input-json-1").is_some(),
+        "input JSON should be expanded immediately when output is empty"
+    );
 }

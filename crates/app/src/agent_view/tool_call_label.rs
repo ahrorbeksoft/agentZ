@@ -56,10 +56,11 @@ impl AgentView {
         &self,
         index: usize,
         tool_call_id: &acp::ToolCallId,
+        default_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_expanded = self.expanded_tool_inputs.contains(tool_call_id);
+        let is_expanded = default_open ^ self.expanded_tool_inputs.contains(tool_call_id);
         let toggle = {
             let tool_call_id = tool_call_id.clone();
             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -231,25 +232,30 @@ impl AgentView {
                     };
                     let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
                     let (verb, subject) = if matches!(tool_call.kind, acp::ToolKind::Execute) {
-                        let command = command_text(tool_call);
-                        // Devin titles its commands itself ("Ran grep", "Ran python3, grep"),
-                        // and its title shows as given, as Zed shows one, not under a second
-                        // verb.
-                        let own_verb = command.split_once(' ').and_then(|(word, rest)| {
-                            let verb = COMMAND_VERBS.into_iter().find(|verb| *verb == word)?;
-                            Some((verb, rest.to_string()))
-                        });
-                        match own_verb {
-                            Some((verb, rest)) => (Some(verb), Some(rest)),
-                            None => {
-                                let verb = if tool_call.is_running() {
-                                    "Running"
-                                } else if denied {
-                                    "Run"
-                                } else {
-                                    "Ran"
-                                };
-                                (Some(verb), Some(command))
+                        let title = tool_call.title.trim();
+                        if has_prose_verb(title) {
+                            (None, Some(strip_dot_slash(&relative(title))))
+                        } else {
+                            let command = command_text(tool_call);
+                            // Devin titles its commands itself ("Ran grep", "Ran python3, grep"),
+                            // and its title shows as given, as Zed shows one, not under a second
+                            // verb.
+                            let own_verb = command.split_once(' ').and_then(|(word, rest)| {
+                                let verb = COMMAND_VERBS.into_iter().find(|verb| *verb == word)?;
+                                Some((verb, rest.to_string()))
+                            });
+                            match own_verb {
+                                Some((verb, rest)) => (Some(verb), Some(rest)),
+                                None => {
+                                    let verb = if tool_call.is_running() {
+                                        "Running"
+                                    } else if denied {
+                                        "Run"
+                                    } else {
+                                        "Ran"
+                                    };
+                                    (Some(verb), Some(command))
+                                }
                             }
                         }
                     } else if let [diff] = tool_call.diffs.as_slice() {
@@ -304,6 +310,44 @@ impl AgentView {
 
 /// The verbs agentZ puts before a command, which an agent's own title may start with.
 const COMMAND_VERBS: [&str; 3] = ["Running", "Ran", "Run"];
+
+/// Non-command prose verbs an agent (such as Devin) may use on an `Execute` tool call so
+/// agentZ does not prepend `"Ran "` in front of them (`"Ran Searched for ..."`).
+const PROSE_VERBS: [&str; 19] = [
+    "Searched",
+    "Searching",
+    "Read",
+    "Reading",
+    "Edited",
+    "Editing",
+    "Wrote",
+    "Writing",
+    "Listed",
+    "Listing",
+    "Found",
+    "Finding",
+    "Checked",
+    "Checking",
+    "Deleted",
+    "Moved",
+    "Created",
+    "Updated",
+    "Fetched",
+];
+
+fn has_prose_verb(title: &str) -> bool {
+    title
+        .split_once(' ')
+        .is_some_and(|(word, rest)| !rest.trim().is_empty() && PROSE_VERBS.contains(&word))
+}
+
+fn strip_dot_slash(text: &str) -> String {
+    let cleaned = text.replace(" ./", " ");
+    match cleaned.strip_prefix("./") {
+        Some(rest) => rest.to_string(),
+        None => cleaned,
+    }
+}
 
 /// A row's words from `tool_calls::ActionLabel`: words that never shrink, names cut short
 /// with "…", paths and patterns in the code font, links that open in the browser, and dim

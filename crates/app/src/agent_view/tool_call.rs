@@ -487,7 +487,9 @@ impl AgentView {
                     .into_any_element(),
             );
         }
-        // As in Zed, a tool call with an image shows only the image.
+        // As in Zed, a tool call with an image shows only the image. When there is no output at
+        // all, open directly to its input JSON instead of a blank box with collapsed "Input".
+        let only_input = output.is_empty();
         let shows_input =
             !is_execute && !is_edit && tool_call.images.is_empty() && tool_call.raw_input.is_some();
         if shows_input {
@@ -495,7 +497,7 @@ impl AgentView {
                 div()
                     .px(px(10.))
                     .py_1()
-                    .child(self.render_tool_input(index, &tool_call.id, window, cx))
+                    .child(self.render_tool_input(index, &tool_call.id, only_input, window, cx))
                     .into_any_element(),
             );
         }
@@ -703,14 +705,32 @@ pub(super) fn did_fail(tool_call: &ToolCall) -> bool {
 }
 
 /// The command an Execute tool call ran, on one line: a backslash before a newline continues
-/// it on the next line, so on one line it's a space.
+/// it on the next line, so on one line it's a space. Prefers `raw_input.command` when the
+/// agent only titled the call by a generic label or binary name (Devin's "Ran git").
 pub(super) fn command_text(tool_call: &ToolCall) -> String {
-    tool_call
-        .title
-        .trim()
-        .trim_matches('`')
-        .replace("\\\r\n", " ")
-        .replace("\\\n", " ")
+    let title = tool_call.title.trim().trim_matches('`');
+    let raw = if is_abbreviated_command_title(title) {
+        tool_calls::command_from_input(tool_call)
+    } else {
+        None
+    };
+    let text = raw.as_deref().unwrap_or(title);
+    text.replace("\\\r\n", " ").replace("\\\n", " ")
+}
+
+fn is_abbreviated_command_title(title: &str) -> bool {
+    let lowered = title.to_ascii_lowercase();
+    if matches!(
+        lowered.as_str(),
+        "" | "terminal" | "tool" | "run command" | "execute" | "shell" | "bash" | "exec"
+    ) {
+        return true;
+    }
+    // Devin titles exec calls with just the binary name ("Ran git", "Ran python3").
+    ["Ran ", "Running ", "Run "]
+        .iter()
+        .find_map(|prefix| title.strip_prefix(prefix))
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains(char::is_whitespace))
 }
 
 /// The tool call as its row names it: once answered, one that asked questions names them

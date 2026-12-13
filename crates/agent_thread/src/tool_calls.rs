@@ -1,6 +1,7 @@
 //! Tool calls as the agent reports and updates them: their content, diffs, locations and ends,
 //! and cancelling one the agent lets the client cancel.
 
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
@@ -9,6 +10,12 @@ use agentz_protocol::thread::{ConnectionStatus, Entry, FileDiff, ImageSize, Plan
 
 use crate::message_parts::{mention_link, path_name};
 use crate::{AgentThread, error_message};
+
+/// Maximum tail of `rawOutput` text kept on a tool call so huge outputs stay bounded
+/// (mirrors t3code's `boundToolCallRawOutput`).
+const RAW_OUTPUT_TEXT_LIMIT: usize = 256 * 1024;
+/// Maximum local image file size read for a completed `Read` call that omitted `Image` content.
+const READ_IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 impl AgentThread {
     /// Ends the tool calls the agent left running when its turn was stopped, as Zed marks them
@@ -46,20 +53,34 @@ impl AgentThread {
         ) {
             return;
         }
+        let title = normalized_title(tool_call.title, tool_call.meta.as_ref());
         let mut entry = ToolCall {
             raw_input: tool_call.raw_input.as_ref().and_then(raw_input_text),
             ..ToolCall::new(
                 tool_call.tool_call_id,
-                tool_call.title,
+                title,
                 tool_call.kind,
                 tool_call.status,
             )
         };
         set_locations(&mut entry, tool_call.locations);
         self.tool_content(tool_call.content).apply_to(&mut entry);
+        apply_raw_output(&mut entry, tool_call.raw_output.as_ref());
+        self.attach_read_image(&mut entry, tool_call.raw_input.as_ref());
         number_diffs(&mut entry);
+        let empty_raw_input = tool_call.raw_input.as_ref().is_some_and(is_empty_object);
         let live = self.view.state.status == ConnectionStatus::Ready;
         if let Some(existing) = self.tool_call_mut(&entry.id) {
+            if (entry.raw_input.is_none() || empty_raw_input) && existing.raw_input.is_some() {
+                entry.raw_input = existing.raw_input.take();
+            }
+            if is_generic_title(&entry.title) && !existing.title.is_empty() {
+                entry.title = std::mem::take(&mut existing.title);
+            }
+            if entry.images.is_empty() && !existing.images.is_empty() {
+                entry.images = std::mem::take(&mut existing.images);
+                entry.image_sizes = std::mem::take(&mut existing.image_sizes);
+            }
             entry.started_at = existing.started_at;
             entry.duration = existing.duration;
             entry.subthread = existing.subthread;
@@ -86,15 +107,19 @@ impl AgentThread {
             return;
         }
         let can_cancel = cancelable(update.meta.as_ref());
+        let meta_title = inference_tool_name(update.meta.as_ref()).map(str::to_string);
         let fields = update.fields;
         // Read before the tool call is borrowed to change, as it keeps the images.
         let content = fields.content.map(|content| self.tool_content(content));
+        let raw_output = fields.raw_output;
+        let raw_input_value = fields.raw_input;
         let Some(existing) = self.tool_call_mut(&update.tool_call_id) else {
+            let title = normalized_title(fields.title.unwrap_or_default(), update.meta.as_ref());
             let mut entry = ToolCall {
-                raw_input: fields.raw_input.as_ref().and_then(raw_input_text),
+                raw_input: raw_input_value.as_ref().and_then(raw_input_text),
                 ..ToolCall::new(
                     update.tool_call_id,
-                    fields.title.unwrap_or_default(),
+                    title,
                     fields.kind.unwrap_or_default(),
                     fields.status.unwrap_or_default(),
                 )
@@ -103,6 +128,8 @@ impl AgentThread {
             if let Some(content) = content {
                 content.apply_to(&mut entry);
             }
+            apply_raw_output(&mut entry, raw_output.as_ref());
+            self.attach_read_image(&mut entry, raw_input_value.as_ref());
             entry.can_cancel = can_cancel.unwrap_or(false);
             number_diffs(&mut entry);
             entry.started_at =
@@ -112,7 +139,18 @@ impl AgentThread {
             return;
         };
         if let Some(title) = fields.title {
-            existing.title = title;
+            let title = if is_generic_title(&title) {
+                meta_title.clone().unwrap_or(title)
+            } else {
+                title
+            };
+            if !is_generic_title(&title) || existing.title.is_empty() {
+                existing.title = title;
+            }
+        } else if is_generic_title(&existing.title)
+            && let Some(name) = meta_title
+        {
+            existing.title = name;
         }
         if let Some(kind) = fields.kind {
             existing.kind = kind;
@@ -126,14 +164,35 @@ impl AgentThread {
         if let Some(content) = content {
             content.apply_to(existing);
         }
-        if let Some(raw_input) = fields.raw_input.as_ref() {
+        // Keep earlier non-empty raw_input when a follow-up update sends `{}` (t3code's
+        // `mergeToolActivityData`).
+        if let Some(raw_input) = raw_input_value.as_ref()
+            && !(is_empty_object(raw_input) && existing.raw_input.is_some())
+        {
             existing.raw_input = raw_input_text(raw_input);
         }
+        apply_raw_output(existing, raw_output.as_ref());
         if let Some(can_cancel) = can_cancel {
             existing.can_cancel = can_cancel;
         }
         number_diffs(existing);
         note_end(existing);
+        let needs_image = existing.kind == acp::ToolKind::Read
+            && existing.status == acp::ToolCallStatus::Completed
+            && existing.images.is_empty();
+        let read_image = if needs_image {
+            let path = read_image_path(existing, raw_input_value.as_ref());
+            path.and_then(|path| self.load_read_image(&path))
+        } else {
+            None
+        };
+        if let Some((id, size)) = read_image
+            && let Some(existing) = self.tool_call_mut(&update.tool_call_id)
+        {
+            existing.images.push(id);
+            existing.image_sizes.push(size);
+            strip_dimension_stub(existing);
+        }
     }
 
     /// Asks the agent to cancel a tool call it lets the client cancel ([`ToolCall::can_cancel`]),
@@ -235,6 +294,36 @@ impl AgentThread {
             ),
             _ => None,
         }
+    }
+
+    /// Attaches the local image file when a completed `Read` call omitted an `Image` block,
+    /// as Devin does (it sends only the dimensions as text and the path in `locations`/input;
+    /// mirrors t3code's `viewedImagePreviewPath`).
+    fn attach_read_image(&self, tool_call: &mut ToolCall, raw_input: Option<&serde_json::Value>) {
+        if tool_call.kind != acp::ToolKind::Read
+            || tool_call.status != acp::ToolCallStatus::Completed
+            || !tool_call.images.is_empty()
+        {
+            return;
+        }
+        let Some(path) = read_image_path(tool_call, raw_input) else {
+            return;
+        };
+        if let Some((id, size)) = self.load_read_image(&path) {
+            tool_call.images.push(id);
+            tool_call.image_sizes.push(size);
+            strip_dimension_stub(tool_call);
+        }
+    }
+
+    fn load_read_image(&self, path: &Path) -> Option<(AttachmentId, Option<ImageSize>)> {
+        let mime = image_mime_for_path(path)?;
+        let metadata = std::fs::metadata(path).ok()?;
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > READ_IMAGE_MAX_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        self.keep_image_bytes(mime, &bytes)
     }
 
     /// The tool call, noted as changed since the caller changes it.
@@ -386,6 +475,201 @@ fn raw_input_text(value: &serde_json::Value) -> Option<String> {
             let pretty = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
             Some(format!("```json\n{pretty}\n```"))
         }
+    }
+}
+
+fn is_empty_object(value: &serde_json::Value) -> bool {
+    matches!(value, serde_json::Value::Object(map) if map.is_empty())
+}
+
+fn is_generic_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    trimmed.is_empty() || trimmed == "Tool"
+}
+
+/// Devin's `_meta["cognition.ai/inferenceToolName"]`, which replaces empty or `"Tool"` titles
+/// (t3code's `normalizeDevinToolCall`).
+fn inference_tool_name(meta: Option<&acp::Meta>) -> Option<&str> {
+    meta?
+        .get("cognition.ai/inferenceToolName")?
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+fn normalized_title(title: String, meta: Option<&acp::Meta>) -> String {
+    if is_generic_title(&title)
+        && let Some(name) = inference_tool_name(meta)
+    {
+        return name.to_string();
+    }
+    title
+}
+
+/// Fills `tool_call.text` from ACP `rawOutput` when the agent sent no `content` output (e.g.
+/// Devin's `grep` / `get_output` calls) or only a line-count stub while `rawOutput` has richer
+/// text.
+fn apply_raw_output(tool_call: &mut ToolCall, raw_output: Option<&serde_json::Value>) {
+    let Some(raw_output) = raw_output else {
+        return;
+    };
+    if !tool_call.diffs.is_empty()
+        || !tool_call.terminals.is_empty()
+        || !tool_call.images.is_empty()
+    {
+        return;
+    }
+    let replaceable_text = tool_call.text.is_empty()
+        || (tool_call.text.len() == 1 && is_line_count_stub(&tool_call.text[0]));
+    if !replaceable_text {
+        return;
+    }
+    let Some(text) = raw_output_text(raw_output) else {
+        return;
+    };
+    if tool_call.text.len() == 1 && tool_call.text[0].trim() == text.trim() {
+        return;
+    }
+    tool_call.text = vec![bound_tail_text(text, RAW_OUTPUT_TEXT_LIMIT)];
+}
+
+/// Extracts readable text from an ACP `rawOutput` payload (t3code's `textFromUnknown`),
+/// falling back to pretty-printed JSON for non-empty structured results.
+fn raw_output_text(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => (!text.trim().is_empty()).then(|| text.clone()),
+        serde_json::Value::Array(items) => {
+            let parts: Vec<String> = items.iter().filter_map(raw_output_text).collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        serde_json::Value::Object(map) => {
+            if map.is_empty() {
+                return None;
+            }
+            for key in [
+                "output_for_prompt",
+                "stdout",
+                "stderr",
+                "output",
+                "combinedOutput",
+                "combined_output",
+                "content",
+                "text",
+                "message",
+            ] {
+                if let Some(value) = map.get(key)
+                    && let Some(text) = raw_output_text(value)
+                {
+                    return Some(text);
+                }
+            }
+            for key in ["Result", "result"] {
+                if let Some(value) = map.get(key)
+                    && let Some(text) = raw_output_text(value)
+                {
+                    return Some(text);
+                }
+            }
+            serde_json::to_string_pretty(value).ok()
+        }
+        serde_json::Value::Bool(value) => Some(value.to_string()),
+        serde_json::Value::Number(value) => Some(value.to_string()),
+    }
+}
+
+fn bound_tail_text(text: String, limit: usize) -> String {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
+}
+
+/// Whether `text` is a bare line-count stub like Devin's `"140 lines"` or `"261 lines (truncated)"`.
+fn is_line_count_stub(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some((count, rest)) = trimmed.split_once(' ') else {
+        return false;
+    };
+    !count.is_empty()
+        && count.bytes().all(|byte| byte.is_ascii_digit())
+        && (rest == "line"
+            || rest == "lines"
+            || rest.starts_with("line ")
+            || rest.starts_with("lines "))
+}
+
+/// Whether `text` is a bare pixel-dimension stub like Devin's `"1406x594"` or `"1406×594"`.
+fn is_dimension_stub(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some((width, height)) = trimmed.split_once('x').or_else(|| trimmed.split_once('×')) else {
+        return false;
+    };
+    !width.is_empty()
+        && !height.is_empty()
+        && width.trim().bytes().all(|byte| byte.is_ascii_digit())
+        && height.trim().bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn strip_dimension_stub(tool_call: &mut ToolCall) {
+    if tool_call.text.len() == 1 && is_dimension_stub(&tool_call.text[0]) {
+        tool_call.text.clear();
+    }
+}
+
+fn read_image_path(tool_call: &ToolCall, raw_input: Option<&serde_json::Value>) -> Option<PathBuf> {
+    if let Some(location) = tool_call.locations.first()
+        && image_mime_for_path(location).is_some()
+    {
+        return Some(location.clone());
+    }
+    let path_in_object = |object: &serde_json::Map<String, serde_json::Value>| {
+        [
+            "file_path",
+            "filePath",
+            "path",
+            "AbsolutePath",
+            "absolute_path",
+        ]
+        .iter()
+        .find_map(|key| object.get(*key)?.as_str())
+        .map(PathBuf::from)
+        .filter(|path| image_mime_for_path(path).is_some())
+    };
+    if let Some(serde_json::Value::Object(map)) = raw_input
+        && let Some(path) = path_in_object(map)
+    {
+        return Some(path);
+    }
+    let raw = tool_call.raw_input.as_deref()?;
+    let trimmed = raw.trim();
+    let json_text = match trimmed.strip_prefix("```") {
+        Some(fenced) => {
+            let (_, body) = fenced.split_once('\n')?;
+            body.trim_end().trim_end_matches('`')
+        }
+        None => trimmed,
+    };
+    let serde_json::Value::Object(map) =
+        serde_json::from_str::<serde_json::Value>(json_text).ok()?
+    else {
+        return None;
+    };
+    path_in_object(&map)
+}
+
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
     }
 }
 

@@ -635,3 +635,87 @@ async fn update_steps_works_live_and_across_history_replay() {
         ]
     );
 }
+
+#[test]
+fn devin_tool_calls_keep_input_read_raw_output_and_attach_viewed_images() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let attachments =
+        crate::attachments::Attachments::for_thread(dir.path(), projects::ThreadId(1));
+    let mut thread = AgentThread::failed("Devin".into(), "not started");
+    thread.set_attachments(attachments);
+
+    // 1. Generic "Tool" title falls back to Devin's `cognition.ai/inferenceToolName`,
+    //    `raw_input` survives an empty `{}` follow-up, and `raw_output` fills empty `content`.
+    let mut meta = serde_json::Map::new();
+    meta.insert("cognition.ai/inferenceToolName".into(), "grep".into());
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("search-1", "Tool")
+            .kind(acp::ToolKind::Search)
+            .status(acp::ToolCallStatus::InProgress)
+            .raw_input(serde_json::json!({"query": "work_groups", "path": "crates/app"}))
+            .meta(meta),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "search-1",
+            acp::ToolCallUpdateFields::new()
+                .status(acp::ToolCallStatus::Completed)
+                .raw_input(serde_json::json!({}))
+                .raw_output(serde_json::json!({"output": "Found 3 matches in work_groups.rs"})),
+        ),
+    ));
+    let Entry::ToolCall(search) = &thread.entries()[0] else {
+        panic!("expected search tool call");
+    };
+    assert_eq!(search.title, "grep");
+    assert!(
+        search
+            .raw_input
+            .as_deref()
+            .is_some_and(|raw| raw.contains("work_groups")),
+        "empty {{}} update must not overwrite raw_input: {:?}",
+        search.raw_input
+    );
+    assert_eq!(search.text, ["Found 3 matches in work_groups.rs"]);
+
+    // 2. A completed `Read` on a local PNG with only a `"1x1"` text stub attaches the image
+    //    and clears the redundant dimension stub.
+    let png_path = dir.path().join("shot.png");
+    let png_bytes: &[u8] = &[
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, b'I',
+        b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(&png_path, png_bytes).expect("write png");
+
+    thread.apply_update(acp::SessionUpdate::ToolCall(
+        acp::ToolCall::new("read-img", "Read file")
+            .kind(acp::ToolKind::Read)
+            .status(acp::ToolCallStatus::InProgress)
+            .locations(vec![acp::ToolCallLocation::new(png_path.clone())])
+            .raw_input(serde_json::json!({"file_path": png_path})),
+    ));
+    thread.apply_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(
+            "read-img",
+            acp::ToolCallUpdateFields::new()
+                .status(acp::ToolCallStatus::Completed)
+                .content(vec![acp::ToolCallContent::from("1x1")]),
+        ),
+    ));
+    let Entry::ToolCall(read_img) = &thread.entries()[1] else {
+        panic!("expected read image tool call");
+    };
+    assert_eq!(read_img.images.len(), 1);
+    assert_eq!(
+        read_img.image_sizes[0].map(|size| (size.width, size.height)),
+        Some((1, 1))
+    );
+    assert!(
+        read_img.text.is_empty(),
+        "dimension stub should be stripped once image is attached: {:?}",
+        read_img.text
+    );
+}

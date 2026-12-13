@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
 use agentz_protocol::thread::ToolCall;
 use serde_json::Value;
@@ -119,7 +120,9 @@ pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Action
             detail: Some(proxied.server),
         });
     }
-    let name = antigravity_tool_name(&tool_call.title)?;
+    let Some(name) = antigravity_tool_name(&tool_call.title) else {
+        return generic_plain_label(tool_call, folder);
+    };
     let input = raw_input(tool_call).unwrap_or(Value::Null);
     let field = |keys: &[&str]| keys.iter().find_map(|key| text_in(input.get(*key)));
     // A path the call's locations or diff give, when its input hasn't come yet.
@@ -214,9 +217,165 @@ pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Action
             stand_in: Some("a page"),
             place: None,
         },
-        _ => return None,
+        _ => return generic_plain_label(tool_call, folder),
     };
     Some(phrase.label(CallState::of_call(tool_call)))
+}
+
+/// Enriches generic ACP tool titles (`"Read file"`, `"Edit file"`, `"Search for ..."`, etc.)
+/// using `locations`, `diffs`, and `raw_input` (mirrors t3code's `deriveToolActivityPresentation`).
+fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<ActionLabel> {
+    let input = raw_input(tool_call).unwrap_or(Value::Null);
+    let field = |keys: &[&str]| keys.iter().find_map(|key| text_in(input.get(*key)));
+    const PATH_KEYS: [&str; 8] = [
+        "file_path",
+        "filePath",
+        "path",
+        "AbsolutePath",
+        "absolute_path",
+        "TargetFile",
+        "File",
+        "target_file",
+    ];
+    let primary_path = || {
+        tool_call
+            .locations
+            .first()
+            .or_else(|| tool_call.diffs.first().map(|diff| &diff.path))
+            .map(|path| path.to_string_lossy().into_owned())
+            .or_else(|| field(&PATH_KEYS))
+    };
+    let title = tool_call.title.trim();
+    let lowered = title.to_ascii_lowercase();
+    let state = CallState::of_call(tool_call);
+
+    match tool_call.kind {
+        acp::ToolKind::Read
+            if matches!(
+                lowered.as_str(),
+                "" | "read" | "read file" | "read files" | "read_file" | "view_file" | "tool"
+            ) =>
+        {
+            let path = primary_path()?;
+            let mut label = Phrase {
+                verbs: ["Read", "Reading", "Read"],
+                joint: None,
+                subject: Some(LabelPart::Code(display_path(&path, folder))),
+                stand_in: None,
+                place: None,
+            }
+            .label(state);
+            label.detail = read_line_range(tool_call, &input);
+            Some(label)
+        }
+        acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move
+            if tool_call.diffs.is_empty()
+                && matches!(
+                    lowered.as_str(),
+                    "" | "edit"
+                        | "edit file"
+                        | "edit_file"
+                        | "write"
+                        | "write file"
+                        | "write_file"
+                        | "delete"
+                        | "delete file"
+                        | "move"
+                        | "move file"
+                        | "tool"
+                ) =>
+        {
+            let path = primary_path()?;
+            let verbs = if matches!(tool_call.kind, acp::ToolKind::Delete)
+                || lowered.starts_with("delete")
+            {
+                ["Delete", "Deleting", "Deleted"]
+            } else if matches!(tool_call.kind, acp::ToolKind::Move) || lowered.starts_with("move") {
+                ["Move", "Moving", "Moved"]
+            } else if lowered.starts_with("write") {
+                ["Write", "Writing", "Wrote"]
+            } else {
+                ["Edit", "Editing", "Edited"]
+            };
+            Some(
+                Phrase {
+                    verbs,
+                    joint: None,
+                    subject: Some(LabelPart::Code(display_path(&path, folder))),
+                    stand_in: None,
+                    place: None,
+                }
+                .label(state),
+            )
+        }
+        acp::ToolKind::Search => {
+            let query = field(&["query", "pattern", "Query", "Pattern", "glob"]);
+            let raw_place = field(&[
+                "path",
+                "SearchPath",
+                "SearchDirectory",
+                "DirectoryPath",
+                "directory",
+            ])
+            .or_else(|| {
+                tool_call
+                    .locations
+                    .first()
+                    .map(|path| path.to_string_lossy().into_owned())
+            });
+            let place = raw_place
+                .filter(|path| {
+                    let trimmed = path.trim();
+                    !trimmed.is_empty()
+                        && trimmed != "."
+                        && trimmed != "./"
+                        && folder.is_none_or(|folder| Path::new(trimmed) != folder)
+                })
+                .map(|path| LabelPart::Code(display_path(&path, folder)));
+            if query.is_none() && place.is_none() {
+                return None;
+            }
+            Some(
+                Phrase {
+                    verbs: ["Search", "Searching", "Searched"],
+                    joint: Some("for"),
+                    subject: query.map(LabelPart::Code),
+                    stand_in: Some("the code"),
+                    place,
+                }
+                .label(state),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// Optional dim line range for a `Read` call, from its `offset`/`limit` input or location line.
+fn read_line_range(tool_call: &ToolCall, input: &Value) -> Option<String> {
+    let offset = input
+        .get("offset")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            tool_call
+                .location_lines
+                .first()
+                .copied()
+                .flatten()
+                .map(u64::from)
+        })
+        .filter(|offset| *offset > 0);
+    let limit = input
+        .get("limit")
+        .and_then(Value::as_u64)
+        .filter(|limit| *limit > 0);
+    match (offset, limit) {
+        (Some(start), Some(count)) => {
+            Some(format!("lines {start}–{}", start.saturating_add(count - 1)))
+        }
+        (Some(start), None) => Some(format!("from line {start}")),
+        (None, Some(count)) => Some(format!("{count} lines")),
+        (None, None) => None,
+    }
 }
 
 /// What one of Antigravity's own tools did, for [`plain_label`].

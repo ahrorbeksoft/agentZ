@@ -914,6 +914,9 @@ fn commands_say_how_they_ended() {
     let mut agentz = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
     agentz.kind = acp::ToolKind::Execute;
     assert_eq!(exit_code(&agentz), Some(0));
+    let mut devin = tool_call("Ran git", None, Some("Exited with code 1"));
+    devin.kind = acp::ToolKind::Execute;
+    assert_eq!(exit_code(&devin), Some(1));
     let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
     cwd.kind = acp::ToolKind::Execute;
     assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));
@@ -921,4 +924,60 @@ fn commands_say_how_they_ended() {
     assert_eq!(format_bytes(212 * 1024), "212 KB");
     assert_eq!(format_bytes(1_468_006), "1.4 MB");
     assert_eq!(format_bytes(900), "900 B");
+}
+
+#[test]
+fn generic_acp_tool_calls_enrich_labels_from_locations_and_input() {
+    let folder = Path::new("/work/repo");
+
+    let mut read = tool_call(
+        "Read file",
+        Some(json!({
+            "file_path": "/work/repo/crates/app/src/work_groups.rs",
+            "offset": 540,
+            "limit": 140
+        })),
+        Some("140 lines"),
+    );
+    read.kind = acp::ToolKind::Read;
+    read.locations = vec![PathBuf::from("/work/repo/crates/app/src/work_groups.rs")];
+    read.location_lines = vec![Some(540)];
+    let read_label = plain_label(&read, Some(folder)).expect("enriched read label");
+    assert_eq!(
+        read_label.plain_text(),
+        "Read crates/app/src/work_groups.rs lines 540–679"
+    );
+
+    let mut edit = tool_call(
+        "Edit file",
+        Some(json!({"file_path": "/work/repo/AGENTS.md"})),
+        None,
+    );
+    edit.kind = acp::ToolKind::Edit;
+    assert_eq!(
+        plain_label(&edit, Some(folder))
+            .expect("enriched edit label")
+            .plain_text(),
+        "Edited AGENTS.md"
+    );
+
+    let mut search = tool_call(
+        "Search for 'thinking-row'",
+        Some(json!({
+            "query": "thinking-row",
+            "path": "./crates/app/src/agent_view/tests"
+        })),
+        None,
+    );
+    search.kind = acp::ToolKind::Search;
+    assert_eq!(
+        plain_label(&search, Some(folder))
+            .expect("enriched search label")
+            .plain_text(),
+        "Searched for thinking-row in crates/app/src/agent_view/tests"
+    );
+    assert_eq!(
+        display_path("./crates/app/src/main.rs", Some(folder)),
+        "crates/app/src/main.rs"
+    );
 }

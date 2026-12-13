@@ -375,19 +375,22 @@ impl OwnTool {
     }
 }
 
-/// A path as the row shows it: inside the thread's folder, from there.
+/// A path as the row shows it: inside the thread's folder, from there, without a leading `./`.
 pub fn display_path(path: &str, folder: Option<&Path>) -> String {
-    let Some(folder) = folder else {
-        return path.to_string();
-    };
-    match Path::new(path).strip_prefix(folder) {
-        Ok(relative) if !relative.as_os_str().is_empty() => relative.to_string_lossy().into_owned(),
-        _ => path.to_string(),
-    }
+    let relative = folder
+        .and_then(|folder| Path::new(path).strip_prefix(folder).ok())
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .map(|relative| relative.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    relative
+        .strip_prefix("./")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(&relative)
+        .to_string()
 }
 
-/// How a command ended, when its output says: Claude Agent's "Exit code 1", or "Process exited
-/// with code 1" as agentZ's commands print it.
+/// How a command ended, when its output says: Claude Agent's "Exit code 1", Devin's "Exited
+/// with code 1", or "Process exited with code 1" as agentZ's commands print it.
 pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
     tool_call.text.iter().rev().find_map(|text| {
         text.lines().rev().find_map(|line| {
@@ -395,6 +398,7 @@ pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
             let lowered = line.to_ascii_lowercase();
             let rest = lowered
                 .strip_prefix("exit code")
+                .or_else(|| lowered.strip_prefix("exited with code"))
                 .or_else(|| lowered.strip_prefix("process exited with code"))?;
             rest.trim_start_matches([':', ' ']).trim().parse().ok()
         })
@@ -407,6 +411,21 @@ pub fn command_folder(tool_call: &ToolCall) -> Option<String> {
     ["cwd", "workdir", "working_directory", "dir"]
         .iter()
         .find_map(|key| text_in(input.get(*key)))
+}
+
+/// The shell command in a tool call's input, when the agent only titled the call by its
+/// binary name (Devin's "Ran git", "Ran python3") or a generic label.
+pub fn command_from_input(tool_call: &ToolCall) -> Option<String> {
+    let input = raw_input(tool_call)?;
+    [
+        "command",
+        "cmd",
+        "commandLine",
+        "CommandLine",
+        "command_line",
+    ]
+    .iter()
+    .find_map(|key| text_in(input.get(*key)))
 }
 
 /// A size on disk as people read it: "212 KB", "1.4 MB".

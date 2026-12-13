@@ -32,13 +32,28 @@ impl AgentThread {
         mime_type: &str,
         data: &str,
     ) -> Option<(AttachmentId, Option<ImageSize>)> {
-        let attachments = self.attachments.as_ref()?;
-        let kept = base64::engine::general_purpose::STANDARD
+        let bytes = match base64::engine::general_purpose::STANDARD
             .decode(data)
             .context("decoding the image")
-            .and_then(|bytes| Ok((attachments.add(mime_type, &bytes)?, image_size(&bytes))));
-        match kept {
-            Ok(kept) => Some(kept),
+        {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                log::error!("failed to keep an image from the agent: {error:#}");
+                return None;
+            }
+        };
+        self.keep_image_bytes(mime_type, &bytes)
+    }
+
+    /// Keeps raw image bytes for the thread, with the image's pixel and byte size.
+    pub(crate) fn keep_image_bytes(
+        &self,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Option<(AttachmentId, Option<ImageSize>)> {
+        let attachments = self.attachments.as_ref()?;
+        match attachments.add(mime_type, bytes) {
+            Ok(id) => Some((id, image_size(bytes))),
             Err(error) => {
                 log::error!("failed to keep an image from the agent: {error:#}");
                 None
