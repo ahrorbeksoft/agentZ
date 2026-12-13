@@ -35,6 +35,8 @@ use crate::{NewThread, OpenFolder, OpenSettings};
 
 mod artifact_pages;
 mod attention;
+#[cfg(target_family = "wasm")]
+mod browser;
 mod changes_panel;
 #[cfg(test)]
 mod draft_tests;
@@ -555,6 +557,11 @@ gpui::actions!(
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_family = "wasm")]
+        {
+            self.sync_route(window, cx);
+            self.sync_badge(cx);
+        }
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;

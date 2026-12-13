@@ -84,9 +84,14 @@ mod usage_timeline;
 mod usage_view;
 mod waiting_list;
 #[cfg(target_family = "wasm")]
+mod web_fonts;
+#[cfg(target_family = "wasm")]
 mod web_media;
+mod web_routes;
 #[cfg(target_family = "wasm")]
 mod web_storage;
+#[cfg(target_family = "wasm")]
+mod web_transfer;
 mod welcome;
 mod window_background;
 mod window_decorations;
@@ -341,6 +346,8 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             if let Err(error) = Assets.load_fonts(cx) {
                 log::error!("failed to load fonts: {error:#}");
             }
+            #[cfg(target_family = "wasm")]
+            web_fonts::init(cx);
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);
@@ -411,6 +418,13 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                         shell.update(cx, |shell, cx| {
                             shell.open_browser_pairing(Some(found), window, cx)
                         });
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
+                            log::error!("couldn't take dropped files: {error:#}");
+                        }
+                        shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
                     }
                     shell
                 },
