@@ -625,6 +625,7 @@ wgpu = { version = "31.0.1", default-features = false }
 which = "8"
 windows-core = "0.62"
 windows-registry = "0.6.0"
+windows-sys = "0.61.2"
 xkbcommon = { version = "0.8", default-features = false }
 yaml-rust2 = { version = "0.8", default-features = false }
 yawc = { version = "0.4", default-features = false }

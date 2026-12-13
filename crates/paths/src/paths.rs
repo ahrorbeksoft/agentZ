@@ -3,6 +3,12 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::user_sid;
+
 const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";
 
 /// The app's data directory, `~/Library/Application Support/agentZ` on macOS. Elsewhere only
@@ -44,9 +50,16 @@ pub fn registry_dir() -> PathBuf {
     data_dir().join("agents").join("registry")
 }
 
-/// Where `agentz-server` listens.
+/// Where `agentz-server` listens: `server.sock` on Unix, this user's named pipe on Windows.
 pub fn server_socket() -> PathBuf {
-    data_dir().join("server.sock")
+    #[cfg(windows)]
+    {
+        windows::server_pipe()
+    }
+    #[cfg(not(windows))]
+    {
+        data_dir().join("server.sock")
+    }
 }
 
 /// Servers for other machines that a published app downloaded from its release, in a folder

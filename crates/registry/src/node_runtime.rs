@@ -28,7 +28,13 @@ impl Node {
     pub(crate) fn node_path(&self) -> PathBuf {
         match self {
             Node::System { node, .. } => node.clone(),
-            Node::Managed { home } => home.join("bin").join("node"),
+            Node::Managed { home } => {
+                if cfg!(windows) {
+                    home.join("node.exe")
+                } else {
+                    home.join("bin").join("node")
+                }
+            }
         }
     }
 
@@ -36,7 +42,13 @@ impl Node {
     /// configs, as in Zed, so the user's `.npmrc` (made for their own Node) doesn't apply.
     pub(crate) fn npm(&self, subcommand: &str, args: &[&str]) -> tokio::process::Command {
         match self {
-            Node::System { npm, .. } => {
+            Node::System { node, npm } => {
+                #[cfg(windows)]
+                if let Some(npm_cli) = system_npm_cli(node) {
+                    let mut command = tokio::process::Command::new(node);
+                    command.arg(npm_cli).arg(subcommand).args(args);
+                    return command;
+                }
                 let mut command = tokio::process::Command::new(npm);
                 command.arg(subcommand).args(args);
                 command
@@ -153,6 +165,20 @@ impl NodeRuntime {
     }
 }
 
+/// Windows' npm command is a shell shim, not a program; its Node installation keeps the
+/// JavaScript npm CLI beside `node.exe`, so run that with node.exe instead.
+#[cfg(windows)]
+fn system_npm_cli(node: &Path) -> Option<PathBuf> {
+    let directory = node.parent()?;
+    [
+        directory.join("node_modules"),
+        directory.join("..").join("node_modules"),
+    ]
+    .into_iter()
+    .map(|modules| modules.join("npm").join("bin").join("npm-cli.js"))
+    .find(|candidate| candidate.is_file())
+}
+
 async fn system_node() -> Result<Node> {
     let node = find_program("node").context("system Node.js wasn't found on PATH")?;
     let npm = find_program("npm").context("system npm wasn't found on PATH")?;
@@ -184,11 +210,7 @@ fn parse_node_version(output: &str) -> Result<Version> {
 }
 
 fn find_program(name: &str) -> Result<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-        .with_context(|| format!("could not find `{name}` on PATH"))
+    which::which(name).with_context(|| format!("could not find `{name}` on PATH"))
 }
 
 /// The name nodejs.org gives the build for this machine, like `node-v24.22.1-darwin-arm64`.
@@ -196,6 +218,7 @@ fn managed_build_name() -> Result<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
         "linux" => "linux",
+        "windows" => "win",
         other => bail!("no Node.js download for {other}"),
     };
     let arch = match std::env::consts::ARCH {
@@ -207,11 +230,18 @@ fn managed_build_name() -> Result<String> {
 }
 
 fn managed_npm_cli(home: &Path) -> PathBuf {
-    home.join("lib")
-        .join("node_modules")
-        .join("npm")
-        .join("bin")
-        .join("npm-cli.js")
+    if cfg!(windows) {
+        home.join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npm-cli.js")
+    } else {
+        home.join("lib")
+            .join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npm-cli.js")
+    }
 }
 
 /// Installs `<dir>/<version>/<build>/`, keeping a working install and replacing a broken one.
@@ -224,7 +254,11 @@ async fn install_managed_node(dir: &Path, http_client: &Arc<dyn HttpClient>) -> 
 
     if !managed_node_runs(&node).await {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let file_name = format!("{build}.tar.gz");
+        let file_name = if cfg!(windows) {
+            format!("{build}.zip")
+        } else {
+            format!("{build}.tar.gz")
+        };
         let base_url = format!("https://nodejs.org/dist/{MANAGED_VERSION}");
         let (status, checksums) = crate::fetch_url_body(
             http_client.clone(),
@@ -242,7 +276,11 @@ async fn install_managed_node(dir: &Path, http_client: &Arc<dyn HttpClient>) -> 
             &format!("{base_url}/{file_name}"),
             Some(&digest),
             &version_dir,
-            AssetKind::TarGz,
+            if cfg!(windows) {
+                AssetKind::Zip
+            } else {
+                AssetKind::TarGz
+            },
         )
         .await?;
         if !managed_node_runs(&node).await {
@@ -343,15 +381,25 @@ ccc  node-v24.11.0-linux-x64.tar.gz
 
     #[test]
     fn managed_npm_uses_its_own_cache_and_configs() {
-        let node = Node::Managed {
-            home: PathBuf::from("/data/node/v24/node-v24"),
+        let (home, program, npm_cli, path_prefix) = if cfg!(windows) {
+            (
+                PathBuf::from(r"C:\data\node\v24\node-v24"),
+                r"C:\data\node\v24\node-v24\node.exe",
+                r"C:\data\node\v24\node-v24\node_modules\npm\bin\npm-cli.js",
+                r"C:\data\node\v24\node-v24",
+            )
+        } else {
+            (
+                PathBuf::from("/data/node/v24/node-v24"),
+                "/data/node/v24/node-v24/bin/node",
+                "/data/node/v24/node-v24/lib/node_modules/npm/bin/npm-cli.js",
+                "/data/node/v24/node-v24/bin",
+            )
         };
+        let node = Node::Managed { home: home.clone() };
         let command = node.npm("install", &["agent@1.0.0"]);
         let command = command.as_std();
-        assert_eq!(
-            command.get_program(),
-            Path::new("/data/node/v24/node-v24/bin/node")
-        );
+        assert_eq!(command.get_program(), Path::new(program));
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -359,18 +407,18 @@ ccc  node-v24.11.0-linux-x64.tar.gz
         assert_eq!(
             args,
             [
-                "/data/node/v24/node-v24/lib/node_modules/npm/bin/npm-cli.js",
-                "install",
-                "--cache=/data/node/v24/node-v24/cache",
-                "--userconfig",
-                "/data/node/v24/node-v24/blank_user_npmrc",
-                "--globalconfig",
-                "/data/node/v24/node-v24/blank_global_npmrc",
-                "agent@1.0.0",
+                npm_cli.to_string(),
+                "install".into(),
+                format!("--cache={}", home.join("cache").display()),
+                "--userconfig".into(),
+                home.join("blank_user_npmrc").display().to_string(),
+                "--globalconfig".into(),
+                home.join("blank_global_npmrc").display().to_string(),
+                "agent@1.0.0".into(),
             ]
         );
         let path = node.env().get("PATH").cloned().unwrap_or_default();
-        assert!(path.starts_with("/data/node/v24/node-v24/bin"));
+        assert!(path.starts_with(path_prefix));
     }
 
     /// Downloads Node.js (about 50 MB) into a scratch directory and installs a small package

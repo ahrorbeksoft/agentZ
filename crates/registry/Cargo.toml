@@ -34,6 +34,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "rt", "sync", "time"] }
 url.workspace = true
 util.workspace = true
+which.workspace = true
 
 [dev-dependencies]
 reqwest_client.workspace = true
