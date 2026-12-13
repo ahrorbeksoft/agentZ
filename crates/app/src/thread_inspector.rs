@@ -288,7 +288,7 @@ impl ThreadInspector {
                             .disabled(!is_local)
                             .tooltip(move |_, cx| {
                                 let title = if is_local {
-                                    "Reveal in Finder"
+                                    ui::utils::reveal_in_file_manager_label(false)
                                 } else {
                                     "On another machine"
                                 };

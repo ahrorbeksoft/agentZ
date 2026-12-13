@@ -37,6 +37,8 @@ mod local_connections;
 #[cfg(windows)]
 mod local_ipc;
 mod mcp_bridge;
+#[cfg(windows)]
+mod outside_job;
 mod pair_command;
 mod restart_command;
 mod server_requests;
@@ -605,6 +607,13 @@ fn start() -> Result<()> {
         log::warn!("starting the server by itself");
     }
     let executable = std::env::current_exe().context("finding this executable")?;
+    // Under sshd, whose job would end the server with the session (decision 15 A).
+    #[cfg(windows)]
+    if outside_job::job_kills_on_close() {
+        let pid = outside_job::start_server(&executable, &paths::data_dir())?;
+        log::info!("started `agentz-server start` outside this job (pid {pid})");
+        return wait_for_socket(&socket, START_TIMEOUT, || Ok(()));
+    }
     let mut child = spawn_server(&executable, false)?;
     wait_for_socket(&socket, START_TIMEOUT, || {
         match child.try_wait().context("waiting for the server")? {

@@ -512,3 +512,26 @@ mod tests {
         assert_eq!(copy, expected);
     }
 }
+
+/// A shell the machine's terminals can start (Settings › General › Shell, `design/windows`
+/// decision 10 A): found on the machine, with what it's started with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalShell {
+    /// "PowerShell 7", "Windows PowerShell", "Command Prompt", "Git Bash", "WSL".
+    pub label: String,
+    pub path: std::path::PathBuf,
+    /// Given to it before anything else: Git Bash's `-i -l`, which Windows Terminal starts it
+    /// with, so its profile sets up `PATH`.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// The shells found on the machine and the one new terminals start
+/// ([`crate::Request::TerminalShells`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalShells {
+    pub found: Vec<TerminalShell>,
+    /// `None` is Default: PowerShell 7, else Windows PowerShell, else `%ComSpec%` (decision 9
+    /// A). One no longer found is still named, and terminals use the default meanwhile.
+    pub chosen: Option<TerminalShell>,
+}
