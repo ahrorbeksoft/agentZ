@@ -181,6 +181,10 @@ pub(crate) struct Terminal {
     exit_waiters: Vec<oneshot::Sender<TerminalExit>>,
     /// The process the terminal started: the shell, or on macOS `login` running it.
     child_pid: Option<u32>,
+    /// Kills the shell's process tree when dropped. Kept until the terminal is ended:
+    /// dropping it earlier would kill the shell while it is still in use.
+    #[cfg(windows)]
+    job: Option<util::process::JobObject>,
     /// The PTY's controlling side, kept to ask which process group is in front (Zed's
     /// `ProcessIdGetter`). Valid while the terminal runs.
     #[cfg(unix)]
@@ -305,6 +309,24 @@ impl Terminal {
     ) -> Result<Self> {
         #[cfg(unix)]
         let pty_fd = std::os::fd::AsRawFd::as_raw_fd(&pty.file.file);
+        #[cfg(windows)]
+        let (child_pid, job) = {
+            let child_pid = pty.child_watcher().pid().map(|pid| pid.get()).or(child_pid);
+            let job = child_pid.and_then(|pid| {
+                util::process::JobObject::new()
+                    .and_then(|job| {
+                        job.assign_process(pid)?;
+                        Ok(job)
+                    })
+                    .map_err(|error| {
+                        log::error!(
+                            "failed to assign the terminal (pid {pid}) to a job object: {error:#}"
+                        );
+                    })
+                    .ok()
+            });
+            (child_pid, job)
+        };
 
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let listener = Listener {
@@ -339,6 +361,8 @@ impl Terminal {
             palette,
             exit_waiters: Vec::new(),
             child_pid,
+            #[cfg(windows)]
+            job,
             #[cfg(unix)]
             pty_fd,
         })
@@ -560,6 +584,15 @@ impl Terminal {
                 .spawn(move || crate::detect::process::end_processes(session))
                 .log_err();
         }
+        #[cfg(windows)]
+        if self.job.take().is_none()
+            && let Some(pid) = self.child_pid
+        {
+            std::thread::Builder::new()
+                .name("terminal-shutdown".into())
+                .spawn(move || end_process_tree(pid))
+                .log_err();
+        }
     }
 
     /// The processes in the terminal's session: everything started in it that didn't leave.
@@ -600,6 +633,29 @@ impl Terminal {
             }
         }
         crate::detect::process::foreground_process_group_id(self.child_pid?)
+    }
+}
+
+/// The fallback when the shell couldn't join a job object. It runs on a terminal-shutdown
+/// thread, outside async code.
+#[cfg(windows)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "terminal shutdown is synchronous and can't await a child process"
+)]
+fn end_process_tree(pid: u32) {
+    match std::process::Command::new("taskkill")
+        .arg("/PID")
+        .arg(pid.to_string())
+        .args(["/T", "/F"])
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => log::warn!(
+            "failed to stop the terminal (pid {pid}): {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => log::warn!("failed to stop the terminal (pid {pid}): {error}"),
     }
 }
 

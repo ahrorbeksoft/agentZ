@@ -250,15 +250,29 @@ impl Server {
         command: Option<String>,
     ) -> Option<(String, Vec<String>)> {
         match (&self.terminal_shell, command) {
+            #[cfg(unix)]
             (Some(shell), None) => Some((shell.clone(), Vec::new())),
+            #[cfg(windows)]
+            (Some(shell), None) => Some((Self::windows_shell_program(shell), Vec::new())),
             #[cfg(unix)]
             (Some(shell), Some(command)) => Some((shell.clone(), vec!["-c".into(), command])),
             #[cfg(windows)]
             (Some(shell), Some(command)) => {
                 let kind = util::shell::ShellKind::new(shell, true);
-                Some((shell.clone(), kind.args_for_shell(false, command)))
+                Some((
+                    Self::windows_shell_program(shell),
+                    kind.args_for_shell(false, command),
+                ))
             }
+            #[cfg(unix)]
             (None, None) => None,
+            // Alacritty's own Windows default is plain `powershell`; make decision 9 A's
+            // pwsh-then-PowerShell-then-ComSpec lookup explicit instead.
+            #[cfg(windows)]
+            (None, None) => Some((
+                Self::windows_shell_program(&util::shell::get_system_shell()),
+                Vec::new(),
+            )),
             // A login, interactive shell, so the command finds what the user's shell setup puts
             // on `PATH` (Zed loads its environment the same way). Windows has no login shell:
             // its system shell runs the command directly.
@@ -271,8 +285,22 @@ impl Server {
             (None, Some(command)) => {
                 let shell = util::shell::get_system_shell();
                 let kind = util::shell::ShellKind::new(&shell, true);
-                Some((shell, kind.args_for_shell(false, command)))
+                Some((
+                    Self::windows_shell_program(&shell),
+                    kind.args_for_shell(false, command),
+                ))
             }
+        }
+    }
+
+    /// Alacritty builds ConPTY's command line itself and quotes only the arguments, so a shell
+    /// path with spaces, as PowerShell 7's Program Files path, has to arrive quoted.
+    #[cfg(windows)]
+    fn windows_shell_program(shell: &str) -> String {
+        if shell.contains(' ') && !shell.starts_with('"') {
+            format!("\"{shell}\"")
+        } else {
+            shell.to_string()
         }
     }
 
