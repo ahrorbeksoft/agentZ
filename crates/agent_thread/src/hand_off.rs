@@ -9,7 +9,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+#[cfg(unix)]
 use agent_client_protocol::Agent;
+#[cfg(unix)]
 use agent_client_protocol::v1::ConnectionTo;
 use agentz_protocol::thread::ConnectionStatus;
 #[cfg(unix)]
@@ -32,7 +34,9 @@ use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 use crate::{
     AgentProcess, AgentSnapshot, HandedOffAgent, McpHost, ProcessGuard, TerminalHost, ThreadInbox,
 };
-use crate::{AgentThread, AgentThreadEvent, MessageKind, PauseSlot, Session};
+use crate::{AgentThread, MessageKind, PauseSlot};
+#[cfg(unix)]
+use crate::{AgentThreadEvent, Session};
 
 impl AgentThread {
     /// Pauses the connection between messages, to hand the agent to another server with
@@ -323,6 +327,7 @@ impl AgentThread {
         Ok((this, inbox))
     }
 
+    #[cfg(unix)]
     pub(crate) fn reconnected(&mut self, connection: ConnectionTo<Agent>) {
         let Some(session_id) = self.pending_session.take() else {
             return;

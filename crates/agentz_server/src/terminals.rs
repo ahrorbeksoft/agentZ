@@ -555,6 +555,7 @@ impl Terminal {
     /// everything else the session started, as herdr ends a closed pane's: a program that
     /// ignores the hangup, or one started with `nohup`, would otherwise outlive its terminal.
     fn end(&mut self) {
+        #[cfg(unix)]
         let session = self.session_processes();
         self.send(Msg::Shutdown);
         self.sender.take();
@@ -596,28 +597,25 @@ impl Terminal {
     }
 
     /// The processes in the terminal's session: everything started in it that didn't leave.
+    /// Windows has no sessions: a terminal's processes are its job object's, ended with it.
+    #[cfg(unix)]
     fn session_processes(&self) -> Vec<u32> {
-        #[cfg(unix)]
-        {
-            // SAFETY: the descriptor is the PTY's, open while the terminal runs.
-            let from_terminal = (self.exit.is_none())
-                .then(|| unsafe { libc::tcgetsid(self.pty_fd) })
-                .filter(|session| *session > 0);
-            // SAFETY: `getsid` only reads.
-            let session = from_terminal.or_else(|| {
-                let pid = self.child_pid? as libc::pid_t;
-                Some(unsafe { libc::getsid(pid) }).filter(|session| *session > 0)
-            });
-            // Never the server's own session.
-            // SAFETY: as above.
-            let own_session = unsafe { libc::getsid(0) };
-            match session.filter(|session| *session != own_session) {
-                Some(session) => crate::detect::process::session_processes(session as u32),
-                None => Vec::new(),
-            }
+        // SAFETY: the descriptor is the PTY's, open while the terminal runs.
+        let from_terminal = (self.exit.is_none())
+            .then(|| unsafe { libc::tcgetsid(self.pty_fd) })
+            .filter(|session| *session > 0);
+        // SAFETY: `getsid` only reads.
+        let session = from_terminal.or_else(|| {
+            let pid = self.child_pid? as libc::pid_t;
+            Some(unsafe { libc::getsid(pid) }).filter(|session| *session > 0)
+        });
+        // Never the server's own session.
+        // SAFETY: as above.
+        let own_session = unsafe { libc::getsid(0) };
+        match session.filter(|session| *session != own_session) {
+            Some(session) => crate::detect::process::session_processes(session as u32),
+            None => Vec::new(),
         }
-        #[cfg(not(unix))]
-        Vec::new()
     }
 
     /// The process group in front, which gets the keyboard. Asked of the terminal itself, as

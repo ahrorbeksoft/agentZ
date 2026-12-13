@@ -367,6 +367,7 @@ impl Wire {
     /// Takes out the answer to a prompt sent before this connection was made. A marker
     /// (see [`ANSWER_MARKER_SESSION`]) follows it through the SDK; then it's
     /// [`Self::taken_answer`].
+    #[cfg(unix)]
     pub(crate) fn take_answer(&self, id: &Value, session: &str) {
         let mut state = lock(&self.state);
         let id = id.to_string();
@@ -389,6 +390,7 @@ impl Wire {
     }
 
     /// Passes requests the agent sent an earlier connection to the SDK, which answers them.
+    #[cfg(unix)]
     pub(crate) fn receive_again(&self, lines: Vec<String>) {
         let Some(incoming) = self
             .running

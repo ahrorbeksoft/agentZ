@@ -17,9 +17,10 @@ use agentz_protocol::agents::{AgentId, AgentSessions, CustomAgentChange};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange, RestoreAvailability, ThreadDiff};
 use agentz_protocol::layout::{Direction, Node};
 use agentz_protocol::models::ModelPreferences;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use agentz_protocol::spaces::{LayoutNode, PaneAgentState};
 use agentz_protocol::spaces::{
-    LayoutNode, PaneAgentState, PaneContent, PaneLocation, PaneTerminal, SpaceRequest,
-    SpacesSnapshot,
+    PaneContent, PaneLocation, PaneTerminal, SpaceRequest, SpacesSnapshot,
 };
 use agentz_protocol::terminal::{
     TerminalCommand, TerminalFrame, TerminalInput, TerminalKey, TerminalPoint,
@@ -87,6 +88,8 @@ mod terminals;
 mod thread_tools;
 mod thread_watching;
 mod threads;
+// Their title CLIs are shell scripts.
+#[cfg(unix)]
 mod titles;
 mod turns;
 #[cfg(unix)]

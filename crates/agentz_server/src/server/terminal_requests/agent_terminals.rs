@@ -16,7 +16,9 @@ use util::shell_builder::ShellBuilder;
 use super::RunningTerminal;
 use crate::browser;
 use crate::server::Server;
-use crate::terminals::{TerminalSize, TerminalSpawn, without_variables};
+#[cfg(unix)]
+use crate::terminals::without_variables;
+use crate::terminals::{TerminalSize, TerminalSpawn};
 
 impl Server {
     /// Runs one of a connection's terminal login methods, replacing a login already running.

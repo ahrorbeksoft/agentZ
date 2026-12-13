@@ -125,6 +125,7 @@ impl AgentThread {
                     wire.resume(runtime);
                 }
             }
+            #[cfg(unix)]
             MessageKind::Reconnected(connection) => self.reconnected(connection),
             MessageKind::AnswerMarker => {
                 let Some(answer) = self.wire.as_ref().and_then(Wire::taken_answer) else {

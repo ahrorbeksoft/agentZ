@@ -14,7 +14,9 @@
 //! It names [`WINDOWS_PROGRAM`], a link to the server's own binary, which `main` runs as
 //! `open-url` when started by that name: a batch file would hand a page's `&` to `cmd`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use agentz_protocol::ConnectionId;
 use anyhow::{Context as _, Result};

@@ -73,6 +73,7 @@ use http_client::HttpClient;
 use registry::{AgentCommand, ShellEnvironmentReady};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(unix)]
 use util::ResultExt as _;
 
 pub use accounts::{
@@ -327,12 +328,12 @@ impl ServerHandle {
         until: impl Future<Output = ()> + Send + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
-        let mut welcome = ServerWelcome::clone(&self.welcome);
-        // Read for each client: a launcher may adopt a server that's running.
-        #[cfg(unix)]
-        {
-            welcome.service = service::running_launcher(&self.data_dir).is_some();
-        }
+        let welcome = ServerWelcome {
+            // Read for each client: a launcher may adopt a server that's running.
+            #[cfg(unix)]
+            service: service::running_launcher(&self.data_dir).is_some(),
+            ..ServerWelcome::clone(&self.welcome)
+        };
         let inputs = self.inputs.clone();
         let update = self.update.clone();
         async move {

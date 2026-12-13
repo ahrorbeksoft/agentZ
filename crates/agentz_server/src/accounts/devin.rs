@@ -340,7 +340,9 @@ fn quota_window(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use futures::AsyncReadExt as _;
+    #[cfg(unix)]
     use http_client::{FakeHttpClient, Response};
 
     use super::*;

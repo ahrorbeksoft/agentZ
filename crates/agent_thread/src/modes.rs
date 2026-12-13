@@ -340,6 +340,7 @@ pub(crate) fn offers_yolo(
 
 /// Whether the thread's state carries the YOLO entry agentZ synthesized (used when adopting
 /// a snapshot from a server that didn't serialize `synthesizes_yolo`).
+#[cfg(unix)]
 pub(crate) fn has_synthetic_yolo_entry(
     modes: Option<&acp::SessionModeState>,
     config_options: &[acp::SessionConfigOption],
@@ -364,6 +365,7 @@ pub(crate) fn has_synthetic_yolo_entry(
 }
 
 /// Whether the thread's state currently displays YOLO as its chosen mode.
+#[cfg(unix)]
 pub(crate) fn is_showing_yolo(
     modes: Option<&acp::SessionModeState>,
     config_options: &[acp::SessionConfigOption],

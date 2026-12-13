@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[cfg(unix)]
 fn title_cli_calls(folder: &Path) -> Vec<Value> {
     std::fs::read_to_string(folder.join("calls.jsonl"))
         .unwrap_or_default()
@@ -11,7 +10,6 @@ fn title_cli_calls(folder: &Path) -> Vec<Value> {
         .collect()
 }
 
-#[cfg(unix)]
 fn thread_title(client: &TestClient, thread_id: ThreadId) -> Option<String> {
     client
         .projects
@@ -24,7 +22,6 @@ fn thread_title(client: &TestClient, thread_id: ThreadId) -> Option<String> {
 
 /// Asked to, the server titles a thread again from its conversation, as t3code's Regenerate
 /// title does, even over the user's own title; while title generation is off, it says no.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn regenerates_a_title_on_request() {
     use agentz_protocol::title_generation::TitleGeneration;
@@ -85,7 +82,6 @@ async fn regenerates_a_title_on_request() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn titles_threads_once_their_first_turn_ends() {
     use agentz_protocol::title_generation::{TitleGeneration, TitleProvider};
