@@ -606,6 +606,8 @@ fn spawn_server(executable: &Path) -> Result<std::process::Child> {
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
+    stop_std_handles_inheriting();
+    #[cfg(windows)]
     command.creation_flags(
         windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
             | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
@@ -613,6 +615,35 @@ fn spawn_server(executable: &Path) -> Result<std::process::Child> {
     command
         .spawn()
         .with_context(|| format!("starting {} run", executable.display()))
+}
+
+/// Keeps this process's own input and output from the server it starts. Windows hands a child
+/// every handle its parent marked inheritable, not only the ones it's given, so a server
+/// started by `start` whose output a script or the app reads held that pipe open for as long
+/// as it ran, and the reader, waiting for the end of the output, never returned. The server
+/// gets its own handles (the log, nothing to read) explicitly.
+#[cfg(windows)]
+fn stop_std_handles_inheriting() {
+    use windows_sys::Win32::Foundation::{
+        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: only reads which handle this process has.
+        let handle = unsafe { GetStdHandle(which) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        // SAFETY: the handle is this process's own, and only its inherit flag changes.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            log::warn!(
+                "couldn't keep a standard handle from the server: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
 }
 
 /// Frees the console when no other process shares it: one Windows opened for this process
