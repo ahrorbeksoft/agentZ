@@ -235,6 +235,8 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
+    #[cfg(windows)]
+    cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
         KeyBinding::new(secondary!("q"), Quit, None),
         KeyBinding::new(secondary!("o"), OpenFolder, context),

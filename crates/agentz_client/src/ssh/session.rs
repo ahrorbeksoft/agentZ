@@ -1,23 +1,28 @@
 //! Running commands on the machine through a shared control master, reading the address ssh
 //! dials, and installing the server and starting its proxy.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(unix)]
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::oneshot;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 
+#[cfg(unix)]
+use super::CONTROL_TIMEOUT;
 use super::connect::UploadProgress;
 use super::stream::{AbortOnDrop, SshOutput, SshStream};
 use super::{
-    BATCH_OPTIONS, COMMAND_TIMEOUT, CONTROL_TIMEOUT, INSTALL_DIRECTORY, OUTPUT_READY_MARKER,
-    PROXY_READY_TIMEOUT, RemotePlatform, STDERR_LIMIT, Ssh, UPLOAD_CHUNK_SIZE,
-    UPLOAD_STALL_TIMEOUT, failure_message, finished_output, remote_script, shared_control_path,
-    shell_quote, ssh_program, trim_carriage_return, validate_target,
+    BATCH_OPTIONS, COMMAND_TIMEOUT, INSTALL_DIRECTORY, OUTPUT_READY_MARKER, PROXY_READY_TIMEOUT,
+    RemotePlatform, STDERR_LIMIT, Ssh, UPLOAD_CHUNK_SIZE, UPLOAD_STALL_TIMEOUT, failure_message,
+    finished_output, remote_script, shared_control_path, shell_quote, ssh_program,
+    trim_carriage_return, validate_target,
 };
 
 impl Ssh {
@@ -75,6 +80,7 @@ impl Ssh {
 
     /// `ssh` through the given control socket only, never starting a master of its own, or
     /// over a connection of its own with `none` (herdr's `shared_control_command`).
+    #[cfg(unix)]
     fn control_command(&self, control_path: &Path) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(&self.program);
         command
@@ -92,6 +98,7 @@ impl Ssh {
     }
 
     /// What a local `ssh` command printed, once it ended within `timeout`.
+    #[cfg(unix)]
     async fn output(
         &self,
         mut command: tokio::process::Command,
@@ -183,6 +190,7 @@ impl Ssh {
     /// Runs `exit` on the machine through the control socket. With `master_only`, a master
     /// that refuses the session fails it, rather than ssh falling back to a connection of its
     /// own, which would prove nothing about the master.
+    #[cfg(unix)]
     async fn check(&self, control_path: &Path, master_only: bool) -> Result<()> {
         let mut command = self.control_command(control_path);
         if master_only {
@@ -199,6 +207,7 @@ impl Ssh {
     }
 
     /// Where the master's socket is once ssh expands `%C` for the machine (`ssh -G`).
+    #[cfg(unix)]
     async fn expanded_control_path(&self, control_path: &Path) -> Option<PathBuf> {
         let mut command = tokio::process::Command::new(&self.program);
         command

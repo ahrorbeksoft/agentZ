@@ -32,6 +32,7 @@ const SSH_PROGRAM_ENV_VAR: &str = "AGENTZ_SSH";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 /// For `ssh -G` and asking a master to stop, which answer at once when they work (herdr's
 /// `SSH_CONTROL_TIMEOUT`).
+#[cfg(unix)]
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 /// herdr's options for background commands: never prompt, check host keys strictly, and give
 /// up on a dead network.
@@ -56,9 +57,11 @@ const STDERR_LIMIT: usize = 16 * 1024;
 /// runs from, so a newer version installed beside it would never take over.
 const INSTALL_DIRECTORY: &str = "\"$HOME\"/.agentz/server";
 /// OpenSSH's limit on a unix socket path, which the control path must fit once `%C` expands.
+#[cfg(unix)]
 const MAX_CONTROL_PATH_LENGTH: usize = 103;
 /// The length of `%C` once expanded, plus the `.` and 16 characters OpenSSH appends for the
 /// socket it creates before renaming it into place.
+#[cfg(unix)]
 const CONTROL_PATH_EXPANSION: usize = 40 + 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
