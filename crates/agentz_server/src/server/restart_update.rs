@@ -28,6 +28,12 @@ impl Server {
         false
     }
 
+    /// Whether an update restarts the server: it can't hand off, and its binary starts the
+    /// new one. One run in-process does neither, and fails to hand off.
+    pub(crate) fn restarts_to_update(&self) -> bool {
+        self.restarts_to_update && !self.can_hand_off()
+    }
+
     /// [`agentz_protocol::Request::HandOff`]: hands off live where it can, else restarts.
     pub(super) fn update_server(
         &mut self,
@@ -36,9 +42,15 @@ impl Server {
         stop_running_turns: bool,
         executable: Option<PathBuf>,
     ) {
-        #[cfg(unix)]
-        if self.can_hand_off() {
+        if !self.restarts_to_update() {
+            #[cfg(unix)]
             self.hand_off(client, id, stop_running_turns, executable);
+            #[cfg(not(unix))]
+            self.respond(
+                client,
+                id,
+                Err(anyhow::anyhow!("this server can't hand off or restart")),
+            );
             return;
         }
         let Some(outgoing) = self

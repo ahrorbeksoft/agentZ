@@ -105,6 +105,10 @@ pub struct ServerConfig {
     /// The commands that keep the machine awake while agents work, tried in order
     /// ([`KeepAwakeCommand::system`]). Empty lets it sleep.
     pub keep_awake: Vec<KeepAwakeCommand>,
+    /// Whether Update Server restarts the server when it can't hand off: its binary's `run`
+    /// starts the new one ([`restart_update`]). A server run in-process, with nothing to start
+    /// another, fails to hand off instead.
+    pub restarts_to_update: bool,
     /// The socket clients connect to, handed with the terminals to a newer server
     /// ([`agentz_protocol::Request::HandOff`]). `None` can't hand off.
     #[cfg(unix)]

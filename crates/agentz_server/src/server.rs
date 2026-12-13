@@ -224,6 +224,8 @@ pub(crate) struct Server {
     /// A restart to update, for a server that can't hand off: set as the server stops, and
     /// carried out by its binary ([`crate::restart_update`]).
     restart: crate::restart_update::RestartSlot,
+    /// Its binary carries out a restart ([`crate::ServerConfig::restarts_to_update`]).
+    restarts_to_update: bool,
     /// When this process started, in milliseconds since the Unix epoch, for
     /// [`agentz_protocol::Request::ServerStatus`].
     started_at: u64,

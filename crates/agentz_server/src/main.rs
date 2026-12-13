@@ -396,6 +396,8 @@ async fn serve(
             agent_cli_home: None,
             title_generation_path: None,
             keep_awake: agentz_server::KeepAwakeCommand::system(),
+            // Where it can't hand off, its `run` below starts the new server.
+            restarts_to_update: true,
             #[cfg(unix)]
             listener: Some(listener.as_raw_fd()),
             #[cfg(unix)]
@@ -580,6 +582,10 @@ fn start() -> Result<()> {
 }
 
 /// Starts `executable run` in the background, its output going to the log.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "runs before any async runtime (`start`) or on a blocking thread (a restart)"
+)]
 fn spawn_server(executable: &Path) -> Result<std::process::Child> {
     let log = service::open_log(&paths::server_log_file())?;
     let mut command = std::process::Command::new(executable);

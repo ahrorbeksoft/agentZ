@@ -105,7 +105,7 @@ async fn update_to(
     match self_update::install_release_for(context, version, on_step).await? {
         Installed::AlreadyCurrent(version) => Ok(BareResponse::AlreadyCurrent(version)),
         Installed::Version(_) => {
-            let restarts = !on_server(inputs, |server| server.can_hand_off()).await?;
+            let restarts = on_server(inputs, |server| server.restarts_to_update()).await?;
             on_step(if restarts {
                 UpdateStep::Restarting
             } else {
@@ -119,13 +119,18 @@ async fn update_to(
 /// What the update would stop that the client hasn't said to: turns that can't be handed
 /// over, or for a server that restarts, its turns and terminals.
 fn update_blocked(server: &mut Server) -> Option<BareResponse> {
-    #[cfg(unix)]
-    if server.can_hand_off() {
-        let running = server.turns_blocking_hand_off();
-        return (!running.is_empty()).then_some(BareResponse::TurnsRunning(running));
+    if server.restarts_to_update() {
+        let (turns, terminals) = server.restart_stops();
+        return (!turns.is_empty() || terminals > 0)
+            .then_some(BareResponse::WouldRestart { turns, terminals });
     }
-    let (turns, terminals) = server.restart_stops();
-    (!turns.is_empty() || terminals > 0).then_some(BareResponse::WouldRestart { turns, terminals })
+    #[cfg(unix)]
+    {
+        let running = server.turns_blocking_hand_off();
+        (!running.is_empty()).then_some(BareResponse::TurnsRunning(running))
+    }
+    #[cfg(not(unix))]
+    None
 }
 
 /// Hands off to the binary at the server's path, or restarts into it where it can't.
@@ -135,8 +140,8 @@ async fn hand_off(
 ) -> Result<BareResponse, UpdateFailure> {
     let (sender, receiver) = oneshot::channel();
     on_server(inputs, move |server| {
-        #[cfg(unix)]
-        if server.can_hand_off() {
+        if !server.restarts_to_update() {
+            #[cfg(unix)]
             server.hand_off_then(
                 stop_running_turns,
                 None,
@@ -144,6 +149,13 @@ async fn hand_off(
                     sender.send(hand_off_response(result)).ok();
                 }),
             );
+            #[cfg(not(unix))]
+            sender
+                .send(Err(failure(
+                    UpdateStage::HandOff,
+                    anyhow!("this server can't hand off or restart"),
+                )))
+                .ok();
             return;
         }
         server.restart_to_update(

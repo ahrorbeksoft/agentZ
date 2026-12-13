@@ -389,6 +389,7 @@ mod tests {
                 agent_cli_home: None,
                 title_generation_path: None,
                 keep_awake: Vec::new(),
+                restarts_to_update: false,
                 #[cfg(unix)]
                 listener: None,
                 #[cfg(unix)]

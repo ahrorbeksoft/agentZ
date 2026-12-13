@@ -60,9 +60,9 @@ Left:
 - The six Unix-oriented server integration-test binaries are entirely `cfg(unix)` for now,
   so Windows lacks their end-to-end update/restart/SSH/browser coverage even though the
   library tests pass.
-- Restart-based update (decision 8 A) is not implemented. `RemotePlatform` has no Windows
-  variant, release assets are still gzip Unix server binaries, and a running `.exe` is not yet
-  renamed aside before installation.
+- Restart-based update (decision 8 A) is built (section 5) but not yet run on Windows.
+  `RemotePlatform` has no Windows variant and release assets are still gzip Unix server
+  binaries, so `update --latest` and the app's download have nothing to fetch for Windows yet.
 - Local-server discovery, Windows process-environment reading, foreground-process detection,
   usage-history file identity/deduplication, full pastures copy semantics, browser shim
   completeness, firewall prompting and network listening behavior are unfinished or only
@@ -127,10 +127,53 @@ Left:
   it if it exits, as decision 7 B specifies.
 - A custom data directory's Run command depends on the generated batch-file association. The
   default entry is the direct executable command and was not installed on the real profile.
-- Decision 8 A (restart-based updates continuing turns) is not implemented. The update CLI
-  and app therefore still bail on Windows because the server cannot hand off. The required
-  Windows tests (one server on the new binary, a turn continues, failed start keeps the old
-  binary) remain to be written.
+- Decision 8 A is built (section 5); its tests run on Unix only so far.
+
+## 5. Updating without a live handoff (decision 8 A)
+
+Built on macOS, on branch `agentz/3d0c408b`, as the path for any server without
+`CAPABILITY_HAND_OFF` rather than Windows-only code (Updating by restarting in
+`docs/architecture.md`):
+
+- Every update (`Request::HandOff`, the bare protocol's `HandOff` and `UpdateTo`, so
+  `agentz-server update`, `update --latest`, Update Server, Update All and the title bar's
+  Update) restarts such a server: without `stop_running_turns` it answers what would stop
+  (`WouldRestart`: running turns and terminals); with it, the server stops as a restart does,
+  its binary lets go of the socket, starts the new binary at the same path and answers once
+  that listens (`Restarted`). Cut-short turns continue with "Continue where you left off",
+  agent CLIs in terminals resume, plain shells start fresh.
+- A new server that exits or doesn't listen within 30 seconds is killed, the binary before is
+  put back and started, and the update fails with `UpdateStage::Restart` and the reason.
+- Installs over a running server (a release's download, an upload, `update --latest` with no
+  server) rename the running binary aside to `.agentz-server[.exe].previous` first, from a
+  staged `.agentz-server.new`; the next server to start deletes the copy aside, retrying for
+  a minute while the old process still runs from it.
+- The app asks first, naming what stops ("Restart the server on win to update?" … "stops 2
+  running turns and 5 terminals"), Update All restarts such machines one at a time after one
+  question, and the Update dialog marks them ("restarts, stopping …").
+- `AGENTZ_NO_HAND_OFF=1` makes a Unix server update this way, for tests.
+
+Verified on macOS (`crates/agentz_server/tests/restart_update.rs` against the real binary, and
+the app's headless tests): after `update --latest` one server runs the new binary and the copy
+aside is gone; a turn in progress (the mock's `running`, which stays open until stopped; `slow`
+ends within a second) continues after the restart; a new binary that exits is replaced by the
+one before, which runs; the boot service's launcher follows the restarted server.
+
+Left for Windows to verify (only compiled for it via cfg, not built or run there):
+
+- Renaming the running `agentz-server.exe` aside and the new one in, and the copy aside being
+  deleted once the old process exits (the retries in `previous_binary::remove_when_unused`).
+- The old server dropping its named pipe (`drop(listener)` in `main.rs`) before the new one
+  binds it, so `prepare_socket_path`'s probe doesn't find the old one.
+- A failed new server being killed and its `.exe` replaced by the one put back (Windows keeps
+  a running file).
+- The detached start (`spawn_server`: `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS`) from a
+  server that is itself detached, and the restarted server continuing ConPTY terminals'
+  agent CLIs.
+- The `tests/restart_update.rs` cases are `cfg(unix)` (they share the Unix harness); porting
+  them needs Windows' process listing and a non-shell broken binary (a `.exe` that exits 1).
+- Release assets and `RemotePlatform` for Windows, so `update --latest` has something to
+  download.
 
 ## Checks run on this machine
 
