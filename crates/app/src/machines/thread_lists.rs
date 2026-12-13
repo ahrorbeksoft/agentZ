@@ -202,14 +202,23 @@ impl Machines {
         version: Option<u32>,
         cx: &App,
     ) -> Option<String> {
-        let local = self.clients.first()?.read(cx);
-        if !local.is_online() {
-            return None;
-        }
-        let pages = local.artifacts().pages.as_ref()?;
-        let machine_name = match machine {
-            MachineId::Local => None,
-            _ => Some(self.label(machine, cx)),
+        // A browser opens each machine's page from that machine, where it reached it.
+        #[cfg(target_family = "wasm")]
+        let (pages, machine_name) = (
+            browser_pages(self.client(machine, cx)?.read(cx))?,
+            None::<gpui::SharedString>,
+        );
+        #[cfg(not(target_family = "wasm"))]
+        let (pages, machine_name) = {
+            let local = self.clients.first()?.read(cx);
+            if !local.is_online() {
+                return None;
+            }
+            let machine_name = match machine {
+                MachineId::Local => None,
+                _ => Some(self.label(machine, cx)),
+            };
+            (local.artifacts().pages.clone()?, machine_name)
         };
         Some(pages.link(machine_name.as_deref(), artifact, version))
     }
@@ -221,7 +230,11 @@ impl Machines {
         if !local.is_online() {
             return None;
         }
-        Some(local.artifacts().pages.as_ref()?.home_link(project))
+        #[cfg(target_family = "wasm")]
+        let pages = browser_pages(local)?;
+        #[cfg(not(target_family = "wasm"))]
+        let pages = local.artifacts().pages.clone()?;
+        Some(pages.home_link(project))
     }
 
     /// Settings › Threads' Chats: while it's off, chats are hidden and kept.
@@ -580,4 +593,19 @@ pub fn by_latest_activity(
         .cmp(&a.last_activity_at)
         .then(b_machine.cmp(&a_machine))
         .then(b.id.cmp(&a.id))
+}
+
+/// A machine's pages as a browser reaches them: through its network listener, at the address
+/// it's connected at (`network/pages_proxy.rs` on the server), with its pages' token.
+#[cfg(target_family = "wasm")]
+fn browser_pages(
+    client: &crate::server_client::ServerClient,
+) -> Option<agentz_protocol::artifacts::ArtifactPages> {
+    let pages = client.artifacts().pages.as_ref()?;
+    let route = client.route_in_use()?;
+    let origin = agentz_client::web_address::page_origin(&route.address).ok()?;
+    Some(agentz_protocol::artifacts::ArtifactPages {
+        address: origin,
+        token: pages.token.clone(),
+    })
 }

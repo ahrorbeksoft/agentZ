@@ -28,6 +28,19 @@ pub fn connect_url(address: &str) -> Result<String> {
     Ok(format!("{scheme}://{host}{CONNECT_PATH}"))
 }
 
+/// Where a browser opens the machine's pages (artifacts' documents and designs), which its
+/// network listener passes to its pages server: the origin [`connect_url`]'s WebSocket is at,
+/// as `https://host` or `http://host`.
+pub fn page_origin(address: &str) -> Result<String> {
+    let url = connect_url(address)?;
+    let origin = url.strip_suffix(CONNECT_PATH).unwrap_or(&url);
+    Ok(match origin.split_once("://") {
+        Some(("wss", host)) => format!("https://{host}"),
+        Some((_, host)) => format!("http://{host}"),
+        None => origin.to_string(),
+    })
+}
+
 fn is_loopback(address: &str) -> bool {
     let host = match address.rsplit_once(':') {
         Some((host, port)) if port.chars().all(|character| character.is_ascii_digit()) => host,
@@ -62,5 +75,23 @@ mod tests {
         );
         assert!(connect_url("ssh://devbox1").is_err());
         assert!(connect_url("").is_err());
+    }
+
+    #[test]
+    fn pages_are_at_the_websockets_origin() {
+        assert_eq!(
+            page_origin("devbox1.tail4c2e.ts.net").ok().as_deref(),
+            Some("https://devbox1.tail4c2e.ts.net")
+        );
+        assert_eq!(
+            page_origin("127.0.0.1:7400").ok().as_deref(),
+            Some("http://127.0.0.1:7400")
+        );
+        assert_eq!(
+            page_origin("wss://devbox1.tail4c2e.ts.net:443/connect")
+                .ok()
+                .as_deref(),
+            Some("https://devbox1.tail4c2e.ts.net:443")
+        );
     }
 }

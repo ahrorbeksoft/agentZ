@@ -22,6 +22,7 @@ mod announce;
 mod browser_servers;
 mod identity;
 mod listener;
+mod pages_proxy;
 mod pairing;
 mod tailscale;
 mod websocket;
@@ -108,6 +109,9 @@ struct Inner {
     server: Mutex<Option<ServerHandle>>,
     /// Who this server is, for [`NetworkHello::Identify`] and Bonjour; set as it starts.
     server_identity: Mutex<Option<ServerIdentity>>,
+    /// Where the pages server listens (`127.0.0.1:<port>`), once it has started, for the
+    /// pages browsers open ([`pages_proxy`]).
+    pages_address: Mutex<Option<String>>,
     /// The `tailscale` CLI, if there's one; never the real one in tests.
     tailscale_cli: Mutex<Option<agentz_client::tailscale::Tailscale>>,
     identity: Mutex<Option<Identity>>,
@@ -181,6 +185,7 @@ impl Network {
                 inputs,
                 server: Mutex::new(None),
                 server_identity: Mutex::new(None),
+                pages_address: Mutex::new(None),
                 tailscale_cli: Mutex::new(tailscale_cli),
                 identity: Mutex::new(None),
                 applying: tokio::sync::Mutex::new(()),
@@ -222,6 +227,15 @@ impl Network {
             network.apply(true).await;
             network.keep_up_with_tailscale().await;
         });
+    }
+
+    /// The pages server's address, for browsers' pages; `None` without one.
+    pub(crate) fn set_pages_address(&self, address: Option<String>) {
+        *self.inner.pages_address.lock() = address;
+    }
+
+    fn pages_address(&self) -> Option<String> {
+        self.inner.pages_address.lock().clone()
     }
 
     /// Stops listening and closes every device's connections, as the server stops.

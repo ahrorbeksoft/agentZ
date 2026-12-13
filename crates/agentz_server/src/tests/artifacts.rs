@@ -14,7 +14,12 @@ impl TestClient {
 }
 
 /// One request to the pages server, as a browser sends it: the status and the body.
-async fn page_request(address: &str, method: &str, target: &str, body: &str) -> (u16, String) {
+pub(super) async fn page_request(
+    address: &str,
+    method: &str,
+    target: &str,
+    body: &str,
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let mut stream = tokio::net::TcpStream::connect(address)
