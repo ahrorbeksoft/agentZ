@@ -92,17 +92,25 @@ impl AgentView {
         };
         let (model, effort) = model_and_effort(options);
         let model = model.filter(|_| next_agent.is_none());
+        let grammar = self
+            .shown_agent(cx)
+            .map(|(agent_id, _)| {
+                crate::model_picker::devin::model_grammar(self.client.read(cx), &agent_id, cx)
+            })
+            .unwrap_or_default();
         let label = match (&next_agent, model) {
             (Some((_, name)), _) => ModelChipLabel {
                 model_name: name.clone(),
                 fast: false,
                 rest: None,
+                fusion: false,
             },
-            (None, Some(model)) => model_chip_label(model, effort, options),
+            (None, Some(model)) => model_chip_label(model, effort, options, grammar),
             (None, None) => ModelChipLabel {
                 model_name: self.agent_name(cx),
                 fast: false,
                 rest: None,
+                fusion: false,
             },
         };
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
@@ -181,11 +189,12 @@ impl AgentView {
             model_name,
             fast,
             rest,
+            fusion,
         } = label;
         let colors = cx.theme().colors();
-        let text = match rest {
+        let text: SharedString = match &rest {
             Some(rest) => format!("{model_name} {rest}").into(),
-            None => model_name,
+            None => model_name.clone(),
         };
         // The button draws no background of its own: its hover, a smaller rounding than the
         // chip's, showed around the chip's corners. The chip itself takes the hover, and keeps
@@ -232,8 +241,32 @@ impl AgentView {
                         )
                     })
                     .child(
-                        control_label(text, !disabled, cx)
-                            .debug_selector(|| "who-answers-label".into()),
+                        // A fusion lead stays full-bright with its " + sidekick · effort"
+                        // muted after it, as one truncating label (6 B).
+                        if fusion && rest.is_some() {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_ui_sm(cx)
+                                .text_color(if disabled {
+                                    colors.text_muted
+                                } else {
+                                    colors.text
+                                })
+                                .child(gpui::StyledText::new(text.clone()).with_highlights([(
+                                    model_name.len() + 1..text.len(),
+                                    gpui::HighlightStyle {
+                                        color: Some(colors.text_muted),
+                                        ..Default::default()
+                                    },
+                                )]))
+                                .debug_selector(|| "who-answers-label".into())
+                                .into_any_element()
+                        } else {
+                            control_label(text, !disabled, cx)
+                                .debug_selector(|| "who-answers-label".into())
+                                .into_any_element()
+                        },
                     )
                     .child(
                         div().flex_none().child(

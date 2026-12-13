@@ -1,6 +1,8 @@
 # Devin Models & Fusion: design decisions
 
-Picked on the design board (`design/devin-fusion/`, see `design/README.md`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
+Picked on the design board (`design/devin-fusion/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
+
+**Status: settled.** All 7 topics are decided. `design-board handoff devin-fusion` exports the picked mocks for building.
 
 ## 1. How fusion shows in the picker: C. Leads in the list, the sidekick a setting
 

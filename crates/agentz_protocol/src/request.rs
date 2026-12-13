@@ -851,6 +851,14 @@ pub enum AgentSettingsChange {
     SetDefaultMode(Option<acp::SessionModeId>),
     /// The account's own model preferences, `None` to follow Shared's again.
     SetModels(Option<models::ModelPreferences>),
+    /// The default Devin fusion pairing, a `fusion-<lead>-sidekick-<sidekick>` value: the
+    /// Defaults row's pairing when the default model isn't one (decision 3 B/C). It follows
+    /// Shared's defaults as the mode does.
+    SetDefaultFusion(Option<String>),
+    /// Forgets the sidekick a fusion lead last ran with
+    /// ([`agents::AgentSettings::fusion_sidekicks`]), which is the account's own, never
+    /// Shared's.
+    ForgetFusionSidekick(String),
 }
 
 impl AgentSettingsChange {
@@ -876,6 +884,10 @@ impl AgentSettingsChange {
             },
             Self::SetDefaultMode(mode) => settings.default_mode = mode,
             Self::SetModels(models) => settings.models = models,
+            Self::SetDefaultFusion(fusion) => settings.default_fusion = fusion,
+            Self::ForgetFusionSidekick(lead) => {
+                settings.fusion_sidekicks.remove(&lead);
+            }
         }
     }
 }

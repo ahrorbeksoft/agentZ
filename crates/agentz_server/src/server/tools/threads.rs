@@ -17,9 +17,8 @@ use super::{
     Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
     DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
     MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
-    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key,
-    advertised_efforts, advertised_models, advertised_modes, failure, invalid, last_agent_message,
-    plan_status, text_item, truncate,
+    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, failure,
+    fusion, invalid, last_agent_message, plan_status, text_item, truncate,
 };
 
 impl Server {
@@ -74,32 +73,43 @@ impl Server {
             .map(|agent| {
                 let accounts = self.accounts.get(agent.id());
                 let default_account = accounts.new_thread_account();
-                let settings = self.account_settings(agent.id(), default_account);
-                let preferences = self.followed_model_preferences(agent.id(), default_account);
-                let mut entry = json!({
-                    "agentId": agent.id().0.as_ref(),
-                    "name": agent.name().as_ref(),
-                    "models": advertised_models(&settings, &preferences),
-                    "efforts": advertised_efforts(&settings),
-                    "modes": advertised_modes(&settings),
-                    "canRunChildTask": true,
-                });
+                let grammar = self
+                    .account_description(agent.id())
+                    .map(|description| description.model_grammar)
+                    .unwrap_or_default();
+                let agent_advertised = {
+                    let settings = self.account_settings(agent.id(), default_account);
+                    let preferences = self.followed_model_preferences(agent.id(), default_account);
+                    fusion::advertised(&settings, &preferences, grammar)
+                };
+                let mut entry = agent_advertised.clone();
+                entry["agentId"] = json!(agent.id().0.as_ref());
+                entry["name"] = json!(agent.name().as_ref());
+                entry["canRunChildTask"] = json!(true);
                 // With one account there's nothing to choose, so it's listed as before.
                 let listed = accounts.listed();
                 if listed.len() > 1 {
                     entry["accounts"] = listed
                         .into_iter()
                         .map(|account| {
-                            let settings = self.account_settings(agent.id(), account);
-                            let preferences = self.followed_model_preferences(agent.id(), account);
-                            json!({
+                            let mut entry = json!({
                                 "account": account_key(account),
                                 "name": accounts.name(account),
                                 "isDefault": account == default_account,
-                                "models": advertised_models(&settings, &preferences),
-                                "efforts": advertised_efforts(&settings),
-                                "modes": advertised_modes(&settings),
-                            })
+                            });
+                            let settings = self.account_settings(agent.id(), account);
+                            let preferences = self.followed_model_preferences(agent.id(), account);
+                            let offered = fusion::advertised(&settings, &preferences, grammar);
+                            // The agent's own entry already names what every account offering
+                            // the same gives.
+                            if offered == agent_advertised {
+                                entry["sameAsAgent"] = json!(true);
+                            } else if let (Value::Object(offered), Some(map)) =
+                                (offered, entry.as_object_mut())
+                            {
+                                map.extend(offered);
+                            }
+                            entry
                         })
                         .collect();
                 }

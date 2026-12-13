@@ -24,6 +24,7 @@ mod commands;
 mod definitions;
 mod delegation;
 mod follow_ups;
+mod fusion;
 mod launch;
 mod pending_requests;
 mod project_tools;
@@ -37,6 +38,7 @@ mod workspaces;
 
 use definitions::definitions;
 use delegation::{Delegated, Delegation};
+pub(super) use fusion::fusion_sidekick_pick;
 use launch::LaunchSpec;
 use relay::RemoteDelegation;
 pub(super) use relay::{REMOTE_TASK_POLL_INTERVAL, Relays};
@@ -46,8 +48,9 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
+pub(super) use agentz_protocol::agents::select_choices;
 use agentz_protocol::agents::{AgentId, AgentSettings};
-use agentz_protocol::models::ModelPreferences;
+use agentz_protocol::models::{ModelGrammar, ModelPreferences};
 use agentz_protocol::thread::{ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, ServerMessage, ToolCaller, ToolResult};
 use collections::HashMap;
@@ -853,14 +856,34 @@ fn account_key(account: Option<AccountId>) -> String {
 }
 
 /// The models a thread with these settings can pick, as `orchestrator_capabilities` lists them:
-/// those the user shows in the pickers.
-fn advertised_models(settings: &AgentSettings, preferences: &ModelPreferences) -> Vec<Value> {
+/// those the user shows in the pickers. Devin's `fusion-` pairings are folded into
+/// `fusion.leads`/`sidekicks` instead, and every name loses its effort words.
+fn advertised_models(
+    settings: &AgentSettings,
+    preferences: &ModelPreferences,
+    grammar: ModelGrammar,
+) -> Vec<Value> {
     model_choices(&settings.known_config_options)
         .map(|(_, choices, _)| {
             choices
                 .into_iter()
                 .filter(|(id, _)| preferences.is_shown(id))
-                .map(|(id, name)| json!({"id": id, "name": name}))
+                .filter(|(id, _)| {
+                    grammar != ModelGrammar::Devin
+                        || !matches!(
+                            agentz_protocol::models::devin::parse(id),
+                            agentz_protocol::models::devin::DevinModel::Fusion { .. }
+                        )
+                })
+                .map(|(id, name)| {
+                    let name = match grammar {
+                        ModelGrammar::Devin => {
+                            agentz_protocol::models::devin::display_name(&id, &name)
+                        }
+                        ModelGrammar::Plain => name,
+                    };
+                    json!({"id": id, "name": name})
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -901,38 +924,6 @@ pub(super) fn model_choices(
     options: &[acp::SessionConfigOption],
 ) -> Option<(acp::SessionConfigId, Vec<(String, String)>, String)> {
     select_choices(options, acp::SessionConfigOptionCategory::Model)
-}
-
-/// The first selector of the category among the options, as for [`model_choices`].
-fn select_choices(
-    options: &[acp::SessionConfigOption],
-    category: acp::SessionConfigOptionCategory,
-) -> Option<(acp::SessionConfigId, Vec<(String, String)>, String)> {
-    options.iter().find_map(|option| {
-        if option.category.as_ref() != Some(&category) {
-            return None;
-        }
-        let acp::SessionConfigKind::Select(select) = &option.kind else {
-            return None;
-        };
-        let choices: Vec<(String, String)> = match &select.options {
-            acp::SessionConfigSelectOptions::Ungrouped(choices) => choices
-                .iter()
-                .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
-                .collect(),
-            acp::SessionConfigSelectOptions::Grouped(groups) => groups
-                .iter()
-                .flat_map(|group| &group.options)
-                .map(|choice| (choice.value.0.to_string(), choice.name.clone()))
-                .collect(),
-            _ => Vec::new(),
-        };
-        Some((
-            option.id.clone(),
-            choices,
-            select.current_value.0.to_string(),
-        ))
-    })
 }
 
 fn text_item(position: usize, kind: &str, text: &str, max_chars: usize) -> Value {

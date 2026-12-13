@@ -269,6 +269,7 @@ impl AgentThread {
                 }
                 Ok(response) => {
                     self.view.state.config_options = response.config_options;
+                    self.model_reported();
                     self.mode_option_reported();
                     self.choice_answered();
                 }

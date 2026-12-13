@@ -96,6 +96,7 @@ impl AgentView {
                     .child(
                         v_flex()
                             .gap_2()
+                            .children(self.render_no_images_notice(cx))
                             .child(self.render_message_editor(ComposerStyle::NewThread, window, cx))
                             // Where a thread has its panel, the strip's pickers are there
                             // (`design/thread-panel`, topic 4 A).

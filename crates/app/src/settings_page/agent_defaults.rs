@@ -17,6 +17,8 @@ use super::{SettingsPage, skills};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
 
+mod fusion;
+
 impl SettingsPage {
     /// Zed's per-agent defaults, here the account's: what a new session starts with. Choosing a
     /// setting in a thread changes these too.
@@ -75,6 +77,7 @@ impl SettingsPage {
             let summary = defaults_summary(
                 &agent_id,
                 &with_offers(agent.clone(), client.read(cx), &agent_id, &accounts),
+                crate::model_picker::devin::model_grammar(client.read(cx), &agent_id, cx),
             );
             rows.push(self.render_use_shared_account_row(
                 &accounts,
@@ -84,6 +87,8 @@ impl SettingsPage {
                 cx,
             ));
             if !accounts.sets_own(account, SharedAccountSection::Defaults) {
+                // Remembered sidekicks are the account's own even while it shares defaults.
+                rows.extend(self.remembered_sidekick_rows(view, &agent_id, &agent, &client));
                 return render_section_with_note(TITLE, rows, note, cx);
             }
         }
@@ -91,6 +96,7 @@ impl SettingsPage {
         let model_option = crate::model_picker::model_and_effort(&agent.known_config_options)
             .0
             .map(|option| option.id.clone());
+        let grammar = crate::model_picker::devin::model_grammar(client.read(cx), &agent_id, cx);
         let model_preferences = match view {
             AccountView::Shared => self
                 .app_settings
@@ -124,12 +130,38 @@ impl SettingsPage {
                     _ => true,
                 };
                 hidden_current = current.clone().filter(|current| !is_shown(current));
-                choices
-                    .retain(|(_, value)| is_shown(value) || Some(value) == hidden_current.as_ref());
-                model_preferences.sort(&mut choices, |(_, value)| match value {
-                    acp::SessionConfigOptionValue::ValueId { value } => value.0.as_ref(),
-                    _ => "",
-                });
+                // Devin's menu is the picker's own fold: effort words stripped, every
+                // pairing collapsed to one row per lead on its resolved pair value — a
+                // default pairing of "Claude Opus 5.5 + SWE-2 Medium" is its own row, and a
+                // hidden default keeps it — never a hundred pair rows.
+                if grammar == agentz_protocol::models::ModelGrammar::Devin
+                    && let acp::SessionConfigKind::Select(select) = &option.kind
+                {
+                    choices = crate::model_picker::devin::fold(
+                        &select.options,
+                        &model_preferences,
+                        current.as_ref().and_then(|value| value.as_value_id()),
+                        Some(&option.id),
+                        Some(&agent),
+                    )
+                    .models
+                    .into_iter()
+                    .map(|model| {
+                        (
+                            model.full_name(),
+                            acp::SessionConfigOptionValue::value_id(model.value.0.to_string()),
+                        )
+                    })
+                    .collect();
+                } else {
+                    choices.retain(|(_, value)| {
+                        is_shown(value) || Some(value) == hidden_current.as_ref()
+                    });
+                    model_preferences.sort(&mut choices, |(_, value)| match value {
+                        acp::SessionConfigOptionValue::ValueId { value } => value.0.as_ref(),
+                        _ => "",
+                    });
+                }
             }
             let label = current
                 .as_ref()
@@ -140,14 +172,14 @@ impl SettingsPage {
                         .map(|(name, _)| name.clone())
                 })
                 .unwrap_or_else(|| "Last used".into());
-            let client = client.clone();
+            let menu_client = client.clone();
             let menu_agent_id = agent_id.clone();
             let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
                 let entries = std::iter::once((SharedString::from("Last used"), None))
                     .chain(choices.into_iter().map(|(name, value)| (name, Some(value))));
                 for (name, value) in entries {
                     let is_current = value == current;
-                    let client = client.clone();
+                    let client = menu_client.clone();
                     let agent_id = menu_agent_id.clone();
                     let config_id = config_id.clone();
                     let is_hidden = value.is_some() && value == hidden_current;
@@ -211,6 +243,14 @@ impl SettingsPage {
                     .into_any_element(),
                 cx,
             ));
+            // The default fusion pairing lives under the model it pairs (3 C).
+            if grammar == agentz_protocol::models::ModelGrammar::Devin
+                && model_option.as_ref() == Some(&option.id)
+                && let Some(row) =
+                    self.render_fusion_row(view, &agent_id, &agent, option, &client, window, cx)
+            {
+                rows.push(row);
+            }
         }
         // Agents that predate config options offer modes instead.
         let has_mode_option = agent
@@ -238,11 +278,12 @@ impl SettingsPage {
                             .map(|mode| (mode.name.clone().into(), Some(mode.id.clone()))),
                     )
                     .collect();
-            let menu_agent_id = agent_id;
+            let menu_agent_id = agent_id.clone();
+            let menu_client = client.clone();
             let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
                 for (name, mode) in modes {
                     let is_current = mode == current;
-                    let client = client.clone();
+                    let client = menu_client.clone();
                     let agent_id = menu_agent_id.clone();
                     menu = menu.toggleable_entry(
                         name,
@@ -272,6 +313,9 @@ impl SettingsPage {
                     .into_any_element(),
                 cx,
             ));
+        }
+        if let AccountView::Account(_) = view {
+            rows.extend(self.remembered_sidekick_rows(view, &agent_id, &agent, &client));
         }
         if rows.len() == rows_before {
             let account = match view {
@@ -401,8 +445,13 @@ pub(super) fn with_offers(
     settings
 }
 
-/// What the defaults are, as the menus name them: "Opus 5.5 · High · Default".
-fn defaults_summary(agent_id: &AgentId, settings: &AgentSettings) -> String {
+/// What the defaults are, as the menus name them: "Opus 5.5 · High · Default". Devin's
+/// names strip their effort words, a pairing's naming both, as the menus do.
+fn defaults_summary(
+    agent_id: &AgentId,
+    settings: &AgentSettings,
+    grammar: agentz_protocol::models::ModelGrammar,
+) -> String {
     let mut names: Vec<String> = settings
         .known_config_options
         .iter()
@@ -414,7 +463,22 @@ fn defaults_summary(agent_id: &AgentId, settings: &AgentSettings) -> String {
             option_choices(option)?
                 .into_iter()
                 .find(|(_, choice)| choice == value)
-                .map(|(name, _)| name.to_string())
+                .map(|(name, choice)| {
+                    let name = name.to_string();
+                    match (grammar, choice) {
+                        (
+                            agentz_protocol::models::ModelGrammar::Devin,
+                            acp::SessionConfigOptionValue::ValueId { value },
+                        ) if option.category == Some(acp::SessionConfigOptionCategory::Model) => {
+                            agentz_protocol::models::devin::pairing_names(&name)
+                                .map(|(lead, sidekick)| format!("{lead} + {sidekick}"))
+                                .unwrap_or_else(|| {
+                                    agentz_protocol::models::devin::display_name(&value.0, &name)
+                                })
+                        }
+                        _ => name,
+                    }
+                })
         })
         .collect();
     if let Some(mode) = &settings.default_mode

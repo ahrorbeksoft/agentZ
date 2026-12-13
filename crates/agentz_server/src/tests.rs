@@ -56,6 +56,7 @@ mod agents;
 mod artifacts;
 mod browser_files;
 mod diffs;
+mod fusion;
 mod https_exit;
 mod logins;
 mod machine_load;
@@ -442,6 +443,7 @@ fn mock_accounts() -> crate::AgentDescription {
         no_usage_polling: false,
         history: None,
         login_sync: crate::accounts::LoginSync::KeyAccounts,
+        model_grammar: agentz_protocol::models::ModelGrammar::Plain,
     }
 }
 

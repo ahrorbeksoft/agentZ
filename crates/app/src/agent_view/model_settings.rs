@@ -457,17 +457,21 @@ fn pick_non_plan_mode(
 
 /// The who-answers chip's model label: a bolt while Fast mode is on (the user's pick over
 /// its name), the model, then "· High" and any other of the model's settings that are on,
-/// which show nowhere else once they're in its menu.
+/// which show nowhere else once they're in its menu. A Devin pairing splits to its lead
+/// with "+ sidekick" as a muted rest (`fusion` styles it, 6 B).
 pub(super) struct ModelChipLabel {
     pub(super) model_name: SharedString,
     pub(super) fast: bool,
     pub(super) rest: Option<SharedString>,
+    /// The model is a Devin fusion pairing: the chip mutes `rest` but not `model_name`.
+    pub(super) fusion: bool,
 }
 
 pub(super) fn model_chip_label(
     model: &acp::SessionConfigOption,
     effort: Option<&acp::SessionConfigOption>,
     options: &[acp::SessionConfigOption],
+    grammar: agentz_protocol::models::ModelGrammar,
 ) -> ModelChipLabel {
     let switched_on: Vec<&acp::SessionConfigOption> = options
         .iter()
@@ -486,11 +490,46 @@ pub(super) fn model_chip_label(
                 .map(|option| option.name.clone().into()),
         )
         .collect();
-    ModelChipLabel {
+    let rest = (!rest.is_empty()).then(|| format!("· {}", rest.join(" · ")).into());
+    let mut label = ModelChipLabel {
         model_name: current_choice_name(model).unwrap_or_default(),
         fast: switched_on.iter().any(|option| is_fast_mode(option)),
-        rest: (!rest.is_empty()).then(|| format!("· {}", rest.join(" · ")).into()),
+        rest,
+        fusion: false,
+    };
+    if grammar == agentz_protocol::models::ModelGrammar::Devin
+        && let acp::SessionConfigKind::Select(select) = &model.kind
+    {
+        match agentz_protocol::models::devin::parse(&select.current_value.0) {
+            agentz_protocol::models::devin::DevinModel::Fusion { .. } => {
+                if let Some((lead, sidekick)) =
+                    agentz_protocol::models::devin::pairing_names(&label.model_name)
+                {
+                    label.model_name = lead.into();
+                    label.rest = Some(
+                        format!(
+                            "+ {sidekick}{}",
+                            label
+                                .rest
+                                .as_ref()
+                                .map(|rest| format!(" {rest}"))
+                                .unwrap_or_default()
+                        )
+                        .into(),
+                    );
+                    label.fusion = true;
+                }
+            }
+            agentz_protocol::models::devin::DevinModel::Plain { .. } => {
+                label.model_name = agentz_protocol::models::devin::display_name(
+                    &select.current_value.0,
+                    &label.model_name,
+                )
+                .into();
+            }
+        }
     }
+    label
 }
 
 fn setting_control(id: SharedString, current_name: SharedString, cx: &App) -> ButtonLike {

@@ -191,6 +191,7 @@ impl AgentView {
                         .children(self.render_login_notice(has_rows, cx))
                         .children(self.render_lost_history_notice(cx))
                         .children(self.render_session_notices(cx))
+                        .children(self.render_no_images_notice(cx))
                         .children(self.render_errors(cx))
                         .children(self.render_snooze_notice(cx))
                         .children(self.render_activity_bar(window, cx))

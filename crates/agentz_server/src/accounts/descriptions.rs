@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use agentz_protocol::accounts::AccountSupport;
 use agentz_protocol::agents::AgentCommand;
+use agentz_protocol::models::ModelGrammar;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +77,9 @@ pub struct AgentDescription {
     pub history: Option<HistoryFiles>,
     /// What of an account's login syncs to the user's other machines.
     pub login_sync: LoginSync,
+    /// How the agent's model values read (`design/devin-fusion`, plan §3): `Devin` folds the
+    /// `fusion-<lead>-sidekick-<sidekick>` pairings into leads and sidekicks.
+    pub model_grammar: ModelGrammar,
 }
 
 /// An agent's history files, which Stats reads ([`crate::usage_history`]). A custom agent
@@ -158,6 +162,7 @@ impl AgentDescription {
             loads_skills: self.skill_folders(None).ok().flatten().is_some(),
             login_sync: self.login_sync.support(),
             makes_long_lived_login: self.login_sync.token_login(false).is_some(),
+            model_grammar: self.model_grammar,
         }
     }
 
@@ -517,6 +522,7 @@ mod tests {
             no_usage_polling: false,
             history: None,
             login_sync: LoginSync::KeyAccounts,
+            model_grammar: ModelGrammar::Plain,
         };
         let registry_command = AgentCommand {
             env: [

@@ -366,6 +366,7 @@ impl Server {
                         shared.default_config_options = settings.default_config_options.clone();
                         shared.last_mode = settings.last_mode.clone();
                         shared.last_config_options = settings.last_config_options.clone();
+                        shared.default_fusion = settings.default_fusion.clone();
                     }
                 }
             });
@@ -380,6 +381,7 @@ impl Server {
                     own.default_config_options = settings.default_config_options;
                     own.last_mode = settings.last_mode;
                     own.last_config_options = settings.last_config_options;
+                    own.default_fusion = settings.default_fusion;
                 }
             });
         }
@@ -423,9 +425,11 @@ impl Server {
         self.update_account_settings(agent_id, account, |settings| match (section, on) {
             (SharedAccountSection::Environment, false) => settings.env = shared.env,
             (SharedAccountSection::Environment, true) => settings.env.clear(),
-            (SharedAccountSection::Defaults, false) => {
-                settings.copy_defaults(shared.default_mode, shared.default_config_options)
-            }
+            (SharedAccountSection::Defaults, false) => settings.copy_defaults(
+                shared.default_mode,
+                shared.default_config_options,
+                shared.default_fusion,
+            ),
             (SharedAccountSection::Defaults, true) => settings.clear_defaults(),
         });
         self.accounts
@@ -442,6 +446,9 @@ impl Server {
         match &change {
             AgentSettingsChange::SetLoginMethod(_) => bail!("Shared settings have no login."),
             AgentSettingsChange::SetModels(_) => bail!("Shared's models are the app's."),
+            AgentSettingsChange::ForgetFusionSidekick(_) => {
+                bail!("A fusion lead's sidekick is each account's own, not Shared's.");
+            }
             _ => {}
         }
         self.accounts.update(agent_id, |accounts| {

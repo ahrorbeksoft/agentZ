@@ -5,10 +5,10 @@
 //! thread's transcript and applied again whenever its session opens.
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::agents::select_offers;
+use agentz_protocol::agents::{select_choices, select_choices_of, select_offers};
 use agentz_protocol::thread::SessionDefaults;
 
-use crate::AgentThread;
+use crate::{AgentThread, AgentThreadEvent};
 
 /// The settings being applied to a session that just opened.
 pub(crate) struct ChoicesRun {
@@ -44,8 +44,7 @@ impl AgentThread {
             attempted: Vec::new(),
         });
         if !self.send_next_choice() {
-            self.choices_run = None;
-            self.remember_choices();
+            self.finish_choices();
         }
     }
 
@@ -58,15 +57,117 @@ impl AgentThread {
         if self.send_next_choice() {
             return;
         }
-        self.choices_run = None;
-        self.remember_choices();
+        self.finish_choices();
         for prompt in std::mem::take(&mut self.queued_prompts) {
             self.send_to_agent(prompt);
         }
     }
 
-    /// Stops applying settings, as the user changes one: theirs is the last word.
+    /// The effort a launch asked for, as the user named it: it must be the session's once its
+    /// settings settle ([`Self::finish_choices`]), or the launch fails rather than running at
+    /// another.
+    pub fn require_launch_effort(&mut self, effort: String) {
+        self.required_effort = Some(effort);
+    }
+
+    /// What the session actually reports its model and its effort choices as
+    /// ([`AgentThreadEvent::ModelReported`]): the answer to a session's opening, a setting the
+    /// agent confirmed, or a change it announced — never the optimistic view a change writes
+    /// first, whose model is already new while its efforts are still the previous one's.
+    pub(crate) fn model_reported(&mut self) {
+        let options = &self.view.state.config_options;
+        // Only the model select's current value: its choices can run to the hundreds, and
+        // this runs for every report.
+        let Some((model_config, model)) = options.iter().find_map(|option| {
+            if option.category.as_ref() != Some(&acp::SessionConfigOptionCategory::Model) {
+                return None;
+            }
+            let acp::SessionConfigKind::Select(select) = &option.kind else {
+                return None;
+            };
+            Some((option.id.clone(), select.current_value.0.to_string()))
+        }) else {
+            return;
+        };
+        let efforts = select_choices(options, acp::SessionConfigOptionCategory::ThoughtLevel)
+            .map(|(_, choices, _)| choices)
+            .unwrap_or_default();
+        // A confirmed new model is one the session runs on, mid-turn too — unless its own
+        // settings are still landing on another, whose report then settles it.
+        let changed = self.reported_model.as_deref() != Some(model.as_str());
+        let restoring = self.restoring_model(&model_config);
+        self.reported_model = Some(model.clone());
+        self.emit(AgentThreadEvent::ModelReported {
+            model,
+            efforts,
+            changed,
+            restoring,
+        });
+    }
+
+    /// Whether the session's own settings still have another model to land: the target of a
+    /// run in progress, or — on a session's first report, which comes before
+    /// [`Self::apply_choices`] — the choices or defaults about to be applied. Only a model
+    /// the session actually offers would switch it.
+    fn restoring_model(&self, model_config: &acp::SessionConfigId) -> bool {
+        let target = match &self.choices_run {
+            Some(run) => Some(&run.target),
+            None if self.opens_session && self.reported_model.is_none() => {
+                Some(self.choices.as_ref().unwrap_or(&self.defaults))
+            }
+            None => None,
+        };
+        let Some((_, value)) = target.and_then(|target| {
+            target
+                .config_options
+                .iter()
+                .find(|(config_id, _)| config_id == model_config)
+        }) else {
+            return false;
+        };
+        self.view
+            .state
+            .config_options
+            .iter()
+            .find(|option| option.id == *model_config)
+            .is_some_and(|option| applies(option, value))
+    }
+
+    /// A fusion sidekick pick: another pairing of the same lead. A model change resets the
+    /// effort (Devin's does), so the session's own is sent again once the model's answer
+    /// lands — a pick, not a launch, keeps it without the launch's strict failure.
+    pub fn set_fusion_sidekick(
+        &mut self,
+        config_id: acp::SessionConfigId,
+        value: acp::SessionConfigOptionValue,
+    ) {
+        // The effort to keep, while the options still show the session's real one.
+        let effort = select_choices(
+            &self.view.state.config_options,
+            acp::SessionConfigOptionCategory::ThoughtLevel,
+        )
+        .map(|(config_id, _, current)| (config_id, current));
+        self.set_config_option(config_id, value);
+        if let Some((effort_id, effort)) = effort
+            && self.session.is_some()
+        {
+            self.choices_run = Some(ChoicesRun {
+                target: SessionDefaults {
+                    mode: None,
+                    config_options: vec![(
+                        effort_id,
+                        acp::SessionConfigOptionValue::value_id(effort),
+                    )],
+                },
+                attempted: Vec::new(),
+            });
+        }
+    }
+
+    /// Stops applying settings, as the user changes one: theirs is the last word, over a
+    /// launch's required effort too.
     pub(crate) fn end_choices_run(&mut self) {
+        self.required_effort = None;
         if self.choices_run.take().is_some() {
             for prompt in std::mem::take(&mut self.queued_prompts) {
                 self.send_to_agent(prompt);
@@ -74,34 +175,108 @@ impl AgentThread {
         }
     }
 
-    /// Sends the first setting the session doesn't have yet, in the agent's order. False when
-    /// there's none left: the ones it no longer offers are skipped.
+    /// Sends the first setting the session doesn't have yet, in the agent's order — the
+    /// model ahead of the rest only when a launch's required effort rides on it, since its
+    /// effort choices arrive with it. A required effort is matched against what the effort
+    /// select now offers, by value or name, whatever id the launch guessed. False when
+    /// there's none left: the ones the session doesn't offer are skipped.
     fn send_next_choice(&mut self) -> bool {
+        let required_effort = self.required_effort.clone();
         let Some(run) = &mut self.choices_run else {
             return false;
         };
         let current = &self.view.state.config_options;
-        let next = current.iter().find_map(|option| {
-            if run
-                .attempted
+        let pending = |option: &acp::SessionConfigOption| {
+            !run.attempted
                 .iter()
                 .any(|(config_id, options)| *config_id == option.id && options == current)
-            {
-                return None;
-            }
+        };
+        let target = |option: &acp::SessionConfigOption| {
             let (_, value) = run
                 .target
                 .config_options
                 .iter()
                 .find(|(config_id, _)| *config_id == option.id)?;
             applies(option, value).then(|| (option.id.clone(), value.clone()))
-        });
+        };
+        let is_model = |option: &acp::SessionConfigOption| {
+            required_effort.is_some()
+                && option.category.as_ref() == Some(&acp::SessionConfigOptionCategory::Model)
+        };
+        let next = current
+            .iter()
+            .filter(|option| pending(option) && is_model(option))
+            .find_map(target)
+            .or_else(|| {
+                current
+                    .iter()
+                    .filter(|option| pending(option) && !is_model(option))
+                    .find_map(|option| {
+                        match (&required_effort, &option.category) {
+                            // An effort the launch asked for overrides any effort the defaults
+                            // would send; one the model doesn't offer is skipped, and
+                            // finish_choices fails the launch.
+                            (
+                                Some(requested),
+                                Some(acp::SessionConfigOptionCategory::ThoughtLevel),
+                            ) => effort_to_send(option, requested).map(|value| {
+                                (
+                                    option.id.clone(),
+                                    acp::SessionConfigOptionValue::value_id(value),
+                                )
+                            }),
+                            _ => target(option),
+                        }
+                    })
+            });
         let Some((config_id, value)) = next else {
             return false;
         };
         run.attempted.push((config_id.clone(), current.clone()));
         self.send_config_option(config_id, value);
         true
+    }
+
+    /// The settings are all in: the run ends and the session's choices are remembered for its
+    /// next session. A launch's required effort is then checked against what the effort select
+    /// now has — the resolved value it reports, not just that one was sent — and on a mismatch
+    /// the launch fails, so no prompt runs at an effort the user didn't ask for.
+    fn finish_choices(&mut self) {
+        self.choices_run = None;
+        self.remember_choices();
+        let Some(requested) = self.required_effort.take() else {
+            return;
+        };
+        let efforts = select_choices(
+            &self.view.state.config_options,
+            acp::SessionConfigOptionCategory::ThoughtLevel,
+        );
+        let landed = efforts.as_ref().is_some_and(|(_, choices, current)| {
+            choices
+                .iter()
+                .find(|(id, name)| {
+                    id.eq_ignore_ascii_case(&requested) || name.eq_ignore_ascii_case(&requested)
+                })
+                .is_some_and(|(id, _)| id == current)
+        });
+        if landed {
+            return;
+        }
+        let detail = match efforts {
+            Some((_, choices, _)) => format!(
+                " Its efforts: {}.",
+                choices
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            None => " It offers no effort.".to_string(),
+        };
+        self.fail(format!(
+            "effort_unavailable: {} has no effort {requested}.{detail}",
+            self.view.state.agent_name
+        ));
     }
 
     /// Makes `options` part of what the session that opens next starts with, over what the
@@ -167,6 +342,19 @@ impl AgentThread {
             self.conversation_revision += 1;
         }
     }
+}
+
+/// The value id a launch's required effort needs sending as, matched against what this effort
+/// select offers, by value or name, case-insensitively. `None` when it doesn't offer the
+/// effort, or already has it.
+fn effort_to_send(option: &acp::SessionConfigOption, requested: &str) -> Option<String> {
+    let acp::SessionConfigKind::Select(select) = &option.kind else {
+        return None;
+    };
+    let (value, _) = select_choices_of(select).into_iter().find(|(id, name)| {
+        id.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(requested)
+    })?;
+    (select.current_value.0.as_ref() != value.as_str()).then_some(value)
 }
 
 /// Whether `value` is offered and isn't the option's value already.

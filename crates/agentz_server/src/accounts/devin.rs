@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{AccountStatus, ExtraUsage, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
+use agentz_protocol::models::ModelGrammar;
 use anyhow::{Context as _, Result};
 use http_client::{
     AsyncBody, HttpClient, HttpRequestExt as _, Method, RedirectPolicy, Request, StatusCode,
@@ -86,6 +87,7 @@ pub(super) fn description() -> AgentDescription {
             title_runs: false,
         }),
         login_sync: LoginSync::Files(vec![format!(".local/share/{CREDENTIALS}")]),
+        model_grammar: ModelGrammar::Devin,
     }
 }
 

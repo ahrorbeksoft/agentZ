@@ -2,9 +2,10 @@
 //! resolve to, cross-agent fuzzy search matches, and the right column's effort, single
 //! canonical Mode, Speed and model settings. Zero usage data lives in the picker.
 
-use agentz_protocol::models::FavoriteModel;
+use agentz_protocol::models::{FavoriteModel, ModelGrammar};
 use search_folding::fuzzy_match;
 
+use super::devin;
 use super::*;
 
 /// An agent, or one account of an agent with several, as a tab in the left rail.
@@ -54,6 +55,8 @@ pub(crate) struct FavoriteEntry {
     pub target: usize,
     pub value: acp::SessionConfigValueId,
     pub name: SharedString,
+    /// The model's `supportsImages` flag, for the row's no-images mark.
+    pub takes_images: Option<bool>,
 }
 
 /// A cross-agent search result: which target owns it, the model, and matched character
@@ -153,12 +156,13 @@ impl Setting {
     }
 }
 
-/// Resolves the global favorites to the targets that offer them. `models` lists a target's
-/// models, or `None` when they weren't read (no favorite can be on it).
+/// Resolves the global favorites to the targets that offer them. `data` gives a target's
+/// read, or `None` when it wasn't read (no favorite can be on it). A Devin target's
+/// `favorite_models` — its original pair values — resolve before its folded `models`.
 pub(crate) fn resolve_favorite_entries<'a>(
     targets: &[PickerTarget],
     favorites: &[FavoriteModel],
-    models: impl Fn(usize) -> Option<&'a [PickerModel]>,
+    data: impl Fn(usize) -> Option<&'a TargetData>,
 ) -> Vec<FavoriteEntry> {
     let mut entries = Vec::new();
     for favorite in favorites {
@@ -186,11 +190,12 @@ pub(crate) fn resolve_favorite_entries<'a>(
         let Some(target) = target else {
             continue;
         };
-        let Some(model) = models(target)
-            .unwrap_or_default()
-            .iter()
-            .find(|model| model.value.0.as_ref() == favorite.model)
-        else {
+        let Some(model) = data(target).and_then(|data| {
+            data.favorite_models
+                .iter()
+                .chain(data.models.iter())
+                .find(|model| model.value.0.as_ref() == favorite.model)
+        }) else {
             continue;
         };
         entries.push(FavoriteEntry {
@@ -198,6 +203,7 @@ pub(crate) fn resolve_favorite_entries<'a>(
             target,
             value: model.value.clone(),
             name: model.name.clone(),
+            takes_images: model.takes_images,
         });
     }
     entries
@@ -213,6 +219,10 @@ pub(crate) struct TargetData {
     pub current_model_name: Option<SharedString>,
     /// The models its tab lists, in the user's order.
     pub models: Vec<PickerModel>,
+    /// A Devin target's original pair values for favorites ("Lead + Sidekick" display).
+    pub favorite_models: Vec<PickerModel>,
+    /// The current pairing's sidekick flyout, when the current model is a fusion pair.
+    pub sidekick: Option<devin::SidekickSetting>,
     /// The current model's row in `models`.
     pub current_model_index: Option<usize>,
     /// The right column's Thinking/Effort radio setting, when the model offers effort levels.
@@ -233,10 +243,13 @@ impl TargetData {
         cx: &App,
     ) -> Self {
         // While the session starts, its options aren't in yet: the account's, from its last
-        // session, show until they are, with nothing shown loading.
+        // session, show until they are, with nothing shown loading. A live Devin session
+        // still reads the account's settings — its remembered sidekicks and pairing default
+        // fold the picker — while its modes stay live.
         let live = target.has_session && !thread.read(cx).config_options().is_empty();
+        let grammar = devin::model_grammar(client.read(cx), &target.agent_id, cx);
         let start_options;
-        let account_settings = (!live).then(|| {
+        let account_settings = (!live || grammar == ModelGrammar::Devin).then(|| {
             client
                 .read(cx)
                 .account_settings(&target.agent_id, target.account)
@@ -255,17 +268,32 @@ impl TargetData {
             acp::SessionConfigKind::Select(select) => Some(select),
             _ => None,
         });
+        let preferences =
+            followed_preferences(client.read(cx), &target.agent_id, target.account, cx);
+        let mut favorite_models = Vec::new();
+        let mut sidekick = None;
+        let mut devin_name = None;
         let models = select
             .map(|select| {
-                picker_models(
-                    &select.options,
-                    &followed_preferences(client.read(cx), &target.agent_id, target.account, cx),
-                    Some(&select.current_value),
-                )
+                if grammar == ModelGrammar::Devin {
+                    let folded = devin::fold(
+                        &select.options,
+                        &preferences,
+                        Some(&select.current_value),
+                        model.map(|option| &option.id),
+                        account_settings.as_ref(),
+                    );
+                    favorite_models = folded.favorite_models;
+                    sidekick = folded.sidekick;
+                    devin_name = folded.current_model_name;
+                    folded.models
+                } else {
+                    picker_models(&select.options, &preferences, Some(&select.current_value))
+                }
             })
             .unwrap_or_default();
         let current_model = select.map(|select| select.current_value.clone());
-        let current_model_name = model.and_then(current_choice_name);
+        let current_model_name = devin_name.or_else(|| model.and_then(current_choice_name));
         let current_model_index = current_model
             .as_ref()
             .and_then(|current| models.iter().position(|model| model.value == *current));
@@ -294,6 +322,8 @@ impl TargetData {
             current_model_name,
             current_model,
             models,
+            favorite_models,
+            sidekick,
             current_model_index,
             effort,
             mode,
@@ -426,9 +456,8 @@ impl ModelPicker {
             .settings()
             .favorite_models;
         let data = &self.data;
-        self.favorites = resolve_favorite_entries(&self.targets, favorites, |target| {
-            data.get(target).map(|data| data.models.as_slice())
-        });
+        self.favorites =
+            resolve_favorite_entries(&self.targets, favorites, |target| data.get(target));
         self.search_matches = self.search_all_models();
         cx.notify();
     }
@@ -503,8 +532,9 @@ impl ModelPicker {
     }
 
     /// Searches across every agent and account: fuzzy, accent-insensitive match against model
-    /// name (or target name when model name alone doesn't match, so typing an agent or account
-    /// name surfaces its models too).
+    /// name — plus its group and sidekick suffix, so "fusion swe" finds a lead's row — (or
+    /// target name when model name alone doesn't match, so typing an agent or account name
+    /// surfaces its models too).
     fn search_all_models(&self) -> Vec<SearchMatch> {
         let query = &self.search_query;
         if query.is_empty() {
@@ -521,8 +551,14 @@ impl ModelPicker {
                         model: model.clone(),
                         positions,
                     });
-                } else if target_matches
-                    || fuzzy_match(query, &format!("{target_label} {}", model.name)).is_some()
+                    continue;
+                }
+                let full_name = model.full_name();
+                if target_matches
+                    || fuzzy_match(query, &format!("{target_label} {full_name}")).is_some()
+                    || model.group.as_ref().is_some_and(|group| {
+                        fuzzy_match(query, &format!("{group} {full_name}")).is_some()
+                    })
                 {
                     results.push(SearchMatch {
                         target: target_index,

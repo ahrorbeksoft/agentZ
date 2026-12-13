@@ -12,6 +12,8 @@ use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
 use crate::controls::{ActionButton, ActionStyle};
+use crate::mention_menu::Mention;
+use crate::model_picker::{model_and_effort, session_start_options};
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
 use crate::snooze;
@@ -418,6 +420,53 @@ impl AgentView {
             )
             .with_priority(2)
             .into_any_element(),
+        )
+    }
+
+    /// While the composer mentions an image and the shown model takes none (`_meta`'s
+    /// `supportsImages` flag), a warning says so above the composer. The send isn't blocked:
+    /// only some models read them.
+    pub(super) fn render_no_images_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self
+            .mentions
+            .values()
+            .any(|mention| matches!(mention, Mention::Image(_)))
+        {
+            return None;
+        }
+        // The shown agent's options, with the account's start options while the session's
+        // aren't in yet — the chip's fallback, so the notice appears as early as it does.
+        let start_options;
+        let options = match self.shown_agent(cx) {
+            Some((agent_id, account)) if self.thread.read(cx).config_options().is_empty() => {
+                start_options = session_start_options(
+                    &self.client.read(cx).account_settings(&agent_id, account),
+                );
+                &start_options
+            }
+            _ => self.thread.read(cx).config_options(),
+        };
+        let (model, _) = model_and_effort(options);
+        let acp::SessionConfigKind::Select(select) = &model?.kind else {
+            return None;
+        };
+        let takes_images = crate::model_picker::raw_choices(&select.options)
+            .into_iter()
+            .find(|(_, value, _, _)| **value == select.current_value)
+            .and_then(|(_, _, _, meta)| crate::model_picker::devin::takes_images(meta));
+        if takes_images != Some(false) {
+            return None;
+        }
+        Some(
+            div()
+                .debug_selector(|| "no-images-notice".into())
+                .child(
+                    Callout::new()
+                        .severity(Severity::Warning)
+                        .icon(IconName::Warning)
+                        .title("This model takes no images."),
+                )
+                .into_any_element(),
         )
     }
 

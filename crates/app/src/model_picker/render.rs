@@ -430,6 +430,9 @@ impl ModelPicker {
                     .when(is_current, |row| row.child(accent_check())),
             )
             .child(div().flex_1())
+            .when(favorite.takes_images == Some(false), |row| {
+                row.child(no_image_mark(index, &model))
+            })
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
                 row.child(key_hint(format!("⌘{}", index + 1).into()))
@@ -481,7 +484,7 @@ impl ModelPicker {
         let hover_bg = cx.theme().colors().element_hover;
         let target_info = &self.targets[target];
         let value = model.value.clone();
-        let tooltip_name = model.name.clone();
+        let tooltip_name = model.full_name();
         let is_favorite = self.favorite_for(target, &value).is_some();
         let star = self.star_button(target, value.clone(), is_favorite, is_favorite, cx);
         let selector = format!("picker-model-{target}-{}", value.0);
@@ -516,6 +519,14 @@ impl ModelPicker {
                                 .truncate(),
                         ),
                     )
+                    .when_some(model.suffix.clone(), |row, suffix| {
+                        row.child(
+                            Label::new(suffix)
+                                .size(secondary_size())
+                                .color(Color::Muted)
+                                .truncate(),
+                        )
+                    })
                     .when(is_current, |row| row.child(accent_check()))
                     .when(model.is_hidden, |row| {
                         row.child(
@@ -526,6 +537,9 @@ impl ModelPicker {
                     }),
             )
             .child(div().flex_1())
+            .when(model.takes_images == Some(false), |row| {
+                row.child(no_image_mark(index, &value))
+            })
             .child(star)
             .tooltip(Tooltip::text(tooltip_name))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -592,6 +606,14 @@ impl ModelPicker {
                     .min_w_0()
                     .gap_1p5()
                     .child(div().min_w_0().child(name_label))
+                    .when_some(model.suffix.clone(), |row, suffix| {
+                        row.child(
+                            Label::new(suffix)
+                                .size(secondary_size())
+                                .color(Color::Muted)
+                                .truncate(),
+                        )
+                    })
                     .when(is_current, |row| row.child(accent_check()))
                     .when(model.is_hidden, |row| {
                         row.child(
@@ -602,6 +624,9 @@ impl ModelPicker {
                     }),
             )
             .child(div().flex_1())
+            .when(model.takes_images == Some(false), |row| {
+                row.child(no_image_mark(index, &value))
+            })
             .child(
                 Label::new(target.row_label())
                     .size(secondary_size())
@@ -610,7 +635,7 @@ impl ModelPicker {
             .child(self.star_button(target_index, value.clone(), is_favorite, is_favorite, cx))
             .tooltip(Tooltip::text(format!(
                 "{} · {}",
-                model.name,
+                model.full_name(),
                 target.label()
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -706,8 +731,13 @@ impl ModelPicker {
                         for (index, model) in models.iter().enumerate() {
                             if model.group.is_some() && heading.as_ref() != Some(&model.group) {
                                 heading = Some(model.group.clone());
+                                let heading_selector = format!(
+                                    "picker-heading-{}",
+                                    model.group.clone().unwrap_or_default()
+                                );
                                 list_rows.push(
                                     menu_heading(model.group.clone().unwrap_or_default())
+                                        .debug_selector(move || heading_selector)
                                         .into_any_element(),
                                 );
                             }
@@ -747,6 +777,22 @@ impl ModelPicker {
             .child(models_list)
             .into_any_element()
     }
+}
+
+/// The muted crossed-out image every row of a no-images model carries, in all three lists.
+fn no_image_mark(index: usize, value: &acp::SessionConfigValueId) -> impl IntoElement {
+    div()
+        .id(("picker-no-images", index))
+        .debug_selector({
+            let value = value.clone();
+            move || format!("picker-no-images-{}", value.0)
+        })
+        .child(
+            Icon::from_path("icons/image_off.svg")
+                .size(IconSize::Custom(sized(11.)))
+                .color(Color::Muted),
+        )
+        .tooltip(Tooltip::text("Takes no images"))
 }
 
 /// Records an element's painted window bounds in `bounds` so a flyout can attach beside it or

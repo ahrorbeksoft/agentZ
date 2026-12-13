@@ -622,6 +622,17 @@ fn agent_settings_changes(
     if settings.models != previous.models {
         changes.push(AgentSettingsChange::SetModels(settings.models.clone()));
     }
+    if settings.default_fusion != previous.default_fusion {
+        changes.push(AgentSettingsChange::SetDefaultFusion(
+            settings.default_fusion.clone(),
+        ));
+    }
+    // Remembered sidekicks are the server's own learning: the app only forgets them.
+    for lead in previous.fusion_sidekicks.keys() {
+        if !settings.fusion_sidekicks.contains_key(lead) {
+            changes.push(AgentSettingsChange::ForgetFusionSidekick(lead.clone()));
+        }
+    }
     let config_ids: BTreeSet<&String> = previous
         .default_config_options
         .keys()

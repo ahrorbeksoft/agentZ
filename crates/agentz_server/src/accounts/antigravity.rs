@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{AccountStatus, LimitPool, LimitWindow};
 use agentz_protocol::agents::AgentCommand;
+use agentz_protocol::models::ModelGrammar;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use regex::Regex;
 use serde::Deserialize;
@@ -149,6 +150,7 @@ pub(super) fn description() -> AgentDescription {
         }),
         // Its login never leaves its machine (the user's spec), not even a key.
         login_sync: LoginSync::Never,
+        model_grammar: ModelGrammar::Plain,
     }
 }
 

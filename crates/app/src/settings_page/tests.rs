@@ -36,6 +36,7 @@ mod account_settings;
 mod account_sync;
 mod accounts;
 mod agents;
+mod fusion;
 mod general;
 mod header;
 mod network_exit;

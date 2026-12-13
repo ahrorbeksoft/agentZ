@@ -341,6 +341,9 @@ pub struct AccountSupport {
     /// Whether its first sync makes a long-lived login on the source (Claude's
     /// `setup-token`).
     pub makes_long_lived_login: bool,
+    /// How its model values read ([`crate::models::ModelGrammar`]): Devin's folds the
+    /// `fusion-` pairings into leads and sidekicks.
+    pub model_grammar: crate::models::ModelGrammar,
 }
 
 /// One account of an agent, as the accounts menu on agentZ's skills and MCP servers keeps it
@@ -392,6 +395,8 @@ pub struct SharedAccountSettings {
     pub last_mode: Option<acp::SessionModeId>,
     /// [`AgentSettings::last_config_options`].
     pub last_config_options: BTreeMap<String, acp::SessionConfigOptionValue>,
+    /// [`AgentSettings::default_fusion`].
+    pub default_fusion: Option<String>,
 }
 
 impl SharedAccountSettings {
@@ -403,6 +408,7 @@ impl SharedAccountSettings {
             default_config_options: settings.default_config_options.clone(),
             last_mode: settings.last_mode.clone(),
             last_config_options: settings.last_config_options.clone(),
+            default_fusion: settings.default_fusion.clone(),
         }
     }
 
@@ -414,6 +420,7 @@ impl SharedAccountSettings {
             default_config_options: self.default_config_options.clone(),
             last_mode: self.last_mode.clone(),
             last_config_options: self.last_config_options.clone(),
+            default_fusion: self.default_fusion.clone(),
             ..AgentSettings::default()
         }
     }
@@ -421,6 +428,7 @@ impl SharedAccountSettings {
     fn has_defaults_of(&self, settings: &AgentSettings) -> bool {
         self.default_mode == settings.default_mode
             && self.default_config_options == settings.default_config_options
+            && self.default_fusion == settings.default_fusion
     }
 }
 
@@ -545,6 +553,7 @@ impl AgentAccounts {
             own.default_config_options = shared.default_config_options.clone();
             own.last_mode = shared.last_mode.clone();
             own.last_config_options = shared.last_config_options.clone();
+            own.default_fusion = shared.default_fusion.clone();
         }
         own
     }

@@ -1139,7 +1139,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `next_copy`); a project with one copy keeps "Remove Project".
 - **Settings › Agents** (`settings_page/agents_list.rs`, `settings_page/agent_page.rs`, its tabs
   `settings_page/accounts_tab.rs`, `settings_page/agent_defaults.rs` and
-  `settings_page/agent_env.rs`, and `settings_page/account_card.rs` and
+  `settings_page/agent_defaults/fusion.rs`, and `settings_page/agent_env.rs`,
+  `settings_page/account_card.rs` and
   `settings_page/account_dialog.rs`; Zed's settings sub-pages and ACP Registry page): the
   installed agents as rows, each opening the agent's own page. Its heading has the icon, name,
   a login status badge, the version and registry links, Update when there is one, and a "⋯"
@@ -1225,7 +1226,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Shared's to change; on again, the copy goes. Favorites themselves are ordered only in
   the picker, so there is no list of them here. A model the agent adds later is shown, since
   only the hidden ones are kept. Defaults' Model menu offers the shown models in the user's
-  order, and a hidden default in its place, dimmed and tagged Hidden. Add Agent is Zed's
+  order, and a hidden default in its place, dimmed and tagged Hidden. On a Devin agent the
+  tab folds the pairings to one row per lead, its switch hiding every pair it makes
+  (`OfferedModel::members` from `DevinFold::members`), and Defaults' Model menu collapses
+  them to the leads by the same `model_picker::devin::fold` the picker uses — each row's
+  label `full_name()` naming its sidekick too, distinct from the plain model's — while a
+  "Fusion pairing" row below it
+  (`agent_defaults/fusion.rs`) sets `default_fusion` (a Shared default, `SetDefaultFusion`)
+  from Lead and Sidekick dropdowns — a pick keeping the compatible half, or a sidekick
+  with no lead set taking the first lead that pairs with it. The account's "Remembered sidekicks" (its own `fusion_sidekicks`, kept even
+  while it uses Shared's defaults) list each lead with its "+ sidekick", "Last used …" and
+  a Forget that drops it on the account itself (`ForgetFusionSidekick`). Add Agent is Zed's
   menu: Install from Registry, Add Custom Agent, and the ACP docs. The ACP Registry
   page has search, an All / Installed / Not Installed filter, and a card for each registry agent.
   As in Zed, the cards are a `uniform_list` below a pinned search bar: scrolling re-renders the
@@ -1580,7 +1591,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the server's continuation after a restart is) is named by what the session has as its
   prompt goes (`name_waiting_turn`), not by the agent's defaults it started on: those showed
   as a "High → Default" divider before a continued turn that ran on High. A change of the
-  user's ends that and goes as they pick it. The context ring's last fill is kept there too,
+  user's ends that and goes as they pick it. What the session actually reports — not the
+  optimistic view a change writes first — leaves it on `AgentThreadEvent::ModelReported`
+  (the current model and the effort select's choices, `changed` for a new model,
+  `restoring` while the session's own settings still have another model to land): the
+  account learns each model's effort list (`model_efforts`) and, on Devin's grammar, the
+  sidekick a confirmed fusion pairing used (`fusion_sidekicks`), a mid-turn switch's too —
+  a login session's report teaches efforts but is never a pairing. A launch's
+  named effort rides `required_effort` past the model change and is checked once the
+  settings settle — with no match the launch fails `effort_unavailable` instead of
+  prompting at another (`finish_choices`). A sidekick pick, one pairing of a lead to
+  another, keeps the session's effort the same way without the strict check
+  (`set_fusion_sidekick`). The context ring's last fill is kept there too,
   to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
@@ -1843,8 +1865,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
-  `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs` and
-  `model_picker/render/controls.rs`, `agent_view/model_picker_targets.rs`, `text_input`'s
+  `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs`,
+  `model_picker/render/controls.rs` and `model_picker/devin.rs`,
+  `agent_view/model_picker_targets.rs`, `text_input`'s
   several-line mode; picked in `design/composer/`, `design/composer-2/`,
   `design/composer-subthreads/`, `design/model-picker/`, `design/model-picker-2/`,
   `design/model-picker-3/` and `design/model-picker-5/`): Zed's message editor, in a card
@@ -1852,7 +1875,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   from the thread's sides (`render_thread_composer`, composer-2 topic 1 B, from t3code's
   context strip). The footer aligns on a 30 px baseline (`design/model-picker-5`, topic 4 A):
   the left holds a 28 px circular paperclip attach button, then the 28 px who-answers chip
-  ("✻ Opus 5.5 · High ⌄", or the agent's name where it has no model; no tooltip, and the
+  ("✻ Opus 5.5 · High ⌄", a Devin pairing's naming its lead and sidekick — "✻ Claude Opus
+  5.5 + SWE-2 Medium · Medium", `devin::pairing_names` — or the agent's name where it has
+  no model; no tooltip, and the
   chip's own rounded box takes the hover, as the button's smaller rounding showed behind its
   corners), a quiet violet-tinted
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
@@ -1913,7 +1938,30 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     on 1.35 lines (topic 2 A), and inline toggle switch rows (such as `Ultracode`, its switch
     where the value would be) on one `28 px` line with the label muted. Zero footer bar. Every
     switch an agent offers is a row here, whatever its category (the mock's `fast` has none),
-    and none is drawn beside the chip (`model_picker::is_model_setting`).
+    and none is drawn beside the chip (`model_picker::is_model_setting`). On a Devin agent
+    (`AccountSupport::model_grammar`) the list folds the `fusion-…-sidekick-…` pairings
+    (`model_picker/devin.rs`, on `agentz_protocol::models::devin`; `design/devin-fusion`):
+    one row per lead — its name with the pairing's sidekick as a muted "+ SWE-2 Medium"
+    suffix — its value the current pairing's when it leads it, else resolved inside the
+    pairings still shown (`Fusion::retain_values` over the account's followed preferences):
+    the remembered sidekick's pair, else the default pairing's, else its first shown
+    pairing in Devin's order. Plain models group by maker in the agent's raw order (SWE
+    counting `Adaptive`, GLM under Other), then Fusion where the first pair sat, then
+    whatever follows the last pairing under "Older models" — the sections' ranks fixed
+    before visibility so hiding can't reorder them. A lead left with no shown pair lists no
+    row (hiding every pairing hides it), and a pairing in use stays, tagged Hidden; the
+    pair values themselves stay available to favorites, named "Claude Opus 5.5 + SWE-2
+    Medium" and sending the pair's real value, and to `DevinFold::members` — every pair
+    each lead makes — which Settings' Models tab folds with the same `devin::fold`, as does
+    Defaults' Model menu. The right column gains a Sidekick row above
+    Mode whose flyout lists every sidekick the agent offers, dimming the pairings the lead
+    doesn't make; a pick sends the pair's value, and on the thread's own session the
+    current effort rides along on the model's answer (`AgentThread::set_fusion_sidekick`,
+    Session settings). A model whose `supportsImages` `_meta` flag is `false` carries a
+    crossed-out image icon (`icons/image_off.svg`, "Takes no images"), and a composer
+    holding image mentions while the current model takes none warns "This model takes no
+    images." over it (`render_no_images_notice`, a Warning callout on the thread and the
+    new thread screen) — a warning only; the send isn't blocked.
   A setting or mode of the thread's target changes its session; another target has no session,
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
@@ -3145,10 +3193,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the account's Environment, where a login variable set on purpose stays, then the home
   variables and switches, then its key. A home variable that puts the agent in `accounts/`,
   which a server started by an account's agent (one that relaunched the app) inherits, is
-  dropped as the server starts (`agentz_server::inherited_account_variables`). Removing an account stops its agents, then deletes its folder; its threads
+  dropped as the server starts (`agentz_server::inherited_account_variables`). A description
+  also names the agent's model grammar (`AgentDescription::model_grammar`): Devin's
+  (`accounts/devin.rs`) is `ModelGrammar::Devin`, whose
+  `fusion-<lead>-sidekick-<sidekick>` model values pair a lead with the fixed model and
+  effort that does its reading, editing and running (`agentz_protocol::models::devin`,
+  `design/devin-fusion`); every other agent's is `Plain`. Removing an account stops its agents, then deletes its folder; its threads
   stay but fail to start.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
-  offered, its login), since accounts of one agent don't get the same models
+  offered, its login, the effort lists each of its models was seen offering
+  (`model_efforts`), and the fusion sidekicks its threads chose (`fusion_sidekicks` — the
+  last sidekick a lead ran with is the account's own even when it shares defaults)),
+  since accounts of one agent don't get the same models
   (`Server::{account_settings, update_account_settings}`). Once an agent has an account of
   agentZ's, its accounts share an Environment and defaults (`AgentAccounts::shared`,
   `SharedAccountSettings`), started from the account for new threads' without the login
@@ -3170,7 +3226,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   account with its models and modes when an agent has more than one
   (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
   runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
-  threads otherwise, and checks a model against that account's options. The caller's model
+  threads otherwise, and checks a model against that account's options. An account offering
+  what the agent's own entry does says `sameAsAgent` instead of repeating it. The default
+  fusion pairing (`AgentSettings::default_fusion`, `AgentSettingsChange::SetDefaultFusion`)
+  follows Shared's defaults only. The caller's model
   carries over only where the account offers it. A new account copies
   another's settings (`Request::CopyAccountSettings`, `Account::settings_from`; at
   `AddAccount`, the account for new threads'): its Environment without the login variables
@@ -3714,7 +3773,10 @@ for `t3_`.
   `acp-mcp-call`).
 - **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
   `tools/definitions.rs`): `orchestrator_capabilities` (each agent's models, efforts and modes,
-  and each account's), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
+  and each account's, or `sameAsAgent` for one that matches — and for Devin's model grammar a
+  `fusion` section with the shown leads and sidekicks, the lead/sidekick combinations left
+  out and the default pairing, plus `effortsDependOnModel` once models were seen offering
+  different effort lists; `tools/fusion.rs`), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
   of its accounts, as `orchestrator_capabilities` names them, with its login, email, plan,
   limit windows and other pools, whether it's used up and until when, when it was read, and
   which is the account for new threads, so an agent can choose where to send work; filtered
@@ -3834,14 +3896,26 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   or `task_send` would steer into a turn waiting on a question (a form elicitation) never
   reaches it, so it's refused as t3code refuses it (#52085), naming the
   `agentz_pending_request` read that shows it; `queue` still queues.
-- **Agent and model** (`Server::launch_spec`): a task runs on the agent, account and model
+- **Agent and model** (`Server::launch_spec`, `tools/fusion.rs`): a task runs on the agent,
+  account and model
   it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
   agent's account for new threads. On the delegating thread's agent it takes that thread's
-  model where its account offers it. `effort` (also on `agentz_thread_launch` and
+  model where its account offers it. For a Devin agent `model` also names `fusion` (the
+  default pairing), a fusion lead's id or name — with `sidekick`, or without one the
+  account's remembered sidekick for the lead, the default pairing's where it pairs with it,
+  else its first pairing in Devin's order, resolving only among the pairs the pickers
+  still show, the same as a lead's row there — or a full fusion id, whose sidekick
+  `sidekick` still replaces; an ordinary model's exact id or name without `sidekick` stays
+  ordinary.
+  Matching is case-insensitive, and a hidden model still launches when named exactly —
+  by full id or `sidekick`.
+  `effort` (also on `agentz_thread_launch` and
   `create_threads`) sets the agent's thought-level setting (ACP's `thought_level` category:
   Devin's Thinking, Claude Agent's Effort) by its id or name, after the model, since an
-  agent's efforts can change with it; one the agent or account doesn't offer fails with
-  `effort_unavailable`, naming those it does. A queued task keeps it in its `QueuedStart`.
+  agent's efforts can change with it; it's checked against the target model's own list where
+  the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
+  where not learned it's left for the session, which fails the launch rather than running
+  at another effort (`AgentThread::require_launch_effort`). A queued task keeps it in its `QueuedStart`.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`

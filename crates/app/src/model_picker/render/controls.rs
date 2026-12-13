@@ -103,7 +103,8 @@ impl ModelPicker {
                 );
             }
 
-            let has_below = data.mode.is_some() || !data.extra_settings.is_empty();
+            let has_below =
+                data.sidekick.is_some() || data.mode.is_some() || !data.extra_settings.is_empty();
             if has_below {
                 body_items.push(
                     div()
@@ -115,6 +116,9 @@ impl ModelPicker {
                 );
             }
 
+            if let Some(sidekick) = data.sidekick.as_ref() {
+                body_items.push(self.render_sidekick_row(target, sidekick, cx));
+            }
             if let Some(mode) = data.mode.as_ref() {
                 body_items.push(self.render_mode_row(target, mode, cx));
             }
@@ -217,6 +221,28 @@ impl ModelPicker {
                 .gap(sized(LIST_GAP))
                 .children(rows)
                 .into_any_element(),
+        )
+    }
+
+    /// The fusion lead's sidekick, opening its flyout of every offered sidekick (1 C).
+    fn render_sidekick_row(
+        &self,
+        target: usize,
+        sidekick: &super::super::devin::SidekickSetting,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = FlyoutKey::Sidekick(target);
+        let is_open = self.open_flyout.as_ref() == Some(&key);
+        let selector = format!("picker-sidekick-{target}");
+        self.render_option_menu_row(
+            SharedString::from(format!("picker-sidekick-row-{target}")),
+            selector,
+            "Sidekick".into(),
+            sidekick.current_name.clone(),
+            None,
+            key,
+            is_open,
+            cx,
         )
     }
 
@@ -426,6 +452,27 @@ impl ModelPicker {
     ) -> Option<AnyElement> {
         let key = self.open_flyout.as_ref()?.clone();
         let (title, rows) = match &key {
+            FlyoutKey::Sidekick(target) => {
+                let target = *target;
+                let sidekick = self.target_data(target).sidekick.as_ref()?;
+                let current = sidekick.current_name.clone();
+                let rows = sidekick
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (name, value))| {
+                        self.render_sidekick_flyout_choice(
+                            target,
+                            index,
+                            name.clone(),
+                            value.clone(),
+                            *name == current,
+                            cx,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (SharedString::from("Sidekick"), rows)
+            }
             FlyoutKey::Mode(target) => {
                 let target = *target;
                 let mode = self.target_data(target).mode.as_ref()?;
@@ -567,6 +614,7 @@ impl ModelPicker {
             choice.name.clone(),
             choice.description.clone(),
             is_selected,
+            false,
             cx.listener(move |this, _, _, cx| {
                 this.open_flyout = None;
                 this.set_target_mode(target, value.clone(), cx);
@@ -592,6 +640,7 @@ impl ModelPicker {
             label.into(),
             None,
             is_selected,
+            false,
             cx.listener(move |this, _, _, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
@@ -624,6 +673,7 @@ impl ModelPicker {
             name,
             description,
             is_selected,
+            false,
             cx.listener(move |this, _, _, cx| {
                 this.open_flyout = None;
                 this.set_target_setting(
@@ -637,6 +687,35 @@ impl ModelPicker {
         )
     }
 
+    /// A sidekick in the flyout: every one the agent offers, dimmed and inert where the
+    /// current lead doesn't pair with it; an enabled one sends its real pairing value.
+    fn render_sidekick_flyout_choice(
+        &self,
+        target: usize,
+        index: usize,
+        name: SharedString,
+        value: Option<acp::SessionConfigValueId>,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let disabled = value.is_none();
+        let selector = format!("picker-sidekick-choice-{index}");
+        self.render_flyout_choice_row(
+            SharedString::from(format!("picker-sidekick-choice-{index}")),
+            selector,
+            name,
+            None,
+            is_selected,
+            disabled,
+            cx.listener(move |this, _, window, cx| {
+                if let Some(value) = value.clone() {
+                    this.choose_sidekick(target, value, window, cx);
+                }
+            }),
+            cx,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_flyout_choice_row(
         &self,
@@ -645,10 +724,12 @@ impl ModelPicker {
         name: SharedString,
         description: Option<SharedString>,
         is_selected: bool,
+        disabled: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
         let colors = cx.theme().colors();
+        let on_click = (!disabled).then_some(on_click);
         h_flex()
             .id(element_id)
             .debug_selector(move || selector)
@@ -657,9 +738,9 @@ impl ModelPicker {
             .gap(sized(8.))
             .rounded(sized(ROW_RADIUS))
             .items_center()
-            .cursor_pointer()
+            .when(!disabled, |row| row.cursor_pointer())
             .when(is_selected, |row| row.bg(colors.element_selected))
-            .when(!is_selected, |row| {
+            .when(!is_selected && !disabled, |row| {
                 row.hover(|style| style.bg(colors.element_hover))
             })
             .child(
@@ -676,7 +757,11 @@ impl ModelPicker {
                             } else {
                                 FontWeight::NORMAL
                             })
-                            .color(Color::Default)
+                            .color(if disabled {
+                                Color::Muted
+                            } else {
+                                Color::Default
+                            })
                             .truncate(),
                     )
                     .when_some(description, |col, desc| {
@@ -688,7 +773,7 @@ impl ModelPicker {
                     }),
             )
             .when(is_selected, |row| row.child(accent_check()))
-            .on_click(on_click)
+            .when_some(on_click, |row, on_click| row.on_click(on_click))
             .into_any_element()
     }
 }

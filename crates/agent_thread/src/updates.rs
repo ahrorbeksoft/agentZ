@@ -172,6 +172,7 @@ impl AgentThread {
             acp::SessionUpdate::ConfigOptionUpdate(update) => {
                 let mode = self.view.mode_name();
                 self.view.state.config_options = update.config_options;
+                self.model_reported();
                 self.mode_option_reported();
                 self.note_mode_switch(mode);
                 self.remember_choices();

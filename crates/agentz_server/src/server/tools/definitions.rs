@@ -35,7 +35,8 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         })
     };
     let account = json!({"type": "string", "maxLength": 256, "description": "For an agent with several accounts in orchestrator_capabilities: one of them, by its account key or name. Each account has its own models. Defaults to the agent's default account."});
-    let effort = json!({"type": "string", "maxLength": 256, "description": "How hard the agent thinks: an effort id or name the agent (or the chosen account) lists in efforts in orchestrator_capabilities, such as low, medium, high, xhigh or max. Defaults to the agent's default."});
+    let effort = json!({"type": "string", "maxLength": 256, "description": "How hard the agent thinks: an effort id or name the agent (or the chosen account) lists in efforts in orchestrator_capabilities, such as low, medium, high, xhigh or max. It applies after any model switch, and fails the launch if the model doesn't offer it. Defaults to the agent's default."});
+    let sidekick = json!({"type": "string", "maxLength": 256, "description": "A Devin fusion sidekick from orchestrator_capabilities' fusion.sidekicks, with model as its lead (or model \"fusion\" for the default pairing). Only when the user asks for fusion or names a pairing."});
     let launch = json!({
         "type": "object",
         "properties": {
@@ -43,7 +44,8 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "Optional concise title. Without it, the prompt names the thread."},
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
             "account": account,
-            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises in orchestrator_capabilities. Defaults to this thread's model for the same agent, or the agent's default."},
+            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises in orchestrator_capabilities, or for Devin a fusion lead's id or name (with sidekick), a full fusion id, or \"fusion\" for the default pairing. Defaults to this thread's model for the same agent, or the agent's default."},
+            "sidekick": sidekick,
             "effort": effort,
             "workspaceStrategy": workspace_strategy("Defaults to the project's own checkout, whatever this thread's workspace."),
         },
@@ -56,7 +58,8 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
             "account": account,
-            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises. Defaults to this thread's model for the same agent, or the agent's default."},
+            "model": {"type": "string", "description": "A model id or name the agent (or the chosen account) advertises, or for Devin a fusion lead's id or name (with sidekick), a full fusion id, or \"fusion\" for the default pairing. Defaults to this thread's model for the same agent, or the agent's default."},
+            "sidekick": sidekick,
             "effort": effort,
             "canDelegate": {"type": "boolean", "description": "Let the child delegate tasks of its own. Defaults to false."},
             "workspaceStrategy": workspace_strategy("Defaults to this thread's own folder, so parallel tasks that edit files should each get a worktree or pasture."),

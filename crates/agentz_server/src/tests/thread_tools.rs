@@ -304,13 +304,22 @@ async fn agents_launch_threads_on_an_account() {
         .as_array()
         .cloned()
         .unwrap_or_default();
+    let model_ids = |entry: &Value| {
+        entry["models"]
+            .as_array()
+            .map(|models| models.iter().map(|model| model["id"].clone()).collect())
+            .unwrap_or_default()
+    };
+    // An account offering what the agent's entry does says sameAsAgent instead.
+    assert_eq!(accounts[0]["sameAsAgent"], json!(true));
     let listed: Vec<(Value, Value, Value, Vec<Value>)> = accounts
         .iter()
         .map(|account| {
-            let models = account["models"]
-                .as_array()
-                .map(|models| models.iter().map(|model| model["id"].clone()).collect())
-                .unwrap_or_default();
+            let models = if account["sameAsAgent"] == json!(true) {
+                model_ids(&capabilities["agents"][0])
+            } else {
+                model_ids(account)
+            };
             (
                 account["account"].clone(),
                 account["name"].clone(),
@@ -366,10 +375,11 @@ async fn agents_launch_threads_on_an_account() {
         .unwrap_or_default()
         .iter()
         .map(|account| {
-            account["models"]
-                .as_array()
-                .map(|models| models.iter().map(|model| model["id"].clone()).collect())
-                .unwrap_or_default()
+            if account["sameAsAgent"] == json!(true) {
+                model_ids(&capabilities["agents"][0])
+            } else {
+                model_ids(account)
+            }
         })
         .collect();
     assert_eq!(shown, vec![vec![json!("sonnet"), json!("haiku")], vec![]]);

@@ -216,6 +216,12 @@ From Zed's guidelines, which this code follows:
   turn on v2, as Claude Agent does before its prompt cache expires (`idle-compact fail`
   fails to). `settings` names the model and effort the turn runs on, and
   with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. With
+  `MOCK_MODELS_FILE` (a JSON file of a `model` select's options — the array itself,
+  `{"options", "efforts", "speeds"}` prefix maps of each model's Thinking and Speed
+  choices, or a recorded `session/new`; `test_support/devin_models.json` is Devin's list,
+  trimmed, and `mock_models.py` reads the file) it offers those models with their Thinking
+  and Speed rows, and a model switch resets Thinking to the effort the value (or a fusion
+  value's lead) ends in, as Devin's does. With
   `MOCK_AGENT_VERSION` its `agentInfo` names that version. For account sync,
   `MOCK_OAUTH_TOKEN` logs it in as Claude's long-lived token does, with no email or plan in
   `--usage`; `--setup-token` prints a `mock-oat01-` token as `claude setup-token` does

@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod fusion;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -1,10 +1,14 @@
 //! What a thread's agent reports, applied to the projects and its account's settings.
 
+use std::time::SystemTime;
+
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::AgentThreadEvent;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountId;
-use agentz_protocol::agents::{AgentId, AgentSettings};
+use agentz_protocol::agents::{AgentId, AgentSettings, RememberedSidekick};
+use agentz_protocol::models::ModelGrammar;
+use agentz_protocol::models::devin::{self, DevinModel};
 use util::ResultExt as _;
 
 use crate::accounts::AccountStore;
@@ -191,6 +195,10 @@ impl Server {
         let mut reported_login = None;
         let mut turn_ended = false;
         let mut subagent_events = Vec::new();
+        // The session's latest actual model report: a change's optimistic view already has
+        // the new model with the old one's efforts, so per-model efforts and fusion
+        // sidekicks are learned from confirmed reports only.
+        let mut model_report = None;
 
         for event in events {
             match (connection, event) {
@@ -235,6 +243,24 @@ impl Server {
                                 .insert(config_id.0.to_string(), value);
                         });
                     }
+                }
+                (
+                    _,
+                    AgentThreadEvent::ModelReported {
+                        model,
+                        efforts,
+                        changed,
+                        restoring,
+                    },
+                ) => {
+                    // The latest report wins, keeping whether any of them was a new model
+                    // the session stays on — a change mid-turn counts too; one still
+                    // being superseded by the session's own settings doesn't.
+                    let confirmed_change = changed && !restoring;
+                    model_report = Some(match model_report {
+                        Some((_, _, any)) => (model, efforts, any || confirmed_change),
+                        None => (model, efforts, confirmed_change),
+                    });
                 }
                 (ConnectionId::Thread(_), AgentThreadEvent::ModeChanged(mode)) => {
                     if let Some(agent_id) = &agent_id {
@@ -291,6 +317,52 @@ impl Server {
                     | AgentThreadEvent::SubagentEnded { .. }),
                 ) => subagent_events.push(event),
                 (ConnectionId::LoginSession(_), _) => {}
+            }
+        }
+        // What the session actually reports, not the optimistic view: per model, so an
+        // effort for another than the current one is checked against its own list
+        // (`AgentSettings::model_efforts`) — a login session's teaches too — and a
+        // confirmed fusion model on a thread remembers its sidekick for the lead.
+        if let (Some(agent_id), Some((model, efforts, confirmed_change))) =
+            (&agent_id, model_report)
+        {
+            let pairing = match (
+                confirmed_change && matches!(connection, ConnectionId::Thread(_)),
+                devin::parse(&model),
+            ) {
+                (true, DevinModel::Fusion { lead, sidekick, .. })
+                    if self
+                        .account_description(agent_id)
+                        .is_some_and(|description| {
+                            description.model_grammar == ModelGrammar::Devin
+                        }) =>
+                {
+                    Some((lead.to_string(), sidekick.to_string()))
+                }
+                _ => None,
+            };
+            // Read once; write only when the account doesn't already have this. A confirmed
+            // pairing always refreshes its `used_at`, the same sidekick reused too.
+            let new_report = pairing.is_some()
+                || known_settings(&self.accounts, &self.agent_settings, agent_id, account)
+                    .is_none_or(|settings| settings.model_efforts.get(&model) != Some(&efforts));
+            if new_report {
+                self.update_account_settings(agent_id, account, |settings| {
+                    if settings.model_efforts.get(&model) != Some(&efforts) {
+                        settings
+                            .model_efforts
+                            .insert(model.clone(), efforts.clone());
+                    }
+                    if let Some((lead, sidekick)) = pairing {
+                        settings.fusion_sidekicks.insert(
+                            lead,
+                            RememberedSidekick {
+                                sidekick,
+                                used_at: SystemTime::now(),
+                            },
+                        );
+                    }
+                });
             }
         }
         if let ConnectionId::Thread(thread_id) = connection {
