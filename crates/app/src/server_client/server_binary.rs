@@ -13,6 +13,8 @@ use util::ResultExt as _;
 use super::{RELEASE_TAG, REMOTE_SERVERS_ENV_VAR, SERVER_BINARY_ENV_VAR};
 
 /// `agentz-server` next to the app's executable, as `cargo build` and the app bundle place it.
+/// In the bundle that's a link to the helper's (`Contents/Helpers/agentz-server.app`), which
+/// is the file named: the path the server reports, and where Update Server hands it over.
 pub(crate) fn server_binary() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os(SERVER_BINARY_ENV_VAR) {
         return Ok(PathBuf::from(path));
@@ -28,6 +30,8 @@ pub(crate) fn server_binary() -> Result<PathBuf> {
         "{} is missing; build it with `cargo build`",
         path.display()
     );
+    #[cfg(target_os = "macos")]
+    let path = dunce::canonicalize(&path).unwrap_or(path);
     Ok(path)
 }
 

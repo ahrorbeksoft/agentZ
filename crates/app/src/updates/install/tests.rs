@@ -187,7 +187,9 @@ fn says_why_a_build_doesnt_update_itself() {
         );
         assert_eq!(
             server_in(Path::new("/Applications/agentZ.app")),
-            PathBuf::from("/Applications/agentZ.app/Contents/MacOS/agentz-server")
+            PathBuf::from(
+                "/Applications/agentZ.app/Contents/Helpers/agentz-server.app/Contents/MacOS/agentz-server"
+            )
         );
     } else if cfg!(windows) {
         let app = home.join("AppData/Local/Programs/agentZ");

@@ -49,8 +49,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   projects, threads and states, and streams full contents (messages, terminal screens, diffs)
   only for what's on screen. Client-only state stays in the app: theme, layout, which
   completions were seen, saved machines.
-- **Lifetimes.** The app starts this Mac's server on demand, detached; quitting the app leaves it
-  running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
+- **Lifetimes.** The app starts this Mac's server on demand, detached, as an app of its own (the
+  helper `agentz-server.app`, so agentZ leaves the Dock when it quits); quitting the app leaves
+  it running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
   it over (below), as `agentz-server update` does, or restarts it where it can't hand off
   (Windows; Updating by restarting, under Machines); `agentz-server stop` stops it for good.
   The turns a restart cuts short are continued once a server is back (Continuing after
@@ -211,24 +212,26 @@ macOS keeps privacy grants (Full Disk Access, Local Network, Files and Folders) 
 app's designated requirement, as t3code relies on with its Developer ID: an ad-hoc
 signature's is the binary's hash, so every update was a new app and lost them, while the
 certificate's (`identifier "dev.agentz.agentZ" and certificate leaf = H"…"`) stays the same.
-`agentz-server` is signed as `dev.agentz.agentZ.server`: started by the boot service's launch
-agent, it's an app of its own to macOS. Each build imports the certificate into a keychain of its own,
+`agentz-server` is the background-only helper `Contents/Helpers/agentz-server.app`
+(`LSBackgroundOnly`, `CFBundleIdentifier` `dev.agentz.agentZ.server`), with
+`Contents/MacOS/agentz-server` a link to its executable, where the app, the `~/.local/bin` link
+and the boot service find it (Starting the server as the app's helper, under Machines). It's an
+app of its own to macOS, signed before the bundle that seals it. Each build imports the certificate into a keychain of its own,
 outside the search list, so `codesign` never asks for it. Without the certificate a local
 bundle is signed ad hoc with a warning, and `--dmg` fails. The Info.plist declares Local
 Network use (`NSLocalNetworkUsageDescription`, and `NSBonjourServices` with `_agentz._tcp`),
 which macOS 15 needs before the app or its children reach this network.
-`agentz-server` carries an Info.plist of its own with the same keys: started by the boot
-service (parent launchd), it's the responsible process for every agent and terminal command,
-so macOS asks it, not the app, for Local Network access, and without a usage description
-there it refuses every connection to this network (EHOSTUNREACH) and never asks.
-`crates/agentz_server/build.rs` embeds `resources/Info.plist` in the macOS binary's
-`__TEXT,__info_plist` section (`-sectcreate`), with `CFBundleIdentifier`
-`dev.agentz.agentZ.server` to match its signature, and codesign binds it as it signs;
-`bundle-mac.sh` fails if a server's signature shows `Info.plist=not bound`. Embedding keeps
-the server a single binary, so the boot service, `agentz-server update` and the app's lookup
-beside its executable stay as they are, where a helper bundle
-(`Contents/Helpers/agentz-server.app`) would have moved it. The grant is kept for the
-server's designated requirement, so it survives updates as the app's does.
+`agentz-server` carries an Info.plist of its own with the same keys: opened as the helper or
+started by the boot service, it's the responsible process for every agent and terminal
+command, so macOS asks it, not the app, for Local Network access, and without a usage
+description there it refuses every connection to this network (EHOSTUNREACH) and never asks.
+The helper's `Contents/Info.plist` is `crates/agentz_server/resources/Info.plist` with
+`CFBundleExecutable`, `CFBundlePackageType` and `LSBackgroundOnly` added; for a server
+installed by itself (`~/.agentz/server`, the release's `agentz-server-<target>`),
+`crates/agentz_server/build.rs` embeds the same file in the macOS binary's
+`__TEXT,__info_plist` section (`-sectcreate`), and codesign binds it as it signs;
+`bundle-mac.sh` fails if a server's signature shows `Info.plist=not bound`. The grant is kept
+for the server's designated requirement, so it survives updates as the app's does.
 
 ### Releases and installing
 
@@ -281,7 +284,8 @@ server's designated requirement, so it survives updates as the app's does.
   renamed into place, so a running server keeps its open copy; and linked from
   `~/.local/bin/agentz-server`, with the line to add that folder to `PATH` when it's missing.
   Something else of that name there stops it, as t3code's does. On a Mac with `agentZ.app`
-  (topic 6 B) it links the bundle's `agentz-server` and downloads nothing. Run again, it
+  (topic 6 B) it links the bundle's `agentz-server` (itself a link to the helper's) and
+  downloads nothing; a link to either is taken as agentZ's. Run again, it
   replaces the file and runs `agentz-server update`, passing its outcome and exit code
   through, then names `service install` and `status` as what to run next. A machine reached
   over SSH needs none of it: the app installs its server there. On a Mac it copies
@@ -1425,7 +1429,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   app's bundle id (`dev.agentz.agentZ`, in the TCC database) and a command run in a server's
   terminal gets exactly that one (Accessibility, denied there, is denied to it too), so the
   server's own check is the one that matters whichever process started it
-  (`CGPreflightScreenCaptureAccess`, `AXIsProcessTrustedWithOptions`). Open System Settings
+  (`CGPreflightScreenCaptureAccess`, `AXIsProcessTrustedWithOptions`). That was seen with a
+  server the app started; opened as the app's helper (Starting the server as the app's helper,
+  under Machines), the server is its own responsible process, the helper
+  `dev.agentz.agentZ.server`, and whether macOS still finds the app's grant for it wasn't
+  checked (it would mean asking for one). Open System Settings
   has the server ask macOS (`CGRequestScreenCaptureAccess`, or the Accessibility check with
   its prompt), which adds it to the pane's list, and opens the pane
   (`x-apple.systempreferences:…?Privacy_ScreenCapture` or `Privacy_Accessibility`), as
@@ -4519,6 +4527,34 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   the draft there with that agent, keeping what's typed (`change_new_thread_machine`).
 - **Machine icons** (`machine_kind.rs`, t3code's `ServerEnvironmentMachine.ts`): detected from
   the hardware, or chosen by clicking the machine's icon in Settings › Machines.
+- **Starting the server as the app's helper** (`agentz_server/src/helper_app.rs`,
+  `tooling/bundle-mac.sh`; herdr's `Herdr Core.app`, a background-only app of its own): on a
+  Mac the server is `agentZ.app/Contents/Helpers/agentz-server.app` (`LSBackgroundOnly`, never
+  in the Dock), and `Contents/MacOS/agentz-server` links to its executable. Started by the app
+  as its child, the server, its agents and their commands were in the app's coalition, and
+  LaunchServices keeps an app listed while anything there runs (`lsappinfo`:
+  `exited-with-subordinates`), so after quitting agentZ the Dock showed it "Running in
+  Background" for as long as the server ran. What was tried (December 14, 2026, on a scratch
+  bundle): disclaiming responsibility (`responsibility_spawnattrs_setdisclaim`) keeps the
+  child in the coalition; a launchd job the app loads, or one loaded by a job it loaded, is
+  listed as the app's (`loadedJobs`) for as long as it stays loaded, so a `launchctl bootstrap`
+  from the app, or from the server it started, keeps it listed too; an app LaunchServices opens
+  for a process that isn't an app (`open`) has a coalition of its own and no parent. So
+  `start`, `service install` and `service restart`, when their binary is the helper's (the
+  path followed through the link) and they don't already run in it, run again inside it:
+  `open -g -n -W --stdout --stderr` with this process's environment (`--env`, less
+  `__CFBundleIdentifier` and `XPC_SERVICE_NAME`, which name the helper there), their output
+  passed back, and their exit status written to the file named by the hidden `--in-helper`,
+  since `open` returns none. The server `start` starts there is the helper's, and the launch
+  agent `service install` loads is listed as the helper's, so neither keeps agentZ listed.
+  When `open` fails (no login session's LaunchServices, as over SSH with nobody logged in), they
+  run where they are, as before. The server names its own path followed through the link
+  (`own_executable`), so its handoffs and self-updates go to the helper's file and never
+  replace the link; the app names the same file (`server_binary`, `updates::install::server_in`),
+  so a server running from elsewhere, an older layout's `Contents/MacOS/agentz-server`
+  included, still shows where it runs and offers Update Server. A handoff starts the new
+  server from the old one, so a server started in the app's coalition stays there until it's
+  stopped and started again. Linux and Windows are as before.
 - **Keep running: the boot service** (`agentz_server/src/service.rs` with `service/systemd.rs`,
   `service/launchd.rs` and `service/launcher.rs`, `service_commands.rs`; t3code's
   `serviceLauncher.ts`, `bootService.ts` and `cli/service.ts`; `design/standalone-server`

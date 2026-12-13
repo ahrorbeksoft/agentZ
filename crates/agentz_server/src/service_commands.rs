@@ -36,6 +36,24 @@ pub(crate) enum ServiceCommand {
 }
 
 pub(crate) fn run(command: ServiceCommand) -> Result<()> {
+    // Loaded by the app's helper, the launch agent isn't listed as the app's (`helper_app`).
+    #[cfg(target_os = "macos")]
+    if let Some(arguments) = match command {
+        ServiceCommand::Install => Some(["service", "install"]),
+        ServiceCommand::Restart => Some(["service", "restart"]),
+        _ => None,
+    } && let Some(helper) = crate::helper_app::helper_to_run_in()
+    {
+        match crate::helper_app::run_in(&helper, &arguments) {
+            Ok(0) => return Ok(()),
+            // It said why.
+            Ok(code) => std::process::exit(code),
+            Err(error) => log::warn!(
+                "couldn't run this in {}, so it runs here: {error:#}",
+                helper.display()
+            ),
+        }
+    }
     let definition = ServiceDefinition::current()?;
     match command {
         ServiceCommand::Run => service::launcher::run(

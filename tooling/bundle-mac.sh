@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds target/bundle/agentZ.app: the app and agentz-server in Contents/MacOS, the servers
-# from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon, and a
-# signature with agentZ's certificate. Run from a bundle, macOS shows agentZ's notifications, and
+# Builds target/bundle/agentZ.app: the app in Contents/MacOS, agentz-server in the
+# background-only helper Contents/Helpers/agentz-server.app with a link to it in Contents/MacOS,
+# the servers from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon,
+# and a signature with agentZ's certificate. Run from a bundle, macOS shows agentZ's notifications, and
 # `open -g` starts it without taking focus.
 #
 # The certificate (tooling/make-signing-identity.sh) is what keeps macOS's privacy grants (Full
@@ -57,14 +58,21 @@ fi
 
 version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 app=target/bundle/agentZ.app
+# The server runs as an app of its own, opened by `agentz-server start` so it's outside the
+# app's coalition, which would keep agentZ in the Dock "Running in Background" after it quits
+# (crates/agentz_server/src/helper_app.rs). Contents/MacOS/agentz-server links to it, where
+# the app, ~/.local/bin and the boot service find it.
+helper="$app/Contents/Helpers/agentz-server.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$helper/Contents/MacOS"
+ln -s ../Helpers/agentz-server.app/Contents/MacOS/agentz-server "$app/Contents/MacOS/agentz-server"
 if [ -n "$target" ]; then
     cp "target/$target/release/agentz" "$app/Contents/MacOS/agentz"
-    cp "target/remote-servers/agentz-server-$target" "$app/Contents/MacOS/agentz-server"
+    cp "target/remote-servers/agentz-server-$target" "$helper/Contents/MacOS/agentz-server"
 else
     # Clones on APFS, so the copies take no space until they change.
-    cp -c "target/$profile/agentz" "target/$profile/agentz-server" "$app/Contents/MacOS/"
+    cp -c "target/$profile/agentz" "$app/Contents/MacOS/"
+    cp -c "target/$profile/agentz-server" "$helper/Contents/MacOS/"
     for server in target/remote-servers/agentz-server-*; do
         if [ -f "$server" ]; then
             cp -c "$server" "$app/Contents/Resources/"
@@ -128,6 +136,14 @@ cat > "$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$app/Contents/Info.plist" > /dev/null
 
+# The server's own Info.plist, which its binary embeds too, as a background-only app's: never
+# in the Dock or the app switcher.
+sed "s/@VERSION@/$version/g" crates/agentz_server/resources/Info.plist > "$helper/Contents/Info.plist"
+plutil -insert CFBundleExecutable -string agentz-server "$helper/Contents/Info.plist"
+plutil -insert CFBundlePackageType -string APPL "$helper/Contents/Info.plist"
+plutil -insert LSBackgroundOnly -bool YES "$helper/Contents/Info.plist"
+plutil -lint "$helper/Contents/Info.plist" > /dev/null
+
 signing_dir=${AGENTZ_SIGNING_DIR:-$HOME/.agentz-signing}
 p12=${AGENTZ_SIGNING_P12:-$signing_dir/agentZ.p12}
 keychain=
@@ -170,19 +186,21 @@ sign() {
     fi
 }
 
-# Inside out: the servers, then the bundle, which seals the app and its resources. A server
-# started at login is its own app to macOS, so it gets its own identifier.
-sign --identifier dev.agentz.agentZ.server "$app/Contents/MacOS/agentz-server"
+# Inside out: the helper and the servers, then the bundle, which seals the app, its helper and
+# its resources. The server is its own app to macOS, with its own identifier (the helper's
+# CFBundleIdentifier, dev.agentz.agentZ.server).
+sign "$helper"
 for server in "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     if [ -f "$server" ]; then
         sign --identifier dev.agentz.agentZ.server "$server"
     fi
 done
 sign "$app"
-# Started by the login item, the server is the responsible process for every agent and terminal
-# command, and macOS asks it for Local Network access by the Info.plist its build.rs embeds.
-# Without one bound to its signature, macOS refuses every connection to this network unasked.
-for server in "$app/Contents/MacOS/agentz-server" "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
+# Opened as the helper or started by the login item, the server is the responsible process for
+# every agent and terminal command, and macOS asks it for Local Network access by its Info.plist
+# (the helper's, or for a server installed by itself the one its build.rs embeds). Without one
+# bound to its signature, macOS refuses every connection to this network unasked.
+for server in "$helper/Contents/MacOS/agentz-server" "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     if [ -f "$server" ] && ! codesign -dvv "$server" 2>&1 | grep -q '^Info.plist entries='; then
         echo "error: $server has no Info.plist bound to its signature" >&2
         exit 1
