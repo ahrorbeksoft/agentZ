@@ -27,6 +27,22 @@ Four design rounds, every topic picked by the user on December 13, 2026. Each ro
 Builds on this Mac fit about two tasks at a time (8 GB of memory, ~26 GB of disk free on
 December 13); the order above keeps at most two running.
 
+## Status (December 13, 2026)
+
+1. Server without the app: built.
+2. Updates: built; servers that can't hand off (Windows) restart to update, checked on the
+   Windows box.
+3. Network access: built; pairing over a real tailnet through `tailscale serve` checked from
+   a browser on a Linux box.
+4. The web app: built with near parity (`design/web-parity.md`); checked end to end in Chrome
+   on the Linux box (pair, add a project, a thread, a terminal). Not yet published to
+   agent.1lc.uz: that waits for the user's word.
+5. Windows: in progress (`windows/progress.md`): release assets and the installer, the
+   server's unfinished parts, and the app's shell, SSH and polish.
+
+Also in this release, from the user's request of December 13: account sync and the Agent
+HTTPS exit (`account-sync/decisions.md`), built and joined.
+
 ## Open questions
 
 - Phones: t3code's web app has a mobile layout; GPUI's web platform has little touch support.
