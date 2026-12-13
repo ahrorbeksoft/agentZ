@@ -533,7 +533,8 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   24 ms; 5 s and 100 ms in a debug build) and adds each hang to `logs/hangs.jsonl`, a JSON line
   in the form Zed's telemetry sends, with when it was logged. Nothing is sent anywhere.
 - **Projects** (`project_store.rs`, `project_switcher.rs`, `project_info.rs`,
-  `add_project_modal.rs`): several projects with an "All projects" scope, custom names and icons,
+  `add_project_modal.rs`): Open Folder's path starts at `~/`, and a `/` or `~` typed or
+  pasted right after it starts an absolute or home path in its place. Several projects with an "All projects" scope, custom names and icons,
   favicons or monograms, git branches. The switcher is Zed's recent-projects popover. While
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
   icon, "Chats", how many and the most urgent chat's dot, with no gear, found by search as a
@@ -666,8 +667,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   threads whose agents are working and need nothing from the user (`ThreadStatus::Working`:
   not blocked on a permission, not awaiting input, subthreads counted) fold out of the list
   into a Working group under the other cards, with the normal card style and a header like
-  Archived's (open or closed in this window alone). Pinned cards stay put, and while a card is
-  dragged the list is left as it is.
+  Archived's (open or closed in this window alone). Pinned cards stay put. While a card is
+  dragged the group keeps the threads it had as the drag started, whatever their agents do
+  meanwhile (`ThreadDrag::working`), so no card comes or goes under it; the drag measures each
+  card by its own row, and one dragged from the group comes in at the end of the rest, as an
+  archived row does.
 - **Auto-archive** (`AppSettings::auto_archive`, Settings › Threads › Auto-archive
   threads: Never, After a day, After 3 days, After a week; `agentz_server::server::auto_archive`):
   the app gives every server the days (`Request::SetAutoArchive`, from `Machines::sync_servers`
@@ -1786,7 +1790,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
     "Bypass permissions" never squeezes the name out (`design/model-picker-7`, topic 1 D),
     opening a floating `216 px` side flyout whose 12 px names and 10 px muted descriptions sit
     on 1.35 lines (topic 2 A), and inline toggle switch rows (such as `Ultracode`, its switch
-    where the value would be) on one `28 px` line with the label muted. Zero footer bar.
+    where the value would be) on one `28 px` line with the label muted. Zero footer bar. Every
+    switch an agent offers is a row here, whatever its category (the mock's `fast` has none),
+    and none is drawn beside the chip (`model_picker::is_model_setting`).
   A setting or mode of the thread's target changes its session; another target has no session,
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
   and legacy modes to `default_mode`, which its next session starts from. ↑, ↓ and Enter pick;
@@ -1799,7 +1805,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   dropped the open tab to Favorites). A model of the composer's own agent and account goes to its
   session, a draft's too once its session has opened; another agent's moves a sent thread to it
   (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
-  new draft (`NewThreadScreen::is_model_menu_open`). Opening another agent's tab reads what it
+  new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
+  `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
+  opening it after drawing left one frame without it). Opening another agent's tab reads what it
   offers again (`model_picker/reads.rs`): the server starts it once on that account, logged in,
   with no prompt (`Request::OpenLoginSession`, as Settings' agent page does), learns its options
   and stops it; the tab shows the account's last offer until the new one replaces it, with
@@ -1894,7 +1902,11 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
-  narrowed to Files & Directories, Threads or Artifacts, or picks images. Pasting an image, or pasting or
+  narrowed to Files & Directories, Threads or Artifacts, or picks images. A thread dragged
+  from the sidebar (a card or a shelf's row) and let go on a composer is mentioned at its
+  cursor, as picking it from the @ menu does; the composer shows the drop target's color while
+  it's held there, as Zed's agent panel does for files (`sidebar::DraggedThread`, which the
+  composer takes so the sidebar doesn't also move it). Pasting an image, or pasting or
   dropping an image file (one copied in Finder too), makes an Image chip, for agents that take
   images (ACP's prompt capabilities): the image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads
@@ -2321,7 +2333,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   ("screenshot.png · 1 of 2", the file's name for a read, else "Image"), a click zooming to
   200% where it lands and back, scrolling or pinching to zoom (up to 8×, "149% zoom" in the
   caption), and dragging to move the zoomed image; Esc, × or a click beside the image closes
-  it. Every image is sized from its own size to fit its box whole (`text_input::FittedImage`):
+  it. ⌘C (Ctrl+C on Linux and Windows; not while a label is typed) copies the image shown to
+  the clipboard as an image: its decoded pixels as a PNG, whatever it was loaded from
+  (`attachment_image/copy_image.rs`). Every image is sized from its own size to fit its box whole (`text_input::FittedImage`):
   GPUI's `max_w` and `max_h` clamp each side alone, which stretched a tall image's preview and
   cut off its bottom in the viewer.
 - **Image markup** (`image_markup.rs` with `image_markup/editing.rs`, `image_markup/rendering.rs`

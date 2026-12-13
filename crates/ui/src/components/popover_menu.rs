@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui::{
     Anchor, AnyElement, AnyView, App, Bounds, DismissEvent, DispatchPhase, Element, ElementId,
@@ -38,17 +41,33 @@ where
     }
 }
 
-pub struct PopoverMenuHandle<M>(Rc<RefCell<Option<PopoverMenuHandleState<M>>>>);
+pub struct PopoverMenuHandle<M> {
+    state: Rc<RefCell<Option<PopoverMenuHandleState<M>>>>,
+    /// Set by [`PopoverMenuHandle::show_on_first_layout`]: where the menu's trigger was, for
+    /// the menu the element opens as it's next laid out.
+    show_on_layout: Rc<Cell<Option<ShowOnLayout>>>,
+}
+
+#[derive(Clone, Copy)]
+struct ShowOnLayout {
+    trigger_bounds: Option<Bounds<Pixels>>,
+}
 
 impl<M> Clone for PopoverMenuHandle<M> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            state: self.state.clone(),
+            show_on_layout: self.show_on_layout.clone(),
+        }
     }
 }
 
 impl<M> Default for PopoverMenuHandle<M> {
     fn default() -> Self {
-        Self(Rc::default())
+        Self {
+            state: Rc::default(),
+            show_on_layout: Rc::default(),
+        }
     }
 }
 
@@ -56,11 +75,13 @@ struct PopoverMenuHandleState<M> {
     menu_builder: Rc<dyn Fn(&mut Window, &mut App) -> Option<Entity<M>>>,
     menu: Rc<RefCell<Option<Entity<M>>>>,
     on_open: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    /// Where the trigger was last drawn.
+    trigger_bounds: Option<Bounds<Pixels>>,
 }
 
 impl<M: ManagedView> PopoverMenuHandle<M> {
     pub fn show(&self, window: &mut Window, cx: &mut App) {
-        if let Some(state) = self.0.borrow().as_ref() {
+        if let Some(state) = self.state.borrow().as_ref() {
             show_menu(
                 &state.menu_builder,
                 &state.menu,
@@ -72,7 +93,7 @@ impl<M: ManagedView> PopoverMenuHandle<M> {
     }
 
     pub fn hide(&self, cx: &mut App) {
-        if let Some(state) = self.0.borrow().as_ref()
+        if let Some(state) = self.state.borrow().as_ref()
             && let Some(menu) = state.menu.borrow().as_ref()
         {
             menu.update(cx, |_, cx| cx.emit(DismissEvent));
@@ -80,7 +101,7 @@ impl<M: ManagedView> PopoverMenuHandle<M> {
     }
 
     pub fn toggle(&self, window: &mut Window, cx: &mut App) {
-        if let Some(state) = self.0.borrow().as_ref() {
+        if let Some(state) = self.state.borrow().as_ref() {
             if state.menu.borrow().is_some() {
                 self.hide(cx);
             } else {
@@ -90,14 +111,14 @@ impl<M: ManagedView> PopoverMenuHandle<M> {
     }
 
     pub fn is_deployed(&self) -> bool {
-        self.0
+        self.state
             .borrow()
             .as_ref()
             .is_some_and(|state| state.menu.borrow().as_ref().is_some())
     }
 
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.0.borrow().as_ref().is_some_and(|state| {
+        self.state.borrow().as_ref().is_some_and(|state| {
             state
                 .menu
                 .borrow()
@@ -106,13 +127,30 @@ impl<M: ManagedView> PopoverMenuHandle<M> {
         })
     }
 
+    /// Where the menu's trigger was last drawn, in window coordinates.
+    pub fn trigger_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.state
+            .borrow()
+            .as_ref()
+            .and_then(|state| state.trigger_bounds)
+    }
+
+    /// Opens the menu while the element with this handle is next laid out, attached where
+    /// `trigger_bounds` says its trigger was until the trigger has been drawn. Unlike
+    /// [`Self::show`], this works before the element was ever drawn, so a menu that moves
+    /// to a view that replaces another is drawn in the new view's first frame too.
+    pub fn show_on_first_layout(&self, trigger_bounds: Option<Bounds<Pixels>>) {
+        self.show_on_layout
+            .set(Some(ShowOnLayout { trigger_bounds }));
+    }
+
     pub fn refresh_menu(
         &self,
         window: &mut Window,
         cx: &mut App,
         new_menu_builder: Rc<dyn Fn(&mut Window, &mut App) -> Option<Entity<M>>>,
     ) {
-        let show_menu = if let Some(state) = self.0.borrow_mut().as_mut() {
+        let show_menu = if let Some(state) = self.state.borrow_mut().as_mut() {
             state.menu_builder = new_menu_builder;
             state.menu.borrow().is_some()
         } else {
@@ -354,6 +392,7 @@ pub struct PopoverMenuFrameState<M: ManagedView> {
     child_element: Option<AnyElement>,
     menu_element: Option<AnyElement>,
     menu_handle: Rc<RefCell<Option<Entity<M>>>>,
+    trigger_handle: Option<PopoverMenuHandle<M>>,
 }
 
 impl<M: ManagedView> Element for PopoverMenu<M> {
@@ -378,7 +417,21 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
         window.with_element_state(
             global_id.unwrap(),
             |element_state: Option<PopoverMenuElementState<M>>, window| {
-                let element_state = element_state.unwrap_or_default();
+                let mut element_state = element_state.unwrap_or_default();
+                if let Some(trigger_handle) = self.trigger_handle.as_ref()
+                    && let Some(show) = trigger_handle.show_on_layout.take()
+                    && element_state.menu.borrow().is_none()
+                    && let Some(menu_builder) = self.menu_builder.clone()
+                {
+                    element_state.child_bounds = element_state.child_bounds.or(show.trigger_bounds);
+                    show_menu(
+                        &menu_builder,
+                        &element_state.menu,
+                        self.on_open.clone(),
+                        window,
+                        cx,
+                    );
+                }
                 let mut menu_layout_id = None;
 
                 let menu_element = element_state.menu.borrow_mut().as_mut().map(|menu| {
@@ -406,13 +459,15 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                     (child_builder)(element_state.menu.clone(), self.menu_builder.clone())
                 });
 
-                if let Some(trigger_handle) = self.trigger_handle.take()
+                let trigger_handle = self.trigger_handle.take();
+                if let Some(trigger_handle) = trigger_handle.as_ref()
                     && let Some(menu_builder) = self.menu_builder.clone()
                 {
-                    *trigger_handle.0.borrow_mut() = Some(PopoverMenuHandleState {
+                    *trigger_handle.state.borrow_mut() = Some(PopoverMenuHandleState {
                         menu_builder,
                         menu: element_state.menu.clone(),
                         on_open: self.on_open.clone(),
+                        trigger_bounds: element_state.child_bounds,
                     });
                 }
 
@@ -442,6 +497,7 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                             child_layout_id,
                             menu_element,
                             menu_handle: element_state.menu.clone(),
+                            trigger_handle,
                         },
                     ),
                     element_state,
@@ -474,6 +530,11 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
                 element_state.child_bounds = Some(bounds);
                 ((), element_state)
             });
+            if let Some(handle) = request_layout.trigger_handle.as_ref()
+                && let Some(state) = handle.state.borrow_mut().as_mut()
+            {
+                state.trigger_bounds = Some(bounds);
+            }
 
             window.insert_hitbox(bounds, HitboxBehavior::Normal).id
         })

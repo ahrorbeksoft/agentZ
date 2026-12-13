@@ -2,7 +2,9 @@
 //! list and slid among the cards or onto Archived, and what letting go pins, unpins, archives or
 //! unarchives, with the new order it writes.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use collections::HashMap;
 use gpui::{AnyElement, App, Context, FontWeight, Window, anchored, deferred};
@@ -10,6 +12,7 @@ use projects::{Thread, ThreadOrder, ThreadSection, order_key};
 use ui::prelude::*;
 
 use super::shelves::HeaderTone;
+use super::thread_list_rows::{ThreadListRowKey, is_working_card};
 use super::{ARCHIVED_ROW_HEIGHT, Shelf, Sidebar};
 use crate::machines::{MachineId, ThreadKey, by_latest_activity};
 use crate::slide_drag::{
@@ -21,9 +24,28 @@ use crate::slide_drag::{
 pub(super) const DRAG_LABEL_HEIGHT: Pixels = px(24.);
 
 /// A thread card or archived row being dragged. The sidebar draws it raised (`ThreadDrag`), so
-/// nothing is drawn under the pointer.
-#[derive(Clone, Copy)]
-pub(super) struct DraggedThread(pub(super) ThreadKey);
+/// nothing is drawn under the pointer. A composer it's dropped on mentions it.
+#[derive(Clone)]
+pub(crate) struct DraggedThread {
+    pub(crate) thread: ThreadKey,
+    /// Set by a drop outside the sidebar that takes the thread, so letting go there doesn't
+    /// also pin, archive or move it.
+    taken: Rc<Cell<bool>>,
+}
+
+impl DraggedThread {
+    pub(super) fn new(thread: ThreadKey) -> Self {
+        Self {
+            thread,
+            taken: Rc::default(),
+        }
+    }
+
+    /// The thread was dropped where something else takes it.
+    pub(crate) fn take(&self) {
+        self.taken.set(true);
+    }
+}
 
 impl Render for DraggedThread {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -106,6 +128,9 @@ pub(super) struct ThreadDrag {
     /// The pinned cards and the rest in the order shown when the drag started.
     pinned: Vec<ThreadKey>,
     active: Vec<ThreadKey>,
+    /// The other threads in the Working shelf as the drag started. It keeps them while the
+    /// thread is held, whatever their agents do meanwhile, so no card comes or goes under it.
+    pub(super) working: Vec<ThreadKey>,
     /// The thread's card or row height, with the space around it.
     height: Pixels,
     /// Whether the pointer is on the Archived header or under it.
@@ -118,6 +143,8 @@ pub(super) struct ThreadDrag {
     left: Pixels,
     width: Pixels,
     pub(super) slide: SlideDrag<DragItem>,
+    /// [`DraggedThread::take`]'s mark.
+    taken: Rc<Cell<bool>>,
 }
 
 impl ThreadDrag {
@@ -250,12 +277,13 @@ impl Sidebar {
     /// top, as the list last drew them.
     pub(super) fn start_thread_drag(
         &mut self,
-        key: ThreadKey,
+        dragged: &DraggedThread,
         pointer: Pixels,
         row_grab: Option<Pixels>,
         rem: Pixels,
         cx: &mut Context<Self>,
     ) {
+        let key = dragged.thread;
         let Some(thread) = self
             .store(key.machine, cx)
             .and_then(|store| store.read(cx).thread(key.thread).cloned())
@@ -269,25 +297,38 @@ impl Sidebar {
         } else {
             DragSection::Active
         };
-        let cards: Vec<(ThreadKey, Thread)> = self
-            .shown_cards(cx)
-            .into_iter()
-            .map(|(store, thread)| {
-                let key = ThreadKey {
-                    machine: store.read(cx).machine(),
-                    thread: thread.id,
-                };
-                (key, thread)
-            })
-            .collect();
-        // The cards follow the drafts and the line under them.
-        let first_card = match self.shown_drafts(cx).len() {
-            0 => 0,
-            drafts => drafts + 1,
+        // The cards among which it moves: the Working shelf's stay there, and one dragged
+        // from it comes in at the end of the rest, as an archived row does.
+        let folds_working = self.folds_working_threads(cx);
+        let mut from_working = false;
+        let mut working = Vec::new();
+        let mut cards: Vec<(ThreadKey, Thread)> = Vec::new();
+        for (store, card) in self.shown_cards(cx) {
+            let card_key = ThreadKey {
+                machine: store.read(cx).machine(),
+                thread: card.id,
+            };
+            let in_shelf =
+                folds_working && is_working_card(&card, store.read(cx).thread_status(card.id));
+            if !in_shelf {
+                cards.push((card_key, card));
+            } else if card_key == key {
+                from_working = true;
+            } else {
+                working.push(card_key);
+            }
+        }
+        // Each card's row as the list last drew it: drafts, or the Working shelf, can come
+        // before or among them.
+        let bounds = |card_key: ThreadKey| {
+            self.thread_list_row_keys
+                .iter()
+                .position(|row| *row == ThreadListRowKey::Card(card_key))
+                .and_then(|index| self.thread_list_content_bounds(index))
         };
-        let bounds = |index: usize| self.thread_list_content_bounds(index);
-        let card_bounds: Vec<_> = (0..cards.len())
-            .map(|index| bounds(first_card + index))
+        let card_bounds: Vec<_> = cards
+            .iter()
+            .map(|(card_key, _)| bounds(*card_key))
             .collect();
         // Cards off screen aren't measured in the virtual list. They are the same height in
         // one scope, so the measured card the drag starts from stands in for them.
@@ -343,12 +384,20 @@ impl Sidebar {
                 order.push(DragItem::Thread(key));
                 (ARCHIVED_ROW_HEIGHT.to_pixels(rem), grab, px(0.))
             }
+            (DragSection::Active, None) if from_working => {
+                let Some(card_bounds) = bounds(key) else {
+                    return;
+                };
+                order.push(DragItem::Thread(key));
+                lengths.insert(DragItem::Thread(key), card_bounds.size.height);
+                (
+                    card_bounds.size.height,
+                    pointer - (card_bounds.top() + offset),
+                    px(0.),
+                )
+            }
             (DragSection::Pinned | DragSection::Active, None) => {
-                let Some(card_bounds) = cards
-                    .iter()
-                    .position(|(card_key, _)| *card_key == key)
-                    .and_then(|index| bounds(first_card + index))
-                else {
+                let Some(card_bounds) = bounds(key) else {
                     return;
                 };
                 let labels_above = if from == DragSection::Pinned { 1. } else { 2. };
@@ -384,6 +433,7 @@ impl Sidebar {
             time_index,
             pinned,
             active,
+            working,
             height,
             over_archived: false,
             top: first.top(),
@@ -391,6 +441,7 @@ impl Sidebar {
             left: first.left(),
             width: first.size.width,
             slide,
+            taken: dragged.taken.clone(),
         });
         self.drag_thread(pointer, cx);
     }
@@ -459,6 +510,9 @@ impl Sidebar {
             return;
         };
         cx.notify();
+        if drag.taken.get() {
+            return;
+        }
         let key = drag.thread;
         let Some(store) = self.store(key.machine, cx) else {
             return;

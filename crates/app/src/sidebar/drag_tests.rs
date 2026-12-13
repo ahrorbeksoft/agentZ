@@ -332,3 +332,112 @@ fn an_agent_cli_card_moves_only_among_the_unpinned_cards(cx: &mut TestAppContext
     let_go(held, cx);
     assert_eq!(organizing_requests(cx), []);
 }
+
+/// With working threads folded into the Working shelf, a drag moves among the cards above
+/// it, and the shelf keeps its threads while a card is held, however often their agents start
+/// and stop meanwhile: nothing comes or goes under the held card.
+#[gpui::test]
+fn a_drag_keeps_the_working_shelf_while_other_threads_work(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.working_group = true, cx)
+        })
+    });
+    let snapshot = |working: Vec<u64>| ProjectsSnapshot {
+        threads: vec![
+            pinned(thread(1, false, None), "m"),
+            thread(2, false, None),
+            thread(3, false, None),
+            thread(4, false, None),
+        ],
+        working_threads: working.into_iter().map(ThreadId).collect(),
+        ..Default::default()
+    };
+    // Shown 1, then 4 and 3; 2 works, in the shelf.
+    show_snapshot(&store, snapshot(vec![2]), cx);
+    let header = bounds(cx, "working-group-toggle");
+    assert!(bounds(cx, "thread-card-2").top() > header.top());
+    let first = bounds(cx, "thread-card-1");
+    let last = bounds(cx, "thread-card-3");
+    assert!(last.top() < header.top());
+
+    let start = pick_up(last.center(), cx);
+    // Raised where it was, with the shelf as it was.
+    assert_eq!(bounds(cx, "thread-card-3").top(), last.top());
+    assert!(cx.debug_bounds("working-group-toggle").is_some());
+    assert!(
+        bounds(cx, "thread-card-2").top() > bounds(cx, "working-group-toggle").top(),
+        "the working thread stays in its shelf"
+    );
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+
+    // Other threads' agents start and stop while it's held.
+    let held = point(start.x, start.y - (last.top() - first.top()));
+    for working in [vec![], vec![2, 4], vec![4], vec![2]] {
+        show_snapshot(&store, snapshot(working), cx);
+        hold(held, cx);
+        assert!(cx.debug_bounds("working-group-toggle").is_some());
+        assert!(bounds(cx, "thread-card-2").top() > bounds(cx, "working-group-toggle").top());
+        assert!(bounds(cx, "thread-card-4").top() < bounds(cx, "working-group-toggle").top());
+        assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
+        assert!(cx.debug_bounds("drop-badge-Pin").is_some());
+    }
+
+    let_go(held, cx);
+    let requests = organizing_requests(cx);
+    let [
+        Request::PinThread {
+            thread_id,
+            order_key: Some(order_key),
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("one pin: {requests:?}");
+    };
+    assert_eq!(*thread_id, ThreadId(3));
+    assert!(order_key.as_str() < "m", "{order_key} goes before m");
+}
+
+/// A working thread dragged from the Working shelf up among the cards is pinned there.
+#[gpui::test]
+fn a_card_dragged_from_the_working_shelf_is_pinned_where_it_is_let_go(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.working_group = true, cx)
+        })
+    });
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                pinned(thread(1, false, None), "m"),
+                thread(2, false, None),
+                thread(3, false, None),
+            ],
+            working_threads: vec![ThreadId(2)],
+            ..Default::default()
+        },
+        cx,
+    );
+    let first = bounds(cx, "thread-card-1");
+    let working = bounds(cx, "thread-card-2");
+
+    let start = pick_up(working.center(), cx);
+    assert_eq!(bounds(cx, "thread-card-2").top(), working.top());
+    let held = point(start.x, start.y - (working.top() - first.top()));
+    hold(held, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
+
+    let_go(held, cx);
+    let requests = organizing_requests(cx);
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [Request::PinThread { thread_id: ThreadId(2), order_key: Some(key) }]
+                if key.as_str() < "m"
+        ),
+        "{requests:?}"
+    );
+}

@@ -16,6 +16,7 @@ use util::ResultExt as _;
 
 use crate::controls::AgentIcon;
 use crate::machines::Machines;
+use crate::sidebar::DraggedThread;
 
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
@@ -199,6 +200,7 @@ impl AgentView {
                                 window.focus(&this.composer.focus_handle(cx), cx);
                             })),
                     )
+                    .child(self.render_thread_drop_target(cx))
                     // One line in a side panel: who answers gives up its text while the
                     // settings and buttons keep theirs (`design/thread-narrow`, topic 3 B,
                     // narrowed by the side-panel audit). Narrower still, the controls wrap
@@ -245,6 +247,30 @@ impl AgentView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Where a thread dragged from the sidebar is let go to mention it, as Zed's agent panel
+    /// takes dropped files: over the whole composer, drawn only while one is held over it.
+    fn render_thread_drop_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "composer-drop-target".into())
+            .invisible()
+            .absolute()
+            .inset_0()
+            .rounded(COMPOSER_RADIUS)
+            .bg(cx.theme().colors().drop_target_background)
+            .drag_over::<DraggedThread>(|this, _, _, _| this.visible())
+            // Drawn only while the highlight shows, for tests to find.
+            .child(
+                div()
+                    .debug_selector(|| "composer-drop-highlight".into())
+                    .size_full(),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedThread, window, cx| {
+                dragged.take();
+                this.mention_dropped_thread(dragged.thread, cx);
+                window.focus(&this.composer.focus_handle(cx), cx);
+            }))
     }
 
     /// The composer at the end of a sent thread: the card, 16 px in from the thread's sides,

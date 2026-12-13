@@ -39,6 +39,8 @@ pub(crate) use data::rebuilds_for_test;
 pub(crate) use data::{
     FavoriteEntry, ModeChoiceValue, PickerTarget, TargetData, resolve_favorite_entries,
 };
+#[cfg(test)]
+pub(crate) use render::renders_for_test;
 
 const KEY_CONTEXT: &str = "ModelPicker";
 
@@ -75,17 +77,20 @@ pub(crate) fn model_and_effort(
 }
 
 /// Whether a setting goes with the model, in its menu: ACP's `model_config` and `speed`
-/// categories.
+/// categories, and every switch, whatever its category (`design/model-picker-5`, 2 A: Speed
+/// and switches such as Ultracode are in the picker's right column, never beside it).
 pub(crate) fn is_model_setting(option: &acp::SessionConfigOption) -> bool {
-    matches!(
-        option.category,
-        Some(
-            acp::SessionConfigOptionCategory::ModelConfig | acp::SessionConfigOptionCategory::Speed
-        )
-    ) && matches!(
-        option.kind,
-        acp::SessionConfigKind::Select(_) | acp::SessionConfigKind::Boolean(_)
-    )
+    match option.kind {
+        acp::SessionConfigKind::Boolean(_) => true,
+        acp::SessionConfigKind::Select(_) => matches!(
+            option.category,
+            Some(
+                acp::SessionConfigOptionCategory::ModelConfig
+                    | acp::SessionConfigOptionCategory::Speed
+            )
+        ),
+        _ => false,
+    }
 }
 
 /// Whether a setting is Fast mode, which Claude Agent and Codex name so.

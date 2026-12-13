@@ -516,16 +516,16 @@ impl Sidebar {
                         card.hover(|card| card.bg(hover_background))
                     })
                     .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
-                    .on_drag(DraggedThread(thread_id), {
+                    .on_drag(DraggedThread::new(thread_id), {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
                             let pointer = window.mouse_position().y;
                             let rem = window.rem_size();
                             this.update(cx, |this, cx| {
-                                this.start_thread_drag(dragged.0, pointer, None, rem, cx)
+                                this.start_thread_drag(dragged, pointer, None, rem, cx)
                             })
                             .ok();
-                            cx.new(|_| *dragged)
+                            cx.new(|_| dragged.clone())
                         }
                     })
             })

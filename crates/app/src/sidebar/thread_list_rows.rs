@@ -144,6 +144,12 @@ fn sync_list_count(list: &ListState, count: usize, rem: Pixels) {
     }
 }
 
+/// Whether a card folds into the Working shelf: its agent works, or waits on its background
+/// work, and it needs nothing from the user. Pinned ones stay where they were put.
+pub(super) fn is_working_card(thread: &Thread, status: Option<ThreadStatus>) -> bool {
+    !thread.is_pinned() && matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting))
+}
+
 fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
     ThreadKey {
         machine: store.read(cx).machine(),
@@ -259,6 +265,14 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// Whether working threads fold into the Working shelf, as the user can ask.
+    pub(super) fn folds_working_threads(&self, cx: &App) -> bool {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .working_group
+    }
+
     /// The cards in the list, in its order: the ones ⌘1–⌘9 open, and that ⇧-click selects
     /// between.
     pub(super) fn listed_cards(&self, cx: &App) -> Vec<ThreadKey> {
@@ -364,22 +378,19 @@ impl Sidebar {
 
         // t3code's Working shelf: threads whose agents work and need nothing from the user
         // fold out of the list into a group of their own. Pinned ones stay where they were
-        // put, and a drag leaves the list as it is, so the order it moves is the one on screen.
+        // put. While a thread is dragged, the shelf keeps the threads it had as the drag
+        // started: one whose agent starts or stops meanwhile would otherwise move under it.
         let mut working = Vec::new();
         let mut card_statuses = HashMap::default();
-        if self.thread_drag.is_none()
-            && AppSettingsStore::global(cx)
-                .read(cx)
-                .settings()
-                .working_group
-        {
+        if self.folds_working_threads(cx) {
             let mut rest = Vec::new();
             for (key, store, thread) in cards {
                 let status = store.read(cx).thread_status(thread.id);
-                // One waiting on its background work goes on by itself.
-                if !thread.is_pinned()
-                    && matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting))
-                {
+                let in_shelf = match self.thread_drag.as_ref() {
+                    Some(drag) => drag.working.contains(&key),
+                    None => is_working_card(&thread, status),
+                };
+                if in_shelf {
                     working.push((key, store, thread, status));
                 } else {
                     card_statuses.insert(key, status);

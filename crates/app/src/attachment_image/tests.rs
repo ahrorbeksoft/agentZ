@@ -278,3 +278,39 @@ fn decode_image_scales_large_thumbnails_and_keeps_originals(cx: &mut TestAppCont
         &[10, 40, 200, 255]
     );
 }
+
+/// ⌘C (Ctrl+C elsewhere) copies the image shown to the clipboard as an image: a PNG of its
+/// pixels, whatever it was loaded from.
+#[gpui::test]
+fn the_secondary_c_key_copies_the_image(cx: &mut TestAppContext) {
+    cx.update(crate::init_for_test);
+    // GPUI keeps decoded frames in BGRA: this pixel is red.
+    let mut pixels = image::RgbaImage::new(3, 2);
+    pixels.put_pixel(1, 0, image::Rgba([0, 0, 255, 255]));
+    let source = ImageSource::Render(Arc::new(RenderImage::new([image::Frame::new(pixels)])));
+    let images = vec![ViewedImage {
+        source,
+        name: "red.png".into(),
+    }];
+    let (_, cx) = cx.add_window_view(|window, cx| ImageViewer::new(images, 0, window, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+
+    let copied = cx
+        .update(|_, cx| cx.read_from_clipboard())
+        .expect("something was copied");
+    let Some(gpui::ClipboardEntry::Image(copied)) = copied.entries().first() else {
+        panic!("an image was copied: {copied:?}");
+    };
+    assert_eq!(copied.format, ImageFormat::Png);
+    let decoded = image::load_from_memory_with_format(&copied.bytes, image::ImageFormat::Png)
+        .expect("a PNG")
+        .to_rgba8();
+    assert_eq!(decoded.dimensions(), (3, 2));
+    assert_eq!(decoded.get_pixel(1, 0), &image::Rgba([255, 0, 0, 255]));
+    assert_eq!(decoded.get_pixel(0, 0), &image::Rgba([0, 0, 0, 0]));
+}

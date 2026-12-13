@@ -140,6 +140,15 @@ impl AddProjectModal {
     }
 
     fn input_changed(&mut self, cx: &mut Context<Self>) {
+        if let Step::Path(_) = self.step
+            && let Some(restarted) = restarted_path(self.input.read(cx).text())
+        {
+            let restarted = restarted.to_string();
+            // Setting it changes the field again, which browses from there.
+            self.input
+                .update(cx, |input, cx| input.set_text(restarted, cx));
+            return;
+        }
         self.selected_index = 0;
         self.error = None;
         if let Step::Path(machine) = self.step {
@@ -488,6 +497,14 @@ impl AddProjectModal {
     }
 }
 
+/// A `/` or `~` typed right after the field's `~/` starts a path of its own, absolute or from
+/// home, in its place: typed or pasted after it, `/tmp/project` would otherwise be read as a
+/// folder in home.
+fn restarted_path(typed: &str) -> Option<&str> {
+    let rest = typed.strip_prefix("~/")?;
+    (rest.starts_with('/') || rest.starts_with('~')).then_some(rest)
+}
+
 /// The typed path with its last part replaced by `folder`, ending in `/` so the folder's own
 /// folders are suggested next.
 fn completed_path(typed: &str, folder: &DirectoryEntry) -> String {
@@ -588,9 +605,57 @@ impl Render for AddProjectModal {
 
 #[cfg(test)]
 mod tests {
-    use super::completed_path;
+    use super::{AddProjectModal, completed_path, restarted_path};
     use agentz_protocol::DirectoryEntry;
+    use agentz_protocol::spaces::SpacesSnapshot;
+    use gpui::TestAppContext;
     use std::path::PathBuf;
+
+    use crate::machines::MachineId;
+    use crate::server_client::ServerClient;
+
+    #[test]
+    fn a_slash_or_tilde_after_the_default_starts_a_new_path() {
+        assert_eq!(restarted_path("~//tmp/azt/proj"), Some("/tmp/azt/proj"));
+        assert_eq!(restarted_path("~/~/code"), Some("~/code"));
+        assert_eq!(restarted_path("~//"), Some("/"));
+        assert_eq!(restarted_path("~/projects/agentZ"), None);
+        assert_eq!(restarted_path("/tmp//azt"), None);
+        assert_eq!(restarted_path("~/"), None);
+    }
+
+    /// Typed after the `~/` the field opens with, an absolute path replaces it, and so does a
+    /// path from home, on this Mac as on another machine.
+    #[gpui::test]
+    fn typing_an_absolute_path_replaces_the_default(cx: &mut TestAppContext) {
+        let remote = MachineId::Remote(7);
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let clients = [(MachineId::Local, "This Mac"), (remote, "devbox")]
+                .into_iter()
+                .map(|(machine, label)| {
+                    ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx)
+                })
+                .collect();
+            crate::machines::init_for_test(clients, cx);
+        });
+        for machine in [MachineId::Local, remote] {
+            let (modal, cx) =
+                cx.add_window_view(|window, cx| AddProjectModal::new(Some(machine), window, cx));
+            let text = |cx: &mut gpui::VisualTestContext| {
+                modal.read_with(cx, |modal, cx| modal.input.read(cx).text().to_string())
+            };
+            assert_eq!(text(cx), "~/");
+            cx.simulate_input("/tmp/azt/proj");
+            assert_eq!(text(cx), "/tmp/azt/proj");
+
+            modal.update(cx, |modal, cx| {
+                modal.input.update(cx, |input, cx| input.set_text("~/", cx))
+            });
+            cx.simulate_input("~/code");
+            assert_eq!(text(cx), "~/code");
+        }
+    }
 
     #[test]
     fn completes_paths_as_typed() {

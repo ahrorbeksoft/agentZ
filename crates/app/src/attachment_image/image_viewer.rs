@@ -501,6 +501,13 @@ impl ImageViewer {
     }
 
     /// The image's name, where it is among the others, and its zoom.
+    /// The source of the image shown.
+    pub(super) fn shown_source(&self) -> Option<ImageSource> {
+        self.images
+            .get(self.index)
+            .map(|image| image.source.clone())
+    }
+
     pub(crate) fn caption(&self) -> String {
         let Some(image) = self.images.get(self.index) else {
             return String::new();
@@ -821,6 +828,7 @@ impl Render for ImageViewer {
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_to_fit))
+            .on_action(cx.listener(Self::copy_image))
             .relative()
             .w(viewport.width)
             .h(viewport.height)

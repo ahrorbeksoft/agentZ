@@ -337,16 +337,16 @@ impl Sidebar {
             .when(
                 is_archived && !is_renaming && raised.is_none() && thread.can_arrange(),
                 |row| {
-                    row.on_drag(DraggedThread(thread_id), {
+                    row.on_drag(DraggedThread::new(thread_id), {
                         let this = cx.entity().downgrade();
                         move |dragged, grab: gpui::Point<Pixels>, window, cx| {
                             let pointer = window.mouse_position().y;
                             let rem = window.rem_size();
                             this.update(cx, |this, cx| {
-                                this.start_thread_drag(dragged.0, pointer, Some(grab.y), rem, cx)
+                                this.start_thread_drag(dragged, pointer, Some(grab.y), rem, cx)
                             })
                             .ok();
-                            cx.new(|_| *dragged)
+                            cx.new(|_| dragged.clone())
                         }
                     })
                 },

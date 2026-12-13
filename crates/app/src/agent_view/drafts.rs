@@ -132,6 +132,12 @@ impl AgentView {
         draft
     }
 
+    /// What the composer would send now, mentions included.
+    #[cfg(test)]
+    pub(crate) fn composer_prompt_for_test(&self, cx: &App) -> Vec<agentz_protocol::PromptPart> {
+        self.composer_prompt(cx)
+    }
+
     /// What was typed in a thread this one replaced, with its chips and their marks.
     pub(crate) fn set_composer_draft(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
         if let Some(screen) = draft.screen {
@@ -144,7 +150,11 @@ impl AgentView {
             }
             self.is_inspector_open = screen.is_inspector_open;
             self.is_inspector_floating = screen.is_inspector_floating;
-            self.pending_model_menu = screen.is_model_menu_open;
+            if let Some(menu) = screen.open_model_menu {
+                // Opened as the chip is first laid out, not after: deferred to the next
+                // frame, the picker vanished for the frame between.
+                self.model_menu.show_on_first_layout(menu.trigger_bounds);
+            }
             cx.notify();
         }
         self.restore_prompt(&draft.prompt, cx);
@@ -277,7 +287,15 @@ pub(super) struct NewThreadScreen {
     pub(super) is_inspector_open: bool,
     pub(super) is_inspector_floating: bool,
     /// The model picker stays open across the pick that made the draft again.
-    pub(super) is_model_menu_open: bool,
+    pub(super) open_model_menu: Option<OpenModelMenu>,
+}
+
+/// The model picker, open on the draft a pick made again.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OpenModelMenu {
+    /// Where its chip was: the new view's chip is in the same place, but has no bounds until
+    /// it's drawn, and the picker is drawn in that first frame too.
+    pub(super) trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 #[cfg(test)]
