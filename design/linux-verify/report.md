@@ -153,3 +153,40 @@ CLI's: the server downloads. Run without it, `update --latest` read GitHub and s
 already runs 0.5.0. And this branch's CLI can't talk to a 0.5.0 server (protocol 1 against
 2), so `update` and `update --latest` from it fail with "closed the connection before it
 answered" until that server is stopped (`stop` then sends it SIGTERM). Both are as designed.
+
+## 5. Network listener, LAN pairing and devices
+
+```sh
+A=$(mktemp -d /tmp/az-net-a.XXXX); B=$(mktemp -d /tmp/az-net-b.XXXX)
+for D in "$A" "$B"; do mkdir -p "$D/network"; printf '{"port": 0}' > "$D/network/settings.json"; done
+AGENTZ_DATA_DIR=$A target/debug/agentz-server run &
+AGENTZ_DATA_DIR=$B target/debug/agentz-server run &
+AGENTZ_DATA_DIR=$A target/debug/agentz-server pair --this-network
+# printed 172.16.255.2:35597 and the one-time code 265 250
+python3 /tmp/agentz_pair.py 172.16.255.2:35597 '265 250' 'Linux LAN device'
+AGENTZ_DATA_DIR=$A target/debug/agentz-server devices
+AGENTZ_DATA_DIR=$A target/debug/agentz-server devices revoke 'Linux LAN device'
+# the same on the second server, at 172.16.255.2:41501
+AGENTZ_DATA_DIR=$A target/debug/agentz-server stop
+AGENTZ_DATA_DIR=$B target/debug/agentz-server stop
+```
+
+The helper spoke the network protocol directly over TLS: a length-prefixed
+`NetworkHello::Pair` frame with the printed code, as `tests/binary.rs` does.
+
+**Passes:**
+
+- `pair --this-network` turns on This network in the scratch server's `network/settings.json`,
+  listens on `0.0.0.0` on its ephemeral port, and prints the machine's LAN address
+  (`172.16.255.2`, not `127.0.0.1`), code, link and QR code.
+- Pairing to that LAN address succeeds on both scratch servers; each answers
+  `Accepted` with a device id and token, `pair` prints `✓ Paired …` and exits, and the server
+  log records the pairing.
+- `devices` lists the device as `App · This network · just now`; `devices revoke` with the
+  device name case-insensitively removes it, after which `devices` says none are paired.
+- Each server took a different ephemeral port with `{"port": 0}`; both stopped cleanly.
+
+**Fixed:** nothing needed fixing.
+
+**Note:** revocation needs the device's whole name (case-insensitive) or id, as documented;
+`revoke second` for a device named `Second LAN device` is correctly refused.
