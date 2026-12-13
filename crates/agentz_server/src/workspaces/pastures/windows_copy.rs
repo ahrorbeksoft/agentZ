@@ -333,5 +333,19 @@ mod tests {
         let copy = root.path().join("copy");
         clone_file(&source, &copy).expect("cloned");
         assert_eq!(std::fs::read(&copy).expect("the copy"), contents);
+
+        // A project, as a pasture clones it.
+        let project = root.path().join("project");
+        std::fs::create_dir_all(project.join("src")).expect("folders");
+        std::fs::create_dir_all(project.join("target")).expect("build output");
+        std::fs::write(project.join("src/data"), &contents).expect("a file");
+        std::fs::write(project.join("target/app.exe"), "built").expect("a file");
+        let pasture = root.path().join("pasture");
+        clone_folder(&project, &pasture).expect("cloned");
+        assert_eq!(
+            std::fs::read(pasture.join("src/data")).expect("cloned"),
+            contents
+        );
+        assert!(!pasture.join("target").exists());
     }
 }
