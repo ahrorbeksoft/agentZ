@@ -285,6 +285,18 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
+        let kept = account.and_then(|id| accounts.account(id));
+        let network_exit = kept.and_then(|kept| kept.choices.network_exit.clone());
+        let exit_error = kept.and_then(|kept| kept.exit_error.clone());
+        if let Some(exit) = &network_exit {
+            let selector = selector.clone();
+            let machine = self.exit_machine_label(exit, cx);
+            tags.push(
+                account_tag(format!("via {machine} IP"), Color::Muted, cx)
+                    .debug_selector(move || format!("account-tag-exit-{selector}"))
+                    .into_any_element(),
+            );
+        }
 
         let is_renaming = panel
             .renaming
@@ -395,6 +407,17 @@ impl SettingsPage {
         let shows_login = account.is_some()
             && has_auth_methods
             && matches!(state, AccountState::LoggedOut | AccountState::LoggingIn);
+        // Every account picks where its vendor traffic leaves from (topic 4 A).
+        let network_exit_row = account.map(|id| {
+            self.render_network_exit(
+                id,
+                network_exit.as_ref(),
+                exit_error.as_deref(),
+                &agent_name,
+                window,
+                cx,
+            )
+        });
         // Continuing at the reset needs the reset, from the account's limits.
         let at_limit = support.reads_usage.then(|| {
             self.render_at_limit(
@@ -449,13 +472,14 @@ impl SettingsPage {
                 )
             },
         )
-        .when_some(at_limit, |card, at_limit| {
+        .when(network_exit_row.is_some() || at_limit.is_some(), |card| {
             card.child(
                 v_flex()
                     .py(px(6.))
                     .border_t_1()
                     .border_color(colors.border)
-                    .child(at_limit),
+                    .children(network_exit_row)
+                    .children(at_limit),
             )
         })
         .when(shows_login, |card| card.child(session.login.clone()))

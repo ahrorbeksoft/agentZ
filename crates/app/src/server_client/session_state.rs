@@ -297,6 +297,23 @@ impl ServerClient {
         }
     }
 
+    /// Whether the machine's Agent HTTPS exit listens, so accounts elsewhere can go through it.
+    pub fn https_exit(&self) -> bool {
+        self.https_exit
+    }
+
+    pub(super) fn set_https_exit(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on != self.https_exit {
+            self.https_exit = on;
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn set_https_exit_for_test(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set_https_exit(on, cx);
+    }
+
     pub fn title_generation(&self) -> &TitleGenerationState {
         &self.title_generation
     }

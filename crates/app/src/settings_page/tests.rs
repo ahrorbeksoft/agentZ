@@ -37,6 +37,7 @@ mod accounts;
 mod agents;
 mod general;
 mod header;
+mod network_exit;
 mod permissions;
 mod project_page;
 mod search;
@@ -142,6 +143,7 @@ pub(super) fn account(id: u64, label: Option<&str>, status: Option<AccountStatus
         settings_from: SettingsSource::default(),
         logged_in: Some(status.is_some()),
         logs_in_with_key: false,
+        exit_error: None,
         status: status.map(|status| StatusRead {
             status,
             read_at: crate::clock::now() - Duration::from_secs(180),

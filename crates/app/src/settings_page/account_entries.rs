@@ -123,7 +123,7 @@ pub(crate) fn render_account_entry(entry: &AccountEntry, is_current: bool, cx: &
 }
 
 /// A small tag beside an account's name: "External", "Default".
-pub(super) fn account_tag(label: &'static str, color: Color, cx: &App) -> gpui::Div {
+pub(super) fn account_tag(label: impl Into<SharedString>, color: Color, cx: &App) -> gpui::Div {
     div()
         .flex_none()
         .px_1p5()

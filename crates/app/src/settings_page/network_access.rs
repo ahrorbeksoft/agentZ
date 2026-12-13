@@ -3,7 +3,8 @@
 //! the machine picker, as Skills and Storage have it: Network access's switches (This network,
 //! Tailscale and Browsers, topic 6 A), Who can connect with Pair a Device (the code, the link
 //! and its QR code, topic 10 A) and Trust my Tailscale account (topic 3 C), and the devices
-//! let in, each with Revoke. The Tailscale parts are in `tailscale`.
+//! let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
+//! exit's switch and the machines using it in `https_exit`.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -111,11 +112,13 @@ impl SettingsPage {
                     .into_any_element(),
             ];
         };
-        vec![
+        let mut sections = vec![
             self.render_network_access(&client, &status, cx),
             self.render_who_can_connect(&client, &status, cx),
             self.render_devices(&client, &status, cx),
-        ]
+        ];
+        sections.extend(self.render_exit_machines(&client, &status, cx));
+        sections
     }
 
     fn render_network_access(
@@ -184,6 +187,7 @@ impl SettingsPage {
                     }),
                     cx,
                 ),
+                self.render_https_exit_row(client, status, cx),
             ],
             cx,
         )
@@ -621,6 +625,7 @@ fn render_qr_code(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+mod https_exit;
 mod tailscale;
 #[cfg(test)]
 mod tests;
