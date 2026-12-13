@@ -37,8 +37,13 @@ December 13); the order above keeps at most two running.
 4. The web app: built with near parity (`design/web-parity.md`); checked end to end in Chrome
    on the Linux box (pair, add a project, a thread, a terminal). Not yet published to
    agent.1lc.uz: that waits for the user's word.
-5. Windows: in progress (`windows/progress.md`): release assets and the installer, the
-   server's unfinished parts, and the app's shell, SSH and polish.
+5. Windows: built and checked on a Windows Server 2022 box (`windows/progress.md`): the
+   build, clippy and tests; the setup, `install.ps1`, `update --latest` and the app's own
+   update; the server's network listener, Bonjour, discovery and pastures; the Shell row,
+   SSH from a Mac to Windows and from Windows to itself, File Explorer and notifications.
+   Not seen yet: the release job's Windows build on GitHub, the firewall's prompt, real
+   Tailscale there, sounds and Snap layouts (the box has neither), and a Windows app reaching
+   a Mac or Linux machine.
 
 Also in this release, from the user's request of December 13: account sync and the Agent
 HTTPS exit (`account-sync/decisions.md`), built and joined.
