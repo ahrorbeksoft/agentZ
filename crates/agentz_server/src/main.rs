@@ -41,6 +41,8 @@ mod server_requests;
 mod service_commands;
 mod status;
 mod update_command;
+#[cfg(windows)]
+mod windows_conpty;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -261,6 +263,8 @@ impl LocalListener {
 }
 
 fn run(handoff: bool) -> Result<()> {
+    #[cfg(windows)]
+    windows_conpty::install();
     let data_dir = paths::data_dir();
     let custom_agents = agentz_server::load_custom_agents(data_dir)
         .log_err()
