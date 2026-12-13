@@ -186,12 +186,15 @@ pub(crate) fn init_for_test(cx: &mut App) {
     cx.set_global(GlobalUpdates(updates));
 }
 
-/// Settings › General › Updates › Download updates automatically.
+/// Settings › General › Updates › Download updates automatically. Never in the web app: the
+/// page is the update, served with each release, so it has nothing to download, and asking
+/// GitHub from a browser only fails.
 fn automatic_updates(cx: &App) -> bool {
-    AppSettingsStore::global(cx)
-        .read(cx)
-        .settings()
-        .download_updates
+    !cfg!(target_family = "wasm")
+        && AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .download_updates
 }
 
 impl Updates {
@@ -296,6 +299,10 @@ impl Updates {
     /// and its failure show; an automatic check that fails only logs, and the next one tries
     /// again.
     pub(crate) fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        // The web app is updated where it's served (`automatic_updates`).
+        if cfg!(target_family = "wasm") {
+            return;
+        }
         if manual {
             self.manual = true;
             self.showing_up_to_date = false;
