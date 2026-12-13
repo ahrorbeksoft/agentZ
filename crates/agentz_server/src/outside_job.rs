@@ -53,19 +53,28 @@ pub fn start_server(executable: &Path, data_dir: &Path) -> Result<u32> {
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("creating {}", data_dir.display()))?;
     let environment_file = data_dir.join(format!("start-environment.{}", std::process::id()));
-    let environment: String = std::env::vars()
+    let mut environment: Vec<(String, String)> = std::env::vars()
         // A value over several lines can't be one line of the file; nothing agentZ needs is.
         .filter(|(key, value)| !key.contains('\n') && !value.contains('\n'))
+        .collect();
+    // In the order Windows keeps an environment block in, as herdr gives it.
+    environment.sort_by_key(|(key, _)| key.to_uppercase());
+    let environment: String = environment
+        .into_iter()
         .map(|(key, value)| format!("{key}={value}\n"))
         .collect();
     std::fs::write(&environment_file, environment)
         .with_context(|| format!("writing {}", environment_file.display()))?;
     let command_line = format!("\"{}\" start", executable.display());
+    // `Win32_ProcessStartup` takes only some of `CreateProcess`'s flags: with
+    // `CREATE_NO_WINDOW`, `Create` fails with 21, an invalid parameter. Detached, as herdr
+    // starts its server, the server has no console, and `start` makes it one of its own.
+    use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
     let script = format!(
-        "$ErrorActionPreference = 'Stop'\n\
+        "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n\
          $environment = [string[]][IO.File]::ReadAllLines({environment_file})\n\
          $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{{\
-         CreateFlags = [uint32]0x08000000; ShowWindow = [uint16]0; \
+         CreateFlags = [uint32]{DETACHED_PROCESS}; ShowWindow = [uint16]0; \
          EnvironmentVariables = $environment }}\n\
          $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{\
          CommandLine = {command_line}; CurrentDirectory = {directory}; \
