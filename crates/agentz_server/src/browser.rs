@@ -130,11 +130,10 @@ pub fn page_to_hand_over(arguments: &[String]) -> Option<&str> {
 /// The program that `program` stands in for: the next one on `path` (a `PATH`) outside
 /// `skip`.
 pub fn real_program(program: &str, skip: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let skip = skip.canonicalize().unwrap_or_else(|_| skip.to_path_buf());
+    let skip = dunce::canonicalize(&skip).unwrap_or_else(|_| skip.to_path_buf());
     std::env::split_paths(path)
         .filter(|directory| {
-            directory
-                .canonicalize()
+            dunce::canonicalize(&directory)
                 .map_or(true, |directory| directory != skip)
         })
         .map(|directory| directory.join(program))

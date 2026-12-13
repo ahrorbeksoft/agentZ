@@ -135,6 +135,7 @@ mod tests {
         }
     }
 
+#[cfg(unix)]
     #[tokio::test]
     async fn status_commands_say_whether_the_account_is_logged_in() {
         let agent = AgentCommand {

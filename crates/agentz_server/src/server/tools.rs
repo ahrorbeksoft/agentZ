@@ -428,7 +428,7 @@ impl Server {
                 });
             }
             ToolCaller::Directory(path) | ToolCaller::Relayed(Some(path)) => {
-                let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                let path = dunce::canonicalize(path).unwrap_or_else(|_| path.clone());
                 // A project's worktrees and pastures count as part of it.
                 let (project_id, _) = self
                     .projects
@@ -441,7 +441,7 @@ impl Server {
                     })
                     .filter(|(_, folder)| {
                         path.starts_with(folder)
-                            || std::fs::canonicalize(folder)
+                            || dunce::canonicalize(folder)
                                 .is_ok_and(|folder| path.starts_with(folder))
                     })
                     .max_by_key(|(_, folder)| folder.components().count())

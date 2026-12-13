@@ -117,6 +117,7 @@ fn an_own_home_inside_an_accounts_folder_is_the_accounts() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_own_home_holding_an_accounts_folder_leaves_it_to_the_account() {
     let own = tempfile::tempdir().expect("temp dir");

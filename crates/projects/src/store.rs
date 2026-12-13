@@ -238,7 +238,7 @@ impl ProjectStore {
 
     /// Adds the folder at `path` (or finds it if it was already added) and returns its id.
     pub fn add_project(&mut self, path: PathBuf) -> ProjectId {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = dunce::canonicalize(&path).unwrap_or(path);
         if let Some(existing) = self.projects.iter().find(|project| project.path == path) {
             return existing.id;
         }

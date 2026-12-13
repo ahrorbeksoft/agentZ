@@ -86,7 +86,7 @@ impl Server {
             .components()
             .collect();
         if path.is_absolute() {
-            let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
             if let Some(project) = projects
                 .iter()
                 .find(|project| project.path == path || project.path == canonical)
@@ -164,7 +164,7 @@ impl Server {
                 path.display()
             )));
         }
-        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        let canonical = dunce::canonicalize(&path).unwrap_or(path);
         let already_added = self
             .projects
             .projects()

@@ -154,7 +154,7 @@ async fn projects_show_their_favicon() {
         return;
     };
     // As the server keeps it: macOS's temporary folders are under a link, `/var`.
-    let folder = &std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = &dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(folder).await;
@@ -197,7 +197,7 @@ async fn a_chosen_icon_file_comes_before_the_favicon() {
         return;
     };
     // As the server keeps it: macOS's temporary folders are under a link, `/var`.
-    let folder = &std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = &dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     std::fs::create_dir_all(folder.join("public")).expect("a folder");
     std::fs::write(folder.join("public/favicon.svg"), "<svg/>").expect("written");
     std::fs::create_dir_all(folder.join("assets")).expect("a folder");

@@ -119,7 +119,9 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
         .with_context(|| format!("creating {}", parent.display()))?;
     // Agents report their folder resolved (`/private/tmp`, not `/tmp`), as projects are stored.
     let path = match path.file_name() {
-        Some(name) => tokio::fs::canonicalize(parent).await?.join(name),
+        Some(name) => tokio::fs::canonicalize(parent)
+            .await
+            .map(|path| dunce::simplified(&path).join(name))?,
         None => path,
     };
     match new.kind {

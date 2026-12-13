@@ -85,6 +85,7 @@ mod thread_watching;
 mod threads;
 mod titles;
 mod turns;
+#[cfg(unix)]
 mod updates;
 mod usage;
 mod usage_stats;

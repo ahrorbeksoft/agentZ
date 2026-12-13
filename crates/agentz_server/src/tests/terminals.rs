@@ -190,7 +190,7 @@ async fn agents_run_one_off_commands() {
 
     // In the thread's folder, with stdout and stderr in the order they were written.
     let ran = run(json!({"command": "pwd -P; echo oops >&2; echo done; exit 3"})).await;
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("the project's folder");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("the project's folder");
     assert_eq!(
         ran["output"],
         json!(format!("{}\noops\ndone\n", folder.display()))
@@ -201,7 +201,7 @@ async fn agents_run_one_off_commands() {
     assert_eq!(ran["outputTruncated"], json!(false));
     let elsewhere = tempfile::tempdir().expect("a folder");
     let ran = run(json!({"command": "pwd -P", "folder": elsewhere.path()})).await;
-    let elsewhere_canonical = std::fs::canonicalize(elsewhere.path()).expect("the folder");
+    let elsewhere_canonical = dunce::canonicalize(elsewhere.path()).expect("the folder");
     assert_eq!(
         ran["output"],
         json!(format!("{}\n", elsewhere_canonical.display()))

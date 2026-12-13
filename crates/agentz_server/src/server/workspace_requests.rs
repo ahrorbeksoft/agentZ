@@ -234,7 +234,7 @@ impl Server {
         account: AccountChoice,
         config_options: projects::ConfigValueChoices,
     ) {
-        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        let folder = dunce::canonicalize(&folder).unwrap_or(folder);
         if !folder.is_dir() {
             let error = anyhow!("{} isn't a folder here", folder.display());
             return self.respond(client, id, Err(error));
@@ -1007,8 +1007,12 @@ impl Server {
 /// Whether `path` is in `folder`, both resolved.
 async fn is_inside(path: &Path, folder: &Path) -> bool {
     match (
-        tokio::fs::canonicalize(path).await,
-        tokio::fs::canonicalize(folder).await,
+        tokio::fs::canonicalize(path)
+            .await
+            .map(|path| dunce::simplified(&path).to_path_buf()),
+        tokio::fs::canonicalize(folder)
+            .await
+            .map(|folder| dunce::simplified(&folder).to_path_buf()),
     ) {
         (Ok(path), Ok(folder)) => path != folder && path.starts_with(&folder),
         _ => false,

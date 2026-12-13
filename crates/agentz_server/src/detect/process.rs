@@ -404,6 +404,7 @@ pub(crate) fn end_processes(pids: Vec<u32>) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     #[test]
     fn a_process_environment_is_read() {
         let pid = std::process::id();

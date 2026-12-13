@@ -229,7 +229,7 @@ enum Listing {
 }
 
 fn canonical(folder: &Path) -> PathBuf {
-    std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+    dunce::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
 }
 
 /// ACP's `updatedAt` is ISO 8601.

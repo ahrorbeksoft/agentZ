@@ -456,8 +456,8 @@ mod tests {
             .expect("a repository");
         assert_eq!(identity.canonical_key, "github.com/owner/repo");
         assert_eq!(
-            std::fs::canonicalize(&identity.root_path).expect("root"),
-            std::fs::canonicalize(&repository).expect("repository")
+            dunce::canonicalize(&identity.root_path).expect("root"),
+            dunce::canonicalize(&repository).expect("repository")
         );
     }
 }

@@ -504,7 +504,7 @@ async fn agents_set_up_a_project_on_another_machine() {
         .await;
     assert_eq!(waited["matched"], json!(true));
     // A one-off command there needs none either.
-    let there_canonical = std::fs::canonicalize(there_folder).expect("the folder there");
+    let there_canonical = dunce::canonicalize(there_folder).expect("the folder there");
     let ran = caller
         .tool(
             orchestrator,

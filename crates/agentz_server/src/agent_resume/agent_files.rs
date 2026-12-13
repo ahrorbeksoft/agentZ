@@ -109,9 +109,7 @@ fn codex_session(sessions: &Path, running: &RunningAgent) -> Option<String> {
     let first = chrono::DateTime::<chrono::Local>::from(running.since)
         .date_naive()
         .max(today - chrono::Days::new(MAX_DAYS.into()));
-    let folder = running
-        .folder
-        .canonicalize()
+    let folder = dunce::canonicalize(&running.folder)
         .unwrap_or_else(|_| running.folder.clone());
     let mut newest: Option<(SystemTime, String)> = None;
     for day in first.iter_days().take_while(|day| *day <= today) {
@@ -140,7 +138,7 @@ fn codex_session(sessions: &Path, running: &RunningAgent) -> Option<String> {
                 continue;
             };
             let in_folder =
-                meta.cwd == folder || meta.cwd.canonicalize().is_ok_and(|cwd| cwd == folder);
+                meta.cwd == folder || dunce::canonicalize(&meta.cwd).is_ok_and(|cwd| cwd == folder);
             if in_folder && !running.claimed.contains(&meta.id) {
                 newest = Some((modified, meta.id));
             }
@@ -188,7 +186,7 @@ mod tests {
     fn codex_names_the_newest_session_in_the_folder() {
         let sessions = tempfile::tempdir().expect("temp dir");
         let folder = tempfile::tempdir().expect("temp dir");
-        let folder = folder.path().canonicalize().expect("canonical");
+        let folder = dunce::canonicalize(folder.path()).expect("canonical");
         let day = sessions
             .path()
             .join(chrono::Local::now().format("%Y/%m/%d").to_string());

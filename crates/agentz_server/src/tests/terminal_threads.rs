@@ -57,10 +57,7 @@ async fn terminal_threads_show_where_they_are_and_what_runs() {
             .find(|thread| thread.id == thread_id)
             .map(|thread| thread.title.clone())
     };
-    let project_name = server
-        .project_dir
-        .path()
-        .canonicalize()
+    let project_name = dunce::canonicalize(server.project_dir.path())
         .expect("project folder")
         .file_name()
         .expect("a name")
@@ -156,7 +153,7 @@ async fn terminal_threads_stream_their_screens_to_watchers() {
     // The terminal started with the thread, so its first output is already on the screen.
     let key = TerminalKey::Thread(thread_id);
     client.subscribe_terminal(key.clone()).await;
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     client
         .wait_for_screen(&key, &format!("ready in {}", folder.display()))
         .await;

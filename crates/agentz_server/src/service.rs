@@ -78,7 +78,7 @@ impl ServiceDefinition {
 /// This binary, followed through `~/.local/bin`'s link, so the service names the file itself.
 pub fn current_executable() -> Result<PathBuf> {
     let executable = std::env::current_exe().context("finding this executable")?;
-    Ok(std::fs::canonicalize(&executable).unwrap_or(executable))
+    Ok(dunce::canonicalize(&executable).unwrap_or(executable))
 }
 
 /// A data directory as a name's suffix: lowercase letters, digits and dashes.

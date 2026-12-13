@@ -237,7 +237,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         binary_modified: binary_modified(),
         executable: std::env::current_exe()
             .ok()
-            .map(|executable| std::fs::canonicalize(&executable).unwrap_or(executable)),
+            .map(|executable| dunce::canonicalize(&executable).unwrap_or(executable)),
         service: false,
         error: None,
     };

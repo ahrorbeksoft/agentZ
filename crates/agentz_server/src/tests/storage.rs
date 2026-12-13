@@ -49,7 +49,7 @@ async fn storage_is_measured_and_freed() {
         &["clone", "-q", &origin.to_string_lossy(), "old-search"],
     )
     .await;
-    let pasture = std::fs::canonicalize(pastures.join("old-search")).expect("resolved");
+    let pasture = dunce::canonicalize(pastures.join("old-search")).expect("resolved");
 
     let mut client = server.connect().await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
@@ -221,7 +221,7 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         ],
     )
     .await;
-    let repository = std::fs::canonicalize(server.project_dir.path()).expect("a resolved path");
+    let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
     git(&repository, &["clone", "-q", &origin_path, "."]).await;
 
     let mut client = server.connect().await;

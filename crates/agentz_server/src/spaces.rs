@@ -893,7 +893,7 @@ mod tests {
         crate::git::git(directory.path(), &["init", "-q", "-b", "trunk"], &[])
             .await
             .expect("init");
-        let root = std::fs::canonicalize(directory.path()).expect("canonical path");
+        let root = dunce::canonicalize(directory.path()).expect("canonical path");
         let name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());

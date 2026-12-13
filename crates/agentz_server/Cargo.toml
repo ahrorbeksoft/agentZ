@@ -30,6 +30,7 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 collections.workspace = true
+dunce.workspace = true
 env_logger.workspace = true
 futures.workspace = true
 globset.workspace = true

@@ -373,7 +373,7 @@ impl<'a> Places<'a> {
         let mut repositories: HashMap<String, Option<ProjectId>> = HashMap::new();
         for (folder, project) in &plan.folders {
             folders.push((folder.clone(), *project));
-            if let Ok(resolved) = std::fs::canonicalize(folder)
+            if let Ok(resolved) = dunce::canonicalize(folder)
                 && resolved != *folder
             {
                 folders.push((resolved, *project));

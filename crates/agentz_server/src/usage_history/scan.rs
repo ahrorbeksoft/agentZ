@@ -95,7 +95,7 @@ pub(crate) fn scan(
         .sources
         .iter()
         .map(|source| {
-            let canonical = std::fs::canonicalize(&source.folder).ok();
+            let canonical = dunce::canonicalize(&source.folder).ok();
             let identity = canonical
                 .as_ref()
                 .and_then(|folder| std::fs::metadata(folder).ok())

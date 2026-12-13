@@ -35,7 +35,7 @@ async fn spaces_are_saved_restored_and_streamed() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     let mut client = server.connect().await;
     assert!(
         client
@@ -193,7 +193,7 @@ async fn a_layout_opens_as_a_tab_running_its_commands() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
     let first = client
@@ -278,7 +278,7 @@ async fn a_space_follows_the_folder_most_tabs_are_in() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     let inner = folder.join("inner");
     std::fs::create_dir(&inner).expect("an inner folder");
     let mut client = server.connect().await;
@@ -461,7 +461,7 @@ async fn workspaces_git_is_read_once_per_folder_and_only_while_shown() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     committed_repository(&folder).await;
 
     // What each read takes.

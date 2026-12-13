@@ -72,7 +72,7 @@ async fn project_with_origin(server: &TestServer) -> (tempfile::TempDir, PathBuf
         &["clone", "-q", "--bare", &upstream_path, &origin],
     )
     .await;
-    let repository = std::fs::canonicalize(server.project_dir.path()).expect("a resolved path");
+    let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
     git(&repository, &["clone", "-q", &origin, "."]).await;
     (remotes, repository, origin)
 }

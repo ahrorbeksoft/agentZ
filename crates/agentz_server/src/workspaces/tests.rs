@@ -90,8 +90,7 @@ async fn worktrees_are_made_and_removed() {
     .expect("creates");
     assert_eq!(
         workspace.path,
-        data_dir
-            .canonicalize()
+        dunce::canonicalize(&data_dir)
             .expect("resolves")
             .join("worktrees/demo/feature-login")
     );

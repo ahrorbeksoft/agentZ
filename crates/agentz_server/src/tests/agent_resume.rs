@@ -103,7 +103,7 @@ async fn agents_resume_where_they_ran_after_a_restart() {
     ) else {
         return;
     };
-    let folder = std::fs::canonicalize(server.project_dir.path()).expect("canonical path");
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
     let sub = folder.join("sub");
     std::fs::create_dir(&sub).expect("sub");
     let mut client = server.connect().await;

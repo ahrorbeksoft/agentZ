@@ -31,7 +31,7 @@ impl Sampler {
     pub(crate) fn new(data_dir: &Path) -> Self {
         Self {
             system: System::new(),
-            storage_dir: std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.into()),
+            storage_dir: dunce::canonicalize(data_dir).unwrap_or_else(|_| data_dir.into()),
             grader: PressureGrader::default(),
             read_cpus: false,
         }

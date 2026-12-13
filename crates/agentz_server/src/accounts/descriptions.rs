@@ -277,11 +277,7 @@ impl AgentDescription {
                 std::fs::create_dir_all(folder)
                     .with_context(|| format!("creating {}", folder.display()))?;
             }
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&target, &link)
-                .with_context(|| format!("linking {} to {}", link.display(), target.display()))?;
-            #[cfg(not(unix))]
-            anyhow::bail!("can't link {} to {}", link.display(), target.display());
+            link_target(&target, &link)?;
         }
         for (path, own) in &self.shared_folders {
             let folder = inside(home, path)?;
@@ -442,13 +438,23 @@ fn link_entries(folder: &Path, user_folder: &Path, own: &[String]) -> Result<()>
             continue;
         }
         let target = user_folder.join(&name);
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, &link)
-            .with_context(|| format!("linking {} to {}", link.display(), target.display()))?;
-        #[cfg(not(unix))]
-        anyhow::bail!("can't link {} to {}", link.display(), target.display());
+        link_target(&target, &link)?;
     }
     Ok(())
+}
+
+
+/// Windows distinguishes file and directory links; Unix has one call for both.
+fn link_target(target: &Path, link: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let result = if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    };
+    result.with_context(|| format!("linking {} to {}", link.display(), target.display()))
 }
 
 /// `copied` with the settings `start` sets, when both are JSON objects and they differ.
@@ -536,7 +542,10 @@ mod tests {
         assert_eq!(env("GITHUB_TOKEN"), Some("set-on-purpose"));
         assert_eq!(env("NODE_OPTIONS"), Some("--no-warnings"));
         assert_eq!(env("AGENT_HOME"), Some("/data/accounts/agent/1"));
-        assert_eq!(env("XDG_DATA_HOME"), Some("/data/accounts/agent/1/data"));
+        assert_eq!(
+            command.env.get("XDG_DATA_HOME").map(PathBuf::from),
+            Some(Path::new("/data/accounts/agent/1").join("data"))
+        );
         assert_eq!(env("AGENT_KEYRING"), Some("file"));
         assert_eq!(env("AGENT_SESSION_TIMEOUT"), Some("forever"));
         assert_eq!(env("AGENT_LOG"), Some("debug"));
@@ -591,8 +600,12 @@ mod tests {
 
     #[test]
     fn skills_link_into_the_first_folder_but_the_shared_one() {
+        #[cfg(not(windows))]
+        let normal_home = "/normal";
+        #[cfg(windows)]
+        let normal_home = r"C:\normal";
         let description = AgentDescription {
-            normal_home: "/normal".into(),
+            normal_home: normal_home.into(),
             skills_folders: vec![".agent/skills".into(), ".agents/skills".into()],
             outside_skills_folders: vec![".claude/skills".into()],
             ..AgentDescription::default()
@@ -612,9 +625,9 @@ mod tests {
         assert_eq!(
             description.skill_folders(None).expect("folders"),
             Some((
-                PathBuf::from("/normal/.agent/skills"),
+                Path::new(normal_home).join(".agent/skills"),
                 vec![
-                    PathBuf::from("/normal/.agents/skills"),
+                    Path::new(normal_home).join(".agents/skills"),
                     user_home.join(".claude/skills")
                 ]
             ))

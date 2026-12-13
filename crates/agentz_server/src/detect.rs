@@ -441,7 +441,7 @@ fn resolved_agent_name_from_path_token(token: &str) -> Option<String> {
     if path.components().count() < 2 {
         return None;
     }
-    let resolved = std::fs::canonicalize(path).ok()?;
+    let resolved = dunce::canonicalize(path).ok()?;
     agent_name_from_basename(resolved.file_name()?.to_str()?)
 }
 

@@ -444,6 +444,7 @@ else
 fi
 "#;
 
+#[cfg(unix)]
     #[tokio::test]
     async fn reads_devins_user_status_with_its_key() {
         let dir = tempfile::tempdir().expect("temp dir");

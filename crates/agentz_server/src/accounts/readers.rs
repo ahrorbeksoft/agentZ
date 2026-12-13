@@ -314,6 +314,7 @@ mod tests {
         assert_eq!(format_number(-3., 0, false), "0");
     }
 
+#[cfg(unix)]
     #[tokio::test]
     async fn commands_print_what_they_read() {
         let agent = AgentCommand {

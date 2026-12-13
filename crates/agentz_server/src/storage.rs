@@ -218,7 +218,7 @@ fn left_checkouts(data_dir: &Path, known: &[PathBuf]) -> Vec<(PathBuf, Workspace
                 }
                 // Projects keep their workspaces' paths resolved.
                 let path =
-                    std::fs::canonicalize(checkout.path()).unwrap_or_else(|_| checkout.path());
+                    dunce::canonicalize(checkout.path()).unwrap_or_else(|_| checkout.path());
                 if !known.contains(&path) {
                     left.push((path, kind, name.clone()));
                 }
@@ -363,7 +363,7 @@ mod tests {
     #[tokio::test]
     async fn threads_checkouts_and_caches_are_measured() {
         let dir = tempfile::tempdir().expect("temporary folder");
-        let data_dir = std::fs::canonicalize(dir.path()).expect("resolved");
+        let data_dir = dunce::canonicalize(dir.path()).expect("resolved");
         write(&data_dir.join("transcripts/1.json"), 10_000);
         write(&data_dir.join("attachments/1/image"), 20_000);
         write(&data_dir.join("attachments/2/image"), 30_000);

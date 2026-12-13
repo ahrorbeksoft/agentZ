@@ -338,7 +338,7 @@ async fn threads_work_in_worktrees_and_pastures() {
 
     // A repository that's no project gets worktrees too, starting from its own branch.
     let other = tempfile::tempdir().expect("a folder");
-    let other = std::fs::canonicalize(other.path()).expect("a resolved path");
+    let other = dunce::canonicalize(other.path()).expect("a resolved path");
     git(&other, &["init", "-q", "-b", "trunk"]).await;
     git(&other, &["config", "user.name", "Test"]).await;
     git(&other, &["config", "user.email", "test@example.com"]).await;
@@ -423,7 +423,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
     let Some(server) = TestServer::start() else {
         return;
     };
-    let repository = std::fs::canonicalize(server.project_dir.path()).expect("a resolved path");
+    let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
     git(&repository, &["init", "-q", "-b", "main"]).await;
     git(&repository, &["config", "user.name", "Test"]).await;
     git(&repository, &["config", "user.email", "test@example.com"]).await;
@@ -512,7 +512,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
 
     // Outside every project, moving it adds its folder as a project.
     let docs = tempfile::tempdir().expect("a folder");
-    let docs = std::fs::canonicalize(docs.path()).expect("a resolved path");
+    let docs = dunce::canonicalize(docs.path()).expect("a resolved path");
     let Response::ThreadCreated(in_docs) = client
         .ok(create(docs.clone(), WorkspaceChoice::Checkout))
         .await
@@ -710,7 +710,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
         ],
     )
     .await;
-    let repository = std::fs::canonicalize(server.project_dir.path()).expect("a resolved path");
+    let repository = dunce::canonicalize(server.project_dir.path()).expect("a resolved path");
     git(&repository, &["clone", "-q", &origin_path, "."]).await;
 
     let mut client = server.connect().await;

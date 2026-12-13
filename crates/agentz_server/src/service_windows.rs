@@ -75,7 +75,7 @@ impl ServiceDefinition {
 
 pub fn current_executable() -> Result<PathBuf> {
     let executable = std::env::current_exe().context("finding this executable")?;
-    Ok(std::fs::canonicalize(&executable).unwrap_or(executable))
+    Ok(dunce::canonicalize(&executable).unwrap_or(executable))
 }
 
 pub fn open_log(path: &Path) -> Result<std::fs::File> {

@@ -309,6 +309,7 @@ impl FakeCli {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_account_reads_a_copy_of_its_login() {
     let fake = FakeCli::new();
@@ -340,7 +341,7 @@ async fn an_account_reads_a_copy_of_its_login() {
              SSH={STAND_IN_SSH_CONNECTION}\nNO_BROWSER=true\nUPDATE=true\n\
              BROWSER={no_browser}\nopen={no_browser}\nxdg-open={no_xdg_open}\n",
             usage = usage_home.display(),
-            working = usage_home.canonicalize().expect("usage home").display(),
+            working = dunce::canonicalize(&usage_home).expect("usage home").display(),
         )
     );
     let copy = usage_login_file(&home);
@@ -389,6 +390,7 @@ async fn an_account_reads_a_copy_of_its_login() {
         .expect("forget again");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn what_the_cli_says_when_it_cant_read() {
     let fake = FakeCli::new();
@@ -474,8 +476,8 @@ fn accounts_keep_their_login_in_their_home() {
         false,
     );
     assert_eq!(
-        command.env.get("GEMINI_HOME").map(String::as_str),
-        Some("/data/accounts/antigravity-acp/2/.gemini")
+        command.env.get("GEMINI_HOME").map(PathBuf::from),
+        Some(home.join(".gemini"))
     );
     assert_eq!(
         command
@@ -562,13 +564,14 @@ fn runs_cli_acp_believing_it_runs_over_ssh() {
         },
     );
     assert_eq!(with_cli.path, agy);
+    let gemini_dir = home.join(".gemini").to_string_lossy().into_owned();
     assert_eq!(
         with_cli.args,
         [
-            "acp",
-            "--disable-telemetry",
-            "--gemini-dir",
-            "/data/accounts/antigravity-acp/2/.gemini",
+            "acp".to_string(),
+            "--disable-telemetry".to_string(),
+            "--gemini-dir".to_string(),
+            gemini_dir,
         ]
     );
     // A real connection's stays.
