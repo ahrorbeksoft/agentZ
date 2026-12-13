@@ -20,6 +20,10 @@ use serde::de::DeserializeOwned;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
+mod bare;
+
+pub use bare::{WebBareConnection, connect_bare};
+
 use crate::web_address::connect_url;
 use crate::{Connection, Events, Parts, REMOTE_WELCOME_TIMEOUT, check_welcome};
 
@@ -56,21 +60,8 @@ pub async fn connect(
     client_version: String,
     machine: Option<String>,
 ) -> Result<WebConnection> {
-    let url = connect_url(address)?;
-    let mut socket = Socket::open(&url)?;
-    let opened = with_timeout(OPEN_TIMEOUT, socket.opened()).await;
-    opened
-        .ok_or_else(|| anyhow!("{address} didn't answer"))?
-        .with_context(|| format!("reaching {address}"))?;
-
+    let (mut socket, device, token) = open_as_device(address, hello).await?;
     let handshake = async {
-        socket.send(&hello)?;
-        let (device, token) = match socket.receive::<NetworkWelcome>().await? {
-            NetworkWelcome::Accepted { device, token } => (device, token),
-            NetworkWelcome::Refused(reason) => return Err(Refused(reason).into()),
-            // Only the answer to `Identify`, which this never sends.
-            NetworkWelcome::Server(_) => anyhow::bail!("the machine answered out of turn"),
-        };
         socket.send(&ClientHello {
             protocol_version: PROTOCOL_VERSION,
             client_version,
@@ -78,10 +69,9 @@ pub async fn connect(
             bare: false,
             machine,
         })?;
-        let welcome = socket.receive::<ServerWelcome>().await?;
-        anyhow::Ok((device, token, welcome))
+        socket.receive::<ServerWelcome>().await
     };
-    let (device, token, welcome) = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
+    let welcome = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
         .await
         .ok_or_else(|| anyhow!("{address} didn't answer in time"))??;
     check_welcome(&welcome)?;
@@ -100,6 +90,33 @@ pub async fn connect(
         device,
         token,
     })
+}
+
+/// Opens a WebSocket to the machine at `address` and says `hello`, which lets the browser in
+/// as a device: its id, and its new token after pairing.
+async fn open_as_device(
+    address: &str,
+    hello: NetworkHello,
+) -> Result<(Socket, DeviceId, Option<String>)> {
+    let url = connect_url(address)?;
+    let mut socket = Socket::open(&url)?;
+    let opened = with_timeout(OPEN_TIMEOUT, socket.opened()).await;
+    opened
+        .ok_or_else(|| anyhow!("{address} didn't answer"))?
+        .with_context(|| format!("reaching {address}"))?;
+    let welcome = async {
+        socket.send(&hello)?;
+        socket.receive::<NetworkWelcome>().await
+    };
+    let welcome = with_timeout(REMOTE_WELCOME_TIMEOUT, welcome)
+        .await
+        .ok_or_else(|| anyhow!("{address} didn't answer in time"))??;
+    match welcome {
+        NetworkWelcome::Accepted { device, token } => Ok((socket, device, token)),
+        NetworkWelcome::Refused(reason) => Err(Refused(reason).into()),
+        // Only the answer to `Identify`, which this never sends.
+        NetworkWelcome::Server(_) => bail!("the machine answered out of turn"),
+    }
 }
 
 /// Carries messages both ways until the socket closes or nothing more is to be sent (the

@@ -61,6 +61,10 @@ pub(crate) struct Skipped {
 impl UpdatePlan {
     pub(crate) fn new(updates: &Updates, cx: &App) -> Self {
         let ready = updates.ready_version().map(str::to_string);
+        // The web app is updated where it's served, so a page of a new version is the update
+        // its machines move to.
+        #[cfg(target_family = "wasm")]
+        let ready = ready.or_else(|| Some(VERSION.to_string()));
         let version = ready.clone().unwrap_or_else(|| VERSION.to_string());
         let app = match &updates.app {
             AppUpdate::Ready { version } => Some(AppPlan::Restarts {
@@ -151,7 +155,8 @@ fn server_row(
         }
     }
     let from = server.server_version().map(str::to_string);
-    let is_local = server.machine() == MachineId::Local;
+    // A browser runs no server of its own: every machine downloads its update.
+    let is_local = server.machine() == MachineId::Local && cfg!(not(target_family = "wasm"));
     let behind_update = ready.filter(|ready| {
         server.needs_update()
             || from

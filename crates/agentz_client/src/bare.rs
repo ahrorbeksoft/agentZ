@@ -6,8 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use agentz_protocol::bare::{
-    BareClientMessage, BareRequest, BareResponse, BareServerMessage, UpdateFailure, UpdateStage,
-    UpdateStep,
+    BareClientMessage, BareRequest, BareResponse, BareServerMessage, UpdateStage, UpdateStep,
 };
 use agentz_protocol::{
     ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome, read_message, write_message,
@@ -20,8 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
 /// How much of a binary [`BareConnection::upload_server`] sends in one frame.
 const UPLOAD_PART_SIZE: usize = 1024 * 1024;
 
-/// A server's answer to a bare request: what it did, or why it didn't.
-pub type BareResult = std::result::Result<BareResponse, UpdateFailure>;
+pub use agentz_protocol::bare::BareResult;
 
 trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
