@@ -1,7 +1,9 @@
 //! `agentz-server update`: has the running server hand off to the binary installed at its
 //! path, or with `--latest [version]` download that release's server itself first (round
 //! topic 8 A in `design/updates/`), printing each step. It speaks the bare protocol, so a
-//! newer binary can update an older server whatever their protocol versions.
+//! newer binary can update an older server whatever their protocol versions. A server that
+//! can't hand off restarts into the new binary instead, continuing its turns (round topic 8 A
+//! in `design/windows/`).
 
 use std::time::{Duration, Instant};
 
@@ -30,17 +32,13 @@ pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<Strin
         };
     };
     let old_pid = connection.welcome().pid;
-    if !connection
+    // One that can't hand off restarts into the new binary, continuing its turns (round
+    // topic 8 A in `design/windows/`).
+    let restarts = !connection
         .welcome()
         .capabilities
         .iter()
-        .any(|capability| capability == CAPABILITY_HAND_OFF)
-    {
-        bail!(
-            "the server (pid {old_pid}) can't hand off. `agentz-server stop` stops it, ending \
-             its terminals and turns"
-        );
-    }
+        .any(|capability| capability == CAPABILITY_HAND_OFF);
     let result = match latest {
         Some(version) => {
             let mut printer = StepPrinter::default();
@@ -59,7 +57,7 @@ pub(crate) async fn update(stop_running_turns: bool, latest: Option<Option<Strin
     drop(connection);
     match outcome(result, old_pid)? {
         Some(message) => println!("{message}"),
-        None => wait_for_new_server(&socket, old_pid).await?,
+        None => wait_for_new_server(&socket, old_pid, restarts).await?,
     }
     Ok(())
 }
@@ -71,7 +69,7 @@ async fn connect(socket: &std::path::Path) -> Result<Option<BareConnection>> {
 /// What to print when the server didn't hand off, `None` when it did, or why it failed.
 fn outcome(result: BareResult, old_pid: u32) -> Result<Option<String>> {
     match result {
-        Ok(BareResponse::HandedOff) => Ok(None),
+        Ok(BareResponse::HandedOff | BareResponse::Restarted) => Ok(None),
         Ok(BareResponse::AlreadyCurrent(version)) => Ok(Some(format!(
             "The server (pid {old_pid}) already runs agentZ {version}."
         ))),
@@ -80,9 +78,40 @@ fn outcome(result: BareResult, old_pid: u32) -> Result<Option<String>> {
              running in {}. `agentz-server update --stop-running-turns` stops them and updates",
             threads.join(", ")
         ),
+        Ok(BareResponse::WouldRestart { turns, terminals }) => bail!(
+            "the server (pid {old_pid}) wasn't updated: it can't hand off, so updating restarts \
+             it, which stops {}. Turns continue once it's back, agent CLIs in terminals resume \
+             their sessions and shells start fresh. `agentz-server update \
+             --stop-running-turns` restarts it",
+            restart_stops(&turns, terminals)
+        ),
         Ok(response) => bail!("unexpected response: {response:?}"),
+        Err(failure) if failure.stage == UpdateStage::Restart => bail!(
+            "the server (pid {old_pid}) stopped to update, but {}",
+            failure.message
+        ),
         Err(failure) => Err(failure_message(&failure, Some(old_pid))),
     }
+}
+
+/// What a restart stops, in words: "the turns in Fix the build and Tidy up, and 3 terminals".
+fn restart_stops(turns: &[String], terminals: u32) -> String {
+    let mut stops = Vec::new();
+    if !turns.is_empty() {
+        let threads = turns.join(", ");
+        stops.push(if turns.len() == 1 {
+            format!("the turn in {threads}")
+        } else {
+            format!("the turns in {threads}")
+        });
+    }
+    if terminals > 0 {
+        stops.push(format!(
+            "{terminals} terminal{}",
+            if terminals == 1 { "" } else { "s" }
+        ));
+    }
+    stops.join(" and ")
 }
 
 fn failure_message(failure: &UpdateFailure, old_pid: Option<u32>) -> anyhow::Error {
@@ -91,6 +120,7 @@ fn failure_message(failure: &UpdateFailure, old_pid: Option<u32>) -> anyhow::Err
         UpdateStage::Checksum => "the download didn't match the release's checksums",
         UpdateStage::Install => "installing the server failed",
         UpdateStage::HandOff => "handing off failed",
+        UpdateStage::Restart => "restarting failed",
     };
     match old_pid {
         Some(pid) => anyhow::anyhow!(
@@ -103,18 +133,29 @@ fn failure_message(failure: &UpdateFailure, old_pid: Option<u32>) -> anyhow::Err
 
 /// The new server listens on the same socket; the old one may still accept a connection as it
 /// exits.
-async fn wait_for_new_server(socket: &std::path::Path, old_pid: u32) -> Result<()> {
+async fn wait_for_new_server(
+    socket: &std::path::Path,
+    old_pid: u32,
+    restarted: bool,
+) -> Result<()> {
     let deadline = Instant::now() + TAKEOVER_TIMEOUT;
     loop {
         if let Some(connection) = connect(socket).await.ok().flatten()
             && connection.welcome().pid != old_pid
         {
-            println!(
-                "Updated the server: pid {old_pid} handed its terminals and agents to pid {} \
-                 ({}).",
-                connection.welcome().pid,
-                connection.welcome().server_version
-            );
+            let new_pid = connection.welcome().pid;
+            let version = &connection.welcome().server_version;
+            if restarted {
+                println!(
+                    "Updated the server: pid {old_pid} restarted as pid {new_pid} ({version}), \
+                     which continues its turns."
+                );
+            } else {
+                println!(
+                    "Updated the server: pid {old_pid} handed its terminals and agents to pid \
+                     {new_pid} ({version})."
+                );
+            }
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -191,6 +232,9 @@ impl StepPrinter {
             UpdateStep::Verifying => println!("Checking it against the release's SHA256SUMS…"),
             UpdateStep::Installing => println!("Installing it over the server's binary…"),
             UpdateStep::HandingOff => println!("Handing the terminals and agents to it…"),
+            UpdateStep::Restarting => {
+                println!("Restarting into it, since the server can't hand off…")
+            }
         }
         self.last = Some(step);
     }

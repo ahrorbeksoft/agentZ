@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account Sync Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="account-sync" data-title="Account sync and the HTTPS exit">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Account sync <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>You asked for two things that work apart or together (your spec is <code>design/account-sync/spec.md</code>):</p>
+<ol><li><b>Account sync:</b> an account you logged in on one of your machines runs on your other machines too, without logging in there, and stays logged in as its login renews. For Claude (its long-lived login from <code>claude setup-token</code>), Codex (<code>auth.json</code>, renewed only on the machine it came from), Devin (<code>credentials.toml</code>) and API keys. <b>Antigravity’s login never leaves its machine.</b></li>
+<li><b>An HTTPS exit:</b> an account on another machine (a VPS) can send its AI traffic out through the first machine’s internet connection, while git, cargo, npm and apt still go direct at the VPS’s speed. Any account can use it, Antigravity’s included.</li></ol>
+<p><b>What stays fixed</b> (your hard rules): the exit only tunnels; it never reads, changes or answers the vendors’ traffic. Every CLI runs unchanged and speaks TLS straight to its vendor. No vendor address is pointed at agentZ, and nothing switches accounts when a limit is hit. The exit lets through only the agents’ own hosts (topic 9), listens only on this network or Tailscale, and needs a password per machine it serves. The CLI behaviors you verified (the proxy variables, Claude’s token without email and plan, Codex’s <code>"refresh_token": ""</code>, Devin’s one file) are built on as they are.</p>
+<p><b>Where the options come from.</b> Neither Zed, t3code nor herdr syncs logins or runs a proxy, so the options reuse agentZ’s own screens: the account card and its ⋯ menu, its “When a limit is reached” row, Settings › Sharing’s switches and its devices list with Revoke (t3code’s Sharing &amp; access), and today’s terminal and browser logins (t3code’s codeLogin). Options marked <b>new</b> come from none of them. Topics 7–11 are choices about how it behaves, drawn as small diagrams.</p>
+<p><b>The mocks</b> are your own machines: <b>This Mac</b> at home, where the accounts were logged in; <b>proton</b>, a VPS on your tailnet; <b>devbox1</b>, a Linux box at home over SSH; <b>studio</b>, switched off. Nothing syncs or exits while This Mac sleeps, whatever you pick. Today’s images are rendered from the app’s own code.</p>`;
+</script>
+<script src="../network-access/mock-network.js"></script>
+<script src="mock-sync.js"></script>
+<script src="topics-source.js"></script>
+<script src="topics-target.js"></script>
+<script src="topics-sharing.js"></script>
+<script src="topics-behavior.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

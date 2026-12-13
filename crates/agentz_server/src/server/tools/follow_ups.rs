@@ -112,13 +112,18 @@ impl Server {
                     (self.task_notice(&tasks), from, tasks)
                 }
             };
+            // A continuation a restart cut short before the agent answered goes again, shown
+            // once.
+            let again = from == ThreadCreator::Server && self.take_shown_continuation(thread_id);
             let Some(thread) = self.threads.get_mut(&thread_id) else {
                 continue;
             };
             // The tasks count as told once the agent has the notice
             // (`AgentThreadEvent::TaskNoticeSent`), not while it waits in the thread or in
             // the turn: a restart then would lose it.
-            if ended_tasks.is_empty() {
+            if again {
+                thread.send_again_from(text, from);
+            } else if ended_tasks.is_empty() {
                 thread.send_from(text, from);
             } else if steers {
                 // Not the user's message, so not in their queue: it shows in the thread once
@@ -144,7 +149,7 @@ impl Server {
                 let outcome = thread
                     .and_then(|thread| thread.task.as_ref())
                     .and_then(|task| task.outcome.as_ref());
-                let mut label = format!("Delegated task {}", task.0);
+                let mut label = projects::notice_label(task);
                 if let Some(thread) = thread {
                     label.push_str(&format!(" ({})", thread.title));
                 }

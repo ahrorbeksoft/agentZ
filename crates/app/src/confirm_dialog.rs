@@ -289,6 +289,25 @@ impl ConfirmRequest {
         }
     }
 
+    /// Update Server on servers that can't hand off (round topic 8 A in `design/windows/`):
+    /// updating restarts them, and `message` says what that stops and how it comes back.
+    pub fn restart_to_update(
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Warning,
+            title: title.into(),
+            message: message.into(),
+            detail: None,
+            confirm_label: "Restart and Update".into(),
+            cancel_label: "Cancel".into(),
+            on_confirm: Rc::new(on_confirm),
+            check: None,
+        }
+    }
+
     /// Settings › Storage's Clear on the registry's cache or the server's log.
     pub fn clear_storage(
         title: impl Into<SharedString>,

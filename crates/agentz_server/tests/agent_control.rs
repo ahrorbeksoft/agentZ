@@ -127,6 +127,7 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
             agent_cli_home: None,
             title_generation_path: None,
             keep_awake: Vec::new(),
+            restarts_to_update: false,
             listener: None,
             handed_over: None,
         },

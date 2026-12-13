@@ -37,6 +37,7 @@ use util::ResultExt as _;
 mod local_ipc;
 mod mcp_bridge;
 mod pair_command;
+mod restart_command;
 mod server_requests;
 mod service_commands;
 mod status;
@@ -94,9 +95,12 @@ enum Command {
     Stop,
     /// Asks the running server to hand its terminals and agents to the binary installed at its
     /// path now and exit, as Update Server does in the app. When handing off fails, the old
-    /// server keeps running.
+    /// server keeps running. A server that can't hand off (Windows) restarts into the new
+    /// binary instead, continuing its turns; when that doesn't start, the binary before is put
+    /// back and started.
     Update {
-        /// Stops turns that can't be handed over instead of refusing to update.
+        /// Stops turns that can't be handed over instead of refusing to update; for a server
+        /// that restarts, its turns (continued after) and terminals.
         #[arg(long)]
         stop_running_turns: bool,
         /// First has the server download the newest release's server (or VERSION's), check it
@@ -373,6 +377,7 @@ async fn serve(
             Arc::new(ReqwestClient::new())
         }
     };
+    let executable = std::env::current_exe().context("finding this executable")?;
     let server = agentz_server::start(
         tokio::runtime::Handle::current(),
         ServerConfig {
@@ -383,7 +388,7 @@ async fn serve(
             shell_environment_ready,
             custom_agents,
             agent_control: Some(AgentControl {
-                executable: std::env::current_exe().context("finding this executable")?,
+                executable: executable.clone(),
                 socket: socket.to_path_buf(),
             }),
             hands_pages_to_clients: agentz_server::browser::hands_pages_to_clients(),
@@ -391,6 +396,8 @@ async fn serve(
             agent_cli_home: None,
             title_generation_path: None,
             keep_awake: agentz_server::KeepAwakeCommand::system(),
+            // Where it can't hand off, its `run` below starts the new server.
+            restarts_to_update: true,
             #[cfg(unix)]
             listener: Some(listener.as_raw_fd()),
             #[cfg(unix)]
@@ -413,12 +420,14 @@ async fn serve(
         server.taken_over();
         write_pid_file()?;
     }
-    let pid_file = paths::server_pid_file();
     log::info!(
         "agentz-server {VERSION} listening on {} (pid {})",
         socket.display(),
         std::process::id()
     );
+    // The binary an update set aside, which the server before ran from (round topic 8 A in
+    // `design/windows/`).
+    agentz_server::previous_binary::remove_when_unused(executable);
 
     #[cfg(unix)]
     let mut terminate = {
@@ -444,16 +453,23 @@ async fn serve(
         }
     }
 
+    // A server that can't hand off restarts to update: with its socket let go of, its
+    // binary starts the new one (round topic 8 A in `design/windows/`).
+    if let Some(restart) = server.take_restart() {
+        drop(listener);
+        #[cfg(unix)]
+        std::fs::remove_file(socket).log_err();
+        remove_own_pid_file();
+        restart_command::carry_out(restart, socket).await;
+        log::info!("stopped");
+        return Ok(());
+    }
     // A server that took over listens on it now, and writes its own pid file: checking the
     // file's pid before removing it would race with that write and remove the new one's.
     if !server.handed_off() {
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
-        if std::fs::read_to_string(&pid_file).ok().as_deref()
-            == Some(&std::process::id().to_string())
-        {
-            std::fs::remove_file(&pid_file).log_err();
-        }
+        remove_own_pid_file();
     }
     log::info!("stopped");
     Ok(())
@@ -469,7 +485,8 @@ fn write_pid_file() -> Result<()> {
         .with_context(|| format!("writing {}", pid_file.display()))
 }
 
-/// Removes the pid file this server wrote, when it couldn't listen after all.
+/// Removes the pid file this server wrote, when it couldn't listen after all or as it stops,
+/// unless it names a server that started since.
 fn remove_own_pid_file() {
     let pid_file = paths::server_pid_file();
     if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
@@ -558,8 +575,23 @@ fn start() -> Result<()> {
         }
         log::warn!("starting the server by itself");
     }
-    let log = service::open_log(&log_path)?;
     let executable = std::env::current_exe().context("finding this executable")?;
+    let mut child = spawn_server(&executable)?;
+    wait_for_socket(&socket, START_TIMEOUT, || {
+        match child.try_wait().context("waiting for the server")? {
+            Some(status) => bail!("the server exited ({status}); see {}", log_path.display()),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Starts `executable run` in the background, its output going to the log.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "runs before any async runtime (`start`) or on a blocking thread (a restart)"
+)]
+fn spawn_server(executable: &Path) -> Result<std::process::Child> {
+    let log = service::open_log(&paths::server_log_file())?;
     let mut command = std::process::Command::new(executable);
     command
         .arg("run")
@@ -574,17 +606,44 @@ fn start() -> Result<()> {
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
+    stop_std_handles_inheriting();
+    #[cfg(windows)]
     command.creation_flags(
         windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
             | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
     );
-    let mut child = command.spawn().context("starting the server")?;
-    wait_for_socket(&socket, START_TIMEOUT, || {
-        match child.try_wait().context("waiting for the server")? {
-            Some(status) => bail!("the server exited ({status}); see {}", log_path.display()),
-            None => Ok(()),
+    command
+        .spawn()
+        .with_context(|| format!("starting {} run", executable.display()))
+}
+
+/// Keeps this process's own input and output from the server it starts. Windows hands a child
+/// every handle its parent marked inheritable, not only the ones it's given, so a server
+/// started by `start` whose output a script or the app reads held that pipe open for as long
+/// as it ran, and the reader, waiting for the end of the output, never returned. The server
+/// gets its own handles (the log, nothing to read) explicitly.
+#[cfg(windows)]
+fn stop_std_handles_inheriting() {
+    use windows_sys::Win32::Foundation::{
+        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: only reads which handle this process has.
+        let handle = unsafe { GetStdHandle(which) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue;
         }
-    })
+        // SAFETY: the handle is this process's own, and only its inherit flag changes.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            log::warn!(
+                "couldn't keep a standard handle from the server: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
 }
 
 /// Frees the console when no other process shares it: one Windows opened for this process

@@ -103,7 +103,6 @@ impl Server {
                 id,
                 request: Request::ThreadDiff { thread_id, scope },
             } => self.thread_diff(client, id, thread_id, scope),
-            #[cfg(unix)]
             Input::Request {
                 client,
                 id,
@@ -112,7 +111,7 @@ impl Server {
                         stop_running_turns,
                         executable,
                     },
-            } => self.hand_off(client, id, stop_running_turns, executable),
+            } => self.update_server(client, id, stop_running_turns, executable),
             Input::Request {
                 client,
                 id,
@@ -863,7 +862,7 @@ impl Server {
                 self.stopping = true;
                 Ok(Response::Ok)
             }
-            Request::HandOff { .. } => Err(anyhow!("this server can't hand off")),
+            Request::HandOff { .. } => Err(anyhow!("updating is handled separately")),
             Request::ListTools { caller } => Ok(Response::Tools(self.tool_definitions(caller))),
             Request::SetMachineIcon(icon) => {
                 machine_kind::save_choice(&self.data_dir.join("machine.json"), icon.clone())?;

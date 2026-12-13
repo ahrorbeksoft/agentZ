@@ -157,3 +157,47 @@ async fn a_transcript_load_keeps_what_was_added_while_reading() {
         }]
     );
 }
+
+/// Stop ends the turn even when the agent never answers its prompt once asked to: after
+/// [`STOP_TIMEOUT`] the turn ends as stopped, and the answer that comes later doesn't end the
+/// next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_a_turn_the_agent_doesnt_stop() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("ignore-cancel".into()));
+    thread.wait_until(|thread| thread.is_working()).await;
+    thread.update(|thread| thread.cancel());
+    // The agent doesn't answer, so the turn runs on until the timeout.
+    thread.handle_messages_for(Duration::from_secs(1)).await;
+    assert!(thread.thread.is_working());
+    thread
+        .wait_up_to(STOP_TIMEOUT + Duration::from_secs(5), |thread| {
+            !thread.is_working()
+        })
+        .await;
+    let turn = thread
+        .thread
+        .state
+        .finished_turns
+        .last()
+        .expect("the stopped turn");
+    assert_eq!(turn.outcome, TurnOutcome::Stopped);
+    assert!(thread.thread.state.turn_error.is_none());
+
+    // The next prompt brings the old one's late answer first, which ends nothing.
+    assert_eq!(
+        finish_turn(&mut thread, "hello").await,
+        TurnOutcome::Completed
+    );
+    assert_eq!(
+        last_agent_message(&thread.thread).as_deref(),
+        Some("Echo: hello")
+    );
+    assert_eq!(thread.thread.state.finished_turns.len(), 2);
+}

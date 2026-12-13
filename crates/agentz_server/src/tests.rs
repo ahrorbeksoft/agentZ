@@ -179,6 +179,7 @@ impl TestServer {
             agent_cli_home: Some(data_dir.path().to_path_buf()),
             title_generation_path: None,
             keep_awake: Vec::new(),
+            restarts_to_update: false,
             #[cfg(unix)]
             listener: None,
             #[cfg(unix)]

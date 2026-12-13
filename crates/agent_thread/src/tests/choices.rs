@@ -319,3 +319,50 @@ async fn a_first_message_sent_while_connecting_names_its_turns_model() {
     assert_eq!(turn.effort.as_deref(), Some("High"));
     assert!(turn.model_changes.is_empty());
 }
+
+/// A loaded session opens on the agent's own settings (Claude Agent's "Default" effort), and a
+/// message sent once it's ready, while the thread's choices still go back (the server's
+/// continuation after a restart), waits for them: its turn runs on them, and is named by them
+/// rather than by the agent's own, which showed as a change of effort between two turns.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_while_choices_go_back_names_its_turn_by_them() {
+    let history_dir = tempfile::tempdir().expect("temp dir");
+    let history_file = history_dir
+        .path()
+        .join("history.json")
+        .to_string_lossy()
+        .into_owned();
+    let Some(command) = slow_model_agent(&[history_file]) else {
+        return;
+    };
+    let mut first = start(command.clone(), None);
+    first.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: choose("opus", "high"),
+        })
+    });
+    assert_eq!(
+        reply_to(&mut first, "settings").await,
+        "Settings: opus high"
+    );
+    let transcript = Transcript::from(first.thread.transcript().expect("the conversation"));
+    drop(first);
+
+    let mut second = start(command, Some(acp::SessionId::new("session-1")));
+    second.update(|thread| thread.restore_transcript(transcript));
+    second
+        .wait_until(|thread| {
+            thread.status() == &ConnectionStatus::Ready && thread.choices_run.is_some()
+        })
+        .await;
+    assert_eq!(
+        reply_to(&mut second, "settings").await,
+        "Settings: opus high"
+    );
+    let turn = second.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.model.as_deref(), Some("Opus"));
+    assert_eq!(turn.effort.as_deref(), Some("High"));
+    let message = second.thread.entries().len() - 2;
+    assert_eq!(second.thread.model_switch(message), None);
+}

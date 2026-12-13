@@ -34,7 +34,9 @@ mod message_search;
 mod network;
 pub mod orchestration_instructions;
 mod pages;
+pub mod previous_binary;
 mod repositories;
+pub mod restart_update;
 pub mod self_update;
 mod server;
 #[cfg(unix)]
@@ -104,6 +106,10 @@ pub struct ServerConfig {
     /// The commands that keep the machine awake while agents work, tried in order
     /// ([`KeepAwakeCommand::system`]). Empty lets it sleep.
     pub keep_awake: Vec<KeepAwakeCommand>,
+    /// Whether Update Server restarts the server when it can't hand off: its binary's `run`
+    /// starts the new one ([`restart_update`]). A server run in-process, with nothing to start
+    /// another, fails to hand off instead.
+    pub restarts_to_update: bool,
     /// The socket clients connect to, handed with the terminals to a newer server
     /// ([`agentz_protocol::Request::HandOff`]). `None` can't hand off.
     #[cfg(unix)]
@@ -144,6 +150,7 @@ pub struct ServerHandle {
     next_client_id: Arc<AtomicU64>,
     stopped: tokio::sync::watch::Receiver<bool>,
     handed_off: Arc<AtomicBool>,
+    restart: restart_update::RestartSlot,
     update: Arc<self_update::UpdateContext>,
     /// Where a launcher running the server notes itself ([`service::running_launcher`]).
     data_dir: PathBuf,
@@ -210,8 +217,11 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
     #[cfg(unix)]
     util::increase_open_file_limit().log_err();
     let machine = machine_info(&config.data_dir)?;
+    // Without it, Update Server restarts the server ([`restart_update`]).
     #[cfg(unix)]
-    let can_hand_off = config.listener.is_some() && config.agent_control.is_some();
+    let can_hand_off = config.listener.is_some()
+        && config.agent_control.is_some()
+        && !restart_update::hand_off_disabled();
     #[cfg(not(unix))]
     let can_hand_off = false;
     let welcome = ServerWelcome {
@@ -270,6 +280,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             network.clone(),
         )?
     };
+    let restart = server.restart_slot();
     runtime.spawn(async move {
         server.run(inbox).await;
         stopped_sender.send_replace(true);
@@ -281,6 +292,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         next_client_id,
         stopped,
         handed_off,
+        restart,
         update,
         data_dir,
     };
@@ -345,6 +357,13 @@ impl ServerHandle {
     /// which listens on the socket now.
     pub fn handed_off(&self) -> bool {
         self.handed_off.load(Ordering::Acquire)
+    }
+
+    /// The restart the server stopped for, to update a server that can't hand off: the
+    /// binary's `run` starts the new server once this one has let go of its socket
+    /// ([`restart_update`]).
+    pub fn take_restart(&self) -> Option<restart_update::Restart> {
+        self.restart.lock().ok()?.take()
     }
 
     /// Runs `run` on the server, between its inputs, and returns what it returned.

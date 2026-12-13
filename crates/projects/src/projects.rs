@@ -18,7 +18,9 @@ pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of,
 pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
-pub use task::{QueuedStart, RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome};
+pub use task::{
+    QueuedStart, RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
+};
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,
     TerminalCommand, Thread, UnsentMention,

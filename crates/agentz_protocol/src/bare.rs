@@ -38,7 +38,9 @@ pub enum BareRequest {
         data: String,
     },
     /// Hands the terminals and agents to the binary installed at the server's path now, and
-    /// exits (`Request::HandOff`).
+    /// exits (`Request::HandOff`). A server that can't hand off restarts into it instead
+    /// ([`BareResponse::Restarted`]), only with `stop_running_turns`, since that stops its
+    /// turns and terminals ([`BareResponse::WouldRestart`]).
     HandOff { stop_running_turns: bool },
 }
 
@@ -56,6 +58,14 @@ pub enum BareServerMessage {
 pub enum BareResponse {
     /// The new server took over and listens on the socket now; this one exits.
     HandedOff,
+    /// The server can't hand off, so it stopped and started the new binary at its path, which
+    /// listens on the socket now and continues the turns it cut short.
+    Restarted,
+    /// Nothing was done: the server can't hand off, so updating restarts it, which stops these
+    /// threads' turns (continued once it's back) and this many terminals (agent CLIs come back
+    /// with their sessions, shells start fresh). Asked again with `stop_running_turns`, it
+    /// restarts.
+    WouldRestart { turns: Vec<String>, terminals: u32 },
     /// Nothing was done: turns that can't be handed over run in these threads.
     TurnsRunning(Vec<String>),
     /// [`BareRequest::UpdateTo`] found the server runs that version already.
@@ -75,6 +85,8 @@ pub enum UpdateStep {
     Verifying,
     Installing,
     HandingOff,
+    /// Stopping and starting the new binary, for a server that can't hand off.
+    Restarting,
 }
 
 /// Why an update didn't happen. The server keeps running the old binary.
@@ -102,4 +114,7 @@ pub enum UpdateStage {
     Install,
     /// The new server didn't take over, and the old one keeps its terminals and agents.
     HandOff,
+    /// The new server didn't start after a restart: the binary before was put back and
+    /// started again, and continues the turns.
+    Restart,
 }

@@ -50,7 +50,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   completions were seen, saved machines.
 - **Lifetimes.** The app starts this Mac's server on demand, detached; quitting the app leaves it
   running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
-  it over (below), as `agentz-server update` does; `agentz-server stop` stops it for good.
+  it over (below), as `agentz-server update` does, or restarts it where it can't hand off
+  (Windows; Updating by restarting, under Machines); `agentz-server stop` stops it for good.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
@@ -301,7 +302,9 @@ server's designated requirement, so it survives updates as the app's does.
   too-old server, which lose their own machine marks (offline and attention marks stay).
   Hovering it lists what it reaches ("This app 0.5.0 → 0.5.1", "This Mac … Its server, with
   the app", "devbox1 0.4.9 → 0.5.1"); clicking opens "Update 3 machines?" with each one's
-  versions, the app "restarts last", the turns running on each, the machines skipped with why
+  versions, the app "restarts last", the turns running on each (on a server that restarts
+  to update, "restarts, stopping …", Updating by restarting under Machines), the machines
+  skipped with why
   (switched off, offline, connecting, this app when it doesn't update itself), and "Nothing
   stops: running turns and terminals carry over to the new servers." Servers move to the
   app's update, or without one to the binary installed beside them: other machines first,
@@ -1447,9 +1450,13 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   each once the one before
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
-  the model as it was, and the turn ran on it. A change of the user's ends that and goes as
-  they pick it. The context ring's last fill is kept there too, to show while the session
-  loads again.
+  the model as it was, and the turn ran on it. A turn whose prompt waited for them (sent
+  while the session opened, or once it was ready but the settings were still going back, as
+  the server's continuation after a restart is) is named by what the session has as its
+  prompt goes (`name_waiting_turn`), not by the agent's defaults it started on: those showed
+  as a "High → Default" divider before a continued turn that ran on High. A change of the
+  user's ends that and goes as they pick it. The context ring's last fill is kept there too,
+  to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
   `render_lost_history_notice`; feedback entry 23, option B): a thread whose session doesn't
@@ -2259,9 +2266,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   until then. Claude takes it in at its next step, at once while a command runs, which goes
   on in the background (see Steer); one cancelled before goes after the turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
-- **Stop** (`AgentThread::cancel`; Zed's `cancel_inner`): Stop sends `session/cancel` and the
-  turn ends when the agent answers its prompt as cancelled. Stopping work of the agent's own
-  (no prompt in flight) ends it as stopped at once, and the agent reports what it does next.
+- **Stop** (`AgentThread::cancel`, `agent_thread/src/prompt_answers.rs`; Zed's
+  `cancel_inner`): Stop sends `session/cancel` and the turn ends when the agent answers its
+  prompt as cancelled. An agent that doesn't answer within `STOP_TIMEOUT` (5 seconds; Claude
+  Agent retrying a request it can't make while the network is down kept a turn running
+  through every Stop) has its turn end as stopped without the answer, as Zed ends a stopped
+  turn at once; each prompt is numbered, and an answer that comes after its turn ended ends
+  nothing, nor takes a checkpoint of its own. A prompt still waiting for the session's
+  settings never goes, and its turn ends at once. Stopping work of the agent's own (no prompt
+  in flight) ends it as stopped at once, and the agent reports what it does next.
 - **Images** (`attachment_image.rs`, `attachment_image/image_viewer.rs`, `agent_view/images.rs`,
   `server/attachment_requests.rs`; t3code's attachments and
   `ExpandedImageDialog`): every image in a thread is kept by its server, so every client sees
@@ -3780,7 +3793,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   result, and for several "4 subthreads finished · 1 failed" (the failures in red), which
   opens to a row each, the first 6, then "Show 12 more". A row has the task's end
   ("Subthread finished: <title>"), the lines it changed, how long it ran and Open, and opens
-  to its summary.
+  to its summary. The end is the one the notice told (`projects::announced_end`, from its
+  "[failed, …]"), so a task sent more work since, which runs again or ended otherwise, still
+  shows how it ended then.
 - **Working while they work** (`subthreads_at_work`, `render_thinking_row`;
   `design/subthreads-3` topic 1 B): once the parent's turn ends while subthreads it started
   still work, its conversation goes on ending with the thinking row, "Waiting on 3
@@ -4063,8 +4078,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   unpacked in `remote-servers/<tag>/` in the data directory, older releases' removed.
 - **Updates**: an older server keeps running beside the new binary (over SSH told by the
   installed SHA-256, on this Mac by the binary's modification time); the title bar's Update
-  covers it (Releases and installing) and Settings › Machines offers Update Server (Restart Server… for servers without the
-  `hand_off` capability). When handing off fails, the old server keeps running its terminals
+  covers it (Releases and installing) and Settings › Machines offers Update Server, which
+  restarts a server without the `hand_off` capability (Updating by restarting, below). When
+  handing off fails, the old server keeps running its terminals
   and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
   (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the
   old server now? [y/N]", `design/planned-ui` topic 15 A): "Couldn't hand over to the new
@@ -4155,10 +4171,57 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
   reconnect when their connection closes; follow-ups go in the manifest. While handing off,
   changes to a paused thread are refused.
+- **Updating by restarting** (`restart_update.rs`, `server/restart_update.rs`,
+  `restart_command.rs`, `previous_binary.rs`; the app's `settings_page/restart_updates.rs`;
+  `design/windows/` topic 8 A, t3code's restart and `RestartContinuation.ts`): a server that
+  can't hand off live (Windows has no way to pass its pipes and consoles on; on Unix
+  `AGENTZ_NO_HAND_OFF` makes one, for tests) doesn't advertise `hand_off`, and when its
+  binary runs it (`ServerConfig::restarts_to_update`; one run in-process, as the library's
+  tests run it, has nothing to start another and fails to hand off as before) every update
+  (`Request::HandOff`, `BareRequest::HandOff` and `UpdateTo`, so `agentz-server update` and
+  `update --latest`, Update Server and Update All) restarts it instead. Without
+  `stop_running_turns` it does nothing and answers what a restart would stop
+  (`Response::WouldRestart`, `BareResponse::WouldRestart`: the threads whose turns run and how
+  many terminals run). With it, the server notes the restart (`ServerHandle::take_restart`)
+  and stops as a restart does, noting the turns it cuts short; its binary's `run` then lets go
+  of the socket (and its pid file), starts the new binary at the same path (or the one the
+  client named, the app's for This Mac) as `start` does, waits up to 30 seconds for it to
+  listen, and only then answers the clients that asked (`Response::Ok`,
+  `BareResponse::Restarted`). The new server continues the cut-short turns (Continuing after
+  restarts, below), brings agent CLIs in terminals back with their sessions and starts plain
+  shells fresh in their folders (Resuming agents after a restart, under Terminals). A new
+  server that exits or doesn't listen is stopped, the binary before is put back and started,
+  and the clients hear why (`UpdateStage::Restart`: "the new server didn't start: … The
+  binary before is back at … and runs as pid 5530, continuing the turns"); with no binary
+  before to put back (one replaced by other means), it says no server runs. A running `.exe`
+  can't be overwritten on Windows, only renamed, so every install of a server over a running
+  one (a release's download, an upload, `update --latest` with no server) renames the binary
+  there aside first (`previous_binary::install`: `.agentz-server[.exe].previous` beside it,
+  put back when the rename in fails), from a staged `.agentz-server.new`; the next server to
+  start deletes the copy aside, trying again for a minute while the server before still runs
+  from it (`remove_when_unused`). The boot service's launcher follows the restarted server as
+  it follows a handoff. `agentz-server update` names what a restart stops and goes ahead with
+  `--stop-running-turns`, printing "pid 4121 restarted as pid 5530 (0.5.1), which continues
+  its turns". In the app, Update Server on such a server asks first in the confirm dialog
+  (`ConfirmRequest::restart_to_update`): "Restart the server on win to update?", "It can't
+  hand over live, so updating restarts it, which stops 2 running turns and 5 terminals. Turns
+  continue where they left off, agent CLIs in terminals come back with their sessions, and
+  shells start fresh." (`restart_update_message`, counted as the failed hand-off's dialog
+  counts them), with Restart and Update or Cancel; once it's back, a failure shows its reason
+  ("Couldn't update the server on win"). Update All hands off the servers that can at once and
+  asks about the rest together ("Restart 2 servers to update?", what stops on each), then
+  restarts them one machine at a time, each back on its new server before the next. The
+  title bar's Update marks them in its dialog ("restarts, stopping 2 running turns"; its
+  footer: "Running turns and terminals carry over, except on servers that restart: their turns
+  continue after."), which is the question, so its run restarts them without asking again.
+  Tests: `tests/restart_update.rs` (the real binary: one server runs the new binary and the
+  copy aside is removed, a cut-short turn continues, a new binary that doesn't start is
+  replaced by the one before, the launcher follows), `previous_binary`'s own, and the app's
+  `settings_page/tests/server_update.rs` and `updates/tests.rs`.
 - **Continuing after restarts** (`server/restarts.rs`, t3code's `RestartContinuation.ts`,
   `RestartBackgroundNote.ts` and `07_server-updates.md`): nothing tells an agent its turn
-  ended when the server stopped (a crash, Restart Server, `agentz-server stop`, a reboot, or
-  a turn the live handoff couldn't carry), so after every batch the server notes each
+  ended when the server stopped (a crash, Restart Server, `agentz-server stop`, a reboot, an
+  update by restarting, or a turn the live handoff couldn't carry), so after every batch the server notes each
   thread's unfinished work (`note_unfinished_work`, `UnfinishedWork`): its turn, the
   background work its agent left (v2's `background` list, and its own subagents' sessions,
   each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
@@ -4179,7 +4242,14 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
   the user, or an ended task, nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
-  continuation's turn and starts over with the user's. A continued task stays open and reports
+  continuation's turn and starts over with the user's. A continuation a restart cut short
+  before the agent produced anything (the thread's last message is still it,
+  `UnfinishedWork::unanswered_continuation`) goes to the agent again as that message
+  (`AgentThread::send_again_from`), shown once, and still counts. The continued session gets
+  the thread's model, effort and mode back before the continuation goes (Session settings).
+  The server sends no `session/cancel` as it stops: an agent that resumes a session whose
+  last message got no answer adds its own (Claude Code's "No response requested."). A
+  continued task stays open and reports
   to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
   made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
   end as Interrupted.

@@ -169,6 +169,12 @@ pub enum Response {
     ThreadMarkdown(String),
     /// The titles of the threads whose turns are running.
     TurnsRunning(Vec<String>),
+    /// [`crate::Request::HandOff`] on a server that can't hand off: updating restarts it,
+    /// which stops these threads' turns (continued once it's back) and this many terminals.
+    WouldRestart {
+        turns: Vec<String>,
+        terminals: u32,
+    },
     /// What a finished action did, to show the user.
     Message(String),
     /// The files [`Request::ChangesSinceMessage`] found changed, relative to the thread's folder.

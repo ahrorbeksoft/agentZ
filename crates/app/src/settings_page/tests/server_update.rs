@@ -151,3 +151,145 @@ fn a_server_too_old_to_connect_to_needs_an_update(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Workspace panes running agent CLIs, which a restart stops and brings back.
+fn panes_running_agents(count: u64) -> SpacesSnapshot {
+    use agentz_protocol::layout::{Node, PaneId};
+    use agentz_protocol::spaces::{
+        Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, Space, SpaceId, Tab, TabId,
+    };
+    let folder = std::path::PathBuf::from("/tmp/demo");
+    let panes: Vec<Pane> = (0..count)
+        .map(|index| Pane {
+            id: PaneId(10 + index),
+            content: PaneContent::Terminal(PaneTerminal {
+                folder: folder.clone(),
+                command: None,
+            }),
+            agent: Some(PaneAgent {
+                registry_agent: None,
+                name: "Codex".to_string(),
+                state: PaneAgentState::Working,
+            }),
+            folder: None,
+            program: None,
+            command_line: None,
+        })
+        .collect();
+    SpacesSnapshot {
+        spaces: vec![Space {
+            id: SpaceId(1),
+            name: None,
+            folder,
+            project_id: None,
+            tabs: vec![Tab {
+                id: TabId(2),
+                name: None,
+                root: Node::Pane(PaneId(10)),
+                panes,
+            }],
+            git: None,
+            current: None,
+        }],
+    }
+}
+
+/// A server that can't hand off (round topic 8 A in `design/windows/`) updates by restarting:
+/// Update Server asks first, naming what stops there, and only once asked to does it have the
+/// server restart, telling it to stop what runs.
+#[gpui::test]
+fn a_server_that_cant_hand_off_asks_before_restarting(cx: &mut TestAppContext) {
+    // Each update asked of the server: whether it said to stop what runs.
+    let asked: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            panes_running_agents(2),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_server_version_for_test("0.4.2");
+            let asked = asked.clone();
+            client.answer_for_test(move |request| match request {
+                Request::HandOff {
+                    stop_running_turns, ..
+                } => {
+                    asked.borrow_mut().push(*stop_running_turns);
+                    Some(Response::Ok)
+                }
+                _ => None,
+            });
+            client.set_online_for_test(cx);
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    assert!(client.read_with(cx, |client, _| client.restarts_to_update()));
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
+    cx.update(|_, cx| {
+        let confirms = confirms.clone();
+        cx.subscribe(&page, move |_, event: &SettingsPageEvent, _| {
+            if let SettingsPageEvent::Confirm(request) = event {
+                confirms.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    page.update_in(cx, |page, window, cx| {
+        page.update_server(client.clone(), window, cx)
+    });
+    cx.run_until_parked();
+    let request = confirms.borrow_mut().pop().expect("restarting asks first");
+    assert_eq!(
+        request.title.as_ref(),
+        "Restart the server on This Mac to update?"
+    );
+    assert_eq!(
+        request.message.as_ref(),
+        "It can't hand over live, so updating restarts it, which stops 2 terminals. Turns \
+         continue where they left off, agent CLIs in terminals come back with their sessions, \
+         and shells start fresh."
+    );
+    assert_eq!(request.confirm_label.as_ref(), "Restart and Update");
+    assert_eq!(request.cancel_label.as_ref(), "Cancel");
+    // Nothing is asked of the server until the user says so.
+    assert!(asked.borrow().is_empty());
+
+    cx.update(|window, cx| (request.on_confirm)(window, cx));
+    cx.run_until_parked();
+    assert_eq!(*asked.borrow(), vec![true]);
+}
+
+/// The confirmation counts what restarting stops on each machine, in words.
+#[test]
+fn restarting_to_update_says_what_stops() {
+    use crate::settings_page::{RestartStops, restart_update_message};
+    let stops = |machine: &str, turns, terminals| RestartStops {
+        machine: machine.to_string().into(),
+        turns,
+        terminals,
+    };
+    let (title, message) = restart_update_message(&[stops("win", 2, 5)]);
+    assert_eq!(title, "Restart the server on win to update?");
+    assert!(
+        message.contains("which stops 2 running turns and 5 terminals. Turns continue"),
+        "{message}"
+    );
+    let (_, message) = restart_update_message(&[stops("win", 0, 0)]);
+    assert_eq!(
+        message,
+        "It can't hand over live, so updating restarts it. Nothing runs there now."
+    );
+    let (title, message) = restart_update_message(&[stops("win", 1, 0), stops("box", 0, 0)]);
+    assert_eq!(title, "Restart 2 servers to update?");
+    assert!(
+        message.starts_with(
+            "They can't hand over live, so each restarts in turn: win stops 1 running turn; \
+             nothing runs on box."
+        ),
+        "{message}"
+    );
+}
