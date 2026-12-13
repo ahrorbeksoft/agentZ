@@ -512,4 +512,7 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
 }
 
 mod routes;
+// Its fake CLI is a Unix shell script; Windows runs the same parsing and command-line unit
+// tests in `agentz_client::tailscale`.
+#[cfg(unix)]
 mod tailscale;

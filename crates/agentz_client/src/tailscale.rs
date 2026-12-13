@@ -19,6 +19,7 @@ pub const TAILSCALE_ENV_VAR: &str = "AGENTZ_TAILSCALE";
 /// How long a command may take: the daemon answers at once or not at all.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Where it's installed when the app's environment lacks the shell's `PATH`.
+#[cfg(not(windows))]
 const KNOWN_PATHS: &[&str] = &[
     "/usr/local/bin/tailscale",
     "/opt/homebrew/bin/tailscale",
@@ -27,6 +28,14 @@ const KNOWN_PATHS: &[&str] = &[
     // The Mac app's CLI, which runs as the CLI when given arguments.
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
 ];
+/// Tailscale's Windows installer keeps the CLI here.
+#[cfg(windows)]
+const KNOWN_PATHS: &[&str] = &["C:\\Program Files\\Tailscale\\tailscale.exe"];
+
+#[cfg(not(windows))]
+const CLI_FILE_NAME: &str = "tailscale";
+#[cfg(windows)]
+const CLI_FILE_NAME: &str = "tailscale.exe";
 /// The user Tailscale names tagged machines by: they're nobody's, so never trusted as one.
 const TAGGED_DEVICES: &str = "tagged-devices";
 pub use agentz_protocol::network::{
@@ -48,7 +57,7 @@ impl Tailscale {
         }
         let on_path = std::env::var_os("PATH").and_then(|path| {
             std::env::split_paths(&path)
-                .map(|folder| folder.join("tailscale"))
+                .map(|folder| folder.join(CLI_FILE_NAME))
                 .find(|candidate| candidate.is_file())
         });
         on_path

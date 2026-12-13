@@ -64,14 +64,18 @@ fn sorts_failures() {
     assert!(classify("unsupported remote platform: FreeBSD amd64").needs_attention);
 }
 
+#[cfg(unix)]
 const ANSWERS: &str = "exit 0";
+#[cfg(unix)]
 const BROKEN_MASTER: &str =
     "echo 'mux_client_request_session: read from master failed: Broken pipe' >&2; exit 255";
+#[cfg(unix)]
 const LOCKED: &str = "echo 'me@devbox: Permission denied (publickey).' >&2; exit 255";
 
 /// Runs [`Ssh::prepare_shared_connection`] with a stand-in for `ssh` that records what it's
 /// asked, a master that answers its check with `master`, and a connection of its own with
 /// `fresh`.
+#[cfg(unix)]
 async fn prepare_with(
     scratch: &Path,
     name: &str,
@@ -117,6 +121,7 @@ esac
     (prepared, calls)
 }
 
+#[cfg(unix)]
 fn control_path_of(call: &str) -> PathBuf {
     call.split_whitespace()
         .find_map(|argument| argument.strip_prefix("ControlPath="))
@@ -127,6 +132,7 @@ fn control_path_of(call: &str) -> PathBuf {
 /// herdr's recovery of a stuck shared connection: a master that answers is kept, one that
 /// doesn't is stopped (never exited) once a connection of its own works, and a machine
 /// that can't be reached at all is reported as such.
+#[cfg(unix)]
 #[tokio::test]
 async fn retires_a_shared_connection_that_stopped_answering() {
     let scratch = tempfile::tempdir().expect("temp dir");
@@ -173,6 +179,7 @@ async fn retires_a_shared_connection_that_stopped_answering() {
 
 /// A stand-in for `ssh` running `script`, which leaves a process holding its output open,
 /// as one started at the same moment elsewhere in the app can.
+#[cfg(unix)]
 fn ssh_leaving_its_output_open(scratch: &Path, script: &str) -> Ssh {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -184,6 +191,7 @@ fn ssh_leaving_its_output_open(scratch: &Path, script: &str) -> Ssh {
 }
 
 /// The proxy's stream ends with ssh, though a process holds its output open.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_proxy_ends_with_ssh() {
     use tokio::io::AsyncReadExt as _;
@@ -206,6 +214,7 @@ async fn the_proxy_ends_with_ssh() {
 }
 
 /// ssh failing to start the proxy says why at once, though a process holds its output open.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_proxy_that_fails_to_start_says_why_at_once() {
     let scratch = tempfile::tempdir().expect("temp dir");
