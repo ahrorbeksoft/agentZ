@@ -91,6 +91,11 @@ async fn install(definition: ServiceDefinition) -> Result<()> {
             definition.name,
             file.display()
         ),
+        None if cfg!(windows) => println!(
+            "Installed {} ({}): it starts the server when you log in.",
+            definition.name,
+            file.display()
+        ),
         _ => println!(
             "Installed {} ({}): it starts the server when you log in and again if it stops. A \
              Mac nobody logs in to needs automatic login.",
@@ -121,7 +126,7 @@ pub(crate) fn describe(status: &ServiceStatus, definition: &ServiceDefinition) -
     match status.linger {
         Some(true) => parts.push("lingering (runs from boot)".into()),
         Some(false) => parts.push("not lingering".into()),
-        None if status.manager == Some(ServiceManager::Launchd) => {
+        None if status.manager == Some(ServiceManager::Launchd) || cfg!(windows) => {
             parts.push("runs from login".into())
         }
         None => {}

@@ -95,7 +95,10 @@ impl SettingsPage {
 
     pub(super) fn render_keep_running_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let keep_running = &self.keep_running;
-        let description = if boot_service::starts_at_boot(keep_running.status.as_ref()) {
+        let description = if cfg!(windows) {
+            "Starts the server when you log in, so scripts and other devices reach it with \
+             agentZ closed."
+        } else if boot_service::starts_at_boot(keep_running.status.as_ref()) {
             "Starts the server at boot and starts it again if it stops, so scripts and other \
              devices reach it with agentZ closed."
         } else {

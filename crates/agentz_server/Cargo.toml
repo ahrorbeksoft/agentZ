@@ -80,6 +80,7 @@ core-foundation.workspace = true
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4.11", features = ["tokio"] }
 widestring = "1.2.1"
+windows-registry.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
