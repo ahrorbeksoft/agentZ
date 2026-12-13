@@ -344,7 +344,8 @@ Built on macOS, on branch `agentz/76dd0b64` (Releases and Installing on Windows 
   `releases::app_asset_name("windows", …)` names the setup for the app's own update.
 - The setup is Inno Setup 6, as the plan names (`crates/app/resources/windows/agentZ.iss`):
   per user with no admin, into `%LOCALAPPDATA%\Programs\agentZ`, a Start menu entry, an
-  optional desktop icon, an uninstaller that runs `agentz-server service uninstall`. It ships
+  optional desktop icon, an uninstaller that runs `agentz-server service uninstall` and then
+  `agentz-server stop` (w-release2, below). It ships
   only `agentz.exe`, `agentz-server.exe` and the icon: the server writes its embedded ConPTY
   beside itself, so the setup has no files a running server holds. Over a running install it
   renames `agentz.exe` and `agentz-server.exe` aside to `.….exe.previous` instead of closing
@@ -363,17 +364,61 @@ Built on macOS, on branch `agentz/76dd0b64` (Releases and Installing on Windows 
 Verified on macOS: `cargo clippy` for the touched crates, `cargo test -p releases -p
 agentz_client`, and `cargo test -p agentz_server --test restart_update` (4 passed).
 
+Run on the box (w-release2, December 13, on `c72cc2e5` with this round's fixes, in
+`C:\azt\w-release2` with scratch data dirs; a fake release served by a small Python server
+answering as GitHub's API, `AGENTZ_RELEASES_URL` pointing at it):
+
+- Windows `cargo clippy` for AGENTS.md's crates, `--all-targets`: clean. Tests: `releases` 5,
+  `agentz_client` 26 (1 ignored), `app` `updates` 10, and `restart_update.rs` 3/3 eight runs
+  in a row, the turn in progress included. Before the pipe fix below it failed about every
+  other run.
+- `bundle-windows.ps1` with the published profiles (`release`, `release-server`,
+  `AGENTZ_RELEASE_TAG=v0.5.0`) built `agentZ-windows-x86_64-setup.exe` (36 MB; 19 minutes for
+  the app, as long again for the server's fat LTO). Inno Setup 6 came from Chocolatey.
+  `-Profile release-fast` (new) built the 0.5.1 and 0.5.2 setups (the workspace version
+  bumped in the box clone only) in 21 minutes the first time and 10 for a version bump.
+- `install.ps1`: installed 0.5.0 silently into `%LOCALAPPDATA%\Programs\agentZ` (`agentz.exe`,
+  `agentz-server.exe`, `agentZ.ico`, the uninstaller), with the Start menu entry running
+  `agentz.exe`, the Settings › Apps entry (agentZ 0.5.0) and no desktop icon.
+- `install.ps1 --server` in a scratch `USERPROFILE`: the server in `.agentz\server` with a
+  matching `agentz-server.sha256`, the folder added to the user's PATH (a new shell finds
+  `agentz-server`; the PATH was restored after). Run again over a server running from there,
+  it set the running binary aside and `update` restarted the server into the new one,
+  which removed the copy aside.
+- `agentz-server update --latest`: a 0.5.0 server in a scratch folder downloaded the 0.5.1
+  release's server, checked it, restarted into it at the same path (0.5.1, new pid),
+  removed the binary aside, and answered "already runs 0.5.1" when asked again.
+- The app's own update, twice (0.5.0 → 0.5.1 → 0.5.2), driven in the desktop session through
+  a scheduled task with clicks on the app's window: 15 seconds after starting, the app
+  downloaded the setup and ran it silently over itself, the running `agentz.exe` and
+  `agentz-server.exe` renamed aside. Update listed This app and This Computer; Update
+  restarted the server into the new `agentz-server.exe` (not the copy aside), relaunched
+  `agentz.exe` and quit, and the new app and server each removed their copies aside.
+- The uninstaller (0.5.2's) stopped the server the app had started, removed the folder,
+  the Start menu entry and the Settings › Apps entry, and kept the data dir.
+
+Fixed in that round:
+
+- The server made its pipe before starting up and accepted only once it was up. A
+  client connects to a waiting pipe instance whether or not it's accepted, so `start`'s
+  probe left every client after it with a busy pipe, and `update --latest` took that for no
+  server and installed over the running one. The pipe is now accepted on from the moment
+  it's made (`local_ipc.rs`), and `bare::connect_local` says no server only when nothing
+  listens.
+- The uninstaller's `service uninstall` does nothing without the Run entry, so the server
+  kept running and its binary stayed: it's followed by `stop`.
+- After updating, the app offered to update This Computer from 0.5.1 to 0.5.1: it compared
+  its server's path with std's `canonicalize` (`\\?\C:\…` on Windows) against the server's
+  `dunce` one, so it always took its own server for one running elsewhere. Both use `dunce`.
+
 Left:
 
-- `tests/restart_update.rs` passed on the box on December 13 (w-server; all three cases, the
-  turn in progress included, twice in a row). Otherwise nothing of this section was built or
-  run on Windows: the box's SSH connection was down for the whole round. Its `cfg(windows)`
-  code (`updates/install.rs`'s `run_setup`, the test's Windows helpers) compiles, is
-  clippy-clean and its tests pass there since w-app2's round (section 3), but wasn't run
-  against a real setup. To check there: Windows clippy and tests,
-  `bundle-windows.ps1`, `install.ps1`
-  and `--server` against a fake release in a scratch profile, `update --latest`, and the
-  app's update and restart.
+- Not seen: the "Updated to …" notice (gone after its 12 seconds, before the screenshot);
+  `AGENTZ_VERSION` and `AGENTZ_APP_DIR` in `install.ps1`; an update with a turn or terminal
+  running in the app's server (covered by `restart_update.rs` only); `install.ps1` piped
+  through `irm … | iex` from the real site.
+- The relaunched app drops `AGENTZ_RELEASES_URL` (as it drops every `AGENTZ_` variable but
+  `AGENTZ_DATA_DIR`), so a test of a second update has to start the app again with it.
 - The `windows` release job hasn't run on GitHub; Inno Setup comes from Chocolatey there.
 - No arm64 build, and neither the setup nor the binaries are signed (SmartScreen warns).
 - SSH install to a Windows machine is built and verified (section 3).
