@@ -2021,7 +2021,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and the window can be seen (t3code stops while the document is hidden), and its last sample
   is dropped when the connection drops, so the rows hide until a new one. macOS's available
   memory is `sysinfo`'s (free, inactive and purgeable less compressed pages), not t3code's
-  `vm_stat` sum. A chat has no Open in or git rows. On the new thread screen
+  `vm_stat` sum. A chat has no folder, Open in or git rows. On the new thread screen
   the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
   the sent thread's rows (`ChipStyle::PanelRow`; the strip's chips are `ChipStyle::Strip`):
   the machine, the checkout (Local, New Worktree, New Pasture; a Workspaces thread's folder)
@@ -2324,7 +2324,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
-  the turn's messages and runs in order. Delegations, subagents, compactions and a tool call
+  the turn's messages and runs in order. Without a reply, the last run stays where the reply
+  would be and only the work before it folds; with nothing before it, the head is a plain
+  line. Delegations, subagents, compactions and a tool call
   waiting for permission never fold or group. A turn of messages alone has no fold. Folded, a
   turn keeps in view, besides its last message, the replies t3code's rules keep
   (`timeline/fold_replies.rs`, from `turnFoldReplies.ts`): the reply before a question the user
