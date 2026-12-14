@@ -391,6 +391,7 @@ impl AgentView {
             FindTarget::Markdown((entry, _)) | FindTarget::Title { entry, .. } => entry,
         };
         self.open_run_for_find(entry, cx);
+        self.scroll_run_to_step(entry, cx);
         self.list_state.scroll_to(ListOffset {
             item_ix: self.entry_row(entry),
             offset_in_item: px(0.),

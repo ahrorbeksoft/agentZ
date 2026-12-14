@@ -192,6 +192,9 @@ impl AgentView {
     pub(super) fn header_title(&self, cx: &App) -> SharedString {
         match self.header_parent(cx) {
             Some(_) => self.parent_title(cx),
+            None if self.is_chat(cx) && self.title.as_ref() == projects::NEW_THREAD_TITLE => {
+                "New chat".into()
+            }
             None => self.title.clone(),
         }
     }

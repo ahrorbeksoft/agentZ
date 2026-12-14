@@ -73,6 +73,7 @@ impl AgentView {
         } else {
             (panel, None)
         };
+        self.conversation_height = self.list_state.viewport_bounds().size.height;
         let thread = v_flex()
             .relative()
             .flex_1()

@@ -1,0 +1,38 @@
+{
+  "thread": {
+    "threadId": 10,
+    "title": "14 questions",
+    "status": "idle",
+    "agentId": "mock",
+    "agentName": "Mock",
+    "model": "Sonnet",
+    "pinned": false,
+    "archived": false,
+    "createdBy": "user",
+    "createdByThreadId": null,
+    "parentThreadId": null,
+    "isCaller": false,
+    "lastActivityAt": "2026-12-14T22:23:57Z",
+    "completedAt": "2026-12-14T22:23:57Z",
+    "itemCount": 3,
+    "pendingApprovalCount": 0,
+    "turnError": null
+  },
+  "items": [
+    {
+      "position": 0,
+      "type": "user_message",
+      "text": "questions",
+      "textTruncated": false,
+      "createdBy": "user"
+    },
+    {
+      "position": 2,
+      "type": "agent_message",
+      "text": "Answer: accept {\"question_0\": \"Jest\", \"question_1\": [\"Discounts\", \"Rounding\"]}",
+      "textTruncated": false
+    }
+  ],
+  "nextPosition": 2,
+  "hasMore": false
+}

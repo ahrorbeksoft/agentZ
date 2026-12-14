@@ -247,6 +247,40 @@ fn find_shows_matches_out_of_view_and_in_the_plan(cx: &mut TestAppContext) {
     assert!(line.bottom() <= conversation.bottom());
 }
 
+/// Finding a title deep in a folded run opens the run and scrolls its steps to that row.
+#[gpui::test]
+fn find_scrolls_inside_the_run_it_opens(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = vec![Entry::UserMessage("Run the checks".into())];
+    entries.extend(
+        (0..30).map(|index| work(&format!("check-step-{index}"), acp::ToolKind::Execute, None)),
+    );
+    entries.push(Entry::AgentMessage("Done.".into()));
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tool-call-row-30").is_none());
+
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-f"));
+    cx.simulate_input("check-step-29");
+    cx.run_until_parked();
+    assert_eq!(
+        active_target(&view, cx),
+        Some(FindTarget::Title {
+            entry: 30,
+            piece: 1
+        })
+    );
+    cx.run_until_parked();
+    let steps = cx
+        .debug_bounds("work-group-steps-1")
+        .expect("the opened run's steps");
+    let row = cx.debug_bounds("tool-call-row-30").expect("the last step");
+    assert!(row.top() >= steps.top(), "{row:?} above {steps:?}");
+    assert!(row.bottom() <= steps.bottom(), "{row:?} below {steps:?}");
+}
+
 /// Go To's message opens find on its query at that message, even before the conversation is
 /// there to search: its match becomes current once it is, and then find goes on as usual.
 #[gpui::test]

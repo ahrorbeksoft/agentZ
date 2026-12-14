@@ -100,6 +100,69 @@ fn a_finished_turn_folds_to_one_row_over_its_reply() {
     assert_eq!(timeline.entry_rows, [1, 2, 2, 2, 2, 2, 2, 3]);
 }
 
+#[test]
+fn a_finished_turn_without_a_reply_keeps_its_last_run_in_view() {
+    let entries = vec![Entry::UserMessage("fix it".into()), call("a"), call("b")];
+    let timeline = lay_out_entries(&entries, false, &[], &[]);
+    assert_eq!(
+        timeline.rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..1, false, false),
+            Row::Group(Group {
+                entries: 1..3,
+                is_open: false,
+                is_live: false,
+            }),
+            Row::Tail
+        ]
+    );
+    assert_eq!(timeline.entry_rows, [1, 3, 3]);
+}
+
+#[test]
+fn a_finished_turn_without_a_reply_folds_only_the_work_before_its_last_run() {
+    let entries = vec![
+        Entry::UserMessage("fix it".into()),
+        call("a"),
+        call("b"),
+        call("c"),
+        call("d"),
+    ];
+    let opened = HashSet::default();
+    let timeline = lay_out(&Inputs {
+        entries: &entries,
+        is_working: false,
+        thinks: false,
+        shows_thoughts: true,
+        keeps: &|_| false,
+        opened_turns: &opened,
+        opened_groups: &opened,
+        turn_ends: &[],
+        agent_updates: &[],
+        made_skill_marks: &[],
+        mcp_sign_ins: &[],
+        steers: &[],
+        model_changes: &[3],
+    });
+    assert_eq!(
+        timeline.rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..3, false, false),
+            Row::ModelChange(3),
+            Row::Group(Group {
+                entries: 3..5,
+                is_open: false,
+                is_live: false,
+            }),
+            Row::Tail
+        ]
+    );
+}
+
 /// Work after a finished turn's reply puts the reply's footer after it, at the turn's end,
 /// as Zed places a turn's controls; a running turn has none yet.
 #[test]

@@ -39,7 +39,7 @@ impl AgentView {
 
     /// Whether an opened run draws a row for `entry`: not for the plan's marker, nor for a
     /// thought while Show thinking is off.
-    fn draws_step(&self, entry: &Entry) -> bool {
+    pub(super) fn draws_step(&self, entry: &Entry) -> bool {
         match entry {
             Entry::Plan => false,
             Entry::AgentThought(_) => self.shows_thoughts,
@@ -107,6 +107,7 @@ impl AgentView {
                     format!("You stopped after {}", format_work_duration(turn.duration)).into()
                 }
                 Some(turn) => format!("Worked for {}", format_work_duration(turn.duration)).into(),
+                None if head.folds.is_empty() => "Worked".into(),
                 // Turns from before they were recorded say what they did.
                 None => summarize_work(&thread.entries()[head.folds.clone()]).into(),
             }
@@ -122,7 +123,7 @@ impl AgentView {
             .text_size(rems_from_px(13_f32))
             .text_color(colors.text_muted)
             .child(div().min_w_0().truncate().child(label));
-        let line = if head.is_running {
+        let line = if head.is_running || head.folds.is_empty() {
             line
         } else {
             line.cursor_pointer()

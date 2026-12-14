@@ -111,6 +111,11 @@ impl Sidebar {
                     .color(Color::Muted),
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()));
+        let new_title = if self.machines.read(cx).scope(cx) == crate::machines::Scope::Chats {
+            "New Chat"
+        } else {
+            "New Thread"
+        };
         h_flex()
             .debug_selector(|| "sidebar-search".into())
             .key_context(SEARCH_KEY_CONTEXT)
@@ -164,7 +169,7 @@ impl Sidebar {
             .child(
                 IconButton::new("sidebar-new-thread", IconName::Plus)
                     .icon_size(IconSize::Small)
-                    .tooltip(|_, cx| Tooltip::for_action("New Thread", &NewThread, cx))
+                    .tooltip(move |_, cx| Tooltip::for_action(new_title, &NewThread, cx))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx)),
             )
     }

@@ -446,6 +446,8 @@ pub struct AgentView {
     list_state: ListState,
     /// The conversation's width when it was last drawn, which places the turn rail.
     conversation_width: Pixels,
+    /// The conversation list's height when its contents were last built.
+    conversation_height: Pixels,
     /// The view's width, set as its contents are laid out, which the header and composer
     /// fit; zero until it's first drawn.
     view_width: Pixels,
@@ -521,6 +523,10 @@ pub struct AgentView {
     toggled_thoughts: HashSet<usize>,
     /// The compactions whose summary is open.
     expanded_compactions: HashSet<usize>,
+    /// The compaction whose just-opened summary is scrolled into view once it's laid out.
+    revealed_compaction: Rc<Cell<Option<usize>>>,
+    /// Whether the conversation followed its end when that compaction opened.
+    revealed_compaction_followed_tail: Rc<Cell<bool>>,
     /// The messages from other agents opened from their folded line.
     expanded_messages: HashSet<usize>,
     plan_expanded: bool,
@@ -847,6 +853,7 @@ impl AgentView {
                 list_state
             },
             conversation_width: px(0.),
+            conversation_height: px(0.),
             view_width: px(0.),
             view_height: px(0.),
             rem_size: px(16.),
@@ -883,6 +890,8 @@ impl AgentView {
                 .show_thinking,
             toggled_thoughts: HashSet::default(),
             expanded_compactions: HashSet::default(),
+            revealed_compaction: Rc::default(),
+            revealed_compaction_followed_tail: Rc::default(),
             expanded_messages: HashSet::default(),
             plan_expanded: false,
             find: None,

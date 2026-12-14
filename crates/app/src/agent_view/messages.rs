@@ -6,7 +6,9 @@ use agentz_protocol::PromptPart;
 use agentz_protocol::artifacts::ArtifactKind;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{Compaction, Entry, ModeSwitch, without_handoff};
-use gpui::{AnyElement, App, ClipboardItem, Context, Hsla, Window};
+use gpui::{
+    AnyElement, App, Bounds, ClipboardItem, Context, FollowMode, Hsla, Window, canvas, size,
+};
 use markdown::{MarkdownFont, MarkdownStyle};
 use projects::{ThreadCreator, ThreadId};
 use text_input::{ChipPreview, CopiedChip};
@@ -417,10 +419,50 @@ impl AgentView {
             )
             .child(ui::Divider::horizontal());
         let border = Self::tool_card_border_color(cx);
+        let reveal = (is_expanded && self.revealed_compaction.get() == Some(index)).then(|| {
+            let revealed = self.revealed_compaction.clone();
+            let view_height = self.conversation_height;
+            let list_state = self.list_state.clone();
+            let followed_tail = self.revealed_compaction_followed_tail.clone();
+            let is_last_row = self.entry_row(index) + 1 == self.rows.len() - 1;
+            let markdowns = [(index, 1), (index, 2)]
+                .into_iter()
+                .filter_map(|key| self.markdowns.get(&key).cloned())
+                .collect::<Vec<_>>();
+            canvas(
+                move |bounds, window, cx| {
+                    // The row's height isn't final until its markdown is parsing no longer.
+                    let parsed = markdowns.iter().all(|markdown| {
+                        let markdown = markdown.read(cx);
+                        !markdown.options().defer_parsing && !markdown.is_parsing()
+                    });
+                    if !parsed {
+                        return;
+                    }
+                    if revealed.take().is_some() {
+                        let height = bounds.size.height.min(view_height);
+                        window.request_autoscroll(Bounds::new(
+                            bounds.origin,
+                            size(bounds.size.width, height),
+                        ));
+                        if bounds.size.height <= view_height && is_last_row && followed_tail.get() {
+                            window.defer(cx, move |_, _| {
+                                list_state.set_follow_mode(FollowMode::Tail);
+                            });
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .debug_selector(move || format!("compaction-{index}"))
+            .relative()
             .px_5()
             .w_full()
+            .children(reveal)
             .child(
                 v_flex()
                     .pt_1p5()
@@ -496,9 +538,20 @@ impl AgentView {
     }
 
     fn toggle_compaction(&mut self, index: usize, cx: &mut Context<Self>) {
+        let followed_tail = self.list_state.is_following_tail();
         self.hold_scroll_for_toggle();
         if !self.expanded_compactions.remove(&index) {
             self.expanded_compactions.insert(index);
+            self.revealed_compaction.set(Some(index));
+            self.revealed_compaction_followed_tail.set(followed_tail);
+            for key in [(index, 1), (index, 2)] {
+                if let Some(markdown) = self.markdowns.get(&key) {
+                    markdown.update(cx, |markdown, cx| markdown.ensure_parsed(cx));
+                }
+            }
+        } else if self.revealed_compaction.get() == Some(index) {
+            self.revealed_compaction.set(None);
+            self.revealed_compaction_followed_tail.set(false);
         }
         self.remeasure_entry(index);
         cx.notify();

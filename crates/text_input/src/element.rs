@@ -226,7 +226,7 @@ impl TextElement {
             let hint_color = if input.hint_hovered {
                 colors.text
             } else {
-                colors.text_muted
+                color
             };
             vec![
                 TextRun {
