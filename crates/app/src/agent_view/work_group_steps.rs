@@ -14,8 +14,8 @@ use gpui::{
 use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
-use super::AgentView;
 use super::tool_call::tool_call_motion_key;
+use super::{AgentView, Row};
 
 /// A closed step's row until it's drawn, t3code's `compactWorkEntryHeight`.
 const STEP_ROW_HEIGHT: Pixels = px(24.);
@@ -38,6 +38,23 @@ impl StepsScroll {
 }
 
 impl AgentView {
+    /// Scrolls an opened run to the step find is showing, counting only the rows it draws.
+    pub(super) fn scroll_run_to_step(&self, entry: usize, cx: &App) {
+        let Some(Row::Group(group)) = self.rows.get(self.entry_row(entry)) else {
+            return;
+        };
+        let step = self.thread.read(cx).entries()[group.entries.start..entry]
+            .iter()
+            .filter(|entry| self.draws_step(entry))
+            .count();
+        self.group_scrolls
+            .borrow_mut()
+            .entry(group.entries.start)
+            .or_default()
+            .handle
+            .scroll_to_item(step);
+    }
+
     /// The rows of the run starting at `start`, its `steps` with their entries' indices.
     pub(super) fn render_group_steps(
         &self,
