@@ -12,10 +12,13 @@ use agentz_client::Connection;
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::{AgentAccount, AgentAccounts};
 use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
-use agentz_protocol::artifacts::{Artifact, ArtifactRequest, Artifacts, DesignSettings, PageTheme};
+use agentz_protocol::artifacts::{
+    Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
+};
 use agentz_protocol::instructions::Instructions;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
+use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::skills::Skill;
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::storage::{CleanupRules, Storage};
@@ -38,9 +41,11 @@ use util::ResultExt as _;
 use crate::machines::MachineId;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::registry_store::AgentRegistryStore;
+use crate::shared_settings::{SharedAutoArchive, SharedGeneralSettings, SharedSubthreads};
 use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
+mod agent_behavior;
 #[cfg(not(target_family = "wasm"))]
 mod bare_update;
 mod connection;
@@ -237,21 +242,21 @@ pub struct ServerClient {
     woke_at: Option<Instant>,
     /// What the server was last told of the other machines, this connection.
     peers_sent: Option<Peers>,
-    /// The design defaults the server was last given, this connection.
-    design_settings_sent: Option<DesignSettings>,
-    /// The days of inactivity the server was last told to archive threads after, this
-    /// connection.
-    auto_archive_sent: Option<Option<u32>>,
-    /// How many subthreads the server was last told a thread runs at once, this connection.
-    subthread_limit_sent: Option<Option<u32>>,
-    model_preferences_sent: Option<BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>>,
-    /// Whether the server was last told to ask agents for ACP v2, this connection.
-    acp_v2_sent: Option<bool>,
-    /// Whether the server was last told agents' prompt suggestions are wanted, this connection.
-    prompt_suggestions_sent: Option<bool>,
-    continue_after_restarts_sent: Option<bool>,
-    /// Whether the server was last told agents use their own subagents, this connection.
-    native_subagents_sent: Option<bool>,
+    /// Server-owned agent-behavior settings as last reported by this machine's server.
+    model_preferences: BTreeMap<AgentId, ModelPreferences>,
+    acp_v2: bool,
+    prompt_suggestions: bool,
+    continue_after_restarts: bool,
+    native_subagents: bool,
+    subthread_limit: Option<u32>,
+    auto_archive_days: Option<u32>,
+    design_settings: DesignSettings,
+    /// Shared values last reconciled on this connection, so another client's change isn't
+    /// overwritten back while Shared itself hasn't changed.
+    shared_general_applied: Option<SharedGeneralSettings>,
+    shared_auto_archive_applied: Option<SharedAutoArchive>,
+    shared_subthreads_applied: Option<SharedSubthreads>,
+    shared_design_defaults_applied: Option<DesignDefaults>,
     /// Shared's thread titles and cleanup rules as last given, this connection, while the
     /// machine follows Shared.
     shared_titles_sent: Option<TitleGeneration>,
@@ -336,14 +341,18 @@ impl ServerClient {
                 check_connection: None,
                 woke_at: None,
                 peers_sent: None,
-                design_settings_sent: None,
-                auto_archive_sent: None,
-                subthread_limit_sent: None,
-                model_preferences_sent: None,
-                acp_v2_sent: None,
-                prompt_suggestions_sent: None,
-                continue_after_restarts_sent: None,
-                native_subagents_sent: None,
+                model_preferences: BTreeMap::new(),
+                acp_v2: false,
+                prompt_suggestions: false,
+                continue_after_restarts: true,
+                native_subagents: true,
+                subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
+                auto_archive_days: None,
+                design_settings: DesignSettings::default(),
+                shared_general_applied: None,
+                shared_auto_archive_applied: None,
+                shared_subthreads_applied: None,
+                shared_design_defaults_applied: None,
                 shared_titles_sent: None,
                 shared_cleanup_sent: None,
                 shared_instructions_sent: None,
@@ -823,83 +832,6 @@ impl ServerClient {
         }
         self.send(Request::SetPeers(peers.clone()), cx);
         self.peers_sent = Some(peers);
-    }
-
-    /// Gives the server the design defaults for its agents' design tool, when they've changed.
-    pub(crate) fn set_design_settings(&mut self, settings: DesignSettings, cx: &App) {
-        if !self.is_online() || self.design_settings_sent.as_ref() == Some(&settings) {
-            return;
-        }
-        self.send(Request::SetDesignDefaults(settings.clone()), cx);
-        self.design_settings_sent = Some(settings);
-    }
-
-    /// Tells the server how long a thread may go unused before it archives it, when that's
-    /// changed.
-    pub(crate) fn set_auto_archive(&mut self, days: Option<u32>, cx: &App) {
-        if !self.is_online() || self.auto_archive_sent == Some(days) {
-            return;
-        }
-        self.send(Request::SetAutoArchive(days), cx);
-        self.auto_archive_sent = Some(days);
-    }
-
-    /// Tells the server how many subthreads a thread runs at once, when that's changed.
-    pub(crate) fn set_subthread_limit(&mut self, limit: Option<u32>, cx: &App) {
-        if !self.is_online() || self.subthread_limit_sent == Some(limit) {
-            return;
-        }
-        self.send(Request::SetSubthreadLimit(limit), cx);
-        self.subthread_limit_sent = Some(limit);
-    }
-
-    /// Tells the server Shared's model preferences for each agent, when they've changed.
-    pub(crate) fn set_model_preferences(
-        &mut self,
-        preferences: &BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
-        cx: &App,
-    ) {
-        if !self.is_online() || self.model_preferences_sent.as_ref() == Some(preferences) {
-            return;
-        }
-        self.send(Request::SetModelPreferences(preferences.clone()), cx);
-        self.model_preferences_sent = Some(preferences.clone());
-    }
-
-    /// Tells the server whether to ask agents for ACP v2, when that's changed.
-    pub(crate) fn set_acp_v2(&mut self, acp_v2: bool, cx: &App) {
-        if !self.is_online() || self.acp_v2_sent == Some(acp_v2) {
-            return;
-        }
-        self.send(Request::SetAcpV2(acp_v2), cx);
-        self.acp_v2_sent = Some(acp_v2);
-    }
-
-    /// Tells the server whether agents' prompt suggestions are wanted, when that's changed.
-    pub(crate) fn set_prompt_suggestions(&mut self, enabled: bool, cx: &App) {
-        if !self.is_online() || self.prompt_suggestions_sent == Some(enabled) {
-            return;
-        }
-        self.send(Request::SetPromptSuggestions(enabled), cx);
-        self.prompt_suggestions_sent = Some(enabled);
-    }
-
-    /// Tells the server whether to continue threads after it restarts, when that's changed.
-    pub(crate) fn set_continue_after_restarts(&mut self, enabled: bool, cx: &App) {
-        if !self.is_online() || self.continue_after_restarts_sent == Some(enabled) {
-            return;
-        }
-        self.send(Request::SetContinueAfterRestarts(enabled), cx);
-        self.continue_after_restarts_sent = Some(enabled);
-    }
-
-    /// Tells the server whether agents use their own subagents, when that's changed.
-    pub(crate) fn set_native_subagents(&mut self, native_subagents: bool, cx: &App) {
-        if !self.is_online() || self.native_subagents_sent == Some(native_subagents) {
-            return;
-        }
-        self.send(Request::SetNativeSubagents(native_subagents), cx);
-        self.native_subagents_sent = Some(native_subagents);
     }
 
     /// The server was told of this checkout, so its agents may work there. Without one, the

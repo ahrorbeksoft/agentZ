@@ -1,11 +1,13 @@
-//! Whether agents use their own subagents for same-agent work they split off by themselves
-//! (`Request::SetNativeSubagents`, t3code's `nativeSubagents`), on by default. Off, every
-//! subagent is a subthread. The setting is the app's; the server keeps its own copy so agents
-//! started while the app is closed are told it. It changes what agents are told: the
-//! instructions their sessions' prompts bring ([`crate::orchestration_instructions`]), the
-//! `agentz` MCP server's, and `delegate_task`'s description.
+//! Whether agents on this machine use their own subagents for same-agent work they split off
+//! by themselves (`Request::SetNativeSubagents`, t3code's `nativeSubagents`), on by default.
+//! Off, every subagent is a subthread. Kept in `native-subagents.json`. It changes what agents
+//! are told: the instructions their sessions' prompts bring
+//! ([`crate::orchestration_instructions`]), the `agentz` MCP server's, and `delegate_task`'s
+//! description.
 
 use std::path::{Path, PathBuf};
+
+use agentz_protocol::Event;
 
 use anyhow::Result;
 
@@ -29,6 +31,7 @@ impl Server {
         self.native_subagents = native_subagents;
         // Each session hears of the change with its next prompt.
         self.refresh_thread_instructions();
+        self.broadcast(Event::NativeSubagents(native_subagents));
         Ok(())
     }
 }

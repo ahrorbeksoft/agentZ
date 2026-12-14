@@ -24,10 +24,9 @@ fn suggesting(
     cx: &mut TestAppContext,
 ) -> (Entity<AgentView>, &mut VisualTestContext) {
     let (view, cx) = open(2, false, cx);
-    cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.prompt_suggestions = enabled, cx)
-        })
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_prompt_suggestions_for_test(enabled, cx)
     });
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -113,10 +112,9 @@ fn no_suggestion_while_off_or_working(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("tab");
     assert!(!composer_text(&view, cx).contains("Run the tests"));
 
-    cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.prompt_suggestions = true, cx)
-        })
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_prompt_suggestions_for_test(true, cx)
     });
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));

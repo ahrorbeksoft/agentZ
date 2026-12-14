@@ -678,40 +678,28 @@ impl SettingsPage {
         .collect()
     }
 
-    /// A project's design defaults (`design/artifacts-2`, topic 21 B): Settings › Artifacts' at
-    /// first, or its own once "Use Artifacts defaults" is off, for every copy of it.
+    /// A project's design defaults (`design/artifacts-2`, topic 21 B): its machine's Artifacts
+    /// defaults at first, or its own once "Use Artifacts defaults" is off.
     fn render_project_design_defaults(
         &self,
         key: ProjectKey,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let group = self
-            .machines
-            .read(cx)
-            .group_of(key.machine, key.project, cx)
-            .map_or_else(|| GroupKey::of_project(key), |group| group.key);
-        let settings = self.app_settings.read(cx).settings();
-        let general = settings.design_defaults;
-        let has_own = settings.project_design_defaults.contains_key(&group);
-        let app_settings = self.app_settings.clone();
+        let Some(client) = self.machines.read(cx).client(key.machine, cx) else {
+            return div().into_any_element();
+        };
+        let design = client.read(cx).design_settings();
+        let general = design.general;
+        let has_own = design.projects.iter().any(|(id, _)| *id == key.project);
         let use_general = {
-            let group = group.clone();
+            let client = client.clone();
             Switch::new("project-design-use-general", (!has_own).into()).on_click(
                 move |state, _, cx| {
                     let use_general = *state == ToggleState::Selected;
-                    let group = group.clone();
-                    app_settings.update(cx, |store, cx| {
-                        store.update(
-                            |settings| {
-                                if use_general {
-                                    settings.project_design_defaults.remove(&group);
-                                } else {
-                                    settings.project_design_defaults.insert(group, general);
-                                }
-                            },
-                            cx,
-                        )
-                    })
+                    client.update(cx, |client, cx| {
+                        let next = (!use_general).then_some(general);
+                        client.choose_project_design_defaults(key.project, next, cx);
+                    });
                 },
             )
         };
@@ -727,7 +715,9 @@ impl SettingsPage {
         if !has_own {
             return render_section("Design defaults", rows, cx);
         }
-        rows.extend(self.render_design_default_rows(Some(group), cx));
+        rows.extend(
+            self.render_design_default_rows(super::artifacts::DesignTarget::Project(key), cx),
+        );
         let name = self.project_name(key, cx);
         render_section_with_note(
             "Design defaults",

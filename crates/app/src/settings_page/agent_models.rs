@@ -106,20 +106,8 @@ impl ModelsTarget {
         match self.view {
             AccountView::Shared => {
                 let agent_id = self.agent_id.clone();
-                self.app_settings.update(cx, |store, cx| {
-                    store.update(
-                        |settings| {
-                            let preferences = settings
-                                .model_preferences
-                                .entry(agent_id.clone())
-                                .or_default();
-                            change(preferences);
-                            if *preferences == ModelPreferences::default() {
-                                settings.model_preferences.remove(&agent_id);
-                            }
-                        },
-                        cx,
-                    )
+                self.client.update(cx, |client, cx| {
+                    client.update_model_preferences(&agent_id, change, cx)
                 });
             }
             AccountView::Account(account) => self.client.update(cx, |client, cx| {
@@ -415,11 +403,9 @@ impl SettingsPage {
                 .into_any_element();
             return vec![ContentRow::section(render_section(TITLE, vec![row], cx))];
         }
-        let shared = self
-            .app_settings
+        let shared = client
             .read(cx)
-            .settings()
-            .model_preferences
+            .model_preferences()
             .get(&agent_id)
             .cloned()
             .unwrap_or_default();

@@ -5,6 +5,7 @@
 //! section starts with a "Use shared settings" switch: off, the machine keeps a copy to change;
 //! back on, Shared's replace it.
 
+use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::storage::CleanupRules;
 use agentz_protocol::title_generation::TitleGeneration;
 use gpui::{AnyElement, App, Context, Window};
@@ -13,11 +14,15 @@ use util::ResultExt as _;
 
 use super::Section;
 use super::SettingsPage;
+use super::header::PageHeader;
 use super::render_row;
 use super::skills::join_with_and;
-use crate::machines::MachineId;
+use crate::machines::{MachineId, Machines};
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::shared_settings::{SharedMachineSettings, SharedSection};
+use crate::shared_settings::{
+    SharedAutoArchive, SharedGeneralSettings, SharedMachineSettings, SharedSection,
+    SharedSubthreads,
+};
 
 /// What a page that can share shows: Shared, or one machine's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +56,47 @@ impl SettingsPage {
         self.app_settings.update(cx, |store, cx| {
             store.update(|settings| change(&mut settings.shared), cx)
         });
+    }
+
+    /// General, Threads, Subthreads and Artifacts' scope for server-side settings: Shared or a
+    /// machine's own when more than one machine is connected; with one machine, that machine's
+    /// server directly.
+    pub(super) fn behavior_view(&self, cx: &App) -> MachineScope {
+        let machines = self.machines.read(cx);
+        if machines.clients().len() <= 1 {
+            return MachineScope::Machine(Machines::local(cx).read(cx).machine());
+        }
+        match self.behavior_scope {
+            MachineScope::Machine(machine) if machines.client(machine, cx).is_none() => {
+                MachineScope::Shared
+            }
+            scope => scope,
+        }
+    }
+
+    pub(super) fn has_multiple_machines(&self, cx: &App) -> bool {
+        self.machines.read(cx).clients().len() > 1
+    }
+
+    pub(super) fn behavior_header(
+        &self,
+        title: &'static str,
+        picker_id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PageHeader {
+        PageHeader::new(title).actions(self.has_multiple_machines(cx).then(|| {
+            self.render_scope_picker(
+                picker_id,
+                self.behavior_view(cx),
+                |this, scope, cx| {
+                    this.behavior_scope = scope;
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
+        }))
     }
 
     /// Thread titles' view: Shared or a machine's once there's more than this Mac, which alone
@@ -99,7 +145,11 @@ impl SettingsPage {
                 // follows it, never a surprise flip to it on this Mac's first edit.
                 SharedSection::ThreadTitles
                 | SharedSection::CleanupRules
-                | SharedSection::Instructions => false,
+                | SharedSection::Instructions
+                | SharedSection::General
+                | SharedSection::AutoArchive
+                | SharedSection::Subthreads
+                | SharedSection::DesignDefaults => false,
             }
     }
 
@@ -237,6 +287,10 @@ impl SettingsPage {
             SharedSection::Skills => "use-shared-skills",
             SharedSection::McpServers => "use-shared-mcp-servers",
             SharedSection::Instructions => "use-shared-instructions",
+            SharedSection::General => "use-shared-general",
+            SharedSection::AutoArchive => "use-shared-auto-archive",
+            SharedSection::Subthreads => "use-shared-subthreads",
+            SharedSection::DesignDefaults => "use-shared-design-defaults",
         };
         let page = cx.weak_entity();
         render_row(
@@ -410,6 +464,22 @@ fn overrides(
         SharedSection::Instructions => {
             let default = agentz_protocol::instructions::Instructions::default();
             client.instructions() != shared.instructions.as_ref().unwrap_or(&default)
+        }
+        SharedSection::General => {
+            let default = SharedGeneralSettings::default();
+            client.general_settings() != *shared.general.as_ref().unwrap_or(&default)
+        }
+        SharedSection::AutoArchive => {
+            let default = SharedAutoArchive::default();
+            client.shared_auto_archive() != *shared.auto_archive.as_ref().unwrap_or(&default)
+        }
+        SharedSection::Subthreads => {
+            let default = SharedSubthreads::default();
+            client.shared_subthreads() != *shared.subthreads.as_ref().unwrap_or(&default)
+        }
+        SharedSection::DesignDefaults => {
+            let default = DesignDefaults::default();
+            client.design_settings().general != *shared.design_defaults.as_ref().unwrap_or(&default)
         }
         SharedSection::Skills | SharedSection::McpServers => true,
     }

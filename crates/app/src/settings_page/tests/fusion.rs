@@ -163,19 +163,18 @@ fn the_fusion_pairing_row_picks_a_lead_and_a_sidekick(cx: &mut TestAppContext) {
     // Hiding a pairing moves its lead's entry to the next shown pair — no hidden pair
     // shows in the menu.
     cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings
-                        .model_preferences
-                        .entry(devin.clone())
-                        .or_default()
+        let client = crate::machines::Machines::local(cx);
+        client.update(cx, |client, cx| {
+            client.update_model_preferences(
+                &devin,
+                |preferences| {
+                    preferences
                         .hidden
                         .insert("fusion-claude-opus-5-5-medium-sidekick-swe-2-medium".to_string());
                 },
                 cx,
-            )
-        })
+            );
+        });
     });
     cx.run_until_parked();
     click("agent-default-model", cx);

@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::models::FavoriteModel;
 use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
@@ -200,6 +199,17 @@ impl AutoArchive {
             Self::AfterOneWeek => Some(7),
         }
     }
+
+    /// Label for any server day count, including custom ones set outside the dropdown.
+    pub fn days_label(days: Option<u32>) -> String {
+        match days {
+            None => Self::Never.label().to_string(),
+            Some(1) => Self::AfterOneDay.label().to_string(),
+            Some(3) => Self::AfterThreeDays.label().to_string(),
+            Some(7) => Self::AfterOneWeek.label().to_string(),
+            Some(days) => format!("After {days} days"),
+        }
+    }
 }
 
 impl PlaySound {
@@ -315,52 +325,20 @@ pub struct AppSettings {
     /// The sidebar groups the threads whose agents are working under Working, t3code's Working
     /// shelf. Off by default, as there.
     pub working_group: bool,
-    /// Threads left alone this long are archived, going by their last activity.
-    pub auto_archive: AutoArchive,
-    /// How many subthreads a thread runs at once; more wait their turn. `None` is no limit:
-    /// every one starts at once. Given to every machine's server.
-    pub subthread_limit: Option<u32>,
     /// Where a click opens a subthread or a subchat: the side panel by default, ⌘-click the
     /// other place (Settings › Subthreads › Where they open).
     pub subthread_open_target: SubthreadOpenTarget,
-    /// Shared's model preferences for each agent: the models its pickers leave out, and their
-    /// order (Settings › Agents › an agent › Models). Every machine's agent follows them,
-    /// unless an account sets its own; given to every machine's server.
-    pub model_preferences: std::collections::BTreeMap<
-        agentz_protocol::agents::AgentId,
-        agentz_protocol::models::ModelPreferences,
-    >,
     /// Every favorite model, across agents, in the order of the picker's Favorites and of
     /// ⌘1–⌘9 (`design/model-picker`, topic 6 A).
     #[serde(default)]
     pub favorite_models: Vec<FavoriteModel>,
-    /// Agents are asked for ACP v2 before v1, on every machine. Experimental and off by
-    /// default: most agents' v2 isn't stable yet.
-    pub acp_v2: bool,
-    /// Agents are told agentZ takes their predictions of the next prompt, shown in the empty
-    /// composer (`design/prompt-suggestions`, topic 3 A, t3code's Labs switch), on every
-    /// machine. Off by default: each prediction is a request on the user's plan.
-    pub prompt_suggestions: bool,
-    /// Threads a restart of the server cut short go on by themselves once it's back, on every
-    /// machine (t3code's "Continue threads after restarts", on by default).
-    pub continue_after_restarts: bool,
     /// The app checks GitHub for a new release hourly and downloads it, ready for Update
     /// (`design/updates/` topics 1 A and 5 D). Off, it checks only when asked.
     pub download_updates: bool,
-    /// Agents use their own subagents for same-agent work they split off by themselves
-    /// (t3code's `nativeSubagents`, on by default); off, every subagent is a subthread. A
-    /// subthread the user asks for is always one. Given to every machine's server; set in
-    /// Settings › Subthreads.
-    pub native_subagents: bool,
     /// When a published artifact's page opens in the browser.
     pub artifact_auto_open: ArtifactAutoOpen,
     /// Which of an account's windows the composer's usage gauge and its agent picker show.
     pub usage_window: UsageWindow,
-    /// What agents' designs are like unless they hear otherwise (`design/artifacts-2`, topic
-    /// 21), given to every machine's server for its agents' design tool.
-    pub design_defaults: DesignDefaults,
-    /// A project's own (by its [`GroupKey`]), in place of `design_defaults`.
-    pub project_design_defaults: std::collections::BTreeMap<GroupKey, DesignDefaults>,
     pub play_sound_when_finished: PlaySound,
     /// When a permission request or a question arrives. Always by default, as herdr plays its
     /// request sound: it needs an answer either way.
@@ -429,20 +407,11 @@ impl Default for AppSettings {
             show_thinking: false,
             chats: true,
             working_group: false,
-            auto_archive: AutoArchive::default(),
-            subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
             subthread_open_target: SubthreadOpenTarget::default(),
-            model_preferences: Default::default(),
             favorite_models: Vec::new(),
-            acp_v2: false,
-            prompt_suggestions: false,
-            continue_after_restarts: true,
             download_updates: true,
-            native_subagents: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
-            design_defaults: DesignDefaults::default(),
-            project_design_defaults: Default::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
             play_sound_when_input_needed: PlaySound::Always,
             sound_volume: 1.,
@@ -731,24 +700,9 @@ fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
     let Some(bytes) = crate::storage::read(path)? else {
         return Ok(None);
     };
-    let mut settings: AppSettings =
+    let settings: AppSettings =
         serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
-    carry_per_agent_favorites(&mut settings);
     Ok(Some(settings))
-}
-
-/// The favorites agents had before they became global join it once, without losing the
-/// hidden and ordered models around them. A favorite they share isn't repeated, and their old
-/// lists go so another load doesn't bring removed ones back.
-fn carry_per_agent_favorites(settings: &mut AppSettings) {
-    for (agent_id, preferences) in &mut settings.model_preferences {
-        for model in std::mem::take(&mut preferences.favorites) {
-            let favorite = FavoriteModel::new(agent_id.clone(), None, model);
-            if !settings.favorite_models.contains(&favorite) {
-                settings.favorite_models.push(favorite);
-            }
-        }
-    }
 }
 
 fn write_settings(path: &std::path::Path, settings: &AppSettings) -> Result<()> {
@@ -848,23 +802,27 @@ mod tests {
         );
     }
 
-    /// Favorites from before they became global join that list as the settings load, without
-    /// losing the hiding and ordering around them or repeating one already there.
+    /// Leftover server-side keys from older `settings.json` files are ignored on load without
+    /// losing the app's own settings around them.
     #[test]
-    fn per_agent_favorites_load_into_the_global_list() {
+    fn leftover_server_settings_in_settings_json_still_load() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let path = folder.path().join("settings.json");
         std::fs::write(
             &path,
             serde_json::to_vec(&serde_json::json!({
+                "show_thinking": true,
+                "sound_volume": 0.4,
                 "favorite_models": [{"agent_id": "mock", "model": "opus"}],
-                "model_preferences": {
-                    "mock": {
-                        "hidden": ["haiku"],
-                        "favorites": ["opus", "sonnet"],
-                        "order": ["opus", "sonnet"],
-                    }
-                },
+                "model_preferences": {"mock": {"hidden": ["haiku"], "order": ["opus"]}},
+                "acp_v2": true,
+                "prompt_suggestions": true,
+                "continue_after_restarts": false,
+                "native_subagents": false,
+                "subthread_limit": 8,
+                "auto_archive": "after_three_days",
+                "design_defaults": {"variants": 4},
+                "project_design_defaults": {"repo:acme/web": {"variants": 2}},
             }))
             .expect("the settings serialize"),
         )
@@ -873,27 +831,15 @@ mod tests {
         let settings = read_settings(&path)
             .expect("the settings parse")
             .expect("the settings are there");
-        let preferences = settings
-            .model_preferences
-            .get(&agentz_protocol::agents::AgentId::new("mock"))
-            .expect("Mock's preferences");
-        assert!(preferences.favorites.is_empty());
-        assert!(preferences.hidden.contains("haiku"));
-        assert_eq!(preferences.order, ["opus", "sonnet"]);
+        assert!(settings.show_thinking);
+        assert_eq!(settings.sound_volume, 0.4);
         assert_eq!(
             settings.favorite_models,
-            [
-                agentz_protocol::models::FavoriteModel::new(
-                    agentz_protocol::agents::AgentId::new("mock"),
-                    None,
-                    "opus"
-                ),
-                agentz_protocol::models::FavoriteModel::new(
-                    agentz_protocol::agents::AgentId::new("mock"),
-                    None,
-                    "sonnet"
-                ),
-            ]
+            [agentz_protocol::models::FavoriteModel::new(
+                agentz_protocol::agents::AgentId::new("mock"),
+                None,
+                "opus"
+            )]
         );
     }
 

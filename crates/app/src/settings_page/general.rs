@@ -1,6 +1,8 @@
 //! Settings › General, Threads and Subthreads: what's about agentZ itself (its updates,
-//! combining projects, the server, what's experimental) and the threads' own settings, each a
-//! row that every machine gets.
+//! combining projects, the server, what's experimental) and the threads' own settings. Server-side
+//! settings read from the shown machine's server, or Shared when managing multiple machines.
+
+use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, Window};
 use projects::ThreadOrder;
@@ -11,10 +13,14 @@ use super::rows::{
     ResetToDefault, StepperButton, render_row, render_row_with_reset, render_section,
     render_stepper,
 };
+use super::sharing::MachineScope;
 use super::{MAX_SUBTHREAD_LIMIT, MIN_SUBTHREAD_LIMIT, SettingsPage};
 use crate::app_settings::{AutoArchive, UsageWindow};
 use crate::machines::{Machines, ProjectGroupingMode};
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::shared_settings::{
+    SharedAutoArchive, SharedGeneralSettings, SharedSection, SharedSubthreads,
+};
 
 impl SettingsPage {
     /// General keeps what's about agentZ itself: its updates, combining projects, the server
@@ -32,30 +38,101 @@ impl SettingsPage {
         if let Some(shell) = self.render_shell_row(window, cx) {
             sections.push(render_section("Terminals", vec![shell], cx));
         }
-        sections.extend([
-            render_section(
-                "Server",
-                // A browser runs no server: Keep running is set on the machine itself.
-                if cfg!(target_family = "wasm") {
-                    vec![self.render_continue_after_restarts_row(cx)]
-                } else {
-                    vec![
-                        self.render_keep_running_row(cx),
-                        self.render_continue_after_restarts_row(cx),
-                    ]
-                },
+        let scope = self.behavior_view(cx);
+        let has_multiple = self.has_multiple_machines(cx);
+        let (general, show_server_rows) = match scope {
+            MachineScope::Shared => (self.shared_settings(cx).general.unwrap_or_default(), true),
+            MachineScope::Machine(machine) => {
+                let follows = !self.sets_own(machine, SharedSection::General, cx);
+                let current = self
+                    .machines
+                    .read(cx)
+                    .client(machine, cx)
+                    .map(|client| client.read(cx).general_settings())
+                    .unwrap_or_default();
+                (current, !has_multiple || !follows)
+            }
+        };
+        let mut server_rows = Vec::new();
+        // A browser runs no server: Keep running is set on the machine itself.
+        if !cfg!(target_family = "wasm") {
+            server_rows.push(self.render_keep_running_row(cx));
+        }
+        if has_multiple && let MachineScope::Machine(machine) = scope {
+            let shared = self.shared_settings(cx).general.unwrap_or_default();
+            server_rows.push(self.render_use_shared_row(
+                machine,
+                SharedSection::General,
+                general_summary(shared),
                 cx,
-            ),
-            render_section(
+            ));
+        }
+        if show_server_rows {
+            server_rows.push(self.render_continue_after_restarts_row(
+                scope,
+                general.continue_after_restarts,
+                cx,
+            ));
+        }
+        sections.push(render_section("Server", server_rows, cx));
+        if show_server_rows {
+            sections.push(render_section(
                 "Experimental",
                 vec![
-                    self.render_acp_v2_row(cx),
-                    self.render_prompt_suggestions_row(cx),
+                    self.render_acp_v2_row(scope, general.acp_v2, cx),
+                    self.render_prompt_suggestions_row(scope, general.prompt_suggestions, cx),
                 ],
                 cx,
-            ),
-        ]);
+            ));
+        }
         sections
+    }
+
+    fn update_general_setting(
+        &self,
+        scope: MachineScope,
+        change: impl Fn(&mut SharedGeneralSettings) + 'static,
+        cx: &App,
+    ) -> Rc<dyn Fn(&mut App)> {
+        let change = Rc::new(change);
+        let store = self.app_settings.clone();
+        match scope {
+            MachineScope::Shared => Rc::new(move |cx| {
+                let change = change.clone();
+                store.update(cx, |store, cx| {
+                    store.update(
+                        |settings| {
+                            let mut next = settings.shared.general.unwrap_or_default();
+                            change(&mut next);
+                            settings.shared.general = Some(next);
+                        },
+                        cx,
+                    )
+                });
+            }),
+            MachineScope::Machine(machine) => {
+                let client = self.machines.read(cx).client(machine, cx);
+                let writes_shared = !self.has_multiple_machines(cx)
+                    && !self.sets_own(machine, SharedSection::General, cx);
+                Rc::new(move |cx| {
+                    let Some(client) = &client else {
+                        return;
+                    };
+                    let mut next = client.read(cx).general_settings();
+                    change(&mut next);
+                    client.update(cx, |client, cx| {
+                        client.choose_continue_after_restarts(next.continue_after_restarts, cx);
+                        client.choose_acp_v2(next.acp_v2, cx);
+                        client.choose_prompt_suggestions(next.prompt_suggestions, cx);
+                    });
+                    if writes_shared {
+                        store.update(cx, |store, cx| {
+                            store.update(|settings| settings.shared.general = Some(next), cx)
+                        });
+                    }
+                })
+            }
+        }
     }
 
     /// The threads' own settings, and Chats.
@@ -87,33 +164,50 @@ impl SettingsPage {
             ThreadOrder::LastActivity => "Latest activity",
             ThreadOrder::Created => "Newest first",
         };
-        vec![
-            render_section(
-                "Threads",
-                vec![
-                    render_row_with_reset(
-                        "Thread order",
-                        "How threads are sorted in the sidebar.",
-                        DropdownMenu::new("thread-order", label, menu)
-                            .settings_select()
-                            .into_any_element(),
-                        (current != ThreadOrder::default()).then(|| -> ResetToDefault {
-                            Box::new(move |_, cx| {
-                                reset_store.update(cx, |store, cx| {
-                                    store.set_thread_order(ThreadOrder::default(), cx)
-                                })
-                            })
-                        }),
-                        cx,
-                    ),
-                    self.render_modifier_to_send_row(cx),
-                    self.render_show_thinking_row(cx),
-                    self.render_working_group_row(cx),
-                    self.render_auto_archive_row(window, cx),
-                    self.render_usage_window_row(window, cx),
-                ],
+        let scope = self.behavior_view(cx);
+        let has_multiple = self.has_multiple_machines(cx);
+        let mut thread_rows = vec![
+            render_row_with_reset(
+                "Thread order",
+                "How threads are sorted in the sidebar.",
+                DropdownMenu::new("thread-order", label, menu)
+                    .settings_select()
+                    .into_any_element(),
+                (current != ThreadOrder::default()).then(|| -> ResetToDefault {
+                    Box::new(move |_, cx| {
+                        reset_store.update(cx, |store, cx| {
+                            store.set_thread_order(ThreadOrder::default(), cx)
+                        })
+                    })
+                }),
                 cx,
             ),
+            self.render_modifier_to_send_row(cx),
+            self.render_show_thinking_row(cx),
+            self.render_working_group_row(cx),
+        ];
+        let show_auto_archive = match scope {
+            MachineScope::Shared => true,
+            MachineScope::Machine(machine) => {
+                let follows = !self.sets_own(machine, SharedSection::AutoArchive, cx);
+                if has_multiple {
+                    let shared = self.shared_settings(cx).auto_archive.unwrap_or_default();
+                    thread_rows.push(self.render_use_shared_row(
+                        machine,
+                        SharedSection::AutoArchive,
+                        AutoArchive::days_label(shared.days),
+                        cx,
+                    ));
+                }
+                !has_multiple || !follows
+            }
+        };
+        if show_auto_archive {
+            thread_rows.push(self.render_auto_archive_row(scope, window, cx));
+        }
+        thread_rows.push(self.render_usage_window_row(window, cx));
+        vec![
+            render_section("Threads", thread_rows, cx),
             render_section("Chats", vec![self.render_chats_row(cx)], cx),
         ]
     }
@@ -124,22 +218,112 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        vec![render_section(
-            "Subthreads",
-            vec![
-                self.render_native_subagents_row(cx),
-                self.render_subthread_open_row(window, cx),
-                self.render_subthread_limit_row(cx),
-            ],
-            cx,
-        )]
+        let scope = self.behavior_view(cx);
+        let has_multiple = self.has_multiple_machines(cx);
+        let (subthreads, show_server_rows) = match scope {
+            MachineScope::Shared => (
+                self.shared_settings(cx).subthreads.unwrap_or_default(),
+                true,
+            ),
+            MachineScope::Machine(machine) => {
+                let follows = !self.sets_own(machine, SharedSection::Subthreads, cx);
+                let current = self
+                    .machines
+                    .read(cx)
+                    .client(machine, cx)
+                    .map(|client| client.read(cx).shared_subthreads())
+                    .unwrap_or_default();
+                (current, !has_multiple || !follows)
+            }
+        };
+        let mut rows = Vec::new();
+        if has_multiple && let MachineScope::Machine(machine) = scope {
+            let shared = self.shared_settings(cx).subthreads.unwrap_or_default();
+            rows.push(self.render_use_shared_row(
+                machine,
+                SharedSection::Subthreads,
+                subthreads_summary(shared),
+                cx,
+            ));
+        }
+        if show_server_rows {
+            rows.push(self.render_native_subagents_row(scope, subthreads.native_subagents, cx));
+        }
+        rows.push(self.render_subthread_open_row(window, cx));
+        if show_server_rows {
+            rows.push(self.render_subthread_limit_row(scope, subthreads.subthread_limit, cx));
+        }
+        vec![render_section("Subthreads", rows, cx)]
     }
 
-    /// t3code's `nativeSubagents` (`design/composer-subthreads` topic 16), which every
-    /// machine's server keeps.
-    fn render_native_subagents_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.app_settings.read(cx).settings().native_subagents;
-        let app_settings = self.app_settings.clone();
+    fn update_subthread_setting(
+        &self,
+        scope: MachineScope,
+        change: impl Fn(&mut SharedSubthreads) + 'static,
+        cx: &App,
+    ) -> Rc<dyn Fn(&mut App)> {
+        let change = Rc::new(change);
+        let store = self.app_settings.clone();
+        match scope {
+            MachineScope::Shared => Rc::new(move |cx| {
+                let change = change.clone();
+                store.update(cx, |store, cx| {
+                    store.update(
+                        |settings| {
+                            let mut next = settings.shared.subthreads.unwrap_or_default();
+                            change(&mut next);
+                            settings.shared.subthreads = Some(next);
+                        },
+                        cx,
+                    )
+                });
+            }),
+            MachineScope::Machine(machine) => {
+                let client = self.machines.read(cx).client(machine, cx);
+                let writes_shared = !self.has_multiple_machines(cx)
+                    && !self.sets_own(machine, SharedSection::Subthreads, cx);
+                Rc::new(move |cx| {
+                    let Some(client) = &client else {
+                        return;
+                    };
+                    let mut next = client.read(cx).shared_subthreads();
+                    change(&mut next);
+                    client.update(cx, |client, cx| {
+                        client.choose_native_subagents(next.native_subagents, cx);
+                        client.choose_subthread_limit(next.subthread_limit, cx);
+                    });
+                    if writes_shared {
+                        store.update(cx, |store, cx| {
+                            store.update(|settings| settings.shared.subthreads = Some(next), cx)
+                        });
+                    }
+                })
+            }
+        }
+    }
+
+    /// t3code's `nativeSubagents` (`design/composer-subthreads` topic 16), kept on each
+    /// machine's server.
+    fn render_native_subagents_row(
+        &self,
+        scope: MachineScope,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle = self.update_subthread_setting(
+            scope,
+            move |subthreads| subthreads.native_subagents = !enabled,
+            cx,
+        );
+        let default = SharedSubthreads::default().native_subagents;
+        let reset = (enabled != default).then(|| -> ResetToDefault {
+            let apply = self.update_subthread_setting(
+                scope,
+                move |subthreads| subthreads.native_subagents = default,
+                cx,
+            );
+            Box::new(move |_, cx| apply(cx))
+        });
         render_row_with_reset(
             "Agents use their own subagents",
             "On, an agent may use its own subagents (Claude's Agent, Codex's spawn_agent) for \
@@ -147,81 +331,92 @@ impl SettingsPage {
              always makes an agentZ subthread.",
             div()
                 .debug_selector(|| "native-subagents".to_string())
-                .child(Switch::new("native-subagents", enabled.into()).on_click(
-                    move |state, _, cx| {
-                        let enabled = *state == ToggleState::Selected;
-                        app_settings.update(cx, |store, cx| {
-                            store.update(|settings| settings.native_subagents = enabled, cx)
-                        })
-                    },
-                ))
+                .child(
+                    Switch::new("native-subagents", enabled.into())
+                        .on_click(move |_, _, cx| toggle(cx)),
+                )
                 .into_any_element(),
-            reset_app_setting!(self, cx, native_subagents),
+            reset,
             cx,
         )
     }
 
-    /// t3code's Continue threads after restarts, which every machine's server keeps.
-    fn render_continue_after_restarts_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self
-            .app_settings
-            .read(cx)
-            .settings()
-            .continue_after_restarts;
-        let app_settings = self.app_settings.clone();
+    /// t3code's Continue threads after restarts, kept on each machine's server.
+    fn render_continue_after_restarts_row(
+        &self,
+        scope: MachineScope,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle = self.update_general_setting(
+            scope,
+            move |general| general.continue_after_restarts = !enabled,
+            cx,
+        );
         render_row(
             "Continue threads after restarts",
             "When a server restarts (an update, a crash, a reboot), the turns it cut short go \
-             on by themselves, on every machine. Threads waiting for you, stopped, archived or \
-             snoozed don't.",
+             on by themselves. Threads waiting for you, stopped, archived or snoozed don't.",
             div()
                 .debug_selector(|| "continue-after-restarts".to_string())
                 .child(
-                    Switch::new("continue-after-restarts", enabled.into()).on_click(
-                        move |state, _, cx| {
-                            let enabled = *state == ToggleState::Selected;
-                            app_settings.update(cx, |store, cx| {
-                                store.update(
-                                    |settings| settings.continue_after_restarts = enabled,
-                                    cx,
-                                )
-                            })
-                        },
-                    ),
+                    Switch::new("continue-after-restarts", enabled.into())
+                        .on_click(move |_, _, cx| toggle(cx)),
                 )
                 .into_any_element(),
             cx,
         )
     }
 
-    /// Asks agents for ACP v2 on every machine, which most agents don't speak reliably yet.
-    fn render_acp_v2_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.app_settings.read(cx).settings().acp_v2;
-        let app_settings = self.app_settings.clone();
+    /// Asks agents for ACP v2, kept on each machine's server.
+    fn render_acp_v2_row(
+        &self,
+        scope: MachineScope,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle =
+            self.update_general_setting(scope, move |general| general.acp_v2 = !enabled, cx);
+        let default = SharedGeneralSettings::default().acp_v2;
+        let reset = (enabled != default).then(|| -> ResetToDefault {
+            let apply =
+                self.update_general_setting(scope, move |general| general.acp_v2 = default, cx);
+            Box::new(move |_, cx| apply(cx))
+        });
         render_row_with_reset(
             "ACP v2",
-            "Asks agents for the draft ACP v2 before v1, on every machine. Most agents' v2 \
-             isn't stable yet. Agents started after it changes use it.",
+            "Asks agents for the draft ACP v2 before v1. Most agents' v2 isn't stable yet. \
+             Agents started after it changes use it.",
             div()
                 .debug_selector(|| "acp-v2".to_string())
-                .child(
-                    Switch::new("acp-v2", enabled.into()).on_click(move |state, _, cx| {
-                        let enabled = *state == ToggleState::Selected;
-                        app_settings.update(cx, |store, cx| {
-                            store.update(|settings| settings.acp_v2 = enabled, cx)
-                        })
-                    }),
-                )
+                .child(Switch::new("acp-v2", enabled.into()).on_click(move |_, _, cx| toggle(cx)))
                 .into_any_element(),
-            reset_app_setting!(self, cx, acp_v2),
+            reset,
             cx,
         )
     }
 
     /// t3code's "Suggest next prompt" (`design/prompt-suggestions`, topic 3 A).
-    fn render_prompt_suggestions_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.app_settings.read(cx).settings().prompt_suggestions;
-        let app_settings = self.app_settings.clone();
+    fn render_prompt_suggestions_row(
+        &self,
+        scope: MachineScope,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle = self.update_general_setting(
+            scope,
+            move |general| general.prompt_suggestions = !enabled,
+            cx,
+        );
+        let default = SharedGeneralSettings::default().prompt_suggestions;
+        let reset = (enabled != default).then(|| -> ResetToDefault {
+            let apply = self.update_general_setting(
+                scope,
+                move |general| general.prompt_suggestions = default,
+                cx,
+            );
+            Box::new(move |_, cx| apply(cx))
+        });
         render_row_with_reset(
             "Suggest next prompt",
             "Show a predicted next message in the empty composer after a turn. Tab uses it. \
@@ -229,16 +424,12 @@ impl SettingsPage {
              started before the change keep their setting until they restart.",
             div()
                 .debug_selector(|| "prompt-suggestions".to_string())
-                .child(Switch::new("prompt-suggestions", enabled.into()).on_click(
-                    move |state, _, cx| {
-                        let enabled = *state == ToggleState::Selected;
-                        app_settings.update(cx, |store, cx| {
-                            store.update(|settings| settings.prompt_suggestions = enabled, cx)
-                        })
-                    },
-                ))
+                .child(
+                    Switch::new("prompt-suggestions", enabled.into())
+                        .on_click(move |_, _, cx| toggle(cx)),
+                )
                 .into_any_element(),
-            reset_app_setting!(self, cx, prompt_suggestions),
+            reset,
             cx,
         )
     }
@@ -304,27 +495,69 @@ impl SettingsPage {
         )
     }
 
-    /// Archives threads left alone: every machine's server does it, going by each thread's last
+    /// Archives threads left alone: kept on each machine's server, going by each thread's last
     /// activity.
-    fn render_auto_archive_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.app_settings.read(cx).settings().auto_archive;
-        let app_settings = self.app_settings.clone();
+    fn render_auto_archive_row(
+        &self,
+        scope: MachineScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current_days = match scope {
+            MachineScope::Shared => {
+                self.shared_settings(cx)
+                    .auto_archive
+                    .unwrap_or_default()
+                    .days
+            }
+            MachineScope::Machine(machine) => self
+                .machines
+                .read(cx)
+                .client(machine, cx)
+                .and_then(|client| client.read(cx).auto_archive_days()),
+        };
+        let store = self.app_settings.clone();
+        let client = match scope {
+            MachineScope::Shared => None,
+            MachineScope::Machine(machine) => self.machines.read(cx).client(machine, cx),
+        };
+        let writes_shared = match scope {
+            MachineScope::Shared => true,
+            MachineScope::Machine(machine) => {
+                !self.has_multiple_machines(cx)
+                    && !self.sets_own(machine, SharedSection::AutoArchive, cx)
+            }
+        };
+        let apply = Rc::new(move |days: Option<u32>, cx: &mut App| {
+            if let Some(client) = &client {
+                client.update(cx, |client, cx| client.choose_auto_archive(days, cx));
+            }
+            if writes_shared {
+                store.update(cx, |store, cx| {
+                    store.update(
+                        |settings| settings.shared.auto_archive = Some(SharedAutoArchive { days }),
+                        cx,
+                    )
+                });
+            }
+        });
+        let menu_apply = apply.clone();
         let menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
             for value in AutoArchive::ALL {
-                let app_settings = app_settings.clone();
+                let apply = menu_apply.clone();
                 menu = menu.toggleable_entry(
                     value.label(),
-                    current == value,
+                    current_days == value.days(),
                     IconPosition::End,
                     None,
-                    move |_, cx| {
-                        app_settings.update(cx, |store, cx| {
-                            store.update(|settings| settings.auto_archive = value, cx)
-                        })
-                    },
+                    move |_, cx| apply(value.days(), cx),
                 );
             }
             menu
+        });
+        let reset = current_days.is_some().then(|| -> ResetToDefault {
+            let apply = apply.clone();
+            Box::new(move |_, cx| apply(None, cx))
         });
         render_row_with_reset(
             "Auto-archive threads",
@@ -333,29 +566,56 @@ impl SettingsPage {
              stay.",
             div()
                 .debug_selector(|| "auto-archive".to_string())
-                .child(DropdownMenu::new("auto-archive", current.label(), menu).settings_select())
+                .child(
+                    DropdownMenu::new("auto-archive", AutoArchive::days_label(current_days), menu)
+                        .settings_select(),
+                )
                 .into_any_element(),
-            reset_app_setting!(self, cx, auto_archive),
+            reset,
             cx,
         )
     }
 
-    /// How many subthreads a thread runs at once, which every machine's server is given: a
-    /// stepper, as the design defaults' variants, from 1 to 16 and then No limit
-    /// (`design/planned-ui`, topic 5 A); − from No limit goes back to 16.
-    fn render_subthread_limit_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.app_settings.read(cx).settings().subthread_limit;
-        let change = |step: fn(Option<u32>) -> Option<u32>| {
-            let app_settings = self.app_settings.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                app_settings.update(cx, |store, cx| {
-                    store.update(
-                        |settings| settings.subthread_limit = step(settings.subthread_limit),
-                        cx,
-                    )
-                })
-            }
-        };
+    /// How many subthreads a thread runs at once, kept on each machine's server: a stepper, as
+    /// the design defaults' variants, from 1 to 16 and then No limit (`design/planned-ui`, topic
+    /// 5 A); − from No limit goes back to 16.
+    fn render_subthread_limit_row(
+        &self,
+        scope: MachineScope,
+        current: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let fewer = self.update_subthread_setting(
+            scope,
+            |subthreads| {
+                subthreads.subthread_limit = Some(
+                    subthreads
+                        .subthread_limit
+                        .map_or(MAX_SUBTHREAD_LIMIT, |limit| {
+                            limit.saturating_sub(1).max(MIN_SUBTHREAD_LIMIT)
+                        }),
+                );
+            },
+            cx,
+        );
+        let more = self.update_subthread_setting(
+            scope,
+            |subthreads| {
+                subthreads.subthread_limit = subthreads
+                    .subthread_limit
+                    .and_then(|limit| (limit < MAX_SUBTHREAD_LIMIT).then_some(limit + 1));
+            },
+            cx,
+        );
+        let default = SharedSubthreads::default().subthread_limit;
+        let reset = (current != default).then(|| -> ResetToDefault {
+            let apply = self.update_subthread_setting(
+                scope,
+                move |subthreads| subthreads.subthread_limit = default,
+                cx,
+            );
+            Box::new(move |_, cx| apply(cx))
+        });
         let value = current.map_or("No limit".to_string(), |limit| limit.to_string());
         let stepper = render_stepper(
             "subthread-limit",
@@ -363,26 +623,18 @@ impl SettingsPage {
             StepperButton::new(
                 "fewer-subthreads",
                 current.is_some_and(|limit| limit <= MIN_SUBTHREAD_LIMIT),
-                change(|limit| {
-                    Some(limit.map_or(MAX_SUBTHREAD_LIMIT, |limit| {
-                        limit.saturating_sub(1).max(MIN_SUBTHREAD_LIMIT)
-                    }))
-                }),
+                move |_, _, cx| fewer(cx),
             ),
-            StepperButton::new(
-                "more-subthreads",
-                current.is_none(),
-                change(|limit| {
-                    limit.and_then(|limit| (limit < MAX_SUBTHREAD_LIMIT).then_some(limit + 1))
-                }),
-            ),
+            StepperButton::new("more-subthreads", current.is_none(), move |_, _, cx| {
+                more(cx)
+            }),
             cx,
         );
         render_row_with_reset(
             "Subthreads at once",
             "How many subthreads a thread runs at once; more wait their turn.",
             stepper,
-            reset_app_setting!(self, cx, subthread_limit),
+            reset,
             cx,
         )
     }
@@ -548,4 +800,33 @@ impl SettingsPage {
         ));
         rows
     }
+}
+
+fn general_summary(settings: SharedGeneralSettings) -> String {
+    let mut parts = Vec::new();
+    parts.push(if settings.continue_after_restarts {
+        "Continue after restarts"
+    } else {
+        "Don't continue after restarts"
+    });
+    if settings.acp_v2 {
+        parts.push("ACP v2");
+    }
+    if settings.prompt_suggestions {
+        parts.push("Suggest next prompt");
+    }
+    parts.join(" · ")
+}
+
+fn subthreads_summary(settings: SharedSubthreads) -> String {
+    let native = if settings.native_subagents {
+        "Own subagents on"
+    } else {
+        "Own subagents off"
+    };
+    let limit = match settings.subthread_limit {
+        Some(limit) => format!("{limit} at once"),
+        None => "No limit".to_string(),
+    };
+    format!("{native} · {limit}")
 }

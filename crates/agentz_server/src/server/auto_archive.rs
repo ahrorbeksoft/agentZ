@@ -1,9 +1,10 @@
 //! Archiving threads nobody has touched for a while (`Request::SetAutoArchive`), going by their
-//! last activity. The setting is the app's; the server keeps its own copy so threads archive
-//! while the app is closed.
+//! last activity. Kept in `auto-archive.json`.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+use agentz_protocol::Event;
 
 use anyhow::Result;
 use projects::ThreadId;
@@ -33,6 +34,7 @@ impl Server {
         write_json(&path(&self.data_dir), &days)?;
         self.auto_archive_days = days;
         self.archive_stale_threads();
+        self.broadcast(Event::AutoArchive(days));
         Ok(())
     }
 

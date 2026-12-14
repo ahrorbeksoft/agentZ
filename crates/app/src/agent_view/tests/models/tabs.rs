@@ -297,21 +297,19 @@ fn non_current_tab_omits_hidden_last_model(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", false), cx);
-    cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings.model_preferences.insert(
-                        AgentId::new("codex"),
-                        ModelPreferences {
-                            hidden: ["gpt".to_string()].into(),
-                            ..ModelPreferences::default()
-                        },
-                    );
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_model_preferences_for_test(
+            [(
+                AgentId::new("codex"),
+                ModelPreferences {
+                    hidden: ["gpt".to_string()].into(),
+                    ..ModelPreferences::default()
                 },
-                cx,
-            )
-        })
+            )]
+            .into(),
+            cx,
+        )
     });
     cx.run_until_parked();
 

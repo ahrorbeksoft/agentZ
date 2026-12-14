@@ -10,12 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::{AccountId, AgentAccounts};
 use crate::agents::{AgentIcon, AgentId, AgentSessions, AgentSettings, RegistrySnapshot};
-use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts};
+use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts, DesignSettings};
 use crate::attachments::{AttachmentData, AttachmentId};
 use crate::diff::ThreadDiff;
 use crate::instructions::Instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
+use crate::models::ModelPreferences;
 use crate::skills::{FoundSkill, ProjectSkill, Skill};
 use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
@@ -250,6 +251,38 @@ pub struct SessionSnapshot {
     /// Whether the machine's Agent HTTPS exit is on, for other machines' Network exit.
     #[serde(default)]
     pub https_exit: bool,
+    /// Per-agent model filter and order (`model-preferences.json`).
+    #[serde(default)]
+    pub model_preferences: BTreeMap<AgentId, ModelPreferences>,
+    /// Whether agents are asked for ACP v2 before v1 (`acp-v2.json`).
+    #[serde(default)]
+    pub acp_v2: bool,
+    /// Whether agents send prompt suggestions (`prompt-suggestions.json`).
+    #[serde(default)]
+    pub prompt_suggestions: bool,
+    /// Whether unfinished turns continue after server restarts (`continue-after-restarts.json`).
+    #[serde(default = "default_true")]
+    pub continue_after_restarts: bool,
+    /// Whether agents may use their own subagents (`native-subagents.json`).
+    #[serde(default = "default_true")]
+    pub native_subagents: bool,
+    /// How many delegated subthreads run at once (`subthread-limit.json`).
+    #[serde(default = "default_subthread_limit")]
+    pub subthread_limit: Option<u32>,
+    /// Days of inactivity before threads auto-archive (`auto-archive.json`).
+    #[serde(default)]
+    pub auto_archive_days: Option<u32>,
+    /// Design defaults for this machine and its projects (`artifacts/design-defaults.json`).
+    #[serde(default)]
+    pub design_settings: DesignSettings,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_subthread_limit() -> Option<u32> {
+    Some(crate::DEFAULT_SUBTHREAD_LIMIT)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,6 +307,22 @@ pub enum Event {
     Artifacts(Artifacts),
     /// [`SessionSnapshot::https_exit`] changed.
     HttpsExit(bool),
+    /// [`SessionSnapshot::model_preferences`] changed.
+    ModelPreferences(BTreeMap<AgentId, ModelPreferences>),
+    /// [`SessionSnapshot::acp_v2`] changed.
+    AcpV2(bool),
+    /// [`SessionSnapshot::prompt_suggestions`] changed.
+    PromptSuggestions(bool),
+    /// [`SessionSnapshot::continue_after_restarts`] changed.
+    ContinueAfterRestarts(bool),
+    /// [`SessionSnapshot::native_subagents`] changed.
+    NativeSubagents(bool),
+    /// [`SessionSnapshot::subthread_limit`] changed.
+    SubthreadLimit(Option<u32>),
+    /// [`SessionSnapshot::auto_archive_days`] changed.
+    AutoArchive(Option<u32>),
+    /// [`SessionSnapshot::design_settings`] changed.
+    DesignSettings(DesignSettings),
     Thread {
         connection: ConnectionId,
         update: ThreadUpdate,

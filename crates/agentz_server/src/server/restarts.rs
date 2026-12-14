@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_thread::AgentThread;
-use agentz_protocol::ConnectionId;
 use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus, Entry};
+use agentz_protocol::{ConnectionId, Event};
 use anyhow::{Context as _, Result};
 use projects::{Saver, ThreadCreator, ThreadId, read_state};
 use serde::{Deserialize, Serialize};
@@ -43,8 +43,7 @@ fn work_path(data_dir: &Path) -> PathBuf {
     data_dir.join("unfinished-work.json")
 }
 
-/// Settings › General › Continue threads after restarts, on unless the app turned it off. The
-/// setting is the app's; the server keeps its own copy for the restarts the app isn't there for.
+/// Settings › General › Continue threads after restarts, kept in `continue-after-restarts.json`.
 pub(crate) fn load_setting(data_dir: &Path) -> Result<bool> {
     Ok(read_json::<bool>(&setting_path(data_dir))?.unwrap_or(true))
 }
@@ -496,6 +495,7 @@ impl Server {
         }
         write_json(&setting_path(&self.data_dir), &enabled)?;
         self.restarts.enabled = enabled;
+        self.broadcast(Event::ContinueAfterRestarts(enabled));
         Ok(())
     }
 }

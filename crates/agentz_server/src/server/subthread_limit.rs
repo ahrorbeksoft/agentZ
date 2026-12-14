@@ -1,11 +1,10 @@
 //! How many delegated tasks a thread runs at once (`Request::SetSubthreadLimit`); more wait
-//! their turn ([`projects::Task::queued`]). `None` is no limit: every task starts at once. The
-//! setting is the app's; the server keeps its own copy so tasks delegated while the app is
-//! closed keep to it.
+//! their turn ([`projects::Task::queued`]). `None` is no limit: every task starts at once.
+//! Kept in `subthread-limit.json`.
 
 use std::path::{Path, PathBuf};
 
-use agentz_protocol::DEFAULT_SUBTHREAD_LIMIT;
+use agentz_protocol::{DEFAULT_SUBTHREAD_LIMIT, Event};
 use anyhow::Result;
 
 use projects::ThreadId;
@@ -34,6 +33,7 @@ impl Server {
         self.subthread_limit = limit;
         // A higher limit lets queued tasks start now.
         self.start_queued_tasks();
+        self.broadcast(Event::SubthreadLimit(limit));
         Ok(())
     }
 

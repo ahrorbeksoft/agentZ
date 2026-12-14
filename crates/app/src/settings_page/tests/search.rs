@@ -111,8 +111,10 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     let limit = |cx: &mut gpui::VisualTestContext| {
-        page.read_with(cx, |page, cx| {
-            page.app_settings.read(cx).settings().subthread_limit
+        cx.update(|_, cx| {
+            crate::machines::Machines::local(cx)
+                .read(cx)
+                .subthread_limit()
         })
     };
     assert_eq!(

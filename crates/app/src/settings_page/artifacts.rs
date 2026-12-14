@@ -15,9 +15,11 @@ use super::defaults::reset_app_setting;
 use super::rows::{
     ResetToDefault, StepperButton, render_row_with_reset, render_section_with_note, render_stepper,
 };
+use super::sharing::MachineScope;
 use crate::app_settings::ArtifactAutoOpen;
-use crate::machines::GroupKey;
+use crate::machines::ProjectKey;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::shared_settings::SharedSection;
 
 impl SettingsPage {
     /// What a publish opens, and the design defaults given to agents.
@@ -26,11 +28,31 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let scope = self.behavior_view(cx);
+        let has_multiple = self.has_multiple_machines(cx);
+        let mut rows = vec![self.render_artifact_auto_open_row(window, cx)];
+        let show_design_rows = match scope {
+            MachineScope::Shared => true,
+            MachineScope::Machine(machine) => {
+                let follows = !self.sets_own(machine, SharedSection::DesignDefaults, cx);
+                if has_multiple {
+                    let shared = self.shared_settings(cx).design_defaults.unwrap_or_default();
+                    rows.push(self.render_use_shared_row(
+                        machine,
+                        SharedSection::DesignDefaults,
+                        shared.summary(),
+                        cx,
+                    ));
+                }
+                !has_multiple || !follows
+            }
+        };
+        if show_design_rows {
+            rows.extend(self.render_design_default_rows(DesignTarget::Scope(scope), cx));
+        }
         vec![render_section_with_note(
             "Artifacts",
-            std::iter::once(self.render_artifact_auto_open_row(window, cx))
-                .chain(self.render_design_default_rows(None, cx))
-                .collect(),
+            rows,
             "Given to agents as defaults for their designs; they may change them for a \
              project.",
             cx,
@@ -78,43 +100,94 @@ impl SettingsPage {
         )
     }
 
-    /// The design defaults' rows (`design/artifacts-2`, topic 21): Settings › Artifacts', or with `project`
-    /// a project's own.
+    /// The design defaults' rows (`design/artifacts-2`, topic 21): Settings › Artifacts' (Shared
+    /// or one machine), or a project's own on its machine.
     pub(super) fn render_design_default_rows(
         &self,
-        project: Option<GroupKey>,
+        target: DesignTarget,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let settings = self.app_settings.read(cx).settings();
-        let defaults = project
-            .as_ref()
-            .and_then(|key| settings.project_design_defaults.get(key).copied())
-            .unwrap_or(settings.design_defaults);
-        let prefix = if project.is_some() {
+        let is_project = matches!(target, DesignTarget::Project(_));
+        let defaults = match target {
+            DesignTarget::Scope(MachineScope::Shared) => {
+                self.shared_settings(cx).design_defaults.unwrap_or_default()
+            }
+            DesignTarget::Scope(MachineScope::Machine(machine)) => self
+                .machines
+                .read(cx)
+                .client(machine, cx)
+                .map(|client| client.read(cx).design_settings().general)
+                .unwrap_or_default(),
+            DesignTarget::Project(key) => self
+                .machines
+                .read(cx)
+                .client(key.machine, cx)
+                .map(|client| {
+                    client
+                        .read(cx)
+                        .design_settings()
+                        .for_project(Some(key.project))
+                })
+                .unwrap_or_default(),
+        };
+        let prefix = if is_project {
             "project-design"
         } else {
             "design"
         };
-        let change = |change: Rc<dyn Fn(&mut DesignDefaults)>| {
-            let app_settings = self.app_settings.clone();
-            let project = project.clone();
-            move |cx: &mut App| {
-                app_settings.update(cx, |store, cx| {
-                    store.update(
-                        |settings| {
-                            let general = settings.design_defaults;
-                            let defaults = match &project {
-                                Some(key) => settings
-                                    .project_design_defaults
-                                    .entry(key.clone())
-                                    .or_insert(general),
-                                None => &mut settings.design_defaults,
-                            };
-                            change(defaults);
-                        },
-                        cx,
-                    )
-                })
+        let change = |change: Rc<dyn Fn(&mut DesignDefaults)>| -> Rc<dyn Fn(&mut App)> {
+            let store = self.app_settings.clone();
+            match target {
+                DesignTarget::Scope(MachineScope::Shared) => Rc::new(move |cx: &mut App| {
+                    let change = change.clone();
+                    store.update(cx, |store, cx| {
+                        store.update(
+                            |settings| {
+                                let mut next = settings.shared.design_defaults.unwrap_or_default();
+                                change(&mut next);
+                                settings.shared.design_defaults = Some(next);
+                            },
+                            cx,
+                        )
+                    })
+                }),
+                DesignTarget::Scope(MachineScope::Machine(machine)) => {
+                    let client = self.machines.read(cx).client(machine, cx);
+                    let writes_shared = !self.has_multiple_machines(cx)
+                        && !self.sets_own(machine, SharedSection::DesignDefaults, cx);
+                    Rc::new(move |cx: &mut App| {
+                        let Some(client) = &client else {
+                            return;
+                        };
+                        let mut next = client.read(cx).design_settings().general;
+                        change(&mut next);
+                        client.update(cx, |client, cx| client.choose_design_defaults(next, cx));
+                        if writes_shared {
+                            store.update(cx, |store, cx| {
+                                store.update(
+                                    |settings| settings.shared.design_defaults = Some(next),
+                                    cx,
+                                )
+                            });
+                        }
+                    })
+                }
+                DesignTarget::Project(key) => {
+                    let client = self.machines.read(cx).client(key.machine, cx);
+                    Rc::new(move |cx: &mut App| {
+                        let Some(client) = &client else {
+                            return;
+                        };
+                        let mut next = client
+                            .read(cx)
+                            .design_settings()
+                            .for_project(Some(key.project));
+                        change(&mut next);
+                        client.update(cx, |client, cx| {
+                            client.choose_project_design_defaults(key.project, Some(next), cx)
+                        });
+                    })
+                }
             }
         };
         let fewer = change(Rc::new(|defaults| {
@@ -175,18 +248,16 @@ impl SettingsPage {
             if live_pages_only {
                 return Rc::new(|_| {});
             }
-            Rc::new(change(Rc::new(move |defaults| defaults.sizes = sizes)))
+            change(Rc::new(move |defaults| defaults.sizes = sizes))
         });
         let variants_as = VariantsAs::ALL.map(|variants_as| -> Rc<dyn Fn(&mut App)> {
-            Rc::new(change(Rc::new(move |defaults| {
-                defaults.variants_as = variants_as
-            })))
+            change(Rc::new(move |defaults| defaults.variants_as = variants_as))
         });
         // A project's own defaults start as Settings › Artifacts', so only those have a default
         // of their own to go back to.
         let initial = DesignDefaults::default();
         let reset = |differs: bool, put_back: fn(&mut DesignDefaults)| {
-            (project.is_none() && differs).then(|| -> ResetToDefault {
+            (!is_project && differs).then(|| -> ResetToDefault {
                 let put_back = change(Rc::new(put_back));
                 Box::new(move |_, cx| put_back(cx))
             })
@@ -259,4 +330,11 @@ impl SettingsPage {
             ),
         ]
     }
+}
+
+/// Which design defaults `render_design_default_rows` reads and writes.
+#[derive(Clone, Copy)]
+pub(super) enum DesignTarget {
+    Scope(MachineScope),
+    Project(ProjectKey),
 }

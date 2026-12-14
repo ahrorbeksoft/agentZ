@@ -45,14 +45,10 @@ impl ServerClient {
         );
         self.connection = Some(connection);
         self.peers_sent = None;
-        self.design_settings_sent = None;
-        self.auto_archive_sent = None;
-        self.subthread_limit_sent = None;
-        self.model_preferences_sent = None;
-        self.acp_v2_sent = None;
-        self.prompt_suggestions_sent = None;
-        self.continue_after_restarts_sent = None;
-        self.native_subagents_sent = None;
+        self.shared_general_applied = None;
+        self.shared_auto_archive_applied = None;
+        self.shared_subthreads_applied = None;
+        self.shared_design_defaults_applied = None;
         self.shared_titles_sent = None;
         self.shared_cleanup_sent = None;
         self.page_theme_sent = None;
@@ -141,6 +137,14 @@ impl ServerClient {
         self.set_title_generation(session.title_generation, cx);
         self.set_storage(session.storage, cx);
         self.set_artifacts(session.artifacts, cx);
+        self.set_model_preferences_state(session.model_preferences, cx);
+        self.set_acp_v2_state(session.acp_v2, cx);
+        self.set_prompt_suggestions_state(session.prompt_suggestions, cx);
+        self.set_continue_after_restarts_state(session.continue_after_restarts, cx);
+        self.set_native_subagents_state(session.native_subagents, cx);
+        self.set_subthread_limit_state(session.subthread_limit, cx);
+        self.set_auto_archive_state(session.auto_archive_days, cx);
+        self.set_design_settings_state(session.design_settings, cx);
         for event in self.queued_session_events.take().unwrap_or_default() {
             self.handle_event(event, cx);
         }
@@ -173,6 +177,14 @@ impl ServerClient {
                     | Event::TitleGeneration(_)
                     | Event::Storage(_)
                     | Event::Artifacts(_)
+                    | Event::ModelPreferences(_)
+                    | Event::AcpV2(_)
+                    | Event::PromptSuggestions(_)
+                    | Event::ContinueAfterRestarts(_)
+                    | Event::NativeSubagents(_)
+                    | Event::SubthreadLimit(_)
+                    | Event::AutoArchive(_)
+                    | Event::DesignSettings(_)
             )
         {
             queued.push(event);
@@ -193,6 +205,18 @@ impl ServerClient {
             Event::Spaces(spaces) => self.set_spaces(spaces, cx),
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),
             Event::HttpsExit(on) => self.set_https_exit(on, cx),
+            Event::ModelPreferences(preferences) => {
+                self.set_model_preferences_state(preferences, cx)
+            }
+            Event::AcpV2(acp_v2) => self.set_acp_v2_state(acp_v2, cx),
+            Event::PromptSuggestions(enabled) => self.set_prompt_suggestions_state(enabled, cx),
+            Event::ContinueAfterRestarts(enabled) => {
+                self.set_continue_after_restarts_state(enabled, cx)
+            }
+            Event::NativeSubagents(enabled) => self.set_native_subagents_state(enabled, cx),
+            Event::SubthreadLimit(limit) => self.set_subthread_limit_state(limit, cx),
+            Event::AutoArchive(days) => self.set_auto_archive_state(days, cx),
+            Event::DesignSettings(settings) => self.set_design_settings_state(settings, cx),
             Event::TitleGeneration(state) => self.set_title_generation(state, cx),
             Event::Storage(storage) => self.set_storage(storage, cx),
             Event::Network(status) => self.set_network(status, cx),

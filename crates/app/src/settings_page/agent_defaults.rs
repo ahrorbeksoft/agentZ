@@ -98,11 +98,9 @@ impl SettingsPage {
             .map(|option| option.id.clone());
         let grammar = crate::model_picker::devin::model_grammar(client.read(cx), &agent_id, cx);
         let model_preferences = match view {
-            AccountView::Shared => self
-                .app_settings
+            AccountView::Shared => client
                 .read(cx)
-                .settings()
-                .model_preferences
+                .model_preferences()
                 .get(&agent_id)
                 .cloned()
                 .unwrap_or_default(),

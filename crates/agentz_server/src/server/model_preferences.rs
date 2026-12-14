@@ -1,10 +1,11 @@
-//! Shared's model preferences for each agent (`Request::SetModelPreferences`): the models its
-//! pickers leave out, and their order. The setting is the app's; the server
-//! keeps its own copy so `orchestrator_capabilities` names only the models the user shows,
-//! with the app closed too.
+//! Per-agent model preferences on this machine (`Request::SetModelPreferences`): the models
+//! its pickers leave out, and their order. Kept in `model-preferences.json`, reported in the
+//! session snapshot, and broadcast on change.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use agentz_protocol::Event;
 
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
@@ -31,7 +32,8 @@ impl Server {
             return Ok(());
         }
         write_json(&path(&self.data_dir), &preferences)?;
-        self.model_preferences = preferences;
+        self.model_preferences = preferences.clone();
+        self.broadcast(Event::ModelPreferences(preferences));
         Ok(())
     }
 

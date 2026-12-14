@@ -1,7 +1,6 @@
 //! What the machines follow from the app: the saved machines, the settings machines share,
 //! and each machine's peers.
 
-use agentz_protocol::artifacts::{DesignDefaults, DesignSettings};
 use agentz_protocol::{PeerMachine, Peers, Request};
 use gpui::{Context, Entity};
 use ui::SharedString;
@@ -11,7 +10,7 @@ use crate::server_client::ServerClient;
 use crate::shared_settings::{self, ListStep, SharedMachineSettings, SharedSection, list_steps};
 
 use super::project_groups::peer_checkouts;
-use super::{MachineId, Machines, ProjectGroup, transport_of};
+use super::{MachineId, Machines, transport_of};
 
 impl Machines {
     /// Follows the saved machines: connects to newly enabled ones, and drops removed or
@@ -92,14 +91,6 @@ impl Machines {
     /// What each server is told of the app's state, as it changes and as it connects.
     pub(super) fn sync_servers(&mut self, cx: &mut Context<Self>) {
         self.sync_peers(cx);
-        self.sync_design_defaults(cx);
-        self.sync_auto_archive(cx);
-        self.sync_subthread_limit(cx);
-        self.sync_model_preferences(cx);
-        self.sync_acp_v2(cx);
-        self.sync_prompt_suggestions(cx);
-        self.sync_continue_after_restarts(cx);
-        self.sync_native_subagents(cx);
         self.sync_shared_settings(cx);
         self.sync_page_theme(cx);
         self.sync_logins(cx);
@@ -192,6 +183,114 @@ impl Machines {
                 }
                 Some(true) => {}
             }
+
+            let general = client.read(cx).general_settings();
+            match shared.decision(machine, SharedSection::General) {
+                None => {
+                    let own = match &shared.general {
+                        None => {
+                            shared.general = Some(general);
+                            false
+                        }
+                        Some(start) => *start != general,
+                    };
+                    shared
+                        .sharing_mut(machine)
+                        .own
+                        .insert(SharedSection::General, own);
+                }
+                Some(false) => match &shared.general {
+                    Some(general) => {
+                        client.update(cx, |client, cx| client.follow_shared_general(general, cx));
+                    }
+                    None => shared.general = Some(general),
+                },
+                Some(true) => client.update(cx, |client, _| client.clear_shared_general_applied()),
+            }
+
+            let auto_archive = client.read(cx).shared_auto_archive();
+            match shared.decision(machine, SharedSection::AutoArchive) {
+                None => {
+                    let own = match &shared.auto_archive {
+                        None => {
+                            shared.auto_archive = Some(auto_archive);
+                            false
+                        }
+                        Some(start) => *start != auto_archive,
+                    };
+                    shared
+                        .sharing_mut(machine)
+                        .own
+                        .insert(SharedSection::AutoArchive, own);
+                }
+                Some(false) => match &shared.auto_archive {
+                    Some(auto_archive) => {
+                        client.update(cx, |client, cx| {
+                            client.follow_shared_auto_archive(auto_archive, cx)
+                        });
+                    }
+                    None => shared.auto_archive = Some(auto_archive),
+                },
+                Some(true) => {
+                    client.update(cx, |client, _| client.clear_shared_auto_archive_applied())
+                }
+            }
+
+            let subthreads = client.read(cx).shared_subthreads();
+            match shared.decision(machine, SharedSection::Subthreads) {
+                None => {
+                    let own = match &shared.subthreads {
+                        None => {
+                            shared.subthreads = Some(subthreads);
+                            false
+                        }
+                        Some(start) => *start != subthreads,
+                    };
+                    shared
+                        .sharing_mut(machine)
+                        .own
+                        .insert(SharedSection::Subthreads, own);
+                }
+                Some(false) => match &shared.subthreads {
+                    Some(subthreads) => {
+                        client.update(cx, |client, cx| {
+                            client.follow_shared_subthreads(subthreads, cx)
+                        });
+                    }
+                    None => shared.subthreads = Some(subthreads),
+                },
+                Some(true) => {
+                    client.update(cx, |client, _| client.clear_shared_subthreads_applied())
+                }
+            }
+
+            let design_defaults = client.read(cx).design_settings().general;
+            match shared.decision(machine, SharedSection::DesignDefaults) {
+                None => {
+                    let own = match &shared.design_defaults {
+                        None => {
+                            shared.design_defaults = Some(design_defaults);
+                            false
+                        }
+                        Some(start) => *start != design_defaults,
+                    };
+                    shared
+                        .sharing_mut(machine)
+                        .own
+                        .insert(SharedSection::DesignDefaults, own);
+                }
+                Some(false) => match &shared.design_defaults {
+                    Some(defaults) => {
+                        client.update(cx, |client, cx| {
+                            client.follow_shared_design_defaults(defaults, cx)
+                        });
+                    }
+                    None => shared.design_defaults = Some(design_defaults),
+                },
+                Some(true) => client.update(cx, |client, _| {
+                    client.clear_shared_design_defaults_applied()
+                }),
+            }
         }
         if shared != before {
             // Storing it runs this again, which gives the machines just decided theirs.
@@ -281,124 +380,6 @@ impl Machines {
             .ok();
         });
         self.shared_list_syncs.insert(machine, task);
-    }
-
-    /// Gives each server the Agents use their own subagents setting, which it keeps.
-    fn sync_native_subagents(&mut self, cx: &mut Context<Self>) {
-        let native_subagents = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .native_subagents;
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| {
-                client.set_native_subagents(native_subagents, cx)
-            });
-        }
-    }
-
-    /// Gives each server the ACP v2 setting, which it keeps.
-    fn sync_acp_v2(&mut self, cx: &mut Context<Self>) {
-        let acp_v2 = AppSettingsStore::global(cx).read(cx).settings().acp_v2;
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| client.set_acp_v2(acp_v2, cx));
-        }
-    }
-
-    /// Gives each server the prompt suggestions setting, which it keeps.
-    fn sync_prompt_suggestions(&mut self, cx: &mut Context<Self>) {
-        let enabled = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .prompt_suggestions;
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| client.set_prompt_suggestions(enabled, cx));
-        }
-    }
-
-    /// Gives each server the Continue threads after restarts setting, which it keeps.
-    fn sync_continue_after_restarts(&mut self, cx: &mut Context<Self>) {
-        let enabled = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .continue_after_restarts;
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| {
-                client.set_continue_after_restarts(enabled, cx)
-            });
-        }
-    }
-
-    /// Gives each server the number of subthreads a thread runs at once, which it keeps.
-    fn sync_subthread_limit(&mut self, cx: &mut Context<Self>) {
-        let limit = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .subthread_limit;
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| client.set_subthread_limit(limit, cx));
-        }
-    }
-
-    /// Gives each server Shared's model preferences, which it keeps.
-    fn sync_model_preferences(&mut self, cx: &mut Context<Self>) {
-        let preferences = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .model_preferences
-            .clone();
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| {
-                client.set_model_preferences(&preferences, cx)
-            });
-        }
-    }
-
-    /// Gives each server the setting for archiving threads left alone, which it keeps.
-    fn sync_auto_archive(&mut self, cx: &mut Context<Self>) {
-        let days = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .auto_archive
-            .days();
-        for client in self.clients.clone() {
-            client.update(cx, |client, cx| client.set_auto_archive(days, cx));
-        }
-    }
-
-    /// Gives each server Settings › Artifacts' design defaults, and those of its projects whose combined
-    /// project has its own (`design/artifacts-2`, topic 21 B).
-    fn sync_design_defaults(&mut self, cx: &mut Context<Self>) {
-        let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let general = settings.design_defaults;
-        let own: Vec<(ProjectGroup, DesignDefaults)> =
-            if settings.project_design_defaults.is_empty() {
-                Vec::new()
-            } else {
-                let own = settings.project_design_defaults.clone();
-                self.project_groups(cx)
-                    .into_iter()
-                    .filter_map(|group| {
-                        let defaults = *own.get(&group.key)?;
-                        Some((group, defaults))
-                    })
-                    .collect()
-            };
-        for client in self.clients.clone() {
-            let machine = client.read(cx).machine();
-            let projects = own
-                .iter()
-                .flat_map(|(group, defaults)| {
-                    group
-                        .members
-                        .iter()
-                        .filter(|(member_machine, _)| *member_machine == machine)
-                        .map(|(_, project)| (project.id, *defaults))
-                })
-                .collect();
-            client.update(cx, |client, cx| {
-                client.set_design_settings(DesignSettings { general, projects }, cx)
-            });
-        }
     }
 
     /// Tells each server about the other machines and the projects combined with its own, so

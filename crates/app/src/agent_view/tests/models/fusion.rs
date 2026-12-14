@@ -424,21 +424,19 @@ fn a_lead_hides_only_when_all_its_pairs_do(cx: &mut TestAppContext) {
         "fusion-claude-sonnet-5-5-high-sidekick-swe-2-high",
         "fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium",
     ];
-    cx.update(|_, cx| {
-        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings.model_preferences.insert(
-                        AgentId::new("devin"),
-                        ModelPreferences {
-                            hidden: pairs.iter().map(|pair| pair.to_string()).collect(),
-                            ..ModelPreferences::default()
-                        },
-                    );
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_model_preferences_for_test(
+            [(
+                AgentId::new("devin"),
+                ModelPreferences {
+                    hidden: pairs.iter().map(|pair| pair.to_string()).collect(),
+                    ..ModelPreferences::default()
                 },
-                cx,
-            )
-        })
+            )]
+            .into(),
+            cx,
+        )
     });
     offer_models(
         &view,

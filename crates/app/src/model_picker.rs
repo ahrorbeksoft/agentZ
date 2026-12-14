@@ -233,7 +233,7 @@ pub(crate) fn followed_preferences(
     client: &ServerClient,
     agent_id: &AgentId,
     account: Option<AccountId>,
-    cx: &App,
+    _cx: &App,
 ) -> ModelPreferences {
     // Borrowed: this runs for every target each time the picker's data is read, and the
     // agent's accounts hold every account's settings.
@@ -241,11 +241,7 @@ pub(crate) fn followed_preferences(
     models::followed(
         client.agent_accounts(agent_id).unwrap_or(&no_accounts),
         client.own_model_preferences(agent_id, account),
-        AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .model_preferences
-            .get(agent_id),
+        client.model_preferences().get(agent_id),
     )
     .cloned()
     .unwrap_or_default()

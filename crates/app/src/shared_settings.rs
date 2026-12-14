@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::{
     FOLDER_TOO_LARGE, MAX_FOLDER_SIZE, SKILL_FILE_NAME, Skill, SkillFile, format_skill_file,
@@ -33,20 +34,77 @@ pub enum SharedSection {
     /// Settings › Instructions: the machine's instructions text and the "each agent's own"
     /// switch (design/skills-sharing topic 5 C).
     Instructions,
+    /// Settings › General's server & experimental switches: continue after restarts, ACP v2
+    /// and prompt suggestions.
+    General,
+    /// Settings › Threads' auto-archive period.
+    AutoArchive,
+    /// Settings › Subthreads' native subagents switch and concurrent subthread limit.
+    Subthreads,
+    /// Settings › Artifacts' general design defaults.
+    DesignDefaults,
 }
 
 impl SharedSection {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::ThreadTitles,
         Self::CleanupRules,
         Self::Skills,
         Self::McpServers,
         Self::Instructions,
+        Self::General,
+        Self::AutoArchive,
+        Self::Subthreads,
+        Self::DesignDefaults,
     ];
 
     /// Whether its values replace the machine's: a list's items are added beside its own.
     fn is_list(self) -> bool {
         matches!(self, Self::Skills | Self::McpServers)
+    }
+}
+
+/// Settings › General's server-side switches when shared across machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharedGeneralSettings {
+    pub continue_after_restarts: bool,
+    pub acp_v2: bool,
+    pub prompt_suggestions: bool,
+}
+
+impl Default for SharedGeneralSettings {
+    fn default() -> Self {
+        Self {
+            continue_after_restarts: true,
+            acp_v2: false,
+            prompt_suggestions: false,
+        }
+    }
+}
+
+/// Settings › Threads' auto-archive period when shared across machines. Wrapped in a struct so
+/// `Option<SharedAutoArchive>` distinguishes unseeded (`None`) from seeded-as-Never (`Some({ days: None })`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharedAutoArchive {
+    pub days: Option<u32>,
+}
+
+/// Settings › Subthreads' server-side behavior when shared across machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharedSubthreads {
+    pub native_subagents: bool,
+    pub subthread_limit: Option<u32>,
+}
+
+impl Default for SharedSubthreads {
+    fn default() -> Self {
+        Self {
+            native_subagents: true,
+            subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
+        }
     }
 }
 
@@ -58,6 +116,14 @@ pub struct SharedMachineSettings {
     pub cleanup_rules: Option<CleanupRules>,
     /// Settings › Instructions' text and its "each agent's own" switch.
     pub instructions: Option<agentz_protocol::instructions::Instructions>,
+    /// Settings › General's server & experimental switches.
+    pub general: Option<SharedGeneralSettings>,
+    /// Settings › Threads' auto-archive period.
+    pub auto_archive: Option<SharedAutoArchive>,
+    /// Settings › Subthreads' native subagents and concurrent limit.
+    pub subthreads: Option<SharedSubthreads>,
+    /// Settings › Artifacts' general design defaults.
+    pub design_defaults: Option<DesignDefaults>,
     /// Their files are in the app's data directory ([`crate::app_settings::AppSettingsStore::shared_skills_folder`]).
     pub skills: Vec<SharedSkill>,
     /// Never agentZ's own server, which each machine lists itself.
@@ -190,7 +256,11 @@ impl SharedMachineSettings {
             SharedSection::McpServers => sharing.mcp_servers_given.clear(),
             SharedSection::ThreadTitles
             | SharedSection::CleanupRules
-            | SharedSection::Instructions => {}
+            | SharedSection::Instructions
+            | SharedSection::General
+            | SharedSection::AutoArchive
+            | SharedSection::Subthreads
+            | SharedSection::DesignDefaults => {}
         }
     }
 }

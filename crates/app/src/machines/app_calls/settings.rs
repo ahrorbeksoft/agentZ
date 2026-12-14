@@ -83,21 +83,13 @@ setting_keys! {
     "show_thinking" => show_thinking,
     "working_group" => working_group,
     "chats" => chats,
-    "auto_archive" => auto_archive,
-    "native_subagents" => native_subagents,
     "subthread_open_target" => subthread_open_target,
-    "subthread_limit" => subthread_limit,
-    "prompt_suggestions" => prompt_suggestions,
-    "continue_after_restarts" => continue_after_restarts,
     "artifact_auto_open" => artifact_auto_open,
     "usage_window" => usage_window,
-    "design_defaults" => design_defaults,
-    "project_design_defaults" => project_design_defaults,
     "saved_layouts" => saved_layouts,
     "is_sidebar_hidden" => is_sidebar_hidden,
     "last_editor" => last_editor,
     "favorite_models" => favorite_models,
-    "model_preferences" => model_preferences,
     "usage_filters" => usage_filters,
     "stats_filters" => stats_filters,
     "thread_panel_order" => thread_panel_order,
@@ -118,14 +110,6 @@ fn check_setting_range(key: &str, value: &Value) -> Result<()> {
             .ok_or_else(|| anyhow!("{key} must be a number"))?;
         if !(low..=high).contains(&number) {
             bail!("{key} must be between {low} and {high}");
-        }
-    }
-    if key == "subthread_limit" && !value.is_null() {
-        let limit = value
-            .as_u64()
-            .ok_or_else(|| anyhow!("subthread_limit must be a whole number"))?;
-        if limit == 0 {
-            bail!("subthread_limit must be at least 1, or null for no limit");
         }
     }
     Ok(())
@@ -178,7 +162,7 @@ mod tests {
         }
     }
 
-    /// Numbers keep their bounds; `subthread_limit` is a count or null.
+    /// Numbers keep their bounds.
     #[test]
     fn ranges_hold() {
         assert!(check_setting_range("sound_volume", &json!(0.5)).is_ok());
@@ -187,8 +171,5 @@ mod tests {
         assert!(check_setting_range("sound_volume", &json!("loud")).is_err());
         assert!(check_setting_range("text_size", &json!(12.0)).is_ok());
         assert!(check_setting_range("text_size", &json!(2.0)).is_err());
-        assert!(check_setting_range("subthread_limit", &json!(null)).is_ok());
-        assert!(check_setting_range("subthread_limit", &json!(3)).is_ok());
-        assert!(check_setting_range("subthread_limit", &json!(0)).is_err());
     }
 }

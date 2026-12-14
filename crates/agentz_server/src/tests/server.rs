@@ -242,3 +242,144 @@ async fn the_machine_icon_is_chosen_and_kept() {
     };
     assert_eq!(session.machine_icon.chosen, Some(MachineKind::MacStudio));
 }
+
+/// Agent-behavior settings live on the server: changes broadcast to connected clients, survive a
+/// restart, and connecting another client leaves them untouched.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
+    use agentz_protocol::artifacts::{DesignDefaults, DesignSettings, DesignSizes, VariantsAs};
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut writer = server.connect().await;
+    let mut watcher = server.connect().await;
+    let Response::Session(initial) = watcher.ok(Request::SubscribeSession).await else {
+        panic!("expected the session");
+    };
+    assert!(initial.model_preferences.is_empty());
+    assert!(!initial.acp_v2);
+    assert!(!initial.prompt_suggestions);
+    assert!(initial.continue_after_restarts);
+    assert!(initial.native_subagents);
+    assert_eq!(
+        initial.subthread_limit,
+        Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT)
+    );
+    assert_eq!(initial.auto_archive_days, None);
+    assert_eq!(initial.design_settings, DesignSettings::default());
+
+    let mut preferences = BTreeMap::new();
+    preferences.insert(
+        AgentId::new("mock"),
+        ModelPreferences {
+            hidden: std::collections::BTreeSet::from(["legacy".into()]),
+            favorites: Default::default(),
+            order: vec!["fast".into(), "smart".into()],
+        },
+    );
+    let design_settings = DesignSettings {
+        general: DesignDefaults {
+            variants: 4,
+            include_today: false,
+            sizes: DesignSizes::Both,
+            variants_as: VariantsAs::LivePages,
+        },
+        projects: vec![(
+            ProjectId(7),
+            DesignDefaults {
+                variants: 2,
+                include_today: true,
+                sizes: DesignSizes::Phone,
+                variants_as: VariantsAs::Both,
+            },
+        )],
+    };
+
+    writer
+        .ok(Request::SetModelPreferences(preferences.clone()))
+        .await;
+    writer.ok(Request::SetAcpV2(true)).await;
+    writer.ok(Request::SetPromptSuggestions(true)).await;
+    writer.ok(Request::SetContinueAfterRestarts(false)).await;
+    writer.ok(Request::SetNativeSubagents(false)).await;
+    writer.ok(Request::SetSubthreadLimit(Some(9))).await;
+    writer.ok(Request::SetAutoArchive(Some(3))).await;
+    writer
+        .ok(Request::SetDesignDefaults(design_settings.clone()))
+        .await;
+
+    watcher
+        .wait_until(|client| {
+            client
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::ModelPreferences(p) if p == &preferences))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::AcpV2(true)))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::PromptSuggestions(true)))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::ContinueAfterRestarts(false)))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::NativeSubagents(false)))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::SubthreadLimit(Some(9))))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::AutoArchive(Some(3))))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::DesignSettings(d) if d == &design_settings))
+        })
+        .await;
+
+    writer.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(writer);
+    drop(watcher);
+
+    let Some(server) = TestServer::start_with(server.data_dir, server.project_dir) else {
+        return;
+    };
+    let mut fresh = server.connect().await;
+    let Response::Session(restarted) = fresh.ok(Request::SubscribeSession).await else {
+        panic!("expected the session");
+    };
+    assert_eq!(restarted.model_preferences, preferences);
+    assert!(restarted.acp_v2);
+    assert!(restarted.prompt_suggestions);
+    assert!(!restarted.continue_after_restarts);
+    assert!(!restarted.native_subagents);
+    assert_eq!(restarted.subthread_limit, Some(9));
+    assert_eq!(restarted.auto_archive_days, Some(3));
+    assert_eq!(restarted.design_settings, design_settings);
+
+    // Connecting another client leaves every server setting intact.
+    let mut another = server.connect().await;
+    let Response::Session(again) = another.ok(Request::SubscribeSession).await else {
+        panic!("expected the session");
+    };
+    assert_eq!(again.model_preferences, preferences);
+    assert!(again.acp_v2);
+    assert!(again.prompt_suggestions);
+    assert!(!again.continue_after_restarts);
+    assert!(!again.native_subagents);
+    assert_eq!(again.subthread_limit, Some(9));
+    assert_eq!(again.auto_archive_days, Some(3));
+    assert_eq!(again.design_settings, design_settings);
+}

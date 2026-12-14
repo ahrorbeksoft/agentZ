@@ -128,22 +128,15 @@ fn scope() -> Value {
 fn setting_key() -> Value {
     let mut keys: Vec<String> = agentz_protocol::setup::APP_SETTING_KEYS
         .iter()
+        .chain(super::settings::SERVER_KEYS.iter())
         .map(|key| (*key).to_string())
         .collect();
-    keys.extend(
-        [
-            "thread_order",
-            "terminal_shell",
-            "title_generation",
-            "cleanup_rules",
-        ]
-        .iter()
-        .map(|key| (*key).to_string()),
-    );
+    keys.sort();
+    keys.dedup();
     json!({
         "type": "string",
         "enum": keys,
-        "description": "An AppSettings field's snake_case name, or this server's thread_order, terminal_shell, title_generation, cleanup_rules.",
+        "description": "A whitelisted app or server setting's snake_case name.",
     })
 }
 

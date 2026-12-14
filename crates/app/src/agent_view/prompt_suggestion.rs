@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use gpui::{App, Context, EntityId, Global, SharedString};
 
 use super::AgentView;
-use crate::app_settings::AppSettingsStore;
 
 /// The key drawn after the suggestion, as t3code's hint.
 const HINT: &str = "⇥ Tab";
@@ -26,11 +25,7 @@ impl AgentView {
     /// nothing, and the composer is empty and edits no message, as t3code offers one only
     /// where its default placeholder would show.
     pub(super) fn offered_prompt_suggestion(&self, cx: &App) -> Option<SharedString> {
-        if !AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .prompt_suggestions
-        {
+        if !self.client.read(cx).prompt_suggestions() {
             return None;
         }
         let thread = self.thread.read(cx);

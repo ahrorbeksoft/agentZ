@@ -231,6 +231,9 @@ pub struct SettingsPage {
     agents_machine: MachineId,
     /// What Settings › Thread titles shows: Shared, or a machine's own.
     titles_scope: sharing::MachineScope,
+    /// What Settings › General, Threads, Subthreads and Artifacts show for server-side
+    /// settings: Shared, or one machine's own.
+    behavior_scope: sharing::MachineScope,
     /// Skills and MCP Servers show Shared rather than `agents_machine`'s.
     lists_shared: bool,
     /// Settings › Instructions' editor, its text saved a moment after the last change.
@@ -393,6 +396,7 @@ impl SettingsPage {
             // A browser has no machine of its own: it opens on the first it paired with.
             agents_machine: Machines::local(cx).read(cx).machine(),
             titles_scope: sharing::MachineScope::Shared,
+            behavior_scope: sharing::MachineScope::Shared,
             lists_shared: true,
             instructions_input,
             instructions_pending: Vec::new(),
@@ -605,7 +609,10 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> (PageHeader, Vec<ContentRow>) {
         let (header, sections) = match self.section {
-            Section::General => (PageHeader::new("General"), self.render_general(window, cx)),
+            Section::General => (
+                self.behavior_header("General", "general-machine", window, cx),
+                self.render_general(window, cx),
+            ),
             Section::Appearance => (
                 PageHeader::new("Appearance"),
                 self.render_appearance(window, cx),
@@ -615,9 +622,12 @@ impl SettingsPage {
                 self.render_notifications(window, cx),
             ),
             Section::Permissions => (PageHeader::new("Permissions"), self.render_permissions(cx)),
-            Section::Threads => (PageHeader::new("Threads"), self.render_threads(window, cx)),
+            Section::Threads => (
+                self.behavior_header("Threads", "threads-machine", window, cx),
+                self.render_threads(window, cx),
+            ),
             Section::Subthreads => (
-                PageHeader::new("Subthreads"),
+                self.behavior_header("Subthreads", "subthreads-machine", window, cx),
                 self.render_subthreads(window, cx),
             ),
             Section::ThreadTitles => (
@@ -625,7 +635,7 @@ impl SettingsPage {
                 self.render_thread_titles(window, cx),
             ),
             Section::Artifacts => (
-                PageHeader::new("Artifacts"),
+                self.behavior_header("Artifacts", "artifacts-machine", window, cx),
                 self.render_artifacts(window, cx),
             ),
             Section::Agents => {

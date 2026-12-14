@@ -1,8 +1,9 @@
-//! Whether agents are asked for ACP v2 before v1 (`Request::SetAcpV2`), an experimental
-//! setting that's off until most agents' v2 is stable. The setting is the app's; the server
-//! keeps its own copy so agents started while the app is closed keep to it.
+//! Whether agents on this machine are asked for ACP v2 before v1 (`Request::SetAcpV2`), an
+//! experimental setting that's off until most agents' v2 is stable. Kept in `acp-v2.json`.
 
 use std::path::{Path, PathBuf};
+
+use agentz_protocol::Event;
 
 use anyhow::Result;
 
@@ -24,6 +25,7 @@ impl Server {
         }
         write_json(&path(&self.data_dir), &acp_v2)?;
         self.acp_v2 = acp_v2;
+        self.broadcast(Event::AcpV2(acp_v2));
         Ok(())
     }
 }

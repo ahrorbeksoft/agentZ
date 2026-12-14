@@ -1150,17 +1150,24 @@ fn model_picker_shows_no_usage_anywhere(cx: &mut TestAppContext) {
 fn the_cascade_hides_models_and_manage_models_opens_settings(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     install_picker_agents(&view, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_model_preferences_for_test(
+            [(
+                AgentId::new("mock"),
+                ModelPreferences {
+                    hidden: ["haiku".to_string()].into(),
+                    ..ModelPreferences::default()
+                },
+            )]
+            .into(),
+            cx,
+        )
+    });
     cx.update(|_, cx| {
         crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
                 |settings| {
-                    settings.model_preferences.insert(
-                        AgentId::new("mock"),
-                        ModelPreferences {
-                            hidden: ["haiku".to_string()].into(),
-                            ..ModelPreferences::default()
-                        },
-                    );
                     settings.favorite_models = vec![agentz_protocol::models::FavoriteModel::new(
                         AgentId::new("mock"),
                         None,

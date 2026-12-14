@@ -794,11 +794,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   meanwhile (`ThreadDrag::working`), so no card comes or goes under it; the drag measures each
   card by its own row, and one dragged from the group comes in at the end of the rest, as an
   archived row does.
-- **Auto-archive** (`AppSettings::auto_archive`, Settings › Threads › Auto-archive
-  threads: Never, After a day, After 3 days, After a week; `agentz_server::server::auto_archive`):
-  the app gives every server the days (`Request::SetAutoArchive`, from `Machines::sync_servers`
-  as it changes and as it connects), and the server keeps them in `auto-archive.json`, so threads
-  archive while the app is closed. It checks at start, as the setting changes and every 10
+- **Auto-archive** (Settings › Threads › Auto-archive threads: Never, After a day, After 3 days,
+  After a week; `agentz_server::server::auto_archive`, `ServerClient::auto_archive_days`): owned
+  by each machine's server in `auto-archive.json`, reported in `Session::auto_archive_days` and
+  broadcast via `Event::AutoArchive`. Settings reads the shown machine's server and sends
+  `Request::SetAutoArchive` only there (or reconciles across machines through Shared's
+  `SharedSection::AutoArchive`). The server checks at start, as the setting changes and every 10
   minutes, and archives (`ProjectStore::stale_threads`) the agent threads in the thread list
   whose last activity (or creation) is older than that, unless pinned, working, blocked,
   awaiting input or waiting, open in some client, or with something for their agent to do.
@@ -808,28 +809,30 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `sideThreadOpenTarget`, #52117): Side panel (default) or Main view. A click on a subthread or
   subchat opens it there; ⌘-click (Ctrl-click off macOS) or middle-click opens it in the other
   place (`subthread_rows::open_target`).
-- **Subthreads at once** (`AppSettings::subthread_limit`, Settings › Subthreads, a
-  stepper from 1 to 16, then "No limit" (`None`), from which − goes back to 16; 4 by
-  default, `DEFAULT_SUBTHREAD_LIMIT`; picked in `design/planned-ui/`, topic 5 A;
-  `agentz_server::server::subthread_limit`): sent to every server as auto-archive's days are
-  (`Request::SetSubthreadLimit`, `Machines::sync_subthread_limit`) and kept in
-  `subthread-limit.json`, so tasks delegated while the app is closed keep to it. See
+- **Subthreads at once** (Settings › Subthreads, a stepper from 1 to 16, then "No limit" (`None`),
+  from which − goes back to 16; 4 by default, `DEFAULT_SUBTHREAD_LIMIT`; picked in
+  `design/planned-ui/`, topic 5 A; `agentz_server::server::subthread_limit`): owned by each
+  machine's server in `subthread-limit.json`, reported in `Session::subthread_limit`, broadcast
+  via `Event::SubthreadLimit`, and edited via `Request::SetSubthreadLimit` (shared across machines
+  with `SharedSection::Subthreads`), so tasks delegated while the app is closed keep to it. See
   Subthreads for what it limits.
-- **Agents use their own subagents** (`AppSettings::native_subagents`, t3code's
-  `nativeSubagents`, on by default; `agentz_server::server::native_subagents`): a switch in
-  Settings › Subthreads above Subthreads at once, with its description under it
-  (`design/composer-subthreads` topic 16 A). Sent to every server as the subthread limit is
-  (`Request::SetNativeSubagents`, `Machines::sync_native_subagents`) and kept in
-  `native-subagents.json`. See Subthreads for what agents are told.
-- **ACP v2** (`AppSettings::acp_v2`, Settings › General › Experimental, a switch, off by
-  default; `agentz_server::server::acp_v2`): sent to every server as the subthread limit is
-  (`Request::SetAcpV2`, `Machines::sync_acp_v2`) and kept in `acp-v2.json`. Agents started
-  after it changes use it. See ACP v2 under Threads for what it does.
-- **Continue threads after restarts** (`AppSettings::continue_after_restarts`, Settings ›
-  General › Server, a switch, on by default, t3code's Settings › Maintenance one): sent to
-  every server as ACP v2 is (`Request::SetContinueAfterRestarts`,
-  `Machines::sync_continue_after_restarts`) and kept in `continue-after-restarts.json`, for
-  the restarts the app isn't there for. See Continuing after restarts under Machines.
+- **Agents use their own subagents** (t3code's `nativeSubagents`, on by default;
+  `agentz_server::server::native_subagents`): a switch in Settings › Subthreads above Subthreads
+  at once, with its description under it (`design/composer-subthreads` topic 16 A). Owned by each
+  machine's server in `native-subagents.json`, reported in `Session::native_subagents`, broadcast
+  via `Event::NativeSubagents`, and edited via `Request::SetNativeSubagents` (shared with
+  `SharedSection::Subthreads`). See Subthreads for what agents are told.
+- **ACP v2** (Settings › General › Experimental, a switch, off by default;
+  `agentz_server::server::acp_v2`): owned by each machine's server in `acp-v2.json`, reported in
+  `Session::acp_v2`, broadcast via `Event::AcpV2`, and edited via `Request::SetAcpV2` (shared
+  across machines with `SharedSection::General`). Agents started after it changes use it. See
+  ACP v2 under Threads for what it does.
+- **Continue threads after restarts** (Settings › General › Server, a switch, on by default,
+  t3code's Settings › Maintenance one; `agentz_server::server::restarts`): owned by each machine's
+  server in `continue-after-restarts.json`, reported in `Session::continue_after_restarts`,
+  broadcast via `Event::ContinueAfterRestarts`, and edited via `Request::SetContinueAfterRestarts`
+  (shared via `SharedSection::General`), for the restarts the app isn't there for. See Continuing
+  after restarts under Machines.
 - **Undo** (`sidebar/undo.rs`, `ProjectStore::restore_placement`; t3code's
   `SidebarThreadUndoNotice.tsx` and `showThreadUndoNotice.ts`): a thread snoozed, archived or
   unpinned from this app (`ProjectStoreEvent::Undoable`, with the `ThreadPlacement` it had)
@@ -1103,14 +1106,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   agent with seven accounts scrolled at 20 to 30 fps. The rows out of view are measured again
   on each frame that isn't a scroll, since anything else may have changed their height.
 - **Shared** (`shared_settings.rs`, `settings_page/sharing.rs`, `Machines::sync_shared_settings`;
-  `design/settings-2` topic 2, t3code's scope menu): the machine picker of Thread titles,
-  Skills, MCP Servers and Storage starts with Shared (the layers icon) over a line, then each
-  machine. Shared is what every machine that doesn't set its own takes, kept in the app's
-  settings (`AppSettings::shared`), its skills' files in `shared-skills/` in the app's data
-  directory (`shared_settings/skill_files.rs`; in a browser, in `shared-skills/` in the first
-  paired machine's data directory, through `Request::BrowserFiles`, and a skill's folder is
-  picked with the browser's folder picker). Thread titles open on Shared, the others on a machine; with only this Mac, the
-  picker goes, and Skills and MCP Servers offer Shared only while it has some. On a machine,
+  `design/settings-2` topic 2, t3code's scope menu): the machine picker of General (server &
+  experimental switches), Threads (auto-archive), Subthreads (native subagents & limit),
+  Artifacts (design defaults), Thread titles, Instructions, Skills, MCP Servers and Storage starts
+  with Shared (the layers icon) over a line, then each machine. Shared is what every machine that
+  doesn't set its own takes, kept in the app's settings (`AppSettings::shared`), its skills' files
+  in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
+  in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
+  and a skill's folder is picked with the browser's folder picker). A fresh client never pushes
+  defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
+  with a different value keeps it as its own. Thread titles open on Shared, the others on a
+  machine; with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
+  it has some. On a machine,
   each section starts with "Use shared settings" (`render_use_shared_row`): off, the machine
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
   machine sets differently says "Set on Devbox 1" (or how many machines) after its title, as
@@ -1257,9 +1264,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   ("No models match."). Each row is a row of the page's list, so a long list lays out only
   what's in view, and the stars are found once for the whole list (`ModelsTarget::starred`). Its Account menu has Shared first whenever the agent lists more than one
   account, whether or not they share settings, with a note naming the accounts that set their
-  own; an agent with one account edits Shared's directly. Shared's choices are the app's
-  (`AppSettings::model_preferences`, given to every machine, `Request::SetModelPreferences`,
-  `Machines::sync_model_preferences`); an account's own are on its machine
+  own; an agent with one account edits Shared's directly. Each machine's server owns its
+  per-agent model preferences (`model-preferences.json`, reported in `Session::model_preferences`,
+  broadcast via `Event::ModelPreferences`, read from `ServerClient::model_preferences` and updated
+  via `Request::SetModelPreferences`); an account's own are on its machine
   (`AgentSettings::models`, `AgentSettingsChange::SetModels`), and its tab starts with "Use
   shared settings": on, "16 of 66 shown · 3 favorites" and nothing more; off, a copy of
   Shared's to change; on again, the copy goes. Favorites themselves are ordered only in
@@ -3854,17 +3862,19 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   `agentz://artifact/<id>/<version>`): what it is ("a design (1 topic, 5 variants, v1, 1 of 1
   decided)"), where it's from, its machine when it's not the thread's, and the
   `agentz_artifact_read` call that reads it.
-- **Design defaults** (`AppSettings::{design_defaults, project_design_defaults}`,
-  `SettingsPage::{render_design_default_rows, render_project_design_defaults}`,
-  `Machines::sync_design_defaults`; `design/artifacts-2` topic 21 B): Settings ›
+- **Design defaults** (`ServerClient::design_settings`, `agentz_server::artifacts::ArtifactStore`,
+  `SettingsPage::{render_design_default_rows, render_project_design_defaults}`;
+  `design/artifacts-2` topic 21 B): owned by each machine's server in
+  `artifacts/design-defaults.json`, reported in `Session::design_settings`, broadcast via
+  `Event::DesignSettings` and updated via `Request::SetDesignDefaults`. Settings ›
   Artifacts has Variants (a stepper, 3 at first), Include today's, Sizes (Desktop · Phone ·
-  Both) and Variants as (Pictures · Live pages · Both). Sizes size the pictures only
+  Both) and Variants as (Pictures · Live pages · Both), shared across machines through
+  `SharedSection::DesignDefaults`. Sizes size the pictures only
   (`design/live-preview` topic 3 A): with Variants as › Live pages it's greyed and does
   nothing, its line saying "Pictures only: a live page is one responsive page." Each
   project's page has Design
   defaults: "Use Artifacts defaults" (on at first, saying what they are in a line); off, the same four rows
-  for that project, kept by its combined project's key. Every server gets Artifacts' and its
-  own copies' (`Request::SetDesignDefaults`) as they change and as it connects.
+  for that project, kept per project on that machine's server.
 - **Opening on publish** (`Shell::open_published_artifact`, Settings › Artifacts ›
   "Open in the browser", `ArtifactAutoOpen`): when its thread is on screen (the default), on an
   artifact's first publish, or never. Only a publish the app hears while connected counts

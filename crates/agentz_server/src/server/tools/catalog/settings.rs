@@ -6,7 +6,8 @@
 use serde_json::{Map, Value, json};
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::artifacts::ArtifactId;
+use agentz_protocol::artifacts::{ArtifactId, DesignSettings};
+use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::setup::{AppCall, SharedCall};
 use agentz_protocol::storage::{CleanupRules, StorageCache};
 use agentz_protocol::usage_stats::{ModelPrice, UsageRange, UsageStatsQuery};
@@ -58,12 +59,20 @@ fn key(arguments: &Map<String, Value>) -> Result<String, Failure> {
     }
 }
 
-/// The server-kept settings `settings_get`/`_set` name, which the dedicated tools write.
-const SERVER_KEYS: [&str; 4] = [
+/// The server-kept settings `settings_get`/`_set` name.
+pub(super) const SERVER_KEYS: [&str; 12] = [
     "thread_order",
     "terminal_shell",
     "title_generation",
     "cleanup_rules",
+    "model_preferences",
+    "acp_v2",
+    "prompt_suggestions",
+    "continue_after_restarts",
+    "native_subagents",
+    "subthread_limit",
+    "auto_archive",
+    "design_settings",
 ];
 
 fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
@@ -84,6 +93,18 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         }
         "cleanup_rules" if !shared => {
             serde_json::to_value(&server.storage.cleanup.rules).unwrap_or_default()
+        }
+        "model_preferences" if !shared => {
+            serde_json::to_value(&server.model_preferences).unwrap_or_default()
+        }
+        "acp_v2" if !shared => json!(server.acp_v2),
+        "prompt_suggestions" if !shared => json!(server.prompt_suggestions),
+        "continue_after_restarts" if !shared => json!(server.restarts.enabled),
+        "native_subagents" if !shared => json!(server.native_subagents),
+        "subthread_limit" if !shared => json!(server.subthread_limit),
+        "auto_archive" if !shared => json!(server.auto_archive_days),
+        "design_settings" if !shared => {
+            serde_json::to_value(server.artifacts.design_settings()).unwrap_or_default()
         }
         "title_generation" => {
             return Ok(via_app(
@@ -166,6 +187,80 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             }
             return cleanup_rules(server, &routed);
         }
+        "model_preferences" => {
+            let preferences: std::collections::BTreeMap<AgentId, ModelPreferences> =
+                serde_json::from_value(value.clone())
+                    .map_err(|error| invalid(format!("model_preferences: {error}")))?;
+            return Ok(server_setting(
+                "model_preferences",
+                Request::SetModelPreferences(preferences),
+                value,
+            ));
+        }
+        "acp_v2" => {
+            let enabled: bool = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("acp_v2: {error}")))?;
+            return Ok(server_setting("acp_v2", Request::SetAcpV2(enabled), value));
+        }
+        "prompt_suggestions" => {
+            let enabled: bool = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("prompt_suggestions: {error}")))?;
+            return Ok(server_setting(
+                "prompt_suggestions",
+                Request::SetPromptSuggestions(enabled),
+                value,
+            ));
+        }
+        "continue_after_restarts" => {
+            let enabled: bool = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("continue_after_restarts: {error}")))?;
+            return Ok(server_setting(
+                "continue_after_restarts",
+                Request::SetContinueAfterRestarts(enabled),
+                value,
+            ));
+        }
+        "native_subagents" => {
+            let enabled: bool = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("native_subagents: {error}")))?;
+            return Ok(server_setting(
+                "native_subagents",
+                Request::SetNativeSubagents(enabled),
+                value,
+            ));
+        }
+        "subthread_limit" => {
+            let limit: Option<u32> = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("subthread_limit: {error}")))?;
+            if limit == Some(0) {
+                return Err(invalid(
+                    "subthread_limit must be at least 1, or null for no limit.",
+                ));
+            }
+            return Ok(server_setting(
+                "subthread_limit",
+                Request::SetSubthreadLimit(limit),
+                value,
+            ));
+        }
+        "auto_archive" => {
+            let days: Option<u32> = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("auto_archive: {error}")))?;
+            return Ok(server_setting(
+                "auto_archive",
+                Request::SetAutoArchive(days),
+                value,
+            ));
+        }
+        "design_settings" => {
+            let settings: DesignSettings = serde_json::from_value(value.clone())
+                .map_err(|error| invalid(format!("design_settings: {error}")))?;
+            return Ok(server_setting(
+                "design_settings",
+                Request::SetDesignDefaults(settings),
+                value,
+            ));
+        }
         _ => {}
     }
     if !APP_SETTING_KEYS.contains(&key.as_str()) {
@@ -176,17 +271,21 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     let _ = server;
     let action = via_app(
         format!("Set the app's {key}"),
-        vec![
-            "The app's own setting changes on the device the app runs on and is pushed to the machines that follow it.".to_string(),
-        ],
+        vec!["The app's own setting changes on the device the app runs on.".to_string()],
         format!("agentz_settings_set:{key}"),
-        AppCall::SetSetting {
-            key: key,
-            value,
-        },
+        AppCall::SetSetting { key: key, value },
         None,
     );
     Ok(action)
+}
+
+fn server_setting(key: &str, set: Request, value: Value) -> CatalogAction {
+    bare(
+        format!("Set this machine's {key}"),
+        Vec::new(),
+        format!("agentz_settings_set:{key}"),
+        request(set, json!({"key": key, "value": value})),
+    )
 }
 
 fn terminal_shell(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {

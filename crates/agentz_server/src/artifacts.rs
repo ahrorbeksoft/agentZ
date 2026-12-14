@@ -460,20 +460,25 @@ impl ArtifactStore {
         Ok(())
     }
 
+    /// The design defaults for this machine and its projects (`artifacts/design-defaults.json`).
+    pub fn design_settings(&self) -> &DesignSettings {
+        &self.design_settings
+    }
+
     /// The design defaults for a project's agents: its own, or Settings › Artifacts'.
     pub fn design_defaults(&self, project_id: Option<ProjectId>) -> DesignDefaults {
         self.design_settings.for_project(project_id)
     }
 
-    pub fn set_design_settings(&mut self, settings: DesignSettings) -> Result<()> {
+    pub fn set_design_settings(&mut self, settings: DesignSettings) -> Result<bool> {
         if settings == self.design_settings {
-            return Ok(());
+            return Ok(false);
         }
         let bytes = serde_json::to_vec_pretty(&settings).context("encoding design defaults")?;
         self.writes
             .write(self.folder.clone(), "design-defaults.json".into(), bytes)?;
         self.design_settings = settings;
-        Ok(())
+        Ok(true)
     }
 
     fn save_at(&self, position: usize) -> Result<()> {

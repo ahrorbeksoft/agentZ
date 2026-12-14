@@ -488,10 +488,9 @@ pub(super) fn shared_model_preferences(
     cx: &mut gpui::VisualTestContext,
 ) -> ModelPreferences {
     cx.update(|_, cx| {
-        AppSettingsStore::global(cx)
+        Machines::local(cx)
             .read(cx)
-            .settings()
-            .model_preferences
+            .model_preferences()
             .get(agent_id)
             .cloned()
             .unwrap_or_default()
@@ -723,18 +722,9 @@ fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
                 }
             });
             client.set_accounts_for_test([(mock.clone(), accounts)].into(), cx);
+            client.set_model_preferences_for_test([(mock.clone(), shared.clone())].into(), cx);
         });
         crate::machines::init_for_test(vec![client.clone()], cx);
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings
-                        .model_preferences
-                        .insert(mock.clone(), shared.clone());
-                },
-                cx,
-            )
-        });
         client
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));

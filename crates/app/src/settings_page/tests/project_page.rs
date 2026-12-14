@@ -157,14 +157,15 @@ fn removing_a_copy_leaves_the_others_and_shows_the_next(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("project-copy-local-2").is_some());
 }
 
-/// `design/artifacts-2` topic 21 B: Settings › Artifacts' design defaults go to every machine, and a
-/// project's own, once "Use Artifacts defaults" is off, to each machine one of its copies is on.
+/// `design/artifacts-2` topic 21 B: Settings › Artifacts' Shared design defaults go to every
+/// machine that follows Shared, and a project's own, once "Use Artifacts defaults" is off, goes
+/// only to that project's server.
 #[gpui::test]
 fn design_defaults_go_to_every_machine_and_a_projects_to_its_copies(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -195,7 +196,9 @@ fn design_defaults_go_to_every_machine_and_a_projects_to_its_copies(cx: &mut Tes
     let sent =
         |general, projects| Some(agentz_protocol::artifacts::DesignSettings { general, projects });
     let general = DesignDefaults::default();
-    assert_eq!(last_sent(&local, cx), sent(general, Vec::new()));
+    // Connecting does not push default design settings to any server.
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     click("design-more-variants", cx);
     let general = DesignDefaults {
@@ -226,16 +229,14 @@ fn design_defaults_go_to_every_machine_and_a_projects_to_its_copies(cx: &mut Tes
     };
     assert_eq!(
         last_sent(&local, cx),
-        sent(general, vec![(ProjectId(1), own), (ProjectId(2), own)])
-    );
-    assert_eq!(
-        last_sent(&devbox, cx),
         sent(general, vec![(ProjectId(1), own)])
     );
+    // Changing This Mac's copy leaves Devbox's server untouched.
+    assert_eq!(last_sent(&devbox, cx), sent(general, Vec::new()));
 
     click("project-design-use-general", cx);
     assert!(cx.debug_bounds("project-design-variants").is_none());
-    assert_eq!(last_sent(&devbox, cx), sent(general, Vec::new()));
+    assert_eq!(last_sent(&local, cx), sent(general, Vec::new()));
 }
 
 /// `design/live-preview` topic 3 A: Sizes size the pictures. With live pages alone the
@@ -245,7 +246,7 @@ fn sizes_do_nothing_while_variants_are_live_pages_alone(cx: &mut TestAppContext)
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -257,7 +258,11 @@ fn sizes_do_nothing_while_variants_are_live_pages_alone(cx: &mut TestAppContext)
         cx.update(|_, cx| {
             AppSettingsStore::global(cx).update(cx, |store, cx| {
                 store.update(
-                    |settings| settings.design_defaults.variants_as = variants_as,
+                    |settings| {
+                        let mut defaults = settings.shared.design_defaults.unwrap_or_default();
+                        defaults.variants_as = variants_as;
+                        settings.shared.design_defaults = Some(defaults);
+                    },
                     cx,
                 )
             })
@@ -273,7 +278,9 @@ fn sizes_do_nothing_while_variants_are_live_pages_alone(cx: &mut TestAppContext)
             AppSettingsStore::global(cx)
                 .read(cx)
                 .settings()
+                .shared
                 .design_defaults
+                .unwrap_or_default()
                 .sizes
         })
     };

@@ -420,6 +420,14 @@ impl Server {
                     storage: self.storage.clone(),
                     artifacts: self.artifacts_snapshot(),
                     https_exit: self.network.exit_listens(),
+                    model_preferences: self.model_preferences.clone(),
+                    acp_v2: self.acp_v2,
+                    prompt_suggestions: self.prompt_suggestions,
+                    continue_after_restarts: self.restarts.enabled,
+                    native_subagents: self.native_subagents,
+                    subthread_limit: self.subthread_limit,
+                    auto_archive_days: self.auto_archive_days,
+                    design_settings: self.artifacts.design_settings().clone(),
                 }))
             }
             Request::SubscribeThread(connection) => {

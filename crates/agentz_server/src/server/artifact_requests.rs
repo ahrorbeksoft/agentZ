@@ -415,8 +415,11 @@ impl Server {
         }
     }
 
-    /// The app's design defaults (`Request::SetDesignDefaults`), for agents' tool lists.
+    /// This machine's design defaults (`Request::SetDesignDefaults`), for agents' tool lists.
     pub(super) fn set_design_defaults(&mut self, settings: DesignSettings) -> anyhow::Result<()> {
-        self.artifacts.set_design_settings(settings)
+        if self.artifacts.set_design_settings(settings.clone())? {
+            self.broadcast(Event::DesignSettings(settings));
+        }
+        Ok(())
     }
 }

@@ -26,7 +26,7 @@ pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
-pub const APP_SETTING_KEYS: [&str; 44] = [
+pub const APP_SETTING_KEYS: [&str; 36] = [
     "theme_mode",
     "light_theme",
     "dark_theme",
@@ -51,21 +51,13 @@ pub const APP_SETTING_KEYS: [&str; 44] = [
     "show_thinking",
     "working_group",
     "chats",
-    "auto_archive",
-    "native_subagents",
     "subthread_open_target",
-    "subthread_limit",
-    "prompt_suggestions",
-    "continue_after_restarts",
     "artifact_auto_open",
     "usage_window",
-    "design_defaults",
-    "project_design_defaults",
     "saved_layouts",
     "is_sidebar_hidden",
     "last_editor",
     "favorite_models",
-    "model_preferences",
     "usage_filters",
     "stats_filters",
     "thread_panel_order",
@@ -383,17 +375,15 @@ fn setting_key_place(key: &str) -> SettingsPlace {
         "native_subagents" | "subthread_open_target" | "subthread_limit" => {
             SettingsPlace::Subthreads
         }
-        "artifact_auto_open" | "design_defaults" | "project_design_defaults" => {
-            SettingsPlace::Artifacts
-        }
+        "artifact_auto_open" | "design_settings" => SettingsPlace::Artifacts,
+        "model_preferences" => SettingsPlace::Agents,
         "thread_order"
         | "show_thinking"
         | "working_group"
         | "chats"
         | "auto_archive"
-        | "use_modifier_to_send"
-        | "prompt_suggestions"
-        | "continue_after_restarts" => SettingsPlace::Threads,
+        | "use_modifier_to_send" => SettingsPlace::Threads,
+        "acp_v2" | "prompt_suggestions" | "continue_after_restarts" => SettingsPlace::General,
         "title_generation" => SettingsPlace::ThreadTitles,
         "cleanup_rules" => SettingsPlace::Storage,
         _ => SettingsPlace::General,

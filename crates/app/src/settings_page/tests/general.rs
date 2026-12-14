@@ -242,16 +242,17 @@ fn letting_go_of_the_volume_saves_it_and_plays_the_finished_sound(cx: &mut TestA
     assert_eq!(played(cx), []);
 }
 
-/// Auto-archive is the app's setting, which every machine's server is given as it's
-/// chosen, and again after a reconnect: the server keeps it for when the app is closed.
+/// Auto-archive goes through Shared to machines that follow it, without overwriting servers on
+/// connect.
 #[gpui::test]
 fn the_auto_archive_choice_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
+    cx.run_until_parked();
     let last_sent = |client: &Entity<ServerClient>, cx: &mut TestAppContext| {
         client.read_with(cx, |client, _| {
             client
@@ -264,12 +265,17 @@ fn the_auto_archive_choice_goes_to_every_machine(cx: &mut TestAppContext) {
                 })
         })
     };
-    assert_eq!(last_sent(&local, cx), Some(None));
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     cx.update(|cx| {
         AppSettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
-                |settings| settings.auto_archive = AutoArchive::AfterThreeDays,
+                |settings| {
+                    settings.shared.auto_archive = Some(crate::shared_settings::SharedAutoArchive {
+                        days: AutoArchive::AfterThreeDays.days(),
+                    })
+                },
                 cx,
             )
         })
@@ -280,15 +286,14 @@ fn the_auto_archive_choice_goes_to_every_machine(cx: &mut TestAppContext) {
     }
 }
 
-/// The number of subthreads a thread runs at once goes to every machine's server as it's
-/// stepped, and again after a reconnect: the server keeps it for tasks delegated while the
-/// app is closed.
+/// The number of subthreads a thread runs at once goes through Shared to machines that follow it,
+/// without pushing defaults on connect.
 #[gpui::test]
 fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -309,10 +314,8 @@ fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
                 })
         })
     };
-    assert_eq!(
-        last_sent(&local, cx),
-        Some(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT))
-    );
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     let bounds = cx
         .debug_bounds("more-subthreads")
@@ -327,12 +330,16 @@ fn the_subthread_limit_goes_to_every_machine(cx: &mut TestAppContext) {
     }
 }
 
-/// The stepper goes from 1 to 16, then No limit, which every server is sent; − from No limit
-/// goes back to 16. A saved number keeps loading.
+/// The stepper goes from 1 to 16, then No limit, which every following server is sent; − from No
+/// limit goes back to 16.
 #[gpui::test]
 fn the_subthread_limit_steps_past_16_to_no_limit(cx: &mut TestAppContext) {
-    let (local, _) = machines_with_copies(cx);
-    cx.update(|cx| local.update(cx, |client, cx| client.set_online_for_test(cx)));
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+        }
+    });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
     cx.simulate_resize(gpui::size(px(1100.), px(2000.)));
     page.update_in(cx, |page, window, cx| {
@@ -341,7 +348,13 @@ fn the_subthread_limit_steps_past_16_to_no_limit(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let limit = |cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, cx| {
-            page.app_settings.read(cx).settings().subthread_limit
+            page.app_settings
+                .read(cx)
+                .settings()
+                .shared
+                .subthreads
+                .unwrap_or_default()
+                .subthread_limit
         })
     };
     let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
@@ -380,27 +393,16 @@ fn the_subthread_limit_steps_past_16_to_no_limit(cx: &mut TestAppContext) {
     assert_eq!(limit(cx), None);
     click("fewer-subthreads", cx);
     assert_eq!(limit(cx), Some(16));
-
-    for (saved, loaded) in [
-        ("{\"subthread_limit\": 8}", Some(8)),
-        ("{\"subthread_limit\": null}", None),
-        ("{}", Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT)),
-    ] {
-        let settings: crate::app_settings::AppSettings =
-            serde_json::from_str(saved).expect("the settings load");
-        assert_eq!(settings.subthread_limit, loaded, "{saved}");
-    }
 }
 
-/// ACP v2 is off until it's switched on in General's Experimental section, and goes to
-/// every machine's server then, as the server keeps it for agents started while the app is
-/// closed.
+/// ACP v2 is off until switched on in General's Experimental section, and goes through Shared to
+/// machines that follow it without pushing defaults on connect.
 #[gpui::test]
 fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -421,7 +423,8 @@ fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
                 })
         })
     };
-    assert_eq!(last_sent(&local, cx), Some(false));
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     let bounds = cx.debug_bounds("acp-v2").expect("the switch is shown");
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
@@ -431,14 +434,14 @@ fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     }
 }
 
-/// Suggest next prompt is off until it's switched on in General's Experimental section, and
-/// goes to every machine's server then, which tells the agents it starts.
+/// Suggest next prompt is off until switched on in General's Experimental section, and goes
+/// through Shared to machines that follow it without pushing defaults on connect.
 #[gpui::test]
 fn the_prompt_suggestions_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -459,7 +462,8 @@ fn the_prompt_suggestions_switch_goes_to_every_machine(cx: &mut TestAppContext) 
                 })
         })
     };
-    assert_eq!(last_sent(&local, cx), Some(false));
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     let bounds = cx
         .debug_bounds("prompt-suggestions")
@@ -471,14 +475,14 @@ fn the_prompt_suggestions_switch_goes_to_every_machine(cx: &mut TestAppContext) 
     }
 }
 
-/// Continue threads after restarts is on until it's switched off in General's Server section,
-/// and goes to every machine's server, which keeps it for the restarts the app isn't there for.
+/// Continue threads after restarts is on until switched off in General's Server section, and goes
+/// through Shared to machines that follow it without pushing defaults on connect.
 #[gpui::test]
 fn the_continue_after_restarts_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -499,7 +503,8 @@ fn the_continue_after_restarts_switch_goes_to_every_machine(cx: &mut TestAppCont
                 })
         })
     };
-    assert_eq!(last_sent(&local, cx), Some(true));
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
 
     let bounds = cx
         .debug_bounds("continue-after-restarts")
@@ -511,14 +516,14 @@ fn the_continue_after_restarts_switch_goes_to_every_machine(cx: &mut TestAppCont
     }
 }
 
-/// Settings › Subthreads' "Agents use their own subagents" turns the setting off, which every
-/// server is given.
+/// Settings › Subthreads' "Agents use their own subagents" turns the setting off through Shared
+/// on every following machine, without pushing defaults on connect.
 #[gpui::test]
 fn the_native_subagents_switch_turns_them_off_on_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
-            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
         }
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -528,7 +533,13 @@ fn the_native_subagents_switch_turns_them_off_on_every_machine(cx: &mut TestAppC
     cx.run_until_parked();
     let enabled = |cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, cx| {
-            page.app_settings.read(cx).settings().native_subagents
+            page.app_settings
+                .read(cx)
+                .settings()
+                .shared
+                .subthreads
+                .unwrap_or_default()
+                .native_subagents
         })
     };
     assert!(enabled(cx));

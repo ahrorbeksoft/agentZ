@@ -485,3 +485,74 @@ fn the_page_theme_is_sent_once_until_it_changes(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(sent(cx), 2);
 }
+
+/// A fresh client (such as a newly opened browser running the web app with default AppSettings)
+/// must not overwrite a connected server's agent-behavior settings by sending `Set*` requests
+/// on connect.
+#[gpui::test]
+fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui::TestAppContext) {
+    use agentz_protocol::Request;
+    use agentz_protocol::spaces::SpacesSnapshot;
+
+    use crate::server_client::ServerClient;
+
+    let (local, remote) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let local = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let remote = ServerClient::new_for_test(
+            MachineId::Remote(1),
+            "Devbox 1".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        local.update(cx, |client, cx| {
+            client.set_prompt_suggestions_for_test(true, cx);
+            client.set_online_for_test(cx);
+        });
+        remote.update(cx, |client, cx| {
+            client.set_prompt_suggestions_for_test(false, cx);
+            client.set_online_for_test(cx);
+        });
+        super::init_for_test(vec![local.clone(), remote.clone()], cx);
+        (local, remote)
+    });
+    cx.run_until_parked();
+    // Session snapshots arrive on both machines; Shared seeds from the first and keeps the
+    // second's different value as its own without pushing any Set* requests.
+    cx.update(|cx| {
+        local.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+        remote.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+    });
+    cx.run_until_parked();
+
+    for client in [&local, &remote] {
+        let overwrites: Vec<Request> = client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| {
+                    matches!(
+                        request,
+                        Request::SetModelPreferences(_)
+                            | Request::SetAcpV2(_)
+                            | Request::SetPromptSuggestions(_)
+                            | Request::SetContinueAfterRestarts(_)
+                            | Request::SetNativeSubagents(_)
+                            | Request::SetSubthreadLimit(_)
+                            | Request::SetAutoArchive(_)
+                            | Request::SetDesignDefaults(_)
+                    )
+                })
+                .collect()
+        });
+        assert!(
+            overwrites.is_empty(),
+            "a fresh client pushed default settings to the server on connect: {overwrites:?}"
+        );
+    }
+}

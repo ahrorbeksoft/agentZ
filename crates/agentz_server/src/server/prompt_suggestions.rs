@@ -1,9 +1,11 @@
-//! Whether agents are told agentZ takes their predictions of the user's next prompt
-//! (`Request::SetPromptSuggestions`), an experimental setting that's off by default, as
-//! t3code's Labs switch is: each prediction is a request on the user's plan. The setting is the
-//! app's; the server keeps its own copy so agents started while the app is closed keep to it.
+//! Whether agents on this machine are told agentZ takes their predictions of the user's next
+//! prompt (`Request::SetPromptSuggestions`), an experimental setting that's off by default, as
+//! t3code's Labs switch is: each prediction is a request on the user's plan. Kept in
+//! `prompt-suggestions.json`.
 
 use std::path::{Path, PathBuf};
+
+use agentz_protocol::Event;
 
 use anyhow::Result;
 
@@ -25,6 +27,7 @@ impl Server {
         }
         write_json(&path(&self.data_dir), &prompt_suggestions)?;
         self.prompt_suggestions = prompt_suggestions;
+        self.broadcast(Event::PromptSuggestions(prompt_suggestions));
         Ok(())
     }
 }
