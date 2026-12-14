@@ -354,14 +354,39 @@ impl AgentThread {
         self.conversation_revision += 1;
     }
 
-    /// Whether `server`'s sign-in already has a card this turn — a mid-thread notice
-    /// shows once per (turn, server).
-    pub fn has_mcp_sign_in_card(&self, server: &str, turn_started_at: SystemTime) -> bool {
-        self.view
-            .state
-            .mcp_sign_in_cards
+    /// A mid-thread notice that `server` needs a sign-in, in the turn started at
+    /// `turn_started_at`: once per turn, and a notice still unanswered from an earlier
+    /// turn moves down to the conversation's end rather than a second, identical card
+    /// showing under it. Whether the conversation changed.
+    pub fn show_mcp_sign_in_notice(
+        &mut self,
+        server: &str,
+        url: String,
+        url_fingerprint: String,
+        turn_started_at: SystemTime,
+    ) -> bool {
+        let end = self.view.entries.len();
+        let cards = &mut self.view.state.mcp_sign_in_cards;
+        if cards
             .iter()
             .any(|card| card.server == server && card.turn_started_at == Some(turn_started_at))
+        {
+            return false;
+        }
+        if let Some(card) = cards
+            .iter_mut()
+            .rev()
+            .find(|card| card.server == server && card.requested_by.is_none() && !card.signed_in)
+        {
+            card.entry = end;
+            card.turn_started_at = Some(turn_started_at);
+            card.url = url;
+            card.url_fingerprint = url_fingerprint;
+            self.conversation_revision += 1;
+            return true;
+        }
+        self.add_mcp_sign_in_card(server, url, url_fingerprint, None, false);
+        true
     }
 
     /// The wait's end without a sign-in (Not now, or its time out): `tool_call_id`'s

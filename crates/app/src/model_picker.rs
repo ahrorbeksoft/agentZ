@@ -333,17 +333,73 @@ pub(crate) fn picker_models(
 /// them.
 pub(crate) fn session_start_options(settings: &AgentSettings) -> Vec<acp::SessionConfigOption> {
     let mut options = settings.known_config_options.clone();
-    for option in &mut options {
-        for choices in [
-            &settings.last_config_options,
-            &settings.default_config_options,
-        ] {
-            if let Some(value) = choices.get(option.id.0.as_ref()) {
-                set_config_value(option, value);
+    let apply_picks = |options: &mut Vec<acp::SessionConfigOption>| {
+        for option in options {
+            for choices in [
+                &settings.last_config_options,
+                &settings.default_config_options,
+            ] {
+                if let Some(value) = choices.get(option.id.0.as_ref()) {
+                    set_config_value(option, value);
+                }
             }
         }
+    };
+    apply_picks(&mut options);
+    // The efforts were the ones the last session's model offered: the model it starts on
+    // may offer others (Devin's SWE-2 takes Medium to Max, its Gemini leads Low to XHigh),
+    // so they're that model's own once a session has shown them, and the picks again.
+    if offer_model_efforts(&mut options, settings) {
+        apply_picks(&mut options);
     }
     options
+}
+
+/// Puts the efforts the current model was seen offering (`AgentSettings::model_efforts`)
+/// in the effort setting, its current effort kept when offered, else the one the model's
+/// value starts on, else the first. False when they aren't known or already there.
+fn offer_model_efforts(options: &mut [acp::SessionConfigOption], settings: &AgentSettings) -> bool {
+    let (model, effort) = model_and_effort(options);
+    let (Some(model), Some(effort)) = (model, effort) else {
+        return false;
+    };
+    let acp::SessionConfigKind::Select(model_select) = &model.kind else {
+        return false;
+    };
+    let model_value = model_select.current_value.0.to_string();
+    let effort_id = effort.id.clone();
+    let Some(efforts) = settings.model_efforts.get(&model_value) else {
+        return false;
+    };
+    let Some(acp::SessionConfigKind::Select(select)) = options
+        .iter_mut()
+        .find(|option| option.id == effort_id)
+        .map(|option| &mut option.kind)
+    else {
+        return false;
+    };
+    let offered: Vec<_> = select_choices(&select.options)
+        .into_iter()
+        .map(|(_, value, name)| (value.0.to_string(), name.to_string()))
+        .collect();
+    if offered == *efforts || efforts.is_empty() {
+        return false;
+    }
+    select.options = acp::SessionConfigSelectOptions::Ungrouped(
+        efforts
+            .iter()
+            .map(|(value, name)| acp::SessionConfigSelectOption::new(value.clone(), name.clone()))
+            .collect(),
+    );
+    if !select_offers(select, &select.current_value) {
+        let starts_at = efforts
+            .iter()
+            .find(|(value, _)| model_value.ends_with(&format!("-{value}")));
+        if let Some((value, _)) = starts_at.or(efforts.first()) {
+            select.current_value = acp::SessionConfigValueId::new(value.clone());
+        }
+    }
+    true
 }
 
 fn set_config_value(option: &mut acp::SessionConfigOption, value: &acp::SessionConfigOptionValue) {
@@ -517,6 +573,7 @@ impl ModelPicker {
             this.active_tab = PickerTab::Target(target);
             this.selected_index = this.target_data(target).current_model_index.unwrap_or(0);
             this.scroll_selected_into_view(cx);
+            this.scroll_tab_into_view();
         }
         window.focus(&this.search.focus_handle(cx), cx);
         this
@@ -567,11 +624,42 @@ impl ModelPicker {
             PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
         };
         self.scroll_selected_into_view(cx);
+        self.scroll_tab_into_view();
         if let PickerTab::Target(target) = tab {
             self.read_offers(target, cx);
         }
         window.focus(&self.search.focus_handle(cx), cx);
         cx.notify();
+        // Opening another agent's tab picks it for the composer, on the model its tab
+        // checks, as picking that model would.
+        if let PickerTab::Target(target) = tab
+            && self
+                .targets
+                .get(target)
+                .is_some_and(|target| !target.is_current)
+        {
+            let data = self.target_data(target);
+            let choices = data
+                .model_option
+                .as_ref()
+                .zip(data.current_model.as_ref())
+                .map(|(option, model)| (option.0.to_string(), model.0.to_string()))
+                .into_iter()
+                .collect();
+            self.pick(target, choices, window, cx);
+        }
+    }
+
+    /// Keeps the open tab's tile in the rail's view: agents first, then a hairline, then
+    /// the terminals.
+    fn scroll_tab_into_view(&self) {
+        match self.active_tab {
+            PickerTab::Favorites => {}
+            PickerTab::Target(target) => self.rail_scroll.scroll_to_item(target),
+            PickerTab::Terminal(terminal) => self
+                .rail_scroll
+                .scroll_to_item(self.targets.len() + 1 + terminal),
+        }
     }
 
     pub(super) fn toggle_flyout(&mut self, key: FlyoutKey, cx: &mut Context<Self>) {

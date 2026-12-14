@@ -648,12 +648,18 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     assert!(switched(&requests).is_empty());
     assert_eq!(model_sets(cx), 1);
 
-    // Work is the second account tab, and picking its model switches to Work with it.
+    // Work is the second account tab: opening it switches to Work, and picking its model
+    // goes on with Work.
     click("picker-target-mock-2", cx);
-    click("picker-model-1-sonnet", cx);
     assert_eq!(
         switched(&requests),
         vec![(ThreadId(2), mock.clone(), AccountChoice::Account(work))]
+    );
+    click("picker-model-1-sonnet", cx);
+    assert!(
+        switched(&requests)
+            .iter()
+            .all(|switch| *switch == (ThreadId(2), mock.clone(), AccountChoice::Account(work)))
     );
 
     // The accounts keep their order in the first menu.
@@ -677,9 +683,18 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     click("who-answers", cx);
     click("picker-target-codex-2", cx);
     click("picker-model-3-sonnet", cx);
-    assert_eq!(
-        switched(&requests),
-        vec![(ThreadId(2), codex.clone(), AccountChoice::Account(side))]
+    // Its tab switches, and the model picked there goes on with the same switch.
+    let only = |requests: &RefCell<Vec<Request>>, expected: (ThreadId, AgentId, AccountChoice)| {
+        let switches = switched(requests);
+        assert!(!switches.is_empty());
+        assert!(
+            switches.iter().all(|switch| *switch == expected),
+            "{switches:?}"
+        );
+    };
+    only(
+        &requests,
+        (ThreadId(2), codex.clone(), AccountChoice::Account(side)),
     );
 
     // Also while the agent works: picking another agent's model schedules it for the next message.
@@ -688,9 +703,9 @@ fn a_sent_thread_goes_on_with_another_account(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click("picker-target-codex-1", cx);
     click("picker-model-2-sonnet", cx);
-    assert_eq!(
-        switched(&requests),
-        vec![(ThreadId(2), codex, AccountChoice::Account(AccountId(1)))]
+    only(
+        &requests,
+        (ThreadId(2), codex, AccountChoice::Account(AccountId(1))),
     );
 }
 

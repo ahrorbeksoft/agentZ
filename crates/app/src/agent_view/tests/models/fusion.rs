@@ -13,7 +13,7 @@ const DEVIN_MODELS: &str =
     include_str!("../../../../../agent_thread/test_support/devin_models.json");
 
 /// Devin's recorded model list as the session's `model` select, with Effort and Mode.
-fn devin_options(current: &str) -> Vec<acp::SessionConfigOption> {
+pub(super) fn devin_options(current: &str) -> Vec<acp::SessionConfigOption> {
     let fixture: serde_json::Value = serde_json::from_str(DEVIN_MODELS).expect("the fixture");
     let models = fixture["options"].clone();
     serde_json::from_value(serde_json::json!([

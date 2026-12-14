@@ -304,7 +304,7 @@ async fn a_signed_in_server_answers_without_a_card() {
 
 /// A relayed call that finds the sign-in dead (a 401 whose renewal came back
 /// `invalid_grant`) shows the card in the thread's turn — once per turn, holding
-/// nothing — and the next turn's failure shows it again.
+/// nothing — and the next turn's failure moves that card down to it, never a second.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mid_thread_401_shows_the_card_once_per_turn() {
     let server = start_server_with(true);
@@ -341,7 +341,9 @@ async fn a_mid_thread_401_shows_the_card_once_per_turn() {
     assert!(!card.waiting && !card.signed_in, "{card:?}");
     assert!(card.turn_started_at.is_some(), "{card:?}");
 
-    // A second failing call in the same turn adds no card; the next turn's does.
+    // A second failing call in the same turn adds no card; the next turn's moves it.
+    let first_turn = card.turn_started_at;
+    let first_entry = card.entry;
     fake.fail_mcp(2);
     client
         .ok(Request::Prompt {
@@ -353,13 +355,15 @@ async fn a_mid_thread_401_shows_the_card_once_per_turn() {
         .wait_until(|client| !client.thread(connection).is_working())
         .await;
     client
-        .wait_until(|client| cards(client, connection, "fake").len() == 2)
+        .wait_until(|client| {
+            cards(client, connection, "fake")
+                .first()
+                .is_some_and(|card| card.turn_started_at != first_turn)
+        })
         .await;
     let cards = cards(&client, connection, "fake");
-    assert_ne!(
-        cards[0].turn_started_at, cards[1].turn_started_at,
-        "one card per turn: {cards:?}"
-    );
+    assert_eq!(cards.len(), 1, "one card, moved: {cards:?}");
+    assert!(cards[0].entry > first_entry, "{cards:?}");
 }
 
 /// Nothing a card carries is secret: its URL is the display one — query, fragment and

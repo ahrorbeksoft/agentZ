@@ -710,11 +710,12 @@ impl Server {
         self.mcp_auth
             .sign_in_ended(&self.data_dir, name, &url, rejected)
             .log_err();
-        // The mid-thread card (topic 4): the thread's own, once per turn — and
-        // only while a turn runs: a session's handshake asking has none, and a
-        // notice holds no call (`requested_by: None`, never `waiting`). A 401 on a
-        // token a newer grant has already replaced shows none either — the sign-in
-        // it mourns never ended.
+        // The mid-thread card (topic 4): the thread's own, once per turn (an
+        // earlier turn's, still unanswered, moves down to this one) — and only
+        // while a turn runs: a session's handshake asking has none, and a notice
+        // holds no call (`requested_by: None`, never `waiting`). A 401 on a token a
+        // newer grant has already replaced shows none either — the sign-in it
+        // mourns never ended.
         let still_signed_in = self
             .mcp_auth
             .status_for(&mcp_server)
@@ -722,15 +723,13 @@ impl Server {
         if !still_signed_in
             && let Some(thread) = self.threads.get_mut(&thread_id)
             && let Some(turn_started_at) = thread.turn_started_at()
-            && !thread.has_mcp_sign_in_card(name, turn_started_at)
-        {
-            thread.add_mcp_sign_in_card(
+            && thread.show_mcp_sign_in_notice(
                 name,
                 display_url(&url),
                 url_fingerprint(&url),
-                None,
-                false,
-            );
+                turn_started_at,
+            )
+        {
             self.thread_changed(ConnectionId::Thread(thread_id));
         }
         self.refresh_sign_in_statuses();

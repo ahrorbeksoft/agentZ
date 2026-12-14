@@ -258,6 +258,8 @@ impl ModelPicker {
             .gap(sized(2.))
             .child(favorites_tab)
             .child(div().w(sized(23.)).h_px().my(sized(3.)).bg(colors.border))
+            // The agents and the terminals scroll as one list: terminals pinned below a
+            // scrolling list of agents squeezed it to two tiles and cut one in half.
             .child(
                 v_flex()
                     .id("model-picker-rail-targets")
@@ -268,12 +270,19 @@ impl ModelPicker {
                     .overflow_y_scroll()
                     .track_scroll(&self.rail_scroll)
                     .gap(sized(2.))
-                    .children(target_tabs),
+                    .children(target_tabs)
+                    .when(!terminal_tabs.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .flex_none()
+                                .w(sized(23.))
+                                .h_px()
+                                .my(sized(3.))
+                                .bg(colors.border),
+                        )
+                        .children(terminal_tabs)
+                    }),
             )
-            .when(!terminal_tabs.is_empty(), |rail| {
-                rail.child(div().w(sized(23.)).h_px().my(sized(3.)).bg(colors.border))
-                    .children(terminal_tabs)
-            })
             .children(manage_button)
             .into_any_element()
     }
