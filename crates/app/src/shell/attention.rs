@@ -11,7 +11,7 @@ use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::sidebar::AWAITING_INPUT_COLOR;
 use crate::spaces_view::PaneKey;
-use crate::{sound, spaces_view, window_background};
+use crate::{sound, spaces_view};
 
 impl Shell {
     /// The Agents view's threads waiting on the user, and the most urgent of their states.
@@ -171,9 +171,7 @@ pub(super) fn render_waiting_badge(count: usize, status: ThreadStatus, cx: &App)
                 .size(LabelSize::XSmall)
                 .line_height_style(LineHeightStyle::UiLabel)
                 .weight(gpui::FontWeight::BOLD)
-                .color(Color::Custom(window_background::solid_editor_background(
-                    cx,
-                ))),
+                .color(Color::Custom(cx.theme().colors().editor_background)),
         )
 }
 

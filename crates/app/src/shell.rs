@@ -29,7 +29,6 @@ use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
 use crate::welcome::{Section, SectionButton, render_welcome};
-use crate::window_background;
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::worktree_modal::WorktreeModal;
 use crate::{NewThread, OpenFolder, OpenSettings};
@@ -47,6 +46,9 @@ mod go_to_tests;
 mod kept_threads;
 #[cfg(test)]
 mod kept_threads_tests;
+mod mobile_home;
+#[cfg(test)]
+mod mobile_tests;
 #[cfg(test)]
 mod modal_tests;
 mod modals;
@@ -162,6 +164,8 @@ enum OverlayKind {
     CustomSnooze,
     /// The title bar's Update, listing what it reaches.
     UpdateDialog,
+    /// Sign In / Create Account / Change Password / first-sync Merge modal.
+    UserAccount,
 }
 
 struct Overlay {
@@ -222,6 +226,12 @@ pub struct Shell {
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
     should_move_window: bool,
+    /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
+    mobile_showing_thread: bool,
+    /// Phone left-edge swipe-back gesture origin (`design/mobile-view`, topic 14 A).
+    mobile_edge_swipe_start: Option<gpui::Point<Pixels>>,
+    /// Tablet portrait (`640..1024px`, `w < h`): whether the overlay sidebar drawer is open.
+    tablet_drawer_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -423,6 +433,9 @@ impl Shell {
                 this.push_page_theme(cx)
             }),
         ];
+        if let Some(account) = crate::user_account::UserAccountStore::try_global(cx) {
+            subscriptions.push(cx.observe(&account, |_, _, cx| cx.notify()));
+        }
         // Clicking a notification is the user asking for that thread, so it may come forward.
         let shell = cx.entity().downgrade();
         let window_handle = window.window_handle();
@@ -483,6 +496,9 @@ impl Shell {
             diff_panel: None,
             _diff_panel_events: None,
             should_move_window: false,
+            mobile_showing_thread: false,
+            mobile_edge_swipe_start: None,
+            tablet_drawer_open: false,
             _subscriptions: subscriptions,
         }
     }
@@ -539,7 +555,22 @@ impl Shell {
             .any(|client| self.default_agent(client.read(cx).machine(), cx).is_some());
         // Folders are a machine's, so a browser with none adds one first.
         let has_machine = !self.machines.read(cx).clients().is_empty();
+        let is_signed_in = crate::user_account::UserAccountStore::try_global(cx)
+            .is_some_and(|account| account.read(cx).is_signed_in());
         let get_started = Section::new("Get Started")
+            .when(!is_signed_in, |section| {
+                section.button(SectionButton::new(
+                    "Sign In…",
+                    IconName::Person,
+                    cx.listener(|this, _, window, cx| {
+                        this.open_user_account_modal(
+                            crate::user_account_modal::UserAccountModalMode::SignIn,
+                            window,
+                            cx,
+                        )
+                    }),
+                ))
+            })
             .when(has_machine, |section| {
                 section.button(SectionButton::for_action(
                     "Open Folder…",
@@ -624,16 +655,19 @@ impl Render for Shell {
         let diff_layout = self.diff_layout();
         let is_diff_full_screen = diff_layout.is_full_screen && diff_panel.is_some();
         let border = cx.theme().colors().border;
+        let is_phone_shell = crate::responsive::is_phone(window);
         let active_view = self
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
+        if let Some(ThreadView::Agent(view)) = &active_view {
+            view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
+        }
         let shows_workspaces = self.view == MainView::Workspaces;
         self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window_decorations::frame(window);
-        let picture = window_background::shown_picture(cx);
         text_size::apply(window, cx);
 
         let shell = v_flex()
@@ -751,11 +785,7 @@ impl Render for Shell {
             )
             .relative()
             .size_full()
-            .map(|shell| match &picture {
-                // The picture brings its own cover of the theme's color.
-                Some(_) => shell,
-                None => shell.bg(background),
-            })
+            .bg(background)
             .map(|shell| match decorations {
                 Decorations::Client { tiling } => shell.rounded_top_corners(tiling),
                 Decorations::Server => shell,
@@ -763,26 +793,80 @@ impl Render for Shell {
             .text_color(text_color)
             .font_ui(cx)
             .text_ui(cx)
-            .when_some(picture, |shell, picture| {
-                shell.child(window_background::render_picture(picture, decorations))
-            })
             .child(self.render_title_bar(window, cx))
             .when(shows_workspaces, |shell| {
                 shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
             })
             .when(!shows_workspaces, |shell| {
+                let is_phone = crate::responsive::is_phone(window);
+                let is_tablet_portrait = crate::responsive::is_tablet_portrait(window);
+                let is_touch = crate::responsive::is_touch_layout(window);
+
+                if is_phone {
+                    // Phone (< 640px): one pane at a time (`design/mobile-view`, topics 2 A & 4 C),
+                    // with left-edge swipe back from a pushed thread (topic 14 A).
+                    let content = if !self.mobile_showing_thread {
+                        self.render_mobile_home(window, cx)
+                    } else if let Some(panel) = diff_panel {
+                        div()
+                            .debug_selector(|| "diff-panel".into())
+                            .size_full()
+                            .child(panel)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id("mobile-thread-pane")
+                            .size_full()
+                            .bg(main_background)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                                    if event.position.x <= px(28.) {
+                                        this.mobile_edge_swipe_start = Some(event.position);
+                                    } else {
+                                        this.mobile_edge_swipe_start = None;
+                                    }
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                                    if let Some(start) = this.mobile_edge_swipe_start.take() {
+                                        let dx = event.position.x - start.x;
+                                        let dy = (event.position.y - start.y).abs();
+                                        if dx >= px(56.) && dx > dy * 1.5 {
+                                            this.mobile_go_back(window, cx);
+                                        }
+                                    }
+                                }),
+                            )
+                            .map(|main| match active_view {
+                                Some(view) => main.child(view.into_any_element()),
+                                None => main.children(no_thread),
+                            })
+                            .into_any_element()
+                    };
+                    return shell.child(div().flex_1().min_h_0().w_full().child(content));
+                }
+
+                let show_inline_sidebar = !is_sidebar_hidden(cx) && !is_tablet_portrait;
+                let show_tablet_drawer = is_tablet_portrait && self.tablet_drawer_open;
+
                 shell.child(
                     h_flex()
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .when(!is_sidebar_hidden(cx), |row| {
-                            row.child(self.sidebar.clone())
-                        })
+                        .when(show_inline_sidebar, |row| row.child(self.sidebar.clone()))
                         .when(!is_diff_full_screen, |row| {
                             row.child(
                                 div()
                                     .flex_1()
-                                    .min_w(SIDEBAR_WIDTH)
+                                    .min_w(if is_tablet_portrait {
+                                        px(0.)
+                                    } else {
+                                        SIDEBAR_WIDTH
+                                    })
                                     .h_full()
                                     .bg(main_background)
                                     .map(|main| match active_view {
@@ -811,8 +895,8 @@ impl Render for Shell {
                                     .border_l_1()
                                     .border_color(border)
                                     .child(panel)
-                                    // The left edge drags to resize, as Zed's docks do.
-                                    .when(!is_diff_full_screen, |this| {
+                                    // The left edge drags to resize, as Zed's docks do (hidden on touch, topic 16 C).
+                                    .when(!is_diff_full_screen && !is_touch, |this| {
                                         this.child(
                                             div()
                                                 .id("diff-resize-edge")
@@ -831,6 +915,32 @@ impl Render for Shell {
                                                 }),
                                         )
                                     }),
+                            )
+                        })
+                        .when(show_tablet_drawer, |row| {
+                            row.child(
+                                div()
+                                    .id("tablet-sidebar-backdrop")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(gpui::black().opacity(0.32))
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.tablet_drawer_open = false;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(SIDEBAR_WIDTH)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .child(self.sidebar.clone()),
+                                    ),
                             )
                         }),
                 )
@@ -875,6 +985,8 @@ impl Render for Shell {
                     })
                     .or_else(|| self.overlay.as_ref().map(|overlay| overlay.view.clone())),
                 |shell, modal| {
+                    let is_phone = crate::responsive::is_phone(window);
+                    let insets = crate::responsive::SafeAreaInsets::current();
                     shell.child(
                         div()
                             .id("modal-backdrop")
@@ -882,16 +994,18 @@ impl Render for Shell {
                             .inset_0()
                             .flex()
                             .justify_center()
-                            // Pickers sit near the top as Zed's; a dialog is centered, as
-                            // t3code's.
+                            // On phones, dialogs dock as bottom sheets (`design/mobile-view`, topic 13 A);
+                            // on desktop, pickers sit near the top as Zed's and dialogs are centered.
                             .map(|backdrop| {
-                                if is_dialog {
+                                if is_phone {
+                                    backdrop.items_end().pt(px(24.) + insets.top)
+                                } else if is_dialog {
                                     backdrop.items_center()
                                 } else {
                                     backdrop.pt(px(96.))
                                 }
                             })
-                            .bg(gpui::black().opacity(0.25))
+                            .bg(gpui::black().opacity(if is_phone { 0.4 } else { 0.25 }))
                             // As Zed's modal layer: nothing under the backdrop gets the mouse
                             // (the title bar would start a window drag and swallow the click),
                             // and pressing on it dismisses at once.
@@ -904,6 +1018,14 @@ impl Render for Shell {
                                 // Presses inside the modal must not reach the backdrop.
                                 div()
                                     .id("modal-container")
+                                    .when(is_phone, |el| {
+                                        el.w_full()
+                                            .max_h_full()
+                                            .rounded_t_xl()
+                                            .overflow_hidden()
+                                            .pb(insets.bottom)
+                                            .bg(cx.theme().colors().elevated_surface_background)
+                                    })
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
                                     })

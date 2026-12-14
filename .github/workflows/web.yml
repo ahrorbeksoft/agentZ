@@ -1,6 +1,6 @@
-# Publishes the web app to agent.1lc.uz (site/web/wrangler.jsonc). The release workflow runs it
-# after each GitHub release; run it by hand (`gh workflow run web.yml`) to publish main again.
-# Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
+# Publishes the web app and accounts Worker to agent.1lc.uz (site/web/wrangler.jsonc). The
+# release workflow runs it after each GitHub release; run it by hand (`gh workflow run web.yml`)
+# to publish main again. Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
 name: Web app
 
 on:
@@ -35,6 +35,28 @@ jobs:
           echo "$PWD/binaryen-version_123/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@v2
       - run: tooling/build-web.sh
+      - name: Ensure D1 database and apply migrations
+        working-directory: site/web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          db_id=$(npx --yes wrangler@4.173.1 d1 list --json | node -e '
+            const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const found = list.find((d) => d.name === "agentz-accounts");
+            if (found) process.stdout.write(found.uuid);
+          ')
+          if [ -z "$db_id" ]; then
+            db_id=$(npx --yes wrangler@4.173.1 d1 create agentz-accounts | grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1)
+          fi
+          node -e '
+            const fs = require("fs");
+            const id = process.argv[1];
+            const path = "wrangler.jsonc";
+            const text = fs.readFileSync(path, "utf8").replace("00000000-0000-0000-0000-000000000000", id);
+            fs.writeFileSync(path, text);
+          ' "$db_id"
+          npx --yes wrangler@4.173.1 d1 migrations apply agentz-accounts --remote
       - name: Publish to agent.1lc.uz
         working-directory: site/web
         env:

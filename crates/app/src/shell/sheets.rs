@@ -84,6 +84,26 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if crate::responsive::is_phone(window) {
+            let insets = crate::responsive::SafeAreaInsets::current();
+            return div()
+                .id(SharedString::from(format!("{name}-sheet-backdrop")))
+                .debug_selector(move || format!("{name}-sheet-backdrop"))
+                .absolute()
+                .inset_0()
+                .bg(cx.theme().colors().editor_background)
+                .occlude()
+                .pt(insets.top)
+                .pb(insets.bottom)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{name}-sheet")))
+                        .debug_selector(move || format!("{name}-sheet"))
+                        .size_full()
+                        .child(content),
+                )
+                .into_any_element();
+        }
         let viewport = window.viewport_size();
         let sheet_size = sheet_size(size(
             viewport.width,
@@ -124,6 +144,7 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(content),
             )
+            .into_any_element()
     }
 
     /// The open sheet, to draw over the window.

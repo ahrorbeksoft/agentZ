@@ -116,10 +116,40 @@ impl PageHeader {
 }
 
 impl SettingsPage {
-    pub(super) fn render_header(&self, header: PageHeader, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_header(
+        &self,
+        header: PageHeader,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors().clone();
+        let is_phone = crate::responsive::is_phone(window);
         let count = header.crumbs.len();
-        let mut breadcrumb: Vec<AnyElement> = vec![render_first_crumb("Settings")];
+        let mut breadcrumb: Vec<AnyElement> = if is_phone {
+            vec![
+                h_flex()
+                    .id("mobile-settings-back")
+                    .debug_selector(|| "mobile-settings-back".into())
+                    .min_h(crate::responsive::TOUCH_TARGET_MIN)
+                    .pr_2()
+                    .gap_1()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mobile_detail_open = false;
+                        cx.notify();
+                    }))
+                    .child(
+                        Icon::new(IconName::ChevronLeft)
+                            .size(IconSize::Small)
+                            .color(Color::Accent),
+                    )
+                    .child(Label::new("Settings").color(Color::Accent))
+                    .into_any_element(),
+            ]
+        } else {
+            vec![render_first_crumb("Settings")]
+        };
         for (index, crumb) in header.crumbs.into_iter().enumerate() {
             breadcrumb.push(render_crumb_separator());
             let is_open = index + 1 == count;

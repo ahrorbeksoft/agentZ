@@ -50,7 +50,7 @@ mod agent_behavior;
 mod bare_update;
 mod connection;
 mod machine_load;
-mod network;
+pub(crate) mod network;
 mod routes;
 #[cfg(not(target_family = "wasm"))]
 mod server_binary;

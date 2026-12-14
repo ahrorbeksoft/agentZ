@@ -49,6 +49,7 @@ mod project_info;
 mod project_store;
 mod project_switcher;
 mod registry_store;
+mod responsive;
 mod save_layout_modal;
 mod secret_card;
 mod server_client;
@@ -85,6 +86,8 @@ mod usage_limits;
 mod usage_stats;
 mod usage_timeline;
 mod usage_view;
+mod user_account;
+mod user_account_modal;
 #[cfg(target_family = "wasm")]
 mod web_fonts;
 #[cfg(target_family = "wasm")]
@@ -95,7 +98,6 @@ mod web_storage;
 #[cfg(target_family = "wasm")]
 mod web_transfer;
 mod welcome;
-mod window_background;
 mod window_decorations;
 #[cfg(windows)]
 mod windows_window_controls;
@@ -376,6 +378,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             #[cfg(not(target_family = "wasm"))]
             machine_modal::init(cx);
             pair_modal::init(cx);
+            user_account_modal::init(cx);
             confirm_dialog::init(cx);
             shortcut_sheet::init(cx);
             command_palette::init(cx);
@@ -398,6 +401,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             agent_icons::init(cx);
             discovery::Discovery::init(cx);
             machines::init(cx);
+            user_account::init(http_client.clone(), cx);
             updates::init(http_client, cx);
             init_actions(cx);
 

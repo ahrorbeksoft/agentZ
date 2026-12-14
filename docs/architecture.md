@@ -419,10 +419,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
 | `network/exit-machines.json`, `network/exit-routes.json` | server | The Agent HTTPS exit's machines with their credentials' hashes (Settings › Sharing), and the exits this machine's accounts go through, with their credentials and the loopback route's port (Agent HTTPS exit) |
-| `settings.json` | app | Theme, the window's picture, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
+| `settings.json` | app | Theme, saved machines (with their machine ids and the addresses they paired at), the agents whose External usage Stats reads, sidebar and terminal preferences, saved layouts, the global favorite models, Shared settings (each agent's model choices among them) and what each machine takes from them |
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
-| `backgrounds/<name>.jpg`, `<name>-soft.jpg` | app | The picture behind the window, as Choose… copied it, sharp and softened |
-| `backgrounds/web-<time>.jpg`, `shared-skills/<name>/` | server | A browser's picture behind the window, and its Shared skills, on the first machine it paired with |
+| `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
 | `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
@@ -5059,18 +5058,16 @@ picked (topics 1 A, 2 A, 3 A, C and D, 4 B, 5 C, 6 A, 9 A, 10 A and B, and the a
 picks); t3code's remote access is the model for pairing, routes and discovery. The web app
 (step 4) is under Web app below.
 
-- **Listener** (`agentz_server/src/network.rs`, `network/listener.rs`): off by default, per
-  machine (`network/settings.json`: This network, Tailscale, Browsers, Trust my Tailscale
-  account, the port, and the port `tailscale serve` was turned on for). One port, 7400 or
-  the next free one, saved so it stays the same; after a handoff the new server waits up to
-  10 seconds for the old one to let it go, and moving the listeners as the switches change
-  waits for the old ones to close and the port to come free. This network listens on every IPv4 address
-  (`0.0.0.0`) and lets in only connections from this network's addresses, the tailnet's
-  while Tailscale is on, or this machine (`network/addresses.rs`, from `getifaddrs`;
-  `route_at` names the route a connection came by). Without This network, Tailscale listens
-  on the tailnet address alone, and Browsers on `127.0.0.1` too, for `tailscale serve`. The first byte tells TLS
-  (`0x16`) from plain, and after TLS the first bytes tell HTTP (`GET `) from the framed
-  protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP. HTTP at
+- **Listener** (`agentz_server/src/network.rs`, `network/listener.rs`): always on (no lock
+  switches, matching t3code): the server always listens on LAN (`0.0.0.0`), Tailscale when
+  present, and loopback for `tailscale serve` browsers, and automatically trusts devices signed
+  in to the same Tailscale user (`network/settings.json` persists the port, served port, and
+  optional Agent HTTPS exit switch). One port, 7400 or the next free one, saved so it stays the
+  same; after a handoff the new server waits up to 10 seconds for the old one to let it go.
+  `network/addresses.rs` (from `getifaddrs`; `route_at` names the route a connection came by)
+  lets in connections from this network's addresses, the tailnet's, or this machine. The first
+  byte tells TLS (`0x16`) from plain, and after TLS the first bytes tell HTTP (`GET `) from the
+  framed protocol. Plain connections are taken only from `127.0.0.1`, and only for HTTP. HTTP at
   `/connect` is the browsers' WebSocket; any other path is the pages server's (Artifacts).
 - **TLS** (`network/identity.rs`): the server's own Ed25519 key (`network/identity.key`,
   made once) and a self-signed certificate built from it, the same each start. Apps pin its
@@ -5087,8 +5084,16 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   and closes its connections (`ServerHandle::serve_until`).
 - **Pairing**: a code is 6 digits plus a long secret for the link
   (`https://agent.1lc.uz/pair#<address>/<secret>`); either redeems it, once, within 10
-  minutes. Five wrong codes withdraw every open one. The address is this network's first
-  address with the port, or `127.0.0.1` with Browsers alone.
+  minutes. Five wrong codes withdraw every open one. `agentz-server pair --tailscale` turns on
+  the Tailscale switch (reporting Tailscale errors such as stopped `tailscaled`, missing
+  MagicDNS name, disabled HTTPS certs or non-operator user) and prints an offer whose address
+  is the machine's tailnet DNS name/IP with the port (as does plain `agentz-server pair` when
+  Tailscale is the only switch on); otherwise the address is this network's first address with
+  the port, or `127.0.0.1` with Browsers alone. In the desktop app (`machine_modal.rs`,
+  `machine_modal/pairing.rs`), Add Machine reuses `pairing.rs` and the decided Pair layout (9 A
+  and 13 B): pasting the link or printed line into any field switches to Pair, fills Address and
+  Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and
+  saves the machine with no SSH target; `Found → Add` fills the same Pair tab.
 - **Browsers** (`network/websocket.rs`): HTTP and WebSocket at `/connect`, only with Browsers
   on and only for `Origin: https://agent.1lc.uz`; each WebSocket text message is one frame's
   JSON, without its length, bridged to the framed protocol. A `Tailscale-User-Login` header on
@@ -5096,16 +5101,18 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
 - **Requests** (`server/network_requests.rs`): `Request::Network` reads the status, watches it
   (`Event::Network`), sets the switches, makes, waits for and withdraws pairing codes, revokes
   devices, and issues a token to an app connected over SSH.
-- **CLI** (`agentz_server/src/pair_command.rs`): `agentz-server pair` prints the address, the
-  code, the link and a QR code, and waits until a device pairs (`✓ Paired <name>`); Ctrl-C
-  withdraws the code. It refuses while network access is off, unless `--this-network` or
-  `--browsers` turns that on. `agentz-server devices` lists the devices (`<name>  <kind> ·
-  <route> · <last seen>`), and `devices revoke <name>` removes one.
+- **CLI** (`agentz_server/src/pair_command.rs`): `agentz-server pair` works with no flags —
+  automatically choosing Tailscale Serve HTTPS when available, Tailscale direct when running,
+  or the LAN address — prints the address, code, link and QR code, and waits until a device
+  pairs (`✓ Paired <name>`); Ctrl-C withdraws the code. Optional `--tailscale`, `--this-network`
+  and `--browsers` flags force a specific route and report t3code-style Tailscale diagnostics.
+  `agentz-server devices` lists the devices (`<name>  <kind> · <route> · <last seen>`), and
+  `devices revoke <name>` removes one.
 - **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
-  Sharing, beside Machines, with the machine picker at the top: This network, Tailscale and
-  Browsers switches with where it listens, Pair a Device (the code, link and QR code inline, until a
-  device pairs or it's withdrawn), who can connect, and the devices with Revoke. It watches
-  the picked machine's status only while shown.
+  Sharing, beside Machines, with the machine picker at the top: live LAN and optional Tailscale
+  status (with copyable address / install & DNS links, and no lock switches), optional Agent
+  HTTPS exit, Pair a Device (code, link and QR code inline), and paired devices with Revoke. It
+  watches the picked machine's status only while shown.
 - **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
   `machine-tokens.json`, by machine id, so its network routes connect with no code (below).
@@ -5493,6 +5500,31 @@ since a thread's workspace is its checkout.
   Cmd-T, Cmd-}/Cmd-{, Cmd-1…9 (a tab by position), Cmd-D/Cmd-Shift-D, Cmd-W, Cmd-Shift-Enter,
   Cmd-Option-arrows, Cmd-Shift-N.
 - A terminal shown in two places takes the size of the view last interacted with (herdr).
+
+## User accounts and encrypted cloud sync
+
+Settled in [`design/user-account/decisions.md`](../design/user-account/decisions.md).
+
+- **Cloudflare Worker + D1** (`site/web/worker/index.ts`, `site/web/migrations/0001_accounts.sql`,
+  `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the same `agentz-web` Worker serves
+  static SPA assets and handles `/api/auth/*` and `/api/sync/*` against one D1 database
+  (`agentz-accounts`). Open username/password sign-up with per-IP rate limiting; server stores
+  a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
+  device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
+  vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
+  latest ciphertext when another device pushed first).
+- **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
+  a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
+  wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
+  machines/routes/cert-pins/device tokens, appearance & app preferences, default agent behavior,
+  and shared skills/instructions/MCP metadata before upload. First sign-in on a device with
+  existing setup prompts Merge (recommended) / Use Cloud / Keep Local; ongoing changes push
+  after a 2 s debounce and pull on startup, on a 60 s timer, and on `Sync Now`.
+- **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
+  `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
+  Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
+  with sync status and quick actions, and Settings › Account with profile, per-category sync
+  switches, and signed-in device management.
 
 ## Testing against real machines
 

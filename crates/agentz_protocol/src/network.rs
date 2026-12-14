@@ -66,6 +66,24 @@ fn default_true() -> bool {
 }
 
 impl NetworkSettings {
+    /// Automatic remote access: LAN, Tailscale, browsers (`tailscale serve` when available),
+    /// and trusting the same Tailscale user — on out of the box with no account required.
+    pub fn remote_access_on() -> Self {
+        Self {
+            this_network: true,
+            tailscale: true,
+            browsers: true,
+            trust_tailscale: true,
+            https_exit: false,
+        }
+    }
+
+    pub fn set_remote_access(&mut self, on: bool) {
+        self.this_network = on;
+        self.tailscale = on;
+        self.browsers = on;
+    }
+
     pub fn is_on(&self) -> bool {
         self.this_network || self.tailscale || self.browsers
     }
@@ -242,8 +260,13 @@ pub enum NetworkRequest {
     Set(NetworkSettings),
     /// Pair a Device: a new [`NetworkResponse::Pairing`]. Refused while nothing listens.
     /// For a browser, its address is the machine's tailnet name while `tailscale serve`
-    /// serves it, the only way a browser reaches it from elsewhere.
-    CreatePairing { browsers: bool },
+    /// serves it, the only way a browser reaches it from elsewhere. With `tailscale`, it
+    /// uses the machine's tailnet name or address with the listener's port.
+    CreatePairing {
+        browsers: bool,
+        #[serde(default)]
+        tailscale: bool,
+    },
     /// Answered with [`NetworkResponse::Paired`] once a device uses the offer, or an error once
     /// it expires or is withdrawn.
     WaitForPairing(u64),

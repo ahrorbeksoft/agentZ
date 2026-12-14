@@ -21,7 +21,7 @@ use util::ResultExt as _;
 
 use super::header::PageHeader;
 use super::rows::{render_row_with_details, render_row_with_status};
-use super::{SettingsPage, render_row, render_section, render_section_with_actions};
+use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::sidebar::format_relative_time;
@@ -127,64 +127,50 @@ impl SettingsPage {
         status: &NetworkStatus,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let settings = status.settings;
         let addresses = if status.addresses.is_empty() {
             "this network's addresses".to_string()
         } else {
             status.addresses.join(", ")
         };
-        let this_network = match (settings.this_network, status.port) {
-            (true, Some(port)) => {
+        let this_network = match status.port {
+            Some(port) => {
                 format!("Listening on {addresses}, port {port}, and announced over Bonjour.")
             }
-            _ => format!("Listen on {addresses} and announce over Bonjour, so apps here find it."),
+            None => format!("Starting listener on {addresses}…"),
         };
         let (tailscale, tailscale_line) = tailscale::tailscale_lines(&status.tailscale, cx);
-        let tailscale_running = status.tailscale.state == TailscaleState::Running;
-        let browsers_line = tailscale::browsers_line(&status.tailscale, settings.browsers);
+        let browsers_line = (status.tailscale.state == TailscaleState::Running)
+            .then(|| tailscale::browsers_line(&status.tailscale, true))
+            .flatten();
+        let tailscale_details = if let Some(browsers_line) = browsers_line {
+            v_flex()
+                .gap_1p5()
+                .child(tailscale_line)
+                .child(browsers_line)
+                .into_any_element()
+        } else {
+            tailscale_line
+        };
         let error = status
             .error
             .clone()
             .or_else(|| self.sharing_page.error.as_ref().map(ToString::to_string))
             .map(|error| (SharedString::from(error), Color::Error));
-        let switch = |id: &'static str, on: bool, change: fn(&mut NetworkSettings, bool)| {
-            network_switch(&cx.entity().downgrade(), client, settings, id, on, change)
-        };
         render_section(
-            "Network access",
+            "Connect to this machine",
             vec![
                 render_row_with_status(
                     "This network",
                     this_network,
                     error,
-                    switch(
-                        "sharing-this-network",
-                        settings.this_network,
-                        |settings, on| settings.this_network = on,
-                    ),
+                    gpui::Empty.into_any_element(),
                     cx,
                 ),
                 render_row_with_details(
                     "Tailscale",
                     tailscale,
-                    Some(tailscale_line),
-                    // Turning it on needs Tailscale running; turning it off never does.
-                    if tailscale_running || settings.tailscale {
-                        switch("sharing-tailscale", settings.tailscale, |settings, on| {
-                            settings.tailscale = on
-                        })
-                    } else {
-                        gpui::Empty.into_any_element()
-                    },
-                    cx,
-                ),
-                render_row_with_details(
-                    "Browsers",
-                    "Let browsers at agent.1lc.uz connect on the routes above.",
-                    browsers_line,
-                    switch("sharing-browsers", settings.browsers, |settings, on| {
-                        settings.browsers = on
-                    }),
+                    Some(tailscale_details),
+                    gpui::Empty.into_any_element(),
                     cx,
                 ),
                 self.render_https_exit_row(client, status, cx),
@@ -201,9 +187,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // Whenever Browsers is on, pair with the browser-reachable Tailscale HTTPS name — even
-        // while This network is on too — so the agent.1lc.uz link and QR code actually work.
-        let browsers = status.settings.browsers;
+        // Use the browser-reachable Tailscale HTTPS name whenever `tailscale serve` is active
+        // so the agent.1lc.uz link and QR code work in both apps and browsers.
+        let browsers = status.tailscale.serve_url.is_some();
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -215,7 +201,7 @@ impl SettingsPage {
             )
             .disabled(!listening)
             .when(!listening, |button| {
-                button.tooltip(Tooltip::text("Turn on This network or Browsers first."))
+                button.tooltip(Tooltip::text("Waiting for the server listener to start."))
             })
             .on_click(cx.listener({
                 let client = client.clone();
@@ -236,29 +222,16 @@ impl SettingsPage {
         {
             rows.push(self.render_offer(client, offer, cx));
         }
-        rows.push(render_row(
-            "Trust my Tailscale account",
-            tailscale::trust_description(&status.tailscale),
-            network_switch(
-                &cx.entity().downgrade(),
-                client,
-                status.settings,
-                "sharing-trust-tailscale",
-                status.settings.trust_tailscale,
-                |settings, on| settings.trust_tailscale = on,
-            ),
-            cx,
-        ));
         rows.push(render_row_with_status(
-            "With a code",
-            "Devices pair with a code from Pair a Device or `agentz-server pair`. Apps \
-             connected over SSH need none.",
+            "Pair with a code",
+            "Pair a phone, browser, or computer with Pair a Device or `agentz-server pair`. \
+             Devices on your Tailscale account or SSH connect automatically.",
             paired,
             gpui::Empty.into_any_element(),
             cx,
         ));
         render_section_with_actions(
-            "Who can connect",
+            "Pair a device",
             rows,
             div()
                 .debug_selector(|| "sharing-pair".into())
@@ -291,8 +264,8 @@ impl SettingsPage {
             "Enter the address and code at agent.1lc.uz, or scan to pair a phone. Works once, for \
              10 minutes."
         } else {
-            "Enter the address and code in agentZ on another device. Turn on Browsers above to \
-             pair a browser at agent.1lc.uz. Works once, for 10 minutes."
+            "Enter the address and code in agentZ on another device. Enable Tailscale HTTPS to \
+             also pair a browser at agent.1lc.uz. Works once, for 10 minutes."
         };
         h_flex()
             .debug_selector(|| "sharing-offer".into())
@@ -484,9 +457,13 @@ impl SettingsPage {
     ) {
         self.sharing_page.paired = None;
         self.sharing_page.error = None;
-        let created = client
-            .read(cx)
-            .network_request(NetworkRequest::CreatePairing { browsers }, cx);
+        let created = client.read(cx).network_request(
+            NetworkRequest::CreatePairing {
+                browsers,
+                tailscale: false,
+            },
+            cx,
+        );
         self.sharing_page.waiting = Some(cx.spawn(async move |this, cx| {
             let offer = match created.await {
                 Ok(NetworkResponse::Pairing(offer)) => offer,

@@ -83,6 +83,7 @@ async fn hands_terminals_to_a_new_server() {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
         .status()
         .expect("start");
     assert!(status.success());
@@ -320,6 +321,7 @@ async fn hands_agents_to_a_new_server() {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
         .status()
         .expect("start");
     assert!(status.success());

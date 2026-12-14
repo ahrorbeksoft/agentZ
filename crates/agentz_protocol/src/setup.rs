@@ -26,15 +26,11 @@ pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
-pub const APP_SETTING_KEYS: [&str; 36] = [
+pub const APP_SETTING_KEYS: [&str; 32] = [
     "theme_mode",
     "light_theme",
     "dark_theme",
     "accent_color",
-    "window_background",
-    "background_picture",
-    "soften_background_picture",
-    "background_picture_opacity",
     "text_size",
     "reduce_motion",
     "sound_volume",
@@ -358,15 +354,7 @@ pub fn settings_place(
 /// The page an app setting is on.
 fn setting_key_place(key: &str) -> SettingsPlace {
     match key {
-        "theme_mode"
-        | "light_theme"
-        | "dark_theme"
-        | "accent_color"
-        | "window_background"
-        | "background_picture"
-        | "soften_background_picture"
-        | "background_picture_opacity"
-        | "text_size"
+        "theme_mode" | "light_theme" | "dark_theme" | "accent_color" | "text_size"
         | "reduce_motion" => SettingsPlace::Appearance,
         "sound_volume"
         | "play_sound_when_finished"

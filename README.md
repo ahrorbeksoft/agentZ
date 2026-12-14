@@ -130,8 +130,7 @@ permission than the thread that calls it.
 - **The keyboard** reaches everything: the command palette (Cmd-Shift-P), Go To (Cmd-P) for
   every thread, workspace, tab and pane, and the shortcuts sheet (Cmd-/). On Linux, Ctrl stands
   for Cmd.
-- **Themes**: four dark and two light surfaces, five accent colors, and a picture behind the
-  window.
+- **Themes**: four dark and two light surfaces and five accent colors.
 
 ## Install
 
@@ -150,7 +149,18 @@ On a Linux desktop (x86_64), the same command installs the app in `~/.local/agen
 a desktop session too). It needs Wayland or X11, Vulkan, and xkbcommon, which desktops have.
 
 A machine you reach from the app over SSH needs nothing installed: add it under Settings ›
-Machines › Add Machine, and the app installs its server there when it connects.
+Machines › Add Machine, and the app downloads and installs its server there when it connects.
+
+On a headless Linux or macOS server you want to pair (over LAN or Tailscale, without SSH),
+install the server alone and run `pair`:
+
+```sh
+curl -fsSL https://ahrorbeksoft.github.io/agentZ/install.sh | sh
+agentz-server pair
+```
+
+Then paste the printed link or `<address>  <code>` line into Settings › Machines › Add Machine
+(Pair tab) in the desktop or web app. Devices on your Tailscale account connect automatically.
 
 You can also download a build from the [releases page](https://github.com/ahrorbeksoft/agentZ/releases/latest)
 and check it against `SHA256SUMS`: the DMG for your Mac's chip (`aarch64` for Apple silicon,

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agentz_client::ssh::RemotePlatform;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use futures::StreamExt as _;
 use http_client::HttpClient;
 use util::ResultExt as _;
@@ -70,23 +70,30 @@ pub(super) async fn remote_server_binary(
     {
         return Ok(path);
     }
-    match RELEASE_TAG {
-        Some(tag) => {
-            download_remote_server(
-                http_client.as_ref(),
-                &paths::remote_servers_dir(),
-                &releases::releases_url(),
-                tag,
-                platform,
-            )
-            .await
+    let releases_url = releases::releases_url();
+    let tag = match RELEASE_TAG {
+        Some(tag) => tag.to_string(),
+        None => {
+            let release = releases::read_release(http_client.as_ref(), &releases_url, None)
+                .await
+                .with_context(|| {
+                    format!(
+                        "finding latest agentZ release on GitHub to download agentz-server for \
+                         {platform} (or build locally with `tooling/build-remote-servers.sh {}`)",
+                        platform.rust_target()
+                    )
+                })?;
+            release.tag
         }
-        None => Err(anyhow!(
-            "no agentz-server for {platform} was built with this app; build it with \
-             `tooling/build-remote-servers.sh {}`",
-            platform.rust_target()
-        )),
-    }
+    };
+    download_remote_server(
+        http_client.as_ref(),
+        &paths::remote_servers_dir(),
+        &releases_url,
+        &tag,
+        platform,
+    )
+    .await
 }
 
 /// The server of release `version` for a machine of `platform`, downloaded from that release

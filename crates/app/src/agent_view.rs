@@ -105,7 +105,6 @@ use crate::terminal_view::TerminalView;
 use crate::thread_entity::AgentThread;
 use crate::thread_find::ThreadFind;
 use crate::thread_inspector::ThreadInspector;
-use crate::window_background;
 
 pub(crate) const KEY_CONTEXT: &str = "AgentComposer";
 const RENAME_KEY_CONTEXT: &str = "ThreadHeaderRename";
@@ -425,6 +424,7 @@ pub struct AgentView {
     /// the workspace has shells beside it, and no changes, which the shell shows only beside
     /// the Agents view's thread.
     is_in_pane: bool,
+    in_mobile_shell: bool,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
@@ -828,6 +828,7 @@ impl AgentView {
             title,
             is_archived: false,
             is_in_pane: false,
+            in_mobile_shell: false,
             is_kept: false,
             is_diff_open: false,
             client,
@@ -1008,6 +1009,10 @@ impl AgentView {
         AgentIcon::new(self.agent_icon(Color::Muted, cx), account_color)
     }
 
+    pub(crate) fn set_in_mobile_shell(&mut self, in_mobile_shell: bool) {
+        self.in_mobile_shell = in_mobile_shell;
+    }
+
     pub(crate) fn agent_name(&self, cx: &App) -> SharedString {
         self.agent_id
             .as_ref()
@@ -1027,12 +1032,9 @@ impl AgentView {
 
     fn activity_bar_bg(cx: &App) -> Hsla {
         let colors = cx.theme().colors();
-        window_background::see_through_color(
-            window_background::solid_backdrop(cx)
-                .blend(colors.editor_background)
-                .blend(colors.element_selected.opacity(0.3)),
-            cx,
-        )
+        colors
+            .editor_background
+            .blend(colors.element_selected.opacity(0.3))
     }
 }
 

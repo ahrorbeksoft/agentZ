@@ -131,6 +131,9 @@ enum Command {
         /// First turns on This network: listening on this network's addresses.
         #[arg(long)]
         this_network: bool,
+        /// First turns on Tailscale: listening on this machine's tailnet address.
+        #[arg(long)]
+        tailscale: bool,
         /// First turns on Browsers: pages at https://agent.1lc.uz, through `tailscale serve`.
         #[arg(long)]
         browsers: bool,
@@ -227,8 +230,9 @@ fn main() {
         } => block_on(update_command::update(stop_running_turns, latest)),
         Command::Pair {
             this_network,
+            tailscale,
             browsers,
-        } => start().and_then(|()| block_on(pair_command::pair(this_network, browsers))),
+        } => start().and_then(|()| block_on(pair_command::pair(this_network, tailscale, browsers))),
         Command::Devices { command } => {
             start().and_then(|()| block_on(pair_command::devices(command)))
         }

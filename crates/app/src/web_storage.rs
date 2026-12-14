@@ -35,6 +35,10 @@ pub fn set(key: &str, value: &str) -> Result<()> {
     local_storage()?.set_item(key, value).map_err(js_error)
 }
 
+pub fn remove(key: &str) -> Result<()> {
+    local_storage()?.remove_item(key).map_err(js_error)
+}
+
 /// What a paired machine let this browser in with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceToken {
@@ -51,6 +55,16 @@ fn tokens() -> Result<BTreeMap<String, DeviceToken>> {
 
 fn save_tokens(tokens: &BTreeMap<String, DeviceToken>) -> Result<()> {
     set(TOKENS_KEY, &serde_json::to_string(tokens)?)
+}
+
+/// All tokens kept by this browser, keyed by machine address.
+pub fn all_tokens() -> Result<BTreeMap<String, DeviceToken>> {
+    tokens()
+}
+
+/// Replaces all kept tokens (used by cloud vault sync).
+pub fn replace_tokens(next: &BTreeMap<String, DeviceToken>) -> Result<()> {
+    save_tokens(next)
 }
 
 /// The token the machine at `address` gave this browser.

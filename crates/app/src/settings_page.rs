@@ -48,6 +48,7 @@ mod subthread_open;
 mod terminal_shell;
 mod thread_titles;
 mod updates;
+mod user_account;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -95,6 +96,7 @@ use rows::{
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
 pub(crate) use skills::ImportSkillsDialog;
+pub(crate) use user_account::sync_status_short;
 
 const KEY_CONTEXT: &str = "SettingsPage";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
@@ -171,11 +173,14 @@ pub enum SettingsPageEvent {
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.
     ChooseIconFile(Entity<ProjectImagePicker>),
+    /// Open the agentZ user account modal (Sign In / Create Account / Change Password).
+    OpenUserAccount(crate::user_account_modal::UserAccountModalMode),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Section {
     General,
+    Account,
     Appearance,
     Notifications,
     /// macOS's Screen Recording and Accessibility, listed only on macOS.
@@ -270,10 +275,6 @@ pub struct SettingsPage {
     mcp_servers_page: mcp_servers::McpServersPage,
     /// Why deleting or switching an MCP server failed.
     mcp_server_error: Option<SharedString>,
-    /// Choose… for the window's picture, from picking the file until the window shows it.
-    choosing_picture: Option<Task<()>>,
-    /// Why the picture picked couldn't be used.
-    picture_error: Option<SharedString>,
     storage_page: storage::StoragePage,
     sharing_page: network_access::SharingPage,
     permissions: permissions::PermissionsState,
@@ -287,6 +288,9 @@ pub struct SettingsPage {
     /// from changes to its rows.
     content_scroll_top: ListOffset,
     registry_scroll: UniformListScrollHandle,
+    /// Phone layout (`< 640px`): whether a settings section is pushed over the root nav list
+    /// (`design/mobile-view`, topic 12 A).
+    mobile_detail_open: bool,
     /// The open project's skills request, kept so it isn't dropped.
     _project_skills_load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -386,6 +390,9 @@ impl SettingsPage {
                 }
             },
         ));
+        if let Some(account) = crate::user_account::UserAccountStore::try_global(cx) {
+            subscriptions.push(cx.observe(&account, |_, _, cx| cx.notify()));
+        }
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -416,8 +423,6 @@ impl SettingsPage {
             skills_page: skills::SkillsPage::List,
             skill_error: None,
             adding_skill: None,
-            choosing_picture: None,
-            picture_error: None,
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),
@@ -429,6 +434,7 @@ impl SettingsPage {
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
             registry_scroll: UniformListScrollHandle::new(),
+            mobile_detail_open: false,
             _subscriptions: subscriptions,
         };
         // It opens on General.
@@ -439,6 +445,10 @@ impl SettingsPage {
 
     pub fn show_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Section::Agents, window, cx);
+    }
+
+    pub fn show_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(Section::Account, window, cx);
     }
 
     pub fn show_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -529,6 +539,7 @@ impl SettingsPage {
             self.scroll_content_to_top();
         }
         self.section = section;
+        self.mobile_detail_open = true;
         // Agents always opens on the installed agents; leaving an agent's page stops the agent.
         if !matches!(self.agents_page, AgentsPage::Installed) {
             self.show_agents_page(AgentsPage::Installed, window, cx);
@@ -546,6 +557,11 @@ impl SettingsPage {
         }
         if section == Section::Permissions {
             self.open_permissions(window, cx);
+        }
+        if section == Section::Account
+            && let Some(account) = crate::user_account::UserAccountStore::try_global(cx)
+        {
+            account.update(cx, |account, cx| account.refresh_sessions(cx));
         }
         if section == Section::General {
             self.read_keep_running(cx);
@@ -612,6 +628,10 @@ impl SettingsPage {
             Section::General => (
                 self.behavior_header("General", "general-machine", window, cx),
                 self.render_general(window, cx),
+            ),
+            Section::Account => (
+                PageHeader::new("Account"),
+                self.render_user_account(window, cx),
             ),
             Section::Appearance => (
                 PageHeader::new("Appearance"),
@@ -785,6 +805,7 @@ impl Render for SettingsPage {
             };
             (header, content)
         };
+        let is_phone = crate::responsive::is_phone(window);
         h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -796,21 +817,25 @@ impl Render for SettingsPage {
                 this.focus_next_field(false, window, cx)
             }))
             .size_full()
-            .rounded(SETTINGS_CORNER_RADIUS)
-            .border_1()
-            .border_color(colors.border)
-            // Solid while a picture shows: the see-through theme's editor color is clear, and
-            // the page opens over the thread, which would show through it.
-            .bg(crate::window_background::solid_editor_background(cx))
-            .child(self.render_nav(window, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(self.render_header(header, cx))
-                    .child(content),
-            )
+            .when(!is_phone, |el| {
+                el.rounded(SETTINGS_CORNER_RADIUS)
+                    .border_1()
+                    .border_color(colors.border)
+            })
+            .bg(colors.editor_background)
+            .when(!is_phone || !self.mobile_detail_open, |el| {
+                el.child(self.render_nav(window, cx))
+            })
+            .when(!is_phone || self.mobile_detail_open, |el| {
+                el.child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.render_header(header, window, cx))
+                        .child(content),
+                )
+            })
     }
 }
 

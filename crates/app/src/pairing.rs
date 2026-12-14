@@ -1,9 +1,8 @@
-//! Pairing this browser with a machine (decision 9 A): the machine's address and the code
+//! Pairing a device with a machine (decision 9 A): the machine's address and the code
 //! `agentz-server pair` or Settings › Sharing shows. Pasting the pairing link
 //! (`https://agent.1lc.uz/pair#<address>/<secret>`), or the line `agentz-server pair` prints
 //! (`<address>  482 913`), into either field fills both (the user's comment on 9 A).
 
-// Only the web app pairs this way so far; the desktop app's routes come later (plan step 2).
 #![cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 
 /// What a paste names: the machine's address, and the code or the link's secret, which

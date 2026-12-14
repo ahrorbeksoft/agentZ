@@ -1,0 +1,382 @@
+use std::collections::BTreeMap;
+
+use crate::app_settings::{AppSettings, MachineProfile, ThemeMode};
+
+use super::crypto::{
+    DEFAULT_KDF_ITERATIONS, decrypt_vault, derive_keys, encrypt_vault, random_salt_b64,
+};
+use super::vault::{
+    SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences, VaultPayload,
+    apply_vault_to_settings, has_meaningful_local_state, machine_sync_key, merge_vaults,
+};
+
+#[test]
+fn crypto_derivation_and_vault_roundtrip() {
+    smol::block_on(async {
+        let salt = random_salt_b64().unwrap();
+        let keys = derive_keys("correct horse battery staple".into(), salt.clone(), 1_000)
+            .await
+            .unwrap();
+        let keys_again = derive_keys("correct horse battery staple".into(), salt.clone(), 1_000)
+            .await
+            .unwrap();
+        assert_eq!(keys, keys_again);
+
+        let wrong_keys = derive_keys("wrong password".into(), salt, 1_000)
+            .await
+            .unwrap();
+        assert_ne!(keys.auth_key_b64, wrong_keys.auth_key_b64);
+        assert_ne!(keys.vault_key, wrong_keys.vault_key);
+
+        let plaintext = br#"{"version":1,"machines":{"profiles":[]}}"#.to_vec();
+        let (nonce, ciphertext) = encrypt_vault(keys.vault_key, plaintext.clone())
+            .await
+            .unwrap();
+        let decrypted = decrypt_vault(keys.vault_key, nonce.clone(), ciphertext.clone())
+            .await
+            .unwrap();
+        assert_eq!(decrypted, plaintext);
+
+        // Wrong vault key must fail authentication tag check.
+        assert!(
+            decrypt_vault(wrong_keys.vault_key, nonce, ciphertext)
+                .await
+                .is_err()
+        );
+        assert_eq!(DEFAULT_KDF_ITERATIONS, 200_000);
+    });
+}
+
+#[test]
+fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences() {
+    let devbox = MachineProfile {
+        id: 1,
+        label: "devbox1".into(),
+        target: "ahrorbek@devbox1".into(),
+        machine_id: Some("mid-devbox".into()),
+        addresses: vec!["devbox1.tail123.ts.net:7400".into()],
+        enabled: true,
+    };
+    let proton = MachineProfile {
+        id: 2,
+        label: "proton".into(),
+        target: "root@proton".into(),
+        machine_id: Some("mid-proton".into()),
+        addresses: vec!["proton.tail123.ts.net:7400".into()],
+        enabled: true,
+    };
+    let removed_old = MachineProfile {
+        id: 3,
+        label: "old-box".into(),
+        target: "me@old-box".into(),
+        machine_id: Some("mid-old".into()),
+        addresses: vec![],
+        enabled: true,
+    };
+
+    let mut local_tokens = BTreeMap::new();
+    local_tokens.insert(
+        "mid-devbox".into(),
+        SyncedDesktopToken {
+            device: "mac".into(),
+            token: "tok-devbox".into(),
+            fingerprint: "fp-devbox".into(),
+        },
+    );
+    let mut local_removed = BTreeMap::new();
+    local_removed.insert(machine_sync_key(&removed_old), 200);
+
+    let local = VaultPayload {
+        version: 1,
+        machines: Some(SyncedMachines {
+            updated_at: 180,
+            profiles: vec![devbox],
+            removed: local_removed,
+            desktop_tokens: local_tokens,
+            web_tokens: BTreeMap::new(),
+        }),
+        preferences: Some(SyncedPreferences {
+            updated_at: 120,
+            theme_mode: ThemeMode::Light,
+            ..SyncedPreferences::default()
+        }),
+        shared_setup: None,
+        agent_defaults: None,
+    };
+
+    let mut remote_tokens = BTreeMap::new();
+    remote_tokens.insert(
+        "mid-proton".into(),
+        SyncedDesktopToken {
+            device: "linux".into(),
+            token: "tok-proton".into(),
+            fingerprint: "fp-proton".into(),
+        },
+    );
+    let remote = VaultPayload {
+        version: 1,
+        machines: Some(SyncedMachines {
+            updated_at: 150,
+            profiles: vec![proton, removed_old],
+            removed: BTreeMap::new(),
+            desktop_tokens: remote_tokens,
+            web_tokens: BTreeMap::new(),
+        }),
+        preferences: Some(SyncedPreferences {
+            updated_at: 190,
+            theme_mode: ThemeMode::Dark,
+            ..SyncedPreferences::default()
+        }),
+        shared_setup: None,
+        agent_defaults: None,
+    };
+
+    let merged = merge_vaults(&local, &remote);
+    let machines = merged.machines.as_ref().unwrap();
+    let labels: Vec<&str> = machines.profiles.iter().map(|m| m.label.as_str()).collect();
+    assert!(labels.contains(&"devbox1"));
+    assert!(labels.contains(&"proton"));
+    assert!(!labels.contains(&"old-box"));
+    assert!(machines.desktop_tokens.contains_key("mid-devbox"));
+    assert!(machines.desktop_tokens.contains_key("mid-proton"));
+
+    // Remote preferences had newer updated_at (190 > 120).
+    assert_eq!(
+        merged.preferences.as_ref().unwrap().theme_mode,
+        ThemeMode::Dark
+    );
+
+    // Category switches control what gets applied.
+    let mut settings = AppSettings::default();
+    let only_machines = SyncCategories {
+        machines: true,
+        preferences: false,
+        shared_setup: false,
+        agent_defaults: false,
+    };
+    apply_vault_to_settings(&merged, &mut settings, &only_machines);
+    assert_eq!(settings.machines.len(), 2);
+    assert_eq!(settings.theme_mode, AppSettings::default().theme_mode);
+}
+
+#[test]
+fn detects_meaningful_local_state_for_first_sign_in_prompt() {
+    let mut settings = AppSettings::default();
+    assert!(!has_meaningful_local_state(&settings));
+    settings.theme_mode = ThemeMode::Light;
+    assert!(has_meaningful_local_state(&settings));
+}
+
+#[gpui::test]
+async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAppContext) {
+    use std::sync::{Arc, Mutex};
+
+    use futures::AsyncReadExt as _;
+    use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+
+    use super::api::AccountApi;
+    use super::store::{FirstSyncChoice, SyncStatus, UserAccountStore, init_with_client};
+
+    #[derive(Default)]
+    struct MockServer {
+        salt: String,
+        kdf_iterations: u32,
+        auth_key: String,
+        revision: u64,
+        nonce: Option<String>,
+        ciphertext: Option<String>,
+    }
+
+    let state = Arc::new(Mutex::new(MockServer::default()));
+    let state_for_http = state.clone();
+    let http = FakeHttpClient::create(move |req| {
+        let state = state_for_http.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let method = req.method().as_str().to_string();
+            let mut body = Vec::new();
+            req.into_body().read_to_end(&mut body).await.unwrap();
+            let json: serde_json::Value = if body.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_slice(&body).unwrap()
+            };
+
+            let (status, payload) = match (method.as_str(), path.as_str()) {
+                ("POST", "/api/auth/register") => {
+                    let mut guard = state.lock().unwrap();
+                    guard.salt = json["client_salt"].as_str().unwrap().to_string();
+                    guard.kdf_iterations = json["kdf_iterations"].as_u64().unwrap() as u32;
+                    guard.auth_key = json["auth_key"].as_str().unwrap().to_string();
+                    (
+                        StatusCode::CREATED,
+                        serde_json::json!({
+                            "user": { "id": "u1", "username": "alice" },
+                            "session_id": "s1",
+                            "session_token": "tok1",
+                            "vault_revision": 0,
+                        }),
+                    )
+                }
+                ("POST", "/api/auth/prelogin") => {
+                    let guard = state.lock().unwrap();
+                    (
+                        StatusCode::OK,
+                        serde_json::json!({
+                            "client_salt": guard.salt,
+                            "kdf_iterations": guard.kdf_iterations,
+                        }),
+                    )
+                }
+                ("POST", "/api/auth/login") => {
+                    let guard = state.lock().unwrap();
+                    assert_eq!(json["auth_key"].as_str().unwrap(), guard.auth_key);
+                    (
+                        StatusCode::OK,
+                        serde_json::json!({
+                            "user": { "id": "u1", "username": "alice" },
+                            "session_id": "s2",
+                            "session_token": "tok2",
+                            "vault_revision": guard.revision,
+                        }),
+                    )
+                }
+                ("GET", "/api/auth/sessions") => (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "sessions": [{
+                            "id": "s2",
+                            "device_name": "Test Mac",
+                            "device_kind": "desktop",
+                            "created_at": 100,
+                            "last_seen_at": 100,
+                            "current": true
+                        }]
+                    }),
+                ),
+                ("POST", "/api/auth/logout") => (StatusCode::OK, serde_json::json!({ "ok": true })),
+                ("GET", "/api/sync/vault") => {
+                    let guard = state.lock().unwrap();
+                    (
+                        StatusCode::OK,
+                        serde_json::json!({
+                            "revision": guard.revision,
+                            "nonce": guard.nonce,
+                            "ciphertext": guard.ciphertext,
+                            "updated_at": 1000,
+                        }),
+                    )
+                }
+                ("PUT", "/api/sync/vault") => {
+                    let mut guard = state.lock().unwrap();
+                    let expected = json["expected_revision"].as_u64().unwrap();
+                    assert_eq!(expected, guard.revision);
+                    guard.revision += 1;
+                    guard.nonce = Some(json["nonce"].as_str().unwrap().to_string());
+                    guard.ciphertext = Some(json["ciphertext"].as_str().unwrap().to_string());
+                    (
+                        StatusCode::OK,
+                        serde_json::json!({
+                            "revision": guard.revision,
+                            "updated_at": 2000,
+                        }),
+                    )
+                }
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    serde_json::json!({ "error": "not found" }),
+                ),
+            };
+
+            Ok(Response::builder()
+                .status(status)
+                .header("Content-Type", "application/json")
+                .body(AsyncBody::from(serde_json::to_vec(&payload).unwrap()))
+                .unwrap())
+        }
+    });
+
+    cx.update(|cx| {
+        theme::init(theme::LoadThemes::JustBase, cx);
+        crate::app_settings::init_for_test(cx);
+        let api = AccountApi::with_base_url(http, "https://agent.1lc.uz");
+        init_with_client(api, cx);
+        // Device 1 has devbox1 saved.
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.machines.push(MachineProfile {
+                        id: 1,
+                        label: "devbox1".into(),
+                        target: "me@devbox1".into(),
+                        machine_id: Some("mid-1".into()),
+                        addresses: vec![],
+                        enabled: true,
+                    });
+                },
+                cx,
+            );
+        });
+    });
+
+    let store = cx.read(|cx| UserAccountStore::try_global(cx).unwrap());
+    let reg = store.update(cx, |s, cx| {
+        s.register("alice".into(), "supersecret123".into(), cx)
+    });
+    reg.await.unwrap();
+    cx.run_until_parked();
+
+    // Server received an encrypted vault (ciphertext does not contain plaintext "devbox1").
+    {
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.revision, 1);
+        let ct = guard.ciphertext.as_deref().unwrap();
+        assert!(!ct.contains("devbox1"));
+    }
+
+    // Sign out and simulate Device 2 with its own local machine `proton`.
+    store.update(cx, |s, cx| s.sign_out(cx));
+    cx.update(|cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |settings| {
+                    settings.machines = vec![MachineProfile {
+                        id: 1,
+                        label: "proton".into(),
+                        target: "root@proton".into(),
+                        machine_id: Some("mid-2".into()),
+                        addresses: vec![],
+                        enabled: true,
+                    }];
+                },
+                cx,
+            );
+        });
+    });
+
+    // Signing in on Device 2 detects both local & cloud data and asks Merge vs Replace.
+    let login = store.update(cx, |s, cx| {
+        s.login("alice".into(), "supersecret123".into(), cx)
+    });
+    let needs_choice = login.await.unwrap();
+    assert!(needs_choice);
+    store.read_with(cx, |s, _| {
+        assert!(matches!(s.status(), SyncStatus::NeedsFirstSyncChoice(_)));
+    });
+
+    // Choosing Merge combines devbox1 + proton and pushes revision 2.
+    store.update(cx, |s, cx| s.resolve_first_sync(FirstSyncChoice::Merge, cx));
+    cx.run_until_parked();
+    let labels: Vec<String> = cx.read(|cx| {
+        crate::app_settings::AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .machines
+            .iter()
+            .map(|m| m.label.clone())
+            .collect()
+    });
+    assert!(labels.contains(&"devbox1".to_string()));
+    assert!(labels.contains(&"proton".to_string()));
+    assert_eq!(state.lock().unwrap().revision, 2);
+}

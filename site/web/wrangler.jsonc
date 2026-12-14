@@ -1,14 +1,26 @@
-// agent.1lc.uz (design/network-access, decision 8 A): the web app as static assets, with no
-// Worker code. The page talks to each machine directly, so nothing here sees an address, a
-// code or a token. `tooling/build-web.sh` writes the assets to target/web, and
-// `wrangler deploy` (from this folder) publishes them.
+// agent.1lc.uz (design/network-access 8 A + design/user-account 9 A): the web app as static
+// assets plus the /api/* Worker backed by Cloudflare D1 for user accounts and end-to-end
+// encrypted vault sync. `tooling/build-web.sh` writes the assets to target/web, and
+// `.github/workflows/web.yml` ensures the D1 database exists, applies migrations, and deploys.
 {
   "name": "agentz-web",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "routes": [{ "pattern": "agent.1lc.uz", "custom_domain": true }],
   "assets": {
     "directory": "../../target/web",
+    "binding": "ASSETS",
     // A pairing link (`/pair#<address>/<secret>`) loads the app, which reads the fragment.
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentz-accounts",
+      // Populated automatically by `.github/workflows/web.yml` if not already set here.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

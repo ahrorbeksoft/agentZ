@@ -135,9 +135,9 @@ impl ServerClient {
 /// A token a machine gave this Mac, with the certificate to pin there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct KeptToken {
-    pub(super) device: DeviceId,
-    pub(super) token: String,
-    pub(super) fingerprint: String,
+    pub(crate) device: DeviceId,
+    pub(crate) token: String,
+    pub(crate) fingerprint: String,
 }
 
 fn tokens_path() -> PathBuf {
@@ -154,6 +154,22 @@ pub(crate) fn load_tokens() -> Result<BTreeMap<String, KeptToken>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
     }
+}
+
+/// Replaces the saved machine tokens file atomically (used by cloud vault sync).
+pub(crate) fn save_tokens_map(tokens: &BTreeMap<String, KeptToken>) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(tokens).context("encoding the tokens")?;
+    let path = tokens_path();
+    let folder = path.parent().context("a file in a folder")?;
+    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)
+        .with_context(|| format!("writing in {}", folder.display()))?;
+    std::io::Write::write_all(&mut file, &bytes)
+        .with_context(|| format!("writing {}", path.display()))?;
+    // Readable by its owner alone, as a temporary file is made.
+    file.persist(&path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
 }
 
 /// Keeps the token a machine gave this Mac, over SSH, by pairing or as its Tailscale user.
@@ -175,18 +191,7 @@ pub(crate) fn keep_token(
         return Ok(());
     }
     tokens.insert(machine_id.to_string(), kept);
-    let bytes = serde_json::to_vec_pretty(&tokens).context("encoding the tokens")?;
-    let path = tokens_path();
-    let folder = path.parent().context("a file in a folder")?;
-    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)
-        .with_context(|| format!("writing in {}", folder.display()))?;
-    std::io::Write::write_all(&mut file, &bytes)
-        .with_context(|| format!("writing {}", path.display()))?;
-    // Readable by its owner alone, as a temporary file is made.
-    file.persist(&path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
+    save_tokens_map(&tokens)
 }
 
 /// What this Mac is called in a machine's devices: its host name, without `.local`.

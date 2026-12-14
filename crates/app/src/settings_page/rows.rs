@@ -360,9 +360,11 @@ fn render_row_layout(
             )
     });
     let row = h_flex()
+        .flex_wrap()
         .px_4()
         .py_3()
-        .gap_6()
+        .gap_x_6()
+        .gap_y_2()
         .justify_between()
         .child(
             v_flex()

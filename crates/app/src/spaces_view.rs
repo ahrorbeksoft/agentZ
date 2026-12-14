@@ -842,9 +842,10 @@ impl Render for SpacesView {
                     this.drop_space(cx);
                 }),
             )
-            .when(!is_sidebar_hidden, |view| {
-                view.child(self.render_sidebar(window, cx))
-            })
+            .when(
+                !is_sidebar_hidden && !crate::responsive::is_phone(window),
+                |view| view.child(self.render_sidebar(window, cx)),
+            )
             .child(
                 div()
                     .flex_1()

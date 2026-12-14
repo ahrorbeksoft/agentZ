@@ -9,7 +9,8 @@ use std::io::IsTerminal as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
-    Device, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus, WEB_APP_ORIGIN,
+    Device, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
+    TAILSCALE_DNS_ADMIN_URL, TAILSCALE_INSTALL_URL, TailscaleState, WEB_APP_ORIGIN,
 };
 use agentz_protocol::{ClientKind, Request, Response};
 use anyhow::{Context as _, Result, bail};
@@ -49,42 +50,58 @@ async fn status(connection: &agentz_client::Connection) -> Result<NetworkStatus>
 }
 
 /// Prints a code, its link and QR code, and waits until a device uses it.
-pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
+pub(crate) async fn pair(this_network: bool, tailscale: bool, browsers: bool) -> Result<()> {
     let connection = connect().await?;
     let mut status = status(&connection).await?;
-    let wanted = NetworkSettings {
-        this_network: status.settings.this_network || this_network,
-        browsers: status.settings.browsers || browsers,
-        ..status.settings
+    let auto_enable = !this_network && !tailscale && !browsers && !status.settings.is_on();
+    let wanted = if auto_enable {
+        let mut next = status.settings;
+        next.set_remote_access(true);
+        next
+    } else {
+        NetworkSettings {
+            this_network: status.settings.this_network || this_network,
+            tailscale: status.settings.tailscale || tailscale,
+            browsers: status.settings.browsers || browsers,
+            ..status.settings
+        }
     };
-    if wanted != status.settings {
-        // Only what this turned on, not what was on already.
-        let turned_on = NetworkSettings {
-            this_network: wanted.this_network && !status.settings.this_network,
-            browsers: wanted.browsers && !status.settings.browsers,
-            ..wanted
-        };
+    let turned_on = NetworkSettings {
+        this_network: wanted.this_network && !status.settings.this_network,
+        tailscale: wanted.tailscale && !status.settings.tailscale,
+        browsers: wanted.browsers && !status.settings.browsers,
+        ..wanted
+    };
+    // Refresh Tailscale and ensure listeners are up before creating the offer, even when the
+    // requested switch was already saved (e.g. a freshly started server).
+    if wanted != status.settings
+        || (wanted.is_on() && (status.port.is_none() || tailscale || browsers || auto_enable))
+    {
         status = match network(&connection, NetworkRequest::Set(wanted)).await? {
             NetworkResponse::Status(status) => status,
             response => bail!("unexpected response: {response:?}"),
         };
-        println!("Turned on {} (Settings › Sharing).", switches(&turned_on));
+        if turned_on.is_on() {
+            println!("Turned on {} (Settings › Sharing).", switches(&turned_on));
+        }
     }
-    if !status.settings.is_on() {
-        bail!(
-            "network access is off on this machine. Turn on This network, Tailscale or Browsers \
-             in Settings › Sharing, or run `agentz-server pair --this-network` or `--browsers`."
-        );
-    }
-    if let Some(error) = &status.error {
-        bail!("the server can't listen: {error}");
-    }
-    // A browser's code where Browsers is on, unless only This network was asked for.
-    let for_browsers = browsers || (!this_network && status.settings.browsers);
+    let tailscale_browsers_ready = status.settings.browsers
+        && status.tailscale.state == TailscaleState::Running
+        && status.tailscale.https
+        && status.tailscale.dns_name.is_some()
+        && status.tailscale.serve_error.is_none();
+    let tailscale_direct_ready = status.settings.tailscale
+        && status.tailscale.state == TailscaleState::Running
+        && status.tailscale.address.is_some();
+    let for_browsers = browsers || (!this_network && !tailscale && tailscale_browsers_ready);
+    let for_tailscale =
+        tailscale || (!this_network && !browsers && !for_browsers && tailscale_direct_ready);
+    check_ready(&status, for_tailscale, for_browsers, browsers)?;
     let offer = match network(
         &connection,
         NetworkRequest::CreatePairing {
             browsers: for_browsers,
+            tailscale: for_tailscale,
         },
     )
     .await?
@@ -94,7 +111,10 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     };
     let machine = &connection.welcome().machine.hostname;
     println!();
-    println!("  Pair a device with {machine}: open {WEB_APP_ORIGIN} and enter");
+    println!(
+        "  Pair a device with {machine}: paste in Settings › Machines › Add Machine, or open \
+         {WEB_APP_ORIGIN} and enter"
+    );
     println!();
     println!("      {}  {}", offer.address, offer.spaced_code());
     println!();
@@ -128,11 +148,103 @@ pub(crate) async fn pair(this_network: bool, browsers: bool) -> Result<()> {
     }
 }
 
-fn switches(settings: &NetworkSettings) -> &'static str {
-    match (settings.this_network, settings.browsers) {
-        (true, true) => "This network and Browsers",
-        (true, false) => "This network",
-        _ => "Browsers",
+/// Checks listener and Tailscale state before asking for a pairing offer, giving t3code-style
+/// errors for each Tailscale failure.
+fn check_ready(
+    status: &NetworkStatus,
+    for_tailscale: bool,
+    for_browsers: bool,
+    browsers_requested: bool,
+) -> Result<()> {
+    if for_tailscale {
+        check_tailscale_direct(status)?;
+    }
+    if let Some(error) = &status.error {
+        let lower = error.to_ascii_lowercase();
+        if lower.contains("address already in use") || lower.contains("already taken") {
+            bail!("the listener port is already taken: {error}");
+        }
+        bail!("the server can't listen: {error}");
+    }
+    if for_browsers && status.tailscale.state == TailscaleState::Running {
+        check_tailscale_serve(status, browsers_requested)?;
+    }
+    Ok(())
+}
+
+fn check_tailscale_direct(status: &NetworkStatus) -> Result<()> {
+    match status.tailscale.state {
+        TailscaleState::NotInstalled => bail!(
+            "Tailscale isn't installed on this machine. Install it from {TAILSCALE_INSTALL_URL}, \
+             then run this command again."
+        ),
+        TailscaleState::Stopped => {
+            bail!("Could not talk to Tailscale. Is tailscaled running? Try `tailscale status`.")
+        }
+        TailscaleState::SignedOut => bail!(
+            "Tailscale is signed out on this machine. Run `tailscale up`, then run this command \
+             again."
+        ),
+        TailscaleState::Running => {}
+    }
+    if status.tailscale.address.is_none() {
+        bail!("This machine has no Tailscale address yet. Run `tailscale status` to check.");
+    }
+    Ok(())
+}
+
+fn check_tailscale_serve(status: &NetworkStatus, strict: bool) -> Result<()> {
+    if !strict {
+        return Ok(());
+    }
+    if !status.tailscale.magic_dns || status.tailscale.dns_name.is_none() {
+        bail!("This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS.");
+    }
+    if !status.tailscale.https {
+        bail!(
+            "Tailscale Serve is not enabled on your tailnet. Enable HTTPS certificates at \
+             {TAILSCALE_DNS_ADMIN_URL}, then run this command again."
+        );
+    }
+    if let Some(error) = &status.tailscale.serve_error {
+        let lower = error.to_ascii_lowercase();
+        if lower.contains("operator")
+            || lower.contains("access denied")
+            || lower.contains("permission denied")
+        {
+            bail!(
+                "Tailscale refused the Serve config because this user is not its operator. Run \
+                 `sudo tailscale set --operator=$USER` once, then run this command again."
+            );
+        }
+        if lower.contains("already in use")
+            || lower.contains("already serves")
+            || lower.contains("port")
+        {
+            bail!("HTTPS port 443 on the tailnet is already taken: {error}");
+        }
+        bail!("tailscale serve failed: {error}");
+    }
+    Ok(())
+}
+
+fn switches(settings: &NetworkSettings) -> String {
+    let mut names = Vec::new();
+    if settings.this_network {
+        names.push("This network");
+    }
+    if settings.tailscale {
+        names.push("Tailscale");
+    }
+    if settings.browsers {
+        names.push("Browsers");
+    }
+    match names.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, third] => format!("{first}, {second} and {third}"),
+        _ => names.join(", "),
     }
 }
 

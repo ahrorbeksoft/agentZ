@@ -43,7 +43,13 @@ pub(super) fn tailscale_lines(status: &TailscaleStatus, cx: &App) -> (String, An
                     ))
                 })
                 .into_any_element();
-            (String::new(), line)
+            let description = match &status.login {
+                Some(login) => {
+                    format!("Devices signed in to Tailscale as {login} connect automatically.")
+                }
+                None => "Devices on your Tailscale account connect automatically.".into(),
+            };
+            (description, line)
         }
         TailscaleState::Stopped => (
             "Tailscale is installed here but isn't running. Start it to listen on your \
@@ -137,18 +143,6 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
                 ))
                 .into_any_element(),
         ),
-    }
-}
-
-/// Trust my Tailscale account's description.
-pub(super) fn trust_description(status: &TailscaleStatus) -> String {
-    match &status.login {
-        Some(login) => {
-            format!("Devices signed in to Tailscale as {login} connect without a code.")
-        }
-        None => {
-            "Devices signed in to Tailscale as this machine's user connect without a code.".into()
-        }
     }
 }
 

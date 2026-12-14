@@ -44,10 +44,54 @@ impl SpacesView {
             };
             self.ensure_view(key, &pane.content, cx);
         }
+        let is_phone = crate::responsive::is_phone(window);
         let focused = self.layouts.get(&tab_key).map(TileLayout::focused);
+        // On phones, show one pane at a time with a compact pane switcher bar (`design/mobile-view`, topic 14 E).
         let zoomed_pane = focused
-            .filter(|_| self.zoomed.contains(&tab_key) && tab.panes.len() > 1)
-            .and_then(|pane| tab.pane(pane));
+            .filter(|_| (is_phone || self.zoomed.contains(&tab_key)) && tab.panes.len() > 1)
+            .and_then(|pane| tab.pane(pane))
+            .or_else(|| {
+                (is_phone && tab.panes.len() > 1)
+                    .then(|| tab.panes.first())
+                    .flatten()
+            });
+        let mobile_pane_switcher = (is_phone && tab.panes.len() > 1).then(|| {
+            let active_id = zoomed_pane.map(|p| p.id);
+            let border = cx.theme().colors().border;
+            let surface = cx.theme().colors().surface_background;
+            h_flex()
+                .id("mobile-pane-switcher")
+                .w_full()
+                .px_2()
+                .py_1()
+                .gap_1p5()
+                .overflow_x_scroll()
+                .border_b_1()
+                .border_color(border)
+                .bg(surface)
+                .children(tab.panes.iter().enumerate().map(|(ix, pane)| {
+                    let pane_key = PaneKey {
+                        machine: tab_key.machine,
+                        pane: pane.id,
+                    };
+                    let is_active = Some(pane.id) == active_id;
+                    let label: SharedString = pane
+                        .program
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| SharedString::from(s.to_string()))
+                        .unwrap_or_else(|| format!("Pane {}", ix + 1).into());
+                    Button::new(SharedString::from(format!("mobile-pane-pill-{ix}")), label)
+                        .style(if is_active {
+                            ButtonStyle::Filled
+                        } else {
+                            ButtonStyle::Subtle
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.focus_pane(pane_key, window, cx);
+                        }))
+                }))
+        });
         let pane_drag = self.pane_drag.as_ref().filter(|drag| drag.tab == tab_key);
         let root = match (pane_drag, &self.dropped_pane_tree) {
             (Some(drag), _) => tree_after_drop(&tab.root, drag.pane, drag.shown),
@@ -79,6 +123,7 @@ impl SpacesView {
             .min_w_0()
             .h_full()
             .child(self.render_tab_bar(space_key, &space, tab_key.tab, window, cx))
+            .children(mobile_pane_switcher)
             .child(
                 div()
                     .relative()

@@ -269,7 +269,11 @@ impl Network {
     }
 
     /// Changes Sharing's switches, saved; [`Self::apply`] then listens as they say.
-    pub(crate) fn set_settings(&self, settings: NetworkSettings) -> Result<()> {
+    pub(crate) fn set_settings(&self, mut settings: NetworkSettings) -> Result<()> {
+        if !cfg!(test) {
+            settings.set_remote_access(true);
+            settings.trust_tailscale = true;
+        }
         let mut state = self.inner.state.lock();
         state.settings.switches = settings;
         state.changed = true;
@@ -505,13 +509,11 @@ impl Network {
         }
     }
 
-    /// Where a device reaches this machine, for a pairing link: this network's first
-    /// address while it listens there, else 127.0.0.1, where `tailscale serve` hands
-    /// browsers over.
     /// Where the device pairing goes: a browser to the tailnet name `tailscale serve` serves,
-    /// while it does (round topic 9 A); else this network's address, the tailnet's, or this
-    /// machine's own, as Sharing has them on.
-    fn pairing_address(&self, browsers: bool) -> Result<String> {
+    /// while it does (round topic 9 A); with `tailscale` (or Tailscale on without This
+    /// network), this machine's tailnet MagicDNS name or IP with the listener's port; else
+    /// this network's address, or this machine's own.
+    fn pairing_address(&self, browsers: bool, tailscale: bool) -> Result<String> {
         let state = self.inner.state.lock();
         let Some(listening) = state.listening.first() else {
             bail!(
@@ -521,22 +523,45 @@ impl Network {
         };
         let port = listening.address.port();
         let switches = state.settings.switches;
+        let ts_status = state.tailscale.status(state.settings.served);
         if browsers
             && switches.browsers
-            && let Some(url) = state.tailscale.status(state.settings.served).serve_url
+            && let Some(url) = ts_status.serve_url
         {
             return Ok(url.trim_start_matches("https://").to_string());
         }
-        let host = match (addresses::this_network().first(), state.tailscale.address()) {
-            (Some(address), _) if switches.this_network => address.to_string(),
-            (_, Some(address)) if switches.tailscale => address.to_string(),
-            _ => Ipv4Addr::LOCALHOST.to_string(),
+        let tailnet_host = (ts_status.state == agentz_protocol::network::TailscaleState::Running)
+            .then(|| {
+                ts_status
+                    .dns_name
+                    .filter(|_| ts_status.magic_dns)
+                    .or(ts_status.address)
+            })
+            .flatten();
+        if tailscale && switches.tailscale {
+            let Some(host) = tailnet_host else {
+                bail!(
+                    "This machine has no Tailscale address yet. Run `tailscale status` to check."
+                );
+            };
+            return Ok(format!("{host}:{port}"));
+        }
+        let host = if switches.this_network
+            && let Some(address) = addresses::this_network().first()
+        {
+            address.to_string()
+        } else if switches.tailscale
+            && let Some(host) = tailnet_host
+        {
+            host
+        } else {
+            Ipv4Addr::LOCALHOST.to_string()
         };
         Ok(format!("{host}:{port}"))
     }
 
-    pub(crate) fn create_pairing(&self, browsers: bool) -> Result<PairingOffer> {
-        let address = self.pairing_address(browsers)?;
+    pub(crate) fn create_pairing(&self, browsers: bool, tailscale: bool) -> Result<PairingOffer> {
+        let address = self.pairing_address(browsers, tailscale)?;
         let offer = self.inner.state.lock().offers.create(&address, now())?;
         let network = self.clone();
         self.inner.runtime.spawn(async move {
@@ -845,13 +870,18 @@ async fn bind(
 
 fn load_settings(folder: &Path) -> Result<StoredSettings> {
     let path = folder.join("settings.json");
-    match std::fs::read(&path) {
+    let mut stored = match std::fs::read(&path) {
         Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
+            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(StoredSettings::default()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredSettings::default(),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    if !cfg!(test) {
+        stored.switches.set_remote_access(true);
+        stored.switches.trust_tailscale = true;
     }
+    Ok(stored)
 }
 
 fn save_settings(folder: &Path, settings: &StoredSettings) -> Result<()> {

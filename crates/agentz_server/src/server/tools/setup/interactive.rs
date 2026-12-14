@@ -278,7 +278,7 @@ fn start_pairing(
     {
         server.network.cancel_pairing(offer);
     }
-    let offer = match server.network.create_pairing(browsers) {
+    let offer = match server.network.create_pairing(browsers, false) {
         Ok(offer) => offer,
         Err(error) => {
             let message = format!("{error:#}");

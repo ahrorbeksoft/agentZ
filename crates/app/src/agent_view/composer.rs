@@ -118,6 +118,42 @@ impl AgentView {
         let thread = self.thread.read(cx);
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
         let send_controls = self.render_send_controls(window, cx);
+        let is_phone = self.in_mobile_shell;
+        // Phone composer rests as a compact one-line pill and expands once focused or non-empty
+        // (`design/mobile-view`, topic 8 A).
+        let is_mobile_pill = is_phone
+            && style == ComposerStyle::Thread
+            && !needs_login
+            && !self.composer.focus_handle(cx).is_focused(window)
+            && self.composer.read(cx).text().is_empty()
+            && self.editing.is_none()
+            && self.continue_error.is_none();
+        if is_mobile_pill {
+            return h_flex()
+                .id("mobile-composer-pill")
+                .debug_selector(|| "mobile-composer-pill".into())
+                .w_full()
+                .min_h(crate::responsive::TOUCH_TARGET_MIN)
+                .px_2()
+                .py_1()
+                .gap_1p5()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(crate::theme_colors::composer_outline(cx))
+                .bg(crate::theme_colors::composer_background(cx))
+                .child(self.render_add_context_button(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ui(cx)
+                        .debug_selector(|| "composer".into())
+                        .child(self.composer.clone()),
+                )
+                .children(send_controls)
+                .into_any_element();
+        }
         h_flex()
             .key_context({
                 let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
@@ -301,10 +337,12 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let is_phone = self.in_mobile_shell;
+        let insets = crate::responsive::SafeAreaInsets::current();
         h_flex()
             .w_full()
-            .px_4()
-            .pb_3()
+            .px(if is_phone { px(8.) } else { px(16.) })
+            .pb(px(12.) + insets.bottom)
             .justify_center()
             .child(
                 v_flex()
@@ -313,7 +351,7 @@ impl AgentView {
                     .min_w_0()
                     .gap_1p5()
                     .child(self.render_message_editor(ComposerStyle::Thread, window, cx))
-                    .when(self.inspector.is_none(), |this| {
+                    .when(self.inspector.is_none() && !is_phone, |this| {
                         this.child(self.render_composer_strip(ComposerStyle::Thread, cx))
                     }),
             )

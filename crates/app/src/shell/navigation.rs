@@ -184,6 +184,9 @@ impl Shell {
                             window,
                             cx,
                         ),
+                        SettingsPageEvent::OpenUserAccount(mode) => {
+                            this.open_user_account_modal(*mode, window, cx)
+                        }
                     });
                 // From Usage or Stats, focus goes back where it would have from them.
                 if !self.replace_sheet(cx) {
@@ -226,6 +229,13 @@ impl Shell {
         }
     }
 
+    pub(super) fn open_account_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| page.show_account(window, cx));
+        }
+    }
+
     pub(super) fn open_thread(
         &mut self,
         thread_id: ThreadKey,
@@ -237,6 +247,8 @@ impl Shell {
         self.settings_page = None;
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
+        self.mobile_showing_thread = true;
+        self.tablet_drawer_open = false;
         if self.view != MainView::Agents {
             self.view = MainView::Agents;
             self.spaces_view

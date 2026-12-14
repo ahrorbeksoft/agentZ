@@ -82,7 +82,7 @@ fn sharing_client(
             };
             requests.borrow_mut().push(request.clone());
             match request {
-                NetworkRequest::CreatePairing { browsers } => {
+                NetworkRequest::CreatePairing { browsers, .. } => {
                     let offer = if *browsers {
                         offer_at("devbox1.tail4c2e.ts.net")
                     } else {
@@ -112,7 +112,9 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
+fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
+    use agentz_protocol::network::{TailscaleState, TailscaleStatus};
+
     let requests: Requests = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
@@ -139,18 +141,9 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
             .unwrap_or_else(|| panic!("{selector} is shown"))
             .top()
     };
-    for pair in [
-        "sharing-this-network",
-        "sharing-browsers",
-        "sharing-pair",
-        "sharing-device-0",
-    ]
-    .windows(2)
-    {
-        assert!(top(pair[0], cx) < top(pair[1], cx), "{pair:?}");
-    }
+    assert!(top("sharing-pair", cx) < top("sharing-device-0", cx));
 
-    // Nothing listens, so there's nothing to pair with yet.
+    // Nothing listens yet, so Pair a Device is disabled until a port is bound.
     click("sharing-pair", cx);
     assert!(
         !requests
@@ -159,27 +152,17 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
             .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
     );
 
-    click("sharing-this-network", cx);
-    assert_eq!(
-        requests.borrow().last(),
-        Some(&NetworkRequest::Set(NetworkSettings {
-            this_network: true,
-            ..NetworkSettings::default()
-        }))
-    );
     client.update(cx, |client, cx| {
         client.set_network_for_test(status(true, Some(7400)), cx)
     });
     cx.run_until_parked();
 
-    // With Browsers off, Pair a Device shows the local code and address without a broken
-    // agent.1lc.uz link or QR code.
+    // Without Tailscale Serve, Pair a Device shows the local code and address.
     click("sharing-pair", cx);
-    assert!(
-        requests
-            .borrow()
-            .contains(&NetworkRequest::CreatePairing { browsers: false })
-    );
+    assert!(requests.borrow().contains(&NetworkRequest::CreatePairing {
+        browsers: false,
+        tailscale: false,
+    }));
     assert!(
         requests
             .borrow()
@@ -189,18 +172,25 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("sharing-qr").is_none());
     assert!(cx.debug_bounds("sharing-open-link").is_none());
 
-    // Turning Browsers on while This network stays on requests a browser-reachable offer,
+    // Once Tailscale Serve is active, Pair a Device requests a browser-reachable offer,
     // which shows the agent.1lc.uz link and QR code.
-    let mut both = status(true, Some(7400));
-    both.settings.browsers = true;
-    client.update(cx, |client, cx| client.set_network_for_test(both, cx));
+    let mut with_serve = status(true, Some(7400));
+    with_serve.tailscale = TailscaleStatus {
+        state: TailscaleState::Running,
+        dns_name: Some("devbox1.tail4c2e.ts.net".into()),
+        address: Some("100.101.7.12".into()),
+        magic_dns: true,
+        https: true,
+        serve_url: Some("https://devbox1.tail4c2e.ts.net".into()),
+        ..Default::default()
+    };
+    client.update(cx, |client, cx| client.set_network_for_test(with_serve, cx));
     cx.run_until_parked();
     click("sharing-pair", cx);
-    assert!(
-        requests
-            .borrow()
-            .contains(&NetworkRequest::CreatePairing { browsers: true })
-    );
+    assert!(requests.borrow().contains(&NetworkRequest::CreatePairing {
+        browsers: true,
+        tailscale: false,
+    }));
     let qr = cx.debug_bounds("sharing-qr").expect("the QR code");
     assert_eq!(qr.size.width, QR_SIZE);
     assert!(cx.debug_bounds("sharing-open-link").is_some());
@@ -311,7 +301,7 @@ fn device_lines() {
 }
 
 #[gpui::test]
-fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
+fn sharing_shows_optional_tailscale_status(cx: &mut TestAppContext) {
     use agentz_protocol::network::{TailscaleState, TailscaleStatus};
 
     let requests: Requests = Rc::default();
@@ -326,18 +316,15 @@ fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
     page.update_in(cx, |page, window, cx| {
         page.select(Section::Sharing, window, cx)
     });
-    // Tailscale isn't installed: no switch, a link to install it, and Browsers say why.
-    let mut browsers_on = status(false, Some(7400));
-    browsers_on.settings.browsers = true;
+    // Tailscale is optional: when not installed, show the link to install it with no lock switch.
+    let base = status(true, Some(7400));
     client.update(cx, |client, cx| {
-        client.set_network_for_test(browsers_on.clone(), cx)
+        client.set_network_for_test(base.clone(), cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("sharing-tailscale").is_none());
     assert!(cx.debug_bounds("sharing-tailscale-install").is_some());
-    assert!(cx.debug_bounds("sharing-browsers-install").is_some());
 
-    // Running, without HTTPS certificates in the tailnet: Browsers point at its DNS settings.
+    // Running, without HTTPS certificates in the tailnet: point at its DNS settings for browsers.
     let running = TailscaleStatus {
         state: TailscaleState::Running,
         login: Some("dana@northwind.dev".into()),
@@ -348,24 +335,22 @@ fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
         serve_url: None,
         serve_error: None,
     };
-    let mut status = browsers_on.clone();
-    status.tailscale = running.clone();
-    client.update(cx, |client, cx| client.set_network_for_test(status, cx));
+    let mut s = base.clone();
+    s.tailscale = running.clone();
+    client.update(cx, |client, cx| client.set_network_for_test(s, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("sharing-tailscale-signed-in").is_some());
     assert!(cx.debug_bounds("sharing-tailscale-install").is_none());
     assert!(cx.debug_bounds("sharing-serve-needs-https").is_some());
 
-    // Served: Browsers name the address `tailscale serve` gives them.
-    let mut status = browsers_on;
-    status.tailscale = TailscaleStatus {
+    // Served: show the address `tailscale serve` gives browsers and copy buttons.
+    let mut s = base;
+    s.tailscale = TailscaleStatus {
         https: true,
         serve_url: Some("https://devbox1.tail4c2e.ts.net".into()),
         ..running
     };
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status.clone(), cx)
-    });
+    client.update(cx, |client, cx| client.set_network_for_test(s, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("sharing-serve-url").is_some());
     assert!(cx.debug_bounds("sharing-serve-needs-https").is_none());
@@ -378,25 +363,6 @@ fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
         Some("devbox1.tail4c2e.ts.net".into())
-    );
-
-    click("sharing-tailscale", cx);
-    assert_eq!(
-        requests.borrow().last(),
-        Some(&NetworkRequest::Set(NetworkSettings {
-            tailscale: true,
-            ..status.settings
-        }))
-    );
-    // Trust my Tailscale account is on by default; switching it off sends that.
-    assert!(status.settings.trust_tailscale);
-    click("sharing-trust-tailscale", cx);
-    assert_eq!(
-        requests.borrow().last(),
-        Some(&NetworkRequest::Set(NetworkSettings {
-            trust_tailscale: false,
-            ..status.settings
-        }))
     );
 }
 

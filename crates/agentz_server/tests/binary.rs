@@ -202,6 +202,7 @@ fn a_failed_update_keeps_the_old_server() {
         Command::new(&installed)
             .arg("start")
             .env("AGENTZ_DATA_DIR", data_dir.path())
+            .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
             .env("RUST_LOG", "warn")
             .status()
     })
@@ -265,6 +266,7 @@ fn run_installed(
             .args(arguments)
             .env("AGENTZ_DATA_DIR", data_dir)
             .env(releases::RELEASES_URL_VARIABLE, releases_url)
+            .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
             .env("RUST_LOG", "warn")
             .output()
     })
@@ -565,9 +567,9 @@ impl Drop for StopsServer<'_> {
     }
 }
 
-/// `pair` prints the address and code on a line of their own, the link and its QR code, and
-/// waits until a device uses the code; `devices` lists it and `devices revoke` removes it.
-/// Only Browsers is turned on, so the listener takes 127.0.0.1 and nothing else.
+/// `pair` works out of the box with no flags: prints the address and code on a line of their
+/// own, the link and its QR code, and waits until a device uses the code; `devices` lists it
+/// and `devices revoke` removes it.
 #[test]
 fn pair_prints_a_code_and_waits_for_the_device() {
     use std::io::BufRead as _;
@@ -582,12 +584,7 @@ fn pair_prints_a_code_and_waits_for_the_device() {
     )
     .expect("settings");
 
-    let off = server(data_dir.path(), "pair").output().expect("pair");
-    assert!(!off.status.success());
-    assert!(String::from_utf8_lossy(&off.stderr).contains("network access is off"));
-
     let mut pair = server(data_dir.path(), "pair")
-        .arg("--browsers")
         .stdout(Stdio::piped())
         .spawn()
         .expect("pair");
@@ -603,7 +600,6 @@ fn pair_prints_a_code_and_waits_for_the_device() {
             break;
         }
     }
-    assert!(printed[0].contains("Turned on Browsers"), "{printed:#?}");
     // "<address>  <code>": the address, then the code in two groups.
     let (address, code) = printed
         .iter()
@@ -611,7 +607,7 @@ fn pair_prints_a_code_and_waits_for_the_device() {
             let mut words = line.split_whitespace();
             let address = words.next()?;
             let code: String = words.collect();
-            (address.starts_with("127.0.0.1:") && code.len() == 6).then(|| (address, code))
+            (address.contains(':') && code.len() == 6).then(|| (address, code))
         })
         .expect("the address and code");
     let link = printed
@@ -628,8 +624,10 @@ fn pair_prints_a_code_and_waits_for_the_device() {
         .enable_all()
         .build()
         .expect("runtime");
+    let port = address.rsplit(':').next().expect("port");
+    let loopback = format!("127.0.0.1:{port}");
     runtime.block_on(async {
-        let (mut stream, _) = agentz_client::network::connect_tls(address, None)
+        let (mut stream, _) = agentz_client::network::connect_tls(&loopback, None)
             .await
             .expect("TLS");
         let hello = agentz_protocol::network::NetworkHello::Pair {
@@ -651,10 +649,7 @@ fn pair_prints_a_code_and_waits_for_the_device() {
         .output()
         .expect("devices");
     let listed = String::from_utf8_lossy(&listed.stdout).to_string();
-    assert!(
-        listed.starts_with("Studio  App · This machine · "),
-        "{listed}"
-    );
+    assert!(listed.starts_with("Studio  App · "), "{listed}");
 
     let revoked = server(data_dir.path(), "devices")
         .args(["revoke", "studio"])
@@ -668,4 +663,108 @@ fn pair_prints_a_code_and_waits_for_the_device() {
         String::from_utf8_lossy(&listed.stdout),
         "No devices are paired with this machine.\n"
     );
+}
+
+/// `pair --tailscale` uses the machine's tailnet name from `tailscale status --json` and pairs
+/// over TLS without touching the host's real Tailscale.
+#[cfg(unix)]
+#[test]
+fn pair_tailscale_offers_tailnet_address() {
+    use std::io::BufRead as _;
+
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let _stops = StopsServer(data_dir.path());
+    std::fs::create_dir_all(data_dir.path().join("network")).expect("folder");
+    std::fs::write(
+        data_dir.path().join("network/settings.json"),
+        r#"{"port": 0}"#,
+    )
+    .expect("settings");
+
+    let fake_dir = tempfile::tempdir().expect("fake tailscale dir");
+    let fake_cli = fake_dir.path().join("tailscale");
+    std::fs::write(
+        &fake_cli,
+        r#"#!/bin/sh
+if [ "$1" = "status" ]; then
+cat <<'EOF'
+{
+  "BackendState": "Running",
+  "Self": {
+    "HostName": "devbox1",
+    "DNSName": "devbox1.tail4c2e.ts.net.",
+    "TailscaleIPs": ["127.0.0.1"],
+    "UserID": 42
+  },
+  "User": {
+    "42": {"ID": 42, "LoginName": "dana@northwind.dev"}
+  },
+  "MagicDNSSuffix": "tail4c2e.ts.net",
+  "CurrentTailnet": {"MagicDNSEnabled": true},
+  "CertDomains": [],
+  "Peer": {}
+}
+EOF
+exit 0
+fi
+exit 0
+"#,
+    )
+    .expect("writes fake tailscale");
+    std::fs::set_permissions(&fake_cli, std::fs::Permissions::from_mode(0o755))
+        .expect("executable");
+
+    let mut pair = Command::new(env!("CARGO_BIN_EXE_agentz-server"))
+        .args(["pair", "--tailscale"])
+        .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env_remove("AGENTZ_SOCKET")
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, &fake_cli)
+        .env("RUST_LOG", "warn")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("pair --tailscale");
+    let mut output = std::io::BufReader::new(pair.stdout.take().expect("stdout"));
+    let mut printed = Vec::new();
+    loop {
+        let mut line = String::new();
+        let read = output.read_line(&mut line).expect("reads");
+        assert!(read > 0, "pair ended early: {printed:#?}");
+        let done = line.contains("Waiting…");
+        printed.push(line.trim_end().to_string());
+        if done {
+            break;
+        }
+    }
+    let (address, code) = printed
+        .iter()
+        .find_map(|line| {
+            let mut words = line.split_whitespace();
+            let address = words.next()?;
+            let code: String = words.collect();
+            (address.starts_with("devbox1.tail4c2e.ts.net:") && code.len() == 6)
+                .then(|| (address, code))
+        })
+        .unwrap_or_else(|| panic!("expected tailnet address and code in {printed:#?}"));
+    let port = address.rsplit(':').next().expect("port");
+    let loopback = format!("127.0.0.1:{port}");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let (mut stream, _) = agentz_client::network::connect_tls(&loopback, None)
+            .await
+            .expect("TLS");
+        let hello = agentz_protocol::network::NetworkHello::Pair {
+            code: code.clone(),
+            name: "MacBook".into(),
+            kind: agentz_protocol::network::DeviceKind::App,
+        };
+        let (_, token) = agentz_client::network::say_hello(&mut stream, &hello)
+            .await
+            .expect("paired");
+        assert!(token.is_some());
+    });
+    assert!(pair.wait().expect("pair exits").success());
 }

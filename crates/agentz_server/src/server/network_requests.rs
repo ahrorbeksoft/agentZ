@@ -59,8 +59,11 @@ impl Server {
                 );
                 return;
             }
-            NetworkRequest::CreatePairing { browsers } => network
-                .create_pairing(browsers)
+            NetworkRequest::CreatePairing {
+                browsers,
+                tailscale,
+            } => network
+                .create_pairing(browsers, tailscale)
                 .map(|offer| Response::Network(NetworkResponse::Pairing(offer))),
             NetworkRequest::WaitForPairing(offer) => {
                 match network.wait_for_pairing(offer, client, id) {

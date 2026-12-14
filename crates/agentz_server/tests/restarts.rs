@@ -69,6 +69,7 @@ fn start_server(data_dir: &Path) {
     let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
         .arg("start")
         .env("AGENTZ_DATA_DIR", data_dir)
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
         .status()
         .expect("start");
     assert!(status.success());

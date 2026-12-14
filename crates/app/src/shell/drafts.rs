@@ -184,6 +184,26 @@ impl Shell {
                 && view.read(cx).is_untouched_draft(cx))
             .then_some(*key)
         });
+        // After a browser reload `open_threads` is empty, while the previous untouched draft is
+        // still on the server; reuse it instead of creating a new draft on every refresh.
+        #[cfg(target_family = "wasm")]
+        let untouched = untouched.or_else(|| {
+            store.read(cx).threads().iter().find_map(|thread| {
+                (thread.is_draft
+                    && thread.unsent_text.as_deref().unwrap_or("").is_empty()
+                    && thread.archived_at.is_none()
+                    && thread.project_id == project.project
+                    && thread.workspace == workspace
+                    && thread.terminal.is_none()
+                    && thread.forked_from.is_none()
+                    && thread.subchat.is_none()
+                    && thread.task.is_none())
+                .then_some(ThreadKey {
+                    machine: project.machine,
+                    thread: thread.id,
+                })
+            })
+        });
         if let Some(draft) = untouched {
             self.open_thread(draft, window, cx);
             return;

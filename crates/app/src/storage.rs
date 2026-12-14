@@ -43,6 +43,18 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     }
 }
 
+/// Removes the file (or browser storage key), succeeding if it's already absent.
+pub fn remove(path: &Path) -> Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    return match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("removing {}", path.display())),
+    };
+    #[cfg(target_family = "wasm")]
+    crate::web_storage::remove(&key(path)).with_context(|| format!("removing {}", path.display()))
+}
+
 #[cfg(target_family = "wasm")]
 fn key(path: &Path) -> String {
     format!("agentZ:{}", path.display())

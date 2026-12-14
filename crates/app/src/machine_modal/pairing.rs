@@ -1,54 +1,143 @@
-//! Adding a server found on the network (round topics 2 A and 3 D): the dialog asks for the
-//! code its Settings › Sharing or `agentz-server pair` shows, pairs over the route it was found
-//! on, keeps the device token with the certificate's fingerprint (as trust over SSH does), and
-//! saves the machine with no SSH target, reached over the network alone.
+//! Pairing a desktop machine over the network (`design/` decisions 9 A & 13 B): either by
+//! pasting a pairing link (`https://agent.1lc.uz/pair#<address>/<secret>`) or the line
+//! `agentz-server pair` prints, typing an address and code, or picking a server found on the
+//! network (`Found → Add`). All paths use the same dialog and one pairing routine: connect over
+//! TLS, identify the server, redeem the code, keep the device token and pinned certificate
+//! fingerprint, and save the machine with no SSH target.
 
-use agentz_protocol::ClientKind;
-use agentz_protocol::network::{DeviceGrant, DeviceKind, NetworkHello};
+use agentz_protocol::network::{
+    DEFAULT_PORT, DeviceGrant, DeviceKind, NetworkHello, ServerIdentity,
+};
 use anyhow::{Context as _, Result};
-use gpui::{Context, DismissEvent, Task};
-use ui::prelude::*;
+use gpui::{Context, DismissEvent, Focusable as _, Task};
+use ui::{ListItem, ListItemSpacing, prelude::*};
 
-use super::MachineModal;
+use super::{AddMode, MachineModal};
 use crate::discovery::FoundMachine;
-use crate::server_client::{VERSION, keep_token, this_mac_name};
+use crate::machines::Machines;
+use crate::pairing;
+use crate::server_client::{keep_token, this_mac_name};
 
-/// The found server being added, and the pairing under way.
-pub(super) struct Pairing {
-    pub(super) found: FoundMachine,
+/// Optional metadata when pairing with a server picked from Found, plus the in-flight task.
+#[derive(Default)]
+pub(super) struct PairingState {
+    /// If the user picked a discovered server, its known routes and pinned certificate.
+    pub(super) found: Option<FoundMachine>,
     pub(super) task: Option<Task<()>>,
 }
 
+/// Result of a completed pairing handshake, ready to save in `AppSettings`.
+pub(super) struct PairedServer {
+    pub(super) identity: ServerIdentity,
+    pub(super) addresses: Vec<String>,
+}
+
 impl MachineModal {
-    /// Pairs with the code typed, then saves the machine.
-    pub(super) fn pair(&mut self, code: String, cx: &mut Context<Self>) {
-        let Some(pairing) = &mut self.pairing else {
-            return;
-        };
-        if pairing.task.is_some() {
+    /// If a pairing link or `agentz-server pair` line was pasted into any input, switches to
+    /// Pair mode and fills both Address and Code (`design/` decision 9 A).
+    pub(super) fn fill_from_paste(
+        &mut self,
+        source: &gpui::Entity<text_input::TextInput>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.is_some() {
             return;
         }
-        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        let text = source.read(cx).text().to_string();
+        let Some(found) = pairing::parse(&text) else {
+            return;
+        };
+        self.mode = AddMode::Pair;
+        self.pairing.found = None;
+        self.address_input
+            .update(cx, |input, cx| input.set_text(found.address, cx));
+        self.code_input
+            .update(cx, |input, cx| input.set_text(found.code, cx));
+        if source == &self.target_input {
+            self.target_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+        }
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Picks a found server from the list above Address/Code (decision 13 B).
+    pub(super) fn pick_found_server(
+        &mut self,
+        found: FoundMachine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let address = found
+            .routes
+            .first()
+            .map(|route| route.address.clone())
+            .unwrap_or_default();
+        self.pairing.found = Some(found);
+        self.address_input
+            .update(cx, |input, cx| input.set_text(address, cx));
+        self.error = None;
+        window.focus(&self.code_input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Pairs with the address and code in the dialog, then saves the machine with no SSH target.
+    pub(super) fn pair(&mut self, cx: &mut Context<Self>) {
+        if self.pairing.task.is_some() {
+            return;
+        }
+        let raw_address = self.address_input.read(cx).text().trim().to_string();
+        let raw_code = self.code_input.read(cx).text().trim().to_string();
+        // Also support pasting a full link right before pressing Enter.
+        let (address, code) = if let Some(parsed) = pairing::parse(&raw_address) {
+            (parsed.address, parsed.code)
+        } else if let Some(parsed) = pairing::parse(&raw_code) {
+            (parsed.address, parsed.code)
+        } else {
+            (raw_address, pairing::normalize_code(&raw_code))
+        };
+        if address.is_empty() {
+            self.error = Some("Enter the machine's address or paste a pairing link.".into());
+            cx.notify();
+            return;
+        }
         if code.is_empty() {
             self.error = Some("Enter the code it shows.".into());
             cx.notify();
             return;
         }
-        let found = pairing.found.clone();
+        let address = normalize_desktop_address(&address);
+        // Use the discovered server's extra routes and pinned certificate if its address still matches.
+        let matched_found = self
+            .pairing
+            .found
+            .as_ref()
+            .filter(|found| found.routes.iter().any(|route| route.address == address))
+            .cloned();
+        let (routes, pinned_fingerprint) = match matched_found {
+            Some(found) => (
+                found
+                    .routes
+                    .iter()
+                    .map(|route| route.address.clone())
+                    .collect(),
+                Some(found.fingerprint),
+            ),
+            None => (vec![address], None),
+        };
+
         let runtime = reqwest_client::runtime().handle().clone();
-        let paired = runtime.spawn(pair_over_routes(found.clone(), code));
-        pairing.task = Some(cx.spawn(async move |this, cx| {
+        let paired = runtime.spawn(pair_over_addresses(routes, pinned_fingerprint, code));
+        self.pairing.task = Some(cx.spawn(async move |this, cx| {
             let paired = match paired.await {
                 Ok(paired) => paired,
                 Err(error) => Err(anyhow::anyhow!("pairing ended: {error}")),
             };
             this.update(cx, |this, cx| {
-                if let Some(pairing) = &mut this.pairing {
-                    pairing.task = None;
-                }
+                this.pairing.task = None;
                 match paired {
-                    Ok(addresses) => {
-                        this.save_found(&found, addresses, cx);
+                    Ok(server) => {
+                        this.save_paired(server, cx);
                         cx.emit(DismissEvent);
                     }
                     Err(error) => {
@@ -63,101 +152,34 @@ impl MachineModal {
         cx.notify();
     }
 
-    /// The dialog for a found server: its code, and where it was found.
-    pub(super) fn render_pairing(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let divider = cx.theme().colors().border;
-        let (name, place, pairing) = match &self.pairing {
-            Some(pairing) => (
-                pairing.found.name(),
-                pairing
-                    .found
-                    .routes
-                    .first()
-                    .map(|route| format!("{} {}", route.kind.label(), route.shown))
-                    .unwrap_or_default(),
-                pairing.task.is_some(),
-            ),
-            None => Default::default(),
+    pub(super) fn save_paired(&self, server: PairedServer, cx: &mut Context<Self>) {
+        let label = if server.identity.name.trim().is_empty() {
+            server
+                .addresses
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Machine".to_string())
+        } else {
+            server.identity.name
         };
-        let version = self
-            .pairing
-            .as_ref()
-            .map(|pairing| pairing.found.identity.version.clone())
-            .unwrap_or_default();
-        let has_code = !self.target_input.read(cx).text().trim().is_empty();
-        let (note, note_color): (SharedString, Color) = match &self.error {
-            Some(error) => (error.clone(), Color::Error),
-            None => (format!("{place} · agentZ {version}").into(), Color::Muted),
-        };
-        v_flex()
-            .key_context(super::KEY_CONTEXT)
-            .debug_selector(|| "machine-pairing".into())
-            .w(rems(32.))
-            .elevation_3(cx)
-            .overflow_hidden()
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::cancel))
-            .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_0p5()
-                    .child(Label::new(format!("Add {name}")))
-                    .child(
-                        Label::new(format!(
-                            "Pair with the code Pair a Device shows in {name}’s Settings › \
-                             Sharing, or `agentz-server pair` there."
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    ),
-            )
-            .child(v_flex().px_4().py_2().child(self.render_field(
-                "Code",
-                "Six digits, good once for 10 minutes.",
-                self.target_input.clone(),
-                cx,
-            )))
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(divider)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Label::new(note).size(LabelSize::Small).color(note_color)),
-                    )
-                    .child(
-                        Button::new("machine-pairing-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    )
-                    .child(
-                        Button::new(
-                            "machine-pairing-add",
-                            if pairing { "Pairing…" } else { "Add" },
-                        )
-                        .style(ButtonStyle::Filled)
-                        .disabled(!has_code || pairing)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm(&menu::Confirm, window, cx)
-                        })),
-                    ),
-            )
-    }
-
-    fn save_found(&self, found: &FoundMachine, addresses: Vec<String>, cx: &mut Context<Self>) {
-        let label = found.name();
-        let machine_id = found.identity.machine_id.clone();
+        let machine_id = server.identity.machine_id;
+        let addresses = server.addresses;
         self.app_settings.update(cx, |store, cx| {
             store.update(
                 |settings| {
+                    // Update existing saved machine if the same machine_id is re-paired.
+                    if let Some(existing) = settings
+                        .machines
+                        .iter_mut()
+                        .find(|profile| profile.machine_id.as_deref() == Some(machine_id.as_str()))
+                    {
+                        for addr in addresses {
+                            if !existing.addresses.contains(&addr) {
+                                existing.addresses.push(addr);
+                            }
+                        }
+                        return;
+                    }
                     let id = settings.add_machine(label, String::new());
                     if let Some(profile) = settings
                         .machines
@@ -172,50 +194,133 @@ impl MachineModal {
             )
         });
     }
+
+    /// Servers found on the local network or tailnet that aren't saved yet (decision 13 B).
+    pub(super) fn render_found_list(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let found: Vec<FoundMachine> = Machines::try_global(cx)?.read(cx).found().to_vec();
+        if found.is_empty() {
+            return None;
+        }
+        let border = cx.theme().colors().border;
+        let surface = cx.theme().colors().surface_background;
+        Some(
+            v_flex()
+                .gap_1()
+                .child(
+                    Label::new("Found on your network")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    v_flex()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(border)
+                        .bg(surface)
+                        .overflow_hidden()
+                        .children(found.into_iter().enumerate().map(|(ix, server)| {
+                            let name = server.name();
+                            let detail = server
+                                .routes
+                                .first()
+                                .map(|route| format!("{} · {}", route.kind.label(), route.shown))
+                                .unwrap_or_default();
+                            ListItem::new(SharedString::from(format!("desktop-found-{ix}")))
+                                .spacing(ListItemSpacing::Dense)
+                                .start_slot(
+                                    Icon::new(IconName::Server)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(Label::new(name).size(LabelSize::Small))
+                                        .child(
+                                            Label::new(detail)
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Muted)
+                                                .truncate(),
+                                        ),
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pick_found_server(server.clone(), window, cx);
+                                }))
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
-/// Pairs over the first route that takes the code, keeping the token; the routes' addresses,
-/// to save. Call it on the runtime.
-async fn pair_over_routes(found: FoundMachine, code: String) -> Result<Vec<String>> {
+/// Normalizes a pasted or typed desktop route address into `host:port` (adding `:7400` if no
+/// port was given and stripping any `https://` / `/connect` wrapper).
+pub(super) fn normalize_desktop_address(address: &str) -> String {
+    let trimmed = address.trim().trim_end_matches('/');
+    let without_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+    let without_path = without_scheme
+        .split_once('/')
+        .map_or(without_scheme, |(host_port, _)| host_port);
+    // Already has `:port` (including bracketed IPv6 `[::1]:7400`)?
+    let has_port = if let Some((_, after_bracket)) = without_path.rsplit_once(']') {
+        after_bracket.starts_with(':')
+    } else {
+        without_path
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()))
+    };
+    if has_port {
+        without_path.to_string()
+    } else if without_path.contains(':') && !without_path.starts_with('[') {
+        format!("[{without_path}]:{DEFAULT_PORT}")
+    } else {
+        format!("{without_path}:{DEFAULT_PORT}")
+    }
+}
+
+/// Pairs over the first address that takes `code`, learning (or checking) the TLS certificate
+/// fingerprint and saving the device token + pinned fingerprint. Call on the tokio runtime.
+async fn pair_over_addresses(
+    routes: Vec<String>,
+    pinned_fingerprint: Option<String>,
+    code: String,
+) -> Result<PairedServer> {
     let mut last_error = None;
-    for route in &found.routes {
-        let hello = NetworkHello::Pair {
-            code: code.clone(),
-            name: this_mac_name(),
-            kind: DeviceKind::App,
-        };
-        let connected = agentz_client::network::connect(
-            &tokio::runtime::Handle::current(),
-            &route.address,
-            Some(&found.fingerprint),
-            hello,
-            ClientKind::App,
-            VERSION.to_string(),
-        )
+    for address in &routes {
+        let attempt = async {
+            let (mut stream, fingerprint) =
+                agentz_client::network::connect_tls(address, pinned_fingerprint.as_deref()).await?;
+            let identity = agentz_client::network::identify(&mut stream).await?;
+            let hello = NetworkHello::Pair {
+                code: code.clone(),
+                name: this_mac_name(),
+                kind: DeviceKind::App,
+            };
+            let (device, token) = agentz_client::network::say_hello(&mut stream, &hello).await?;
+            let token = token.context("the server gave no token")?;
+            keep_token(
+                &identity.machine_id,
+                DeviceGrant {
+                    device,
+                    token: Some(token),
+                    fingerprint,
+                },
+                None,
+            )?;
+            anyhow::Ok(PairedServer {
+                identity,
+                addresses: routes.clone(),
+            })
+        }
         .await;
-        match connected {
-            Ok(connected) => {
-                connected.connection.close();
-                let token = connected.token.context("the server gave no token")?;
-                keep_token(
-                    &found.identity.machine_id,
-                    DeviceGrant {
-                        device: connected.device,
-                        token: Some(token),
-                        fingerprint: connected.fingerprint,
-                    },
-                    None,
-                )?;
-                return Ok(found
-                    .routes
-                    .iter()
-                    .map(|route| route.address.clone())
-                    .collect());
-            }
-            // A wrong code is refused the same on every route.
+        match attempt {
+            Ok(paired) => return Ok(paired),
             Err(error) if format!("{error:#}").contains("code") => return Err(error),
             Err(error) => last_error = Some(error),
         }
     }
-    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("{} has no route to pair over", found.name())))
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("no address to pair over")))
 }

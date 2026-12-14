@@ -227,7 +227,10 @@ async fn browsers_turn_tailscale_serve_on_and_off() {
     // where a browser elsewhere reaches it; an app's names the listener's address.
     let for_browser = match network(
         &mut client,
-        NetworkRequest::CreatePairing { browsers: true },
+        NetworkRequest::CreatePairing {
+            browsers: true,
+            tailscale: false,
+        },
     )
     .await
     {

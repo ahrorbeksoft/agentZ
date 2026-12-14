@@ -26,6 +26,7 @@ use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
+use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::worktree_modal::{WorktreeModal, WorktreeModalEvent, WorktreeModalMode};
 use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
@@ -120,6 +121,20 @@ impl Shell {
     }
 
     /// A dialog the settings page made, which gives focus back to the page as it closes.
+    pub(super) fn open_user_account_modal(
+        &mut self,
+        mode: UserAccountModalMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::UserAccount, window, cx) {
+            return;
+        }
+        let previous = window.focused(cx);
+        let modal = cx.new(|cx| UserAccountModal::new(mode, window, cx));
+        self.open_overlay(OverlayKind::UserAccount, modal, previous, window, cx);
+    }
+
     pub(super) fn open_settings_overlay<V: Render + EventEmitter<DismissEvent>>(
         &mut self,
         kind: OverlayKind,

@@ -8,7 +8,6 @@ use ui::prelude::*;
 use super::{MainView, Shell};
 use crate::app_settings::{AppSettingsStore, ArtifactAutoOpen};
 use crate::machines::{MachineId, Machines};
-use crate::window_background;
 
 impl Shell {
     /// The app's theme for every machine's pages server: pushed as it changes and as machines
@@ -67,19 +66,9 @@ pub(super) fn push_page_theme(machines: &Entity<Machines>, cx: &mut App) {
 fn page_theme(cx: &App) -> PageTheme {
     let theme = cx.theme();
     let colors = theme.colors();
-    let picture = window_background::shown_picture(cx);
-    // The see-through editor color is clear, so text on a fill and a cover over a thumbnail
-    // take the solid one, and menus over the page are its panel's color at the user's
-    // opacity, as the app's menus are their own.
-    let solid = window_background::solid_theme(cx).unwrap_or_else(|| theme.clone());
-    let solid_background = solid.colors().editor_background;
-    let (tint, elevated) = match &picture {
-        Some(picture) => (
-            picture.tint(),
-            solid.colors().panel_background.opacity(picture.tint().a),
-        ),
-        None => (gpui::transparent_black(), colors.panel_background),
-    };
+    let solid_background = colors.editor_background;
+    let tint = gpui::transparent_black();
+    let elevated = colors.panel_background;
     let css = |color: Hsla| {
         let rgb = color.to_rgb();
         if color.a >= 1.0 {
@@ -129,7 +118,7 @@ fn page_theme(cx: &App) -> PageTheme {
                 "ui-monospace, Menlo, Consolas, monospace".to_string(),
             ),
         ],
-        picture: picture.and_then(|picture| picture.file_name()),
+        picture: None,
         chats: Machines::chats_enabled(cx),
     }
 }

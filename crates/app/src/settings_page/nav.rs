@@ -19,6 +19,7 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
         "agentZ",
         &[
             ("General", IconName::Settings, Section::General),
+            ("Account", IconName::Person, Section::Account),
             ("Appearance", IconName::Eye, Section::Appearance),
             ("Notifications", IconName::Bell, Section::Notifications),
             ("Permissions", IconName::Lock, Section::Permissions),
@@ -135,6 +136,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
+        let is_phone = crate::responsive::is_phone(window);
         let mut items = Vec::new();
         for (heading, pages) in PAGES {
             let pages: Vec<_> = pages
@@ -146,7 +148,7 @@ impl SettingsPage {
             }
             items.push(render_nav_heading(heading));
             for (label, icon, section) in pages {
-                items.push(self.render_nav_item(*label, Some(*icon), None, *section, cx));
+                items.push(self.render_nav_item(*label, Some(*icon), None, *section, is_phone, cx));
             }
         }
         let projects: Vec<ProjectPage> = self
@@ -159,16 +161,50 @@ impl SettingsPage {
         }
         for page in projects {
             let icon = render_project_icon(page.machine, &page.project, px(16.), cx);
-            items.push(self.render_nav_item(page.title, None, Some(icon), page.section, cx));
+            items.push(self.render_nav_item(
+                page.title,
+                None,
+                Some(icon),
+                page.section,
+                is_phone,
+                cx,
+            ));
         }
         v_flex()
-            .w(NAV_WIDTH)
+            .map(|el| {
+                if is_phone {
+                    el.w_full().flex_1()
+                } else {
+                    el.w(NAV_WIDTH)
+                        .flex_none()
+                        .rounded_l(SETTINGS_CORNER_RADIUS - px(1.))
+                        .border_r_1()
+                        .border_color(colors.border)
+                }
+            })
             .h_full()
-            .flex_none()
-            .rounded_l(SETTINGS_CORNER_RADIUS - px(1.))
-            .border_r_1()
-            .border_color(colors.border)
             .bg(colors.panel_background)
+            .when(is_phone, |el| {
+                el.child(
+                    h_flex()
+                        .debug_selector(|| "mobile-settings-root-header".into())
+                        .h(HEADER_HEIGHT)
+                        .flex_none()
+                        .px_4()
+                        .items_center()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(Label::new("Settings").weight(FontWeight::SEMIBOLD))
+                        .child(
+                            IconButton::new("mobile-close-settings", IconName::Close)
+                                .icon_size(IconSize::Small)
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(super::SettingsPageEvent::Close)
+                                })),
+                        ),
+                )
+            })
             .child(
                 v_flex()
                     .debug_selector(|| "settings-nav-top".into())
@@ -208,12 +244,14 @@ impl SettingsPage {
         icon: Option<IconName>,
         icon_element: Option<AnyElement>,
         section: Section,
+        is_phone: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let is_selected = self.section == section;
         let id = match section {
             Section::General => SharedString::from("settings-nav-general"),
+            Section::Account => "settings-nav-account".into(),
             Section::Appearance => "settings-nav-appearance".into(),
             Section::Notifications => "settings-nav-notifications".into(),
             Section::Permissions => "settings-nav-permissions".into(),
@@ -253,17 +291,23 @@ impl SettingsPage {
                 let id = id.clone();
                 move || id.to_string()
             })
-            .h(px(32.))
+            .h(if is_phone {
+                crate::responsive::TOUCH_TARGET_MIN
+            } else {
+                px(32.)
+            })
             .px_2p5()
             .gap_2()
             .rounded_lg()
             .cursor_pointer()
-            .when(is_selected, |item| item.bg(colors.ghost_element_selected))
+            .when(!is_phone && is_selected, |item| {
+                item.bg(colors.ghost_element_selected)
+            })
             .hover(|item| item.bg(colors.ghost_element_hover))
             .children(icon.map(|icon| {
                 Icon::new(icon)
                     .size(IconSize::Medium)
-                    .color(icon_color)
+                    .color(if is_phone { Color::Muted } else { icon_color })
                     .into_any_element()
             }))
             .children(icon_element)
@@ -277,10 +321,17 @@ impl SettingsPage {
                     .text_ellipsis()
                     .text_ui(cx)
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(text)
+                    .text_color(if is_phone { colors.text } else { text })
                     .group_hover(id, move |style| style.text_color(full_text))
                     .child(label),
             )
+            .when(is_phone, |item| {
+                item.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.select(section, window, cx)))
             .into_any_element()
     }

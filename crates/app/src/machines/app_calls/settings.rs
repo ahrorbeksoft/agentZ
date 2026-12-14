@@ -63,10 +63,6 @@ setting_keys! {
     "light_theme" => light_theme,
     "dark_theme" => dark_theme,
     "accent_color" => accent_color,
-    "window_background" => window_background,
-    "background_picture" => background_picture,
-    "soften_background_picture" => soften_background_picture,
-    "background_picture_opacity" => background_picture_opacity,
     "text_size" => text_size,
     "reduce_motion" => reduce_motion,
     "sound_volume" => sound_volume,
@@ -101,7 +97,7 @@ setting_keys! {
 fn check_setting_range(key: &str, value: &Value) -> Result<()> {
     let range = match key {
         "text_size" => Some((4.0, 64.0)),
-        "sound_volume" | "background_picture_opacity" => Some((0.0, 1.0)),
+        "sound_volume" => Some((0.0, 1.0)),
         _ => None,
     };
     if let Some((low, high)) = range {

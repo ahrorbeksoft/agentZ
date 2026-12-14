@@ -1,0 +1,62 @@
+[
+ {
+  "file": "token-security-A",
+  "w": 960,
+  "h": 210
+ },
+ {
+  "file": "auth-model-B",
+  "w": 460,
+  "h": 310
+ },
+ {
+  "file": "first-visit-B",
+  "w": 960,
+  "h": 480
+ },
+ {
+  "file": "sync-scope-A",
+  "w": 460,
+  "h": 245
+ },
+ {
+  "file": "sync-scope-B",
+  "w": 460,
+  "h": 230
+ },
+ {
+  "file": "sync-scope-D",
+  "w": 460,
+  "h": 230
+ },
+ {
+  "file": "sync-scope-C",
+  "w": 460,
+  "h": 230
+ },
+ {
+  "file": "sync-behavior-B",
+  "w": 460,
+  "h": 255
+ },
+ {
+  "file": "where-in-settings-D",
+  "w": 960,
+  "h": 360
+ },
+ {
+  "file": "account-page-A",
+  "w": 720,
+  "h": 660
+ },
+ {
+  "file": "signin-dialog-A",
+  "w": 460,
+  "h": 290
+ },
+ {
+  "file": "cloudflare-layout-A",
+  "w": 960,
+  "h": 205
+ }
+]

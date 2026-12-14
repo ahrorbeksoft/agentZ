@@ -19,7 +19,6 @@ use crate::machines::{MachineId, Scope, ThreadKey, project_at};
 use crate::markdown_text::markdown_text;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, ThreadStatus};
-use crate::window_background;
 
 impl Sidebar {
     /// Clicking opens the thread; double-clicking renames it, as in t3code. With ⌘ or ⇧ held,
@@ -379,15 +378,11 @@ impl Sidebar {
             })
             .when(is_snooze_menu_open, |this| this.invisible())
             .child(status);
-        // The buttons cover the end of the title in the card's own color, fading in from it,
-        // so a long title doesn't show through them, even over a picture.
-        let cover = window_background::solid_backdrop(cx)
-            .blend(colors.panel_background)
-            .blend(if is_active {
-                selected_background
-            } else {
-                hover_background
-            });
+        let cover = colors.panel_background.blend(if is_active {
+            selected_background
+        } else {
+            hover_background
+        });
         let hover_buttons = has_hover_buttons.then(|| {
             // Centered on its line, like t3code's Settle button.
             h_flex()

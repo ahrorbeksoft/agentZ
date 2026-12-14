@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentZ Accounts & Cloud Sync Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+</head>
+<body data-area="user-account" data-title="agentZ accounts & cloud sync">
+<div class="top">
+  <h1><a href="/" style="color:inherit;text-decoration:none">agentZ</a> · Accounts &amp; cloud sync <span>design board</span></h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="count"></span></div>
+  <span class="saved" id="saved"></span>
+  <span class="sp"></span>
+  <button class="tbtn" id="undecided">Only undecided</button>
+  <a class="tbtn" href="#summary" style="text-decoration:none;color:inherit">Summary</a>
+</div>
+<nav class="nav" id="nav"></nav>
+<main class="page" id="page"></main>
+<div class="lightbox" id="lightbox"><div id="lb-body"></div><div class="cap" id="lb-cap"></div></div>
+
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p><b>What you asked for:</b> agentZ user accounts backed by <b>Cloudflare D1</b> with login and password, so one sign-in carries your shared settings and machine connections across every browser, phone, and desktop without re-pairing each device.</p>
+<p><b>Today</b> <code>agent.1lc.uz</code> is static files only (<code>site/web/wrangler.jsonc</code>). Every desktop install and every browser keeps its own <code>settings.json</code> and <code>machine-tokens.json</code> (or <code>localStorage</code> on web). Opening agentZ on a new laptop or browser means pairing every machine again and re-picking your theme, favorites, and layout.</p>
+<p><b>What stays separate:</b> this round is for your <b>agentZ account</b> (signing into agentZ itself to sync app settings and machine connections). Agent vendor accounts (Claude, Codex, Devin, Antigravity) stay on each machine’s server and keep their existing Account Sync rules (<code>design/account-sync</code>).</p>
+<p><b>The hard security question (topic 1):</b> a machine’s device token grants full shell and agent control over that machine. Putting raw tokens in D1 means a leaked password or database owns your servers; encrypting them client-side with a key derived from your password keeps Cloudflare blind to them, while catalog-only sync keeps tokens off the cloud completely.</p>
+<p><b>The mocks</b> use your real machines (<b>This Mac</b>, <b>devbox1</b>, <b>proton</b>, <b>t3-home</b>), <code>agent.1lc.uz</code>, and account <code>ahrorbek</code>, styled with agentZ’s Settings and modal components.</p>`;
+</script>
+<script src="../network-access/mock-network.js"></script>
+<script src="mock-user-account.js"></script>
+<script src="topics-security.js"></script>
+<script src="topics-sync.js"></script>
+<script src="topics-ui.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

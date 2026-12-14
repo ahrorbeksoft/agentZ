@@ -1,0 +1,117 @@
+[
+ {
+  "file": "strategy-A",
+  "w": 1270,
+  "h": 1257
+ },
+ {
+  "file": "breakpoints-A",
+  "w": 1200,
+  "h": 470
+ },
+ {
+  "file": "top-nav-B",
+  "w": 462,
+  "h": 956
+ },
+ {
+  "file": "thread-list-C",
+  "w": 462,
+  "h": 956
+ },
+ {
+  "file": "conversation-A",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "diffs-A",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "composer-A",
+  "w": 904,
+  "h": 956
+ },
+ {
+  "file": "pickers-A",
+  "w": 904,
+  "h": 956
+ },
+ {
+  "file": "approvals-A",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "questions-A",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "settings-A",
+  "w": 904,
+  "h": 956
+ },
+ {
+  "file": "dialogs-A",
+  "w": 904,
+  "h": 956
+ },
+ {
+  "file": "gestures-A",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "gestures-B",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "gestures-C",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "gestures-D",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "gestures-E",
+  "w": 462,
+  "h": 916
+ },
+ {
+  "file": "home-screen-A",
+  "w": 904,
+  "h": 956
+ },
+ {
+  "file": "desktop-chrome-A",
+  "w": 760,
+  "h": 300
+ },
+ {
+  "file": "desktop-chrome-B",
+  "w": 700,
+  "h": 220
+ },
+ {
+  "file": "desktop-chrome-C",
+  "w": 720,
+  "h": 230
+ },
+ {
+  "file": "desktop-chrome-D",
+  "w": 700,
+  "h": 220
+ },
+ {
+  "file": "desktop-chrome-E",
+  "w": 640,
+  "h": 260
+ }
+]

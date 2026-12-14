@@ -2,9 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="agentZ" />
     <title>agentZ</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
     <!-- Installed as an app, its window gets the keys a tab leaves to the browser (⌘N, ⌘T, ⌘W). -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#131417" />
@@ -88,7 +95,28 @@
         --accent: #6aa2ff;
         --sk-fill: color-mix(in srgb, var(--fg) 7.5%, transparent);
         --sk-fill-strong: color-mix(in srgb, var(--fg) 12%, transparent);
+        --sat: env(safe-area-inset-top, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --sal: env(safe-area-inset-left, 0px);
+        --sar: env(safe-area-inset-right, 0px);
         color-scheme: dark;
+      }
+
+      @media (max-width: 639px) {
+        .sk-sidebar {
+          display: none !important;
+        }
+        .sk-settings-backdrop {
+          padding: 0;
+        }
+        .sk-settings-sheet {
+          border-radius: 0;
+          border: none;
+          height: 100%;
+        }
+        .sk-settings-nav {
+          display: none;
+        }
       }
 
       *,

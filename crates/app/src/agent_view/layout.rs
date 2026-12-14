@@ -187,6 +187,9 @@ impl AgentView {
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
+                        .when(crate::responsive::is_phone(window), |this| {
+                            this.children(self.render_mobile_docked_permission(cx))
+                        })
                         .children(self.render_limit_notice(cx))
                         .children(self.render_login_notice(has_rows, cx))
                         .children(self.render_lost_history_notice(cx))
@@ -231,7 +234,9 @@ impl AgentView {
         v_flex()
             .size_full()
             .relative()
-            .when(!self.is_in_pane, |this| this.child(self.render_toolbar(cx)))
+            .when(!self.is_in_pane && !self.in_mobile_shell, |this| {
+                this.child(self.render_toolbar(cx))
+            })
             .child(
                 h_flex()
                     .flex_1()

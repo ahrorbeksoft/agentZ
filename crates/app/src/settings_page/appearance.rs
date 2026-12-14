@@ -4,22 +4,17 @@
 use gpui::{AnyElement, Context, FontWeight, Window};
 use theme::Appearance;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
-use util::ResultExt as _;
 
+use super::SettingsPage;
 use super::defaults::reset_app_setting;
-use super::rows::{
-    StepperButton, render_row, render_row_with_reset, render_section, render_stepper,
-};
-use super::{SettingsPage, skills};
-use crate::app_settings::{AppSettings, ThemeMode, WindowBackground};
+use super::rows::{StepperButton, render_row_with_reset, render_section, render_stepper};
+use crate::app_settings::ThemeMode;
 use crate::settings_page::rows::SettingsSelect as _;
-use crate::slider::Slider;
 use crate::text_size;
 use crate::theme_colors::{
     AccentColor, CURATED_SURFACES, DEFAULT_CURATED_DARK_THEME, DEFAULT_CURATED_LIGHT_THEME,
     SurfaceSwatch, parse_hex,
 };
-use crate::window_background;
 
 /// Text size's description, with its shortcuts written as the app's key bindings show them:
 /// ⌘ and the key on a Mac (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere. The
@@ -269,22 +264,11 @@ impl SettingsPage {
             ],
             cx,
         );
-        let mut sections = vec![
+        vec![
             theme_section,
             render_section("Text", vec![self.render_text_size_row(cx)], cx),
-            self.render_window_section(window, cx),
-        ];
-        sections.extend(
-            self.picture_error
-                .clone()
-                .map(|error| skills::render_error(error, "picture-error")),
-        );
-        sections.push(render_section(
-            "Motion",
-            vec![self.render_reduce_motion_row(cx)],
-            cx,
-        ));
-        sections
+            render_section("Motion", vec![self.render_reduce_motion_row(cx)], cx),
+        ]
     }
 
     /// The app's text size (`design/composer-subthreads` topic 17), a pixel a step as
@@ -334,231 +318,5 @@ impl SettingsPage {
             reset_app_setting!(self, cx, reduce_motion),
             cx,
         )
-    }
-
-    /// What's behind the window (`design/appearance`, topic 4): solid, or a picture of the
-    /// user's under the theme's colors, softened or not, with how much of it shows.
-    fn render_window_section(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let settings = self.app_settings.read(cx).settings().clone();
-        let app_settings = self.app_settings.clone();
-        let current = settings.window_background;
-        let background_menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-            for background in WindowBackground::ALL {
-                let app_settings = app_settings.clone();
-                menu = menu.toggleable_entry(
-                    background.label(),
-                    background == current,
-                    IconPosition::End,
-                    None,
-                    move |_, cx| {
-                        app_settings.update(cx, |store, cx| {
-                            store.update(|settings| settings.window_background = background, cx)
-                        })
-                    },
-                );
-            }
-            menu
-        });
-        let mut rows = vec![render_row_with_reset(
-            "Background",
-            "What shows behind the window.",
-            DropdownMenu::new("window-background", current.label(), background_menu)
-                .settings_select()
-                .into_any_element(),
-            reset_app_setting!(self, cx, window_background),
-            cx,
-        )];
-        if current == WindowBackground::Picture {
-            rows.push(render_row(
-                "Picture",
-                "Shown behind the window, covering it.",
-                self.render_picture_control(&settings, cx),
-                cx,
-            ));
-            let app_settings = self.app_settings.clone();
-            rows.push(render_row_with_reset(
-                "Soften picture",
-                "Blur it, so it reads as color rather than detail.",
-                Switch::new(
-                    "soften-background-picture",
-                    settings.soften_background_picture.into(),
-                )
-                .on_click(move |state, _, cx| {
-                    let soften = *state == ToggleState::Selected;
-                    app_settings.update(cx, |store, cx| {
-                        // The copy no longer shown would stay in memory.
-                        if let Some(name) = &store.settings().background_picture {
-                            window_background::forget_picture(name, !soften, cx);
-                        }
-                        store.update(|settings| settings.soften_background_picture = soften, cx)
-                    })
-                })
-                .into_any_element(),
-                reset_app_setting!(self, cx, soften_background_picture),
-                cx,
-            ));
-            let app_settings = self.app_settings.clone();
-            rows.push(render_row_with_reset(
-                "Shows through",
-                "How much of the picture shows through the theme's colors.",
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Label::new("Solid")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "background-picture-opacity".to_string())
-                            .child(
-                                Slider::new(
-                                    "background-picture-opacity",
-                                    (1. - settings.background_picture_opacity)
-                                        / window_background::MAX_SHOWS_THROUGH,
-                                )
-                                .on_release(
-                                    move |position, _, cx| {
-                                        app_settings.update(cx, |store, cx| {
-                                            store.update(
-                                                |settings| {
-                                                    settings.background_picture_opacity = 1.
-                                                        - position
-                                                            * window_background::MAX_SHOWS_THROUGH
-                                                },
-                                                cx,
-                                            )
-                                        });
-                                    },
-                                ),
-                            ),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "{:.0}%",
-                            window_background::MAX_SHOWS_THROUGH * 100.
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .into_any_element(),
-                reset_app_setting!(self, cx, background_picture_opacity),
-                cx,
-            ));
-        }
-        render_section("Window", rows, cx)
-    }
-
-    /// The picture's thumbnail beside Choose…, which waits while a new one is copied.
-    fn render_picture_control(&self, settings: &AppSettings, cx: &mut Context<Self>) -> AnyElement {
-        let border = cx.theme().colors().border;
-        // The copy the window shows, so Settings doesn't load the other one too.
-        let thumbnail = settings.background_picture.as_deref().map(|name| {
-            gpui::img(window_background::picture_source(
-                name,
-                settings.soften_background_picture,
-            ))
-            .w(px(54.))
-            .h(px(34.))
-            .rounded_sm()
-            .border_1()
-            .border_color(border)
-            .object_fit(gpui::ObjectFit::Cover)
-        });
-        let is_choosing = self.choosing_picture.is_some();
-        h_flex()
-            .gap_2()
-            .children(thumbnail)
-            .child(
-                Button::new(
-                    "choose-background-picture",
-                    if is_choosing {
-                        "Copying…"
-                    } else {
-                        "Choose…"
-                    },
-                )
-                .style(ButtonStyle::Outlined)
-                .disabled(is_choosing)
-                .on_click(cx.listener(|this, _, _, cx| this.choose_background_picture(cx))),
-            )
-            .into_any_element()
-    }
-
-    /// Picks a picture on the browser's device, which its first machine copies, and shows it
-    /// behind the window.
-    #[cfg(target_family = "wasm")]
-    fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
-        if self.choosing_picture.is_some() {
-            return;
-        }
-        let picked = crate::browser_files::pick(crate::browser_files::PickOptions {
-            accept: Some("image/*"),
-            ..Default::default()
-        });
-        self.picture_error = None;
-        self.choosing_picture = Some(cx.spawn(async move |this, cx| {
-            let chosen = match picked.await {
-                Ok(Some(mut files)) if !files.is_empty() => {
-                    let bytes = files.swap_remove(0).bytes;
-                    cx.update(|cx| window_background::choose_picture(bytes, cx))
-                        .await
-                }
-                Ok(_) => Ok(()),
-                Err(error) => Err(error),
-            };
-            this.update(cx, |this, cx| {
-                this.choosing_picture = None;
-                if let Err(error) = chosen {
-                    this.picture_error =
-                        Some(format!("Couldn't use that picture: {error:#}").into());
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
-        cx.notify();
-    }
-
-    /// Picks a picture on this Mac and shows it behind the window.
-    #[cfg(not(target_family = "wasm"))]
-    fn choose_background_picture(&mut self, cx: &mut Context<Self>) {
-        if self.choosing_picture.is_some() {
-            return;
-        }
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use as Background".into()),
-        });
-        self.picture_error = None;
-        self.choosing_picture = Some(cx.spawn(async move |this, cx| {
-            let source = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(error)) => {
-                    log::error!("failed to pick a background picture: {error:#}");
-                    None
-                }
-            };
-            let chosen = match source {
-                Some(source) => {
-                    cx.update(|cx| window_background::choose_picture(source, cx))
-                        .await
-                }
-                None => Ok(()),
-            };
-            this.update(cx, |this, cx| {
-                this.choosing_picture = None;
-                if let Err(error) = chosen {
-                    this.picture_error =
-                        Some(format!("Couldn't use that picture: {error:#}").into());
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
-        cx.notify();
     }
 }

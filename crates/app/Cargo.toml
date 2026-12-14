@@ -52,6 +52,7 @@ regex.workspace = true
 search_folding.workspace = true
 scheduler.workspace = true
 serde.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
 strum.workspace = true
@@ -65,7 +66,6 @@ url.workspace = true
 util.workspace = true
 # GPUI's clock: std's natively, the browser's on the web, where std's panics.
 web-time.workspace = true
-window_pictures.workspace = true
 
 # What a browser lacks: processes, sockets and the native HTTP client.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -74,6 +74,7 @@ child_process.workspace = true
 dunce.workspace = true
 env_logger.workspace = true
 reqwest_client.workspace = true
+ring.workspace = true
 smol.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "time"] }
 
@@ -91,11 +92,15 @@ web-sys = { workspace = true, features = [
     "Blob",
     "BlobPropertyBag",
     "ClipboardEvent",
+    "Crypto",
+    "CryptoKey",
+    "CssStyleDeclaration",
     "DataTransfer",
     "DataTransferItem",
     "DataTransferItemList",
     "Document",
     "DragEvent",
+    "Element",
     "Event",
     "File",
     "FileList",
@@ -105,12 +110,14 @@ web-sys = { workspace = true, features = [
     "HtmlInputElement",
     "HtmlMediaElement",
     "Location",
+    "MediaQueryList",
     "Navigator",
     "SpeechSynthesis",
     "SpeechSynthesisErrorCode",
     "SpeechSynthesisErrorEvent",
     "SpeechSynthesisUtterance",
     "Storage",
+    "SubtleCrypto",
     "Url",
     "Window",
 ] }

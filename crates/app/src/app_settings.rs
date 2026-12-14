@@ -24,7 +24,6 @@ use crate::theme_colors::{
     DEFAULT_CURATED_LIGHT_THEME,
 };
 use crate::usage_view::UsageFilters;
-use crate::window_background;
 
 const DEFAULT_LIGHT_THEME: &str = "One Light";
 
@@ -36,28 +35,6 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
-}
-
-/// What's behind the window's surfaces (`design/appearance`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowBackground {
-    /// The theme's colors, solid.
-    #[default]
-    Solid,
-    /// A picture of the user's, under the theme's colors.
-    Picture,
-}
-
-impl WindowBackground {
-    pub const ALL: [Self; 2] = [Self::Solid, Self::Picture];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Solid => "Solid",
-            Self::Picture => "Picture",
-        }
-    }
 }
 
 /// Zed's `PlaySoundWhenAgentDone`, set for each sound, with a choice for another app in front.
@@ -288,14 +265,6 @@ pub struct AppSettings {
     pub dark_theme: String,
     /// Independent accent paired with the curated surface themes (`design/app-redesign` 2 B).
     pub accent_color: AccentColor,
-    pub window_background: WindowBackground,
-    /// The picture Choose… copied for the window: its copies' name in the data directory.
-    pub background_picture: Option<String>,
-    /// The picture shows blurred, as color and light rather than detail.
-    pub soften_background_picture: bool,
-    /// How much of the theme's color covers the picture, from 1 (all of it) down to
-    /// `1 - window_background::MAX_SHOWS_THROUGH`.
-    pub background_picture_opacity: f32,
     pub machines: Vec<MachineProfile>,
     pub scope: Scope,
     /// How checkouts of one repository are combined in the projects list.
@@ -391,10 +360,6 @@ impl Default for AppSettings {
             light_theme: DEFAULT_CURATED_LIGHT_THEME.to_string(),
             dark_theme: DEFAULT_CURATED_DARK_THEME.to_string(),
             accent_color: AccentColor::default(),
-            window_background: WindowBackground::default(),
-            background_picture: None,
-            soften_background_picture: false,
-            background_picture_opacity: window_background::DEFAULT_OPACITY,
             machines: Vec::new(),
             scope: Scope::default(),
             project_grouping: ProjectGroupingMode::default(),
@@ -632,13 +597,10 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
         Ok(theme) => {
             let theme =
                 crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
-            let (theme, picture_changed) = window_background::apply(theme, settings, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
             if !Arc::ptr_eq(cx.theme(), &theme) {
                 GlobalTheme::update_theme(cx, theme);
-                cx.refresh_windows();
-            } else if picture_changed {
                 cx.refresh_windows();
             }
             #[cfg(target_family = "wasm")]

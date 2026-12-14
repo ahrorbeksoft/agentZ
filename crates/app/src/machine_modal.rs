@@ -1,8 +1,7 @@
-//! Settings › Machines' Add Machine and Edit… dialog (t3code's Add Environment dialog, SSH
-//! only): the target ssh is given and the name shown for it, and when editing, Keep running at
-//! boot (`design/standalone-server` topic 9 A), which installs the machine's boot service over
-//! SSH. Found's Add opens it for a server found on the network, asking for its code
-//! ([`pairing`]).
+//! Settings › Machines' Add Machine and Edit… dialog: pairs over Tailscale / LAN with a
+//! pairing link or address + code (reusing `pairing.rs` and decisions 9 A & 13 B), or adds an
+//! SSH target, and when editing manages Keep running at boot (`design/standalone-server` topic
+//! 9 A). `Found → Add` fills the same Pair fields (`pairing`).
 
 mod pairing;
 
@@ -11,11 +10,12 @@ use gpui::{
     KeyBinding,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Switch, prelude::*};
+use ui::{Switch, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
+use crate::machines::Machines;
 
 const KEY_CONTEXT: &str = "MachineModal";
 
@@ -27,18 +27,28 @@ pub fn init(cx: &mut App) {
     form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AddMode {
+    Pair,
+    Ssh,
+}
+
 pub struct MachineModal {
     /// The machine being edited; none adds one.
     editing: Option<u64>,
+    mode: AddMode,
     app_settings: Entity<AppSettingsStore>,
+    /// Pair mode fields (decision 9 A).
+    address_input: Entity<TextInput>,
+    code_input: Entity<TextInput>,
+    /// SSH mode / Edit fields.
     target_input: Entity<TextInput>,
     label_input: Entity<TextInput>,
     error: Option<SharedString>,
     /// The edited machine's name and SSH target as saved, for its boot service.
     machine: Option<(SharedString, String)>,
     keep_running: KeepRunning,
-    /// Adding a server found on the network: the code goes in `target_input`.
-    pairing: Option<pairing::Pairing>,
+    pairing: pairing::PairingState,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -46,7 +56,10 @@ impl EventEmitter<DismissEvent> for MachineModal {}
 
 impl Focusable for MachineModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.target_input.focus_handle(cx)
+        match self.mode {
+            AddMode::Pair => self.address_input.focus_handle(cx),
+            AddMode::Ssh => self.target_input.focus_handle(cx),
+        }
     }
 }
 
@@ -56,49 +69,90 @@ impl MachineModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let address_input = cx
+            .new(|cx| TextInput::new("devbox1.tail4c2e.ts.net:7400, or paste a pairing link", cx));
+        let code_input = cx.new(|cx| TextInput::new("482 913", cx));
         let target_input =
             cx.new(|cx| TextInput::new("user@host, or a Host from ~/.ssh/config", cx));
         let label_input = cx.new(|cx| TextInput::new("Name (optional)", cx));
-        if let Some(profile) = editing {
+        let mode = if let Some(profile) = editing {
             target_input.update(cx, |input, cx| input.set_text(profile.target.clone(), cx));
             label_input.update(cx, |input, cx| input.set_text(profile.label.clone(), cx));
-        }
-        let subscriptions = vec![
-            cx.subscribe(&target_input, |this, _, _: &TextInputEvent, cx| {
+            AddMode::Ssh
+        } else {
+            AddMode::Ssh
+        };
+        let mut subscriptions = vec![
+            cx.subscribe(&address_input, |this, input, event: &TextInputEvent, cx| {
                 this.error = None;
+                if matches!(event, TextInputEvent::Changed) {
+                    this.fill_from_paste(&input, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&code_input, |this, input, event: &TextInputEvent, cx| {
+                this.error = None;
+                if matches!(event, TextInputEvent::Changed) {
+                    this.fill_from_paste(&input, cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&target_input, |this, input, event: &TextInputEvent, cx| {
+                this.error = None;
+                if matches!(event, TextInputEvent::Changed) {
+                    this.fill_from_paste(&input, cx);
+                }
                 cx.notify();
             }),
             cx.subscribe(&label_input, |_, _, _: &TextInputEvent, cx| cx.notify()),
         ];
+        if let Some(machines) = Machines::try_global(cx) {
+            subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
+        }
         window.focus(&target_input.focus_handle(cx), cx);
         let mut modal = Self {
             editing: editing.map(|profile| profile.id),
+            mode,
             app_settings: AppSettingsStore::global(cx),
+            address_input,
+            code_input,
             target_input,
             label_input,
             error: None,
             machine: editing
                 .map(|profile| (profile.display_label().into(), profile.target.clone())),
             keep_running: KeepRunning::default(),
-            pairing: None,
+            pairing: pairing::PairingState::default(),
             _subscriptions: subscriptions,
         };
         modal.change_keep_running(None, cx);
         modal
     }
 
-    /// Adds `found`, pairing with the code it shows.
+    /// Adds `found` by filling the unified Pair tab with its route and focusing Code.
     pub fn for_found(
         found: crate::discovery::FoundMachine,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut modal = Self::new(None, window, cx);
+        modal.mode = AddMode::Pair;
+        modal.pick_found_server(found, window, cx);
         modal
-            .target_input
-            .update(cx, |input, cx| input.set_placeholder("482 913", cx));
-        modal.pairing = Some(pairing::Pairing { found, task: None });
-        modal
+    }
+
+    fn set_mode(&mut self, mode: AddMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == mode || self.editing.is_some() {
+            return;
+        }
+        self.mode = mode;
+        self.error = None;
+        let focus = match mode {
+            AddMode::Pair => self.address_input.focus_handle(cx),
+            AddMode::Ssh => self.target_input.focus_handle(cx),
+        };
+        window.focus(&focus, cx);
+        cx.notify();
     }
 
     /// Reads the machine's boot service over SSH, after installing (`Some(true)`) or removing
@@ -186,20 +240,23 @@ impl MachineModal {
         )
     }
 
-    /// Tab and Shift-Tab go between the dialog's two fields.
+    /// Tab and Shift-Tab go between the active mode's two fields.
     fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = [&self.target_input, &self.label_input].map(|input| input.focus_handle(cx));
+        let fields = match self.mode {
+            AddMode::Pair => [&self.address_input, &self.code_input].map(|i| i.focus_handle(cx)),
+            AddMode::Ssh => [&self.target_input, &self.label_input].map(|i| i.focus_handle(cx)),
+        };
         form_fields::focus_next_field(&fields, forward, window, cx);
     }
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
-        let target = self.target_input.read(cx).text().trim().to_string();
-        if self.pairing.is_some() {
-            self.pair(target, cx);
+        if self.editing.is_none() && self.mode == AddMode::Pair {
+            self.pair(cx);
             return;
         }
+        let target = self.target_input.read(cx).text().trim().to_string();
         let label = self.label_input.read(cx).text().trim().to_string();
-        // A machine added from Found is reached over the network, and needs no SSH target.
+        // A machine added via Pair is reached over the network, and needs no SSH target.
         let network_only = target.is_empty()
             && self
                 .machine
@@ -285,24 +342,82 @@ impl MachineModal {
 }
 
 impl Render for MachineModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.pairing.is_some() {
-            return self.render_pairing(cx).into_any_element();
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let keep_running = self.render_keep_running(cx);
         let divider = cx.theme().colors().border;
         let is_editing = self.editing.is_some();
-        let has_target = !self.target_input.read(cx).text().trim().is_empty();
+        let is_pair = !is_editing && self.mode == AddMode::Pair;
+        let is_pairing = self.pairing.task.is_some();
+        let can_submit = if is_pair {
+            !is_pairing
+                && !self.address_input.read(cx).text().trim().is_empty()
+                && !self.code_input.read(cx).text().trim().is_empty()
+        } else {
+            !self.target_input.read(cx).text().trim().is_empty()
+                || self
+                    .machine
+                    .as_ref()
+                    .is_some_and(|(_, saved)| saved.is_empty())
+        };
         let (note, note_color): (SharedString, Color) = match &self.error {
             Some(error) => (error.clone(), Color::Error),
+            None if is_pair => (
+                "Run `agentz-server pair --tailscale` on the machine and paste the link or code."
+                    .into(),
+                Color::Muted,
+            ),
             None => (
-                "agentZ installs its server in ~/.agentz there, and nothing else.".into(),
+                "agentZ installs its server in ~/.agentz there, or paste a pairing link above."
+                    .into(),
                 Color::Muted,
             ),
         };
+
+        let modal_weak = cx.entity().downgrade();
+        let mode_tabs = (!is_editing).then(|| {
+            let tab = |label: &'static str, mode: AddMode| {
+                let modal = modal_weak.clone();
+                ToggleButtonSimple::new(label, move |_, window, cx| {
+                    modal
+                        .update(cx, |this, cx| this.set_mode(mode, window, cx))
+                        .ok();
+                })
+            };
+            div().px_4().pb_1().child(
+                div().rounded_md().border_1().border_color(divider).child(
+                    ToggleButtonGroup::single_row(
+                        "machine-add-mode",
+                        [
+                            tab("SSH", AddMode::Ssh),
+                            tab("Pair (Tailscale / LAN)", AddMode::Pair),
+                        ],
+                    )
+                    .style(ToggleButtonGroupStyle::Filled)
+                    .selected_index(match self.mode {
+                        AddMode::Ssh => 0,
+                        AddMode::Pair => 1,
+                    }),
+                ),
+            )
+        });
+
+        let found_list = if is_pair {
+            self.render_found_list(cx)
+        } else {
+            None
+        };
+        let is_phone = crate::responsive::is_phone(window);
+
         v_flex()
             .key_context(KEY_CONTEXT)
-            .w(rems(32.))
+            .debug_selector(move || {
+                if is_pair {
+                    "machine-pairing".into()
+                } else {
+                    "machine-modal".into()
+                }
+            })
+            .map(|el| if is_phone { el.w_full() } else { el.w(rems(32.)) })
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(Self::confirm))
@@ -325,12 +440,35 @@ impl Render for MachineModal {
                         "Add Machine"
                     }))
                     .child(
-                        Label::new("Connect to another machine over SSH.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
+                        Label::new(if is_pair {
+                            "Pair directly over Tailscale or your local network with a link or code."
+                        } else {
+                            "Connect over SSH, or switch to Pair for a Tailscale / LAN pairing link."
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
                     ),
             )
-            .child(
+            .children(mode_tabs)
+            .child(if is_pair {
+                v_flex()
+                    .px_4()
+                    .py_2()
+                    .gap_3()
+                    .children(found_list)
+                    .child(self.render_field(
+                        "Address or pairing link",
+                        "Paste the link or line `agentz-server pair --tailscale` prints, or type host:port.",
+                        self.address_input.clone(),
+                        cx,
+                    ))
+                    .child(self.render_field(
+                        "Code",
+                        "Six digits or the link's secret; filled in automatically on paste.",
+                        self.code_input.clone(),
+                        cx,
+                    ))
+            } else {
                 v_flex()
                     .px_4()
                     .py_2()
@@ -348,8 +486,8 @@ impl Render for MachineModal {
                         self.label_input.clone(),
                         cx,
                     ))
-                    .children(keep_running),
-            )
+                    .children(keep_running)
+            })
             .child(
                 h_flex()
                     .mt_2()
@@ -372,10 +510,18 @@ impl Render for MachineModal {
                     .child(
                         Button::new(
                             "machine-modal-save",
-                            if is_editing { "Save" } else { "Add Machine" },
+                            if is_editing {
+                                "Save"
+                            } else if is_pairing {
+                                "Pairing…"
+                            } else if is_pair {
+                                "Pair"
+                            } else {
+                                "Add Machine"
+                            },
                         )
                         .style(ButtonStyle::Filled)
-                        .disabled(!has_target)
+                        .disabled(!can_submit)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm(&menu::Confirm, window, cx)
                         })),
@@ -387,6 +533,7 @@ impl Render for MachineModal {
 
 #[cfg(test)]
 mod tests {
+    use agentz_protocol::network::ServerIdentity;
     use gpui::TestAppContext;
 
     use super::*;
@@ -424,5 +571,65 @@ mod tests {
                 .to_string()),
             "devbox"
         );
+    }
+
+    /// Pasting a Tailscale pairing link into Add Machine switches to Pair mode, fills both
+    /// fields, and saving stores a network-only machine with the Tailscale route and no SSH target.
+    #[gpui::test]
+    fn pasting_tailscale_pairing_link_fills_fields_and_saves_route(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let (modal, cx) = cx.add_window_view(|window, cx| MachineModal::new(None, window, cx));
+        cx.run_until_parked();
+
+        let link = "https://agent.1lc.uz/pair#devbox1.tail4c2e.ts.net:7400/secret-token-42";
+        modal.update_in(cx, |modal, _, cx| {
+            modal
+                .target_input
+                .update(cx, |input, cx| input.set_text(link.to_string(), cx));
+        });
+        cx.run_until_parked();
+
+        modal.read_with(cx, |modal, cx| {
+            assert_eq!(modal.mode, AddMode::Pair);
+            assert_eq!(
+                modal.address_input.read(cx).text(),
+                "devbox1.tail4c2e.ts.net:7400"
+            );
+            assert_eq!(modal.code_input.read(cx).text(), "secret-token-42");
+        });
+
+        modal.update_in(cx, |modal, _, cx| {
+            modal.save_paired(
+                pairing::PairedServer {
+                    identity: ServerIdentity {
+                        machine_id: "ts-machine-1".into(),
+                        name: "devbox1".into(),
+                        version: "0.6.3".into(),
+                    },
+                    addresses: vec![pairing::normalize_desktop_address(
+                        modal.address_input.read(cx).text(),
+                    )],
+                },
+                cx,
+            );
+        });
+
+        cx.update(|_, cx| {
+            let store = AppSettingsStore::global(cx);
+            let machines = &store.read(cx).settings().machines;
+            let saved = machines
+                .iter()
+                .find(|m| m.machine_id.as_deref() == Some("ts-machine-1"))
+                .expect("paired machine saved");
+            assert_eq!(saved.label, "devbox1");
+            assert!(
+                saved.target.is_empty(),
+                "network-only machine has no SSH target"
+            );
+            assert_eq!(saved.addresses, vec!["devbox1.tail4c2e.ts.net:7400"]);
+        });
     }
 }
