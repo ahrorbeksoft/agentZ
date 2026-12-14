@@ -476,6 +476,8 @@ impl ModelPicker {
                 target.label()
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // The highlight follows the pick, not only the ✓.
+                this.selected_index = index;
                 this.choose_model(target_index, model.clone(), window, cx)
             }));
 
@@ -576,6 +578,8 @@ impl ModelPicker {
             .child(star)
             .tooltip(Tooltip::text(tooltip_name))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // The highlight follows the pick, not only the ✓.
+                this.selected_index = index;
                 this.choose_model(target, value.clone(), window, cx)
             }));
 
@@ -672,6 +676,8 @@ impl ModelPicker {
                 target.label()
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
+                // The highlight follows the pick, not only the ✓.
+                this.selected_index = index;
                 this.choose_model(target_index, value.clone(), window, cx)
             }));
 

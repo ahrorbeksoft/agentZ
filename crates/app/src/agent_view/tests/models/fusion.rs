@@ -711,7 +711,8 @@ fn the_fold_prefers_remembered_then_default_sidekicks() {
 }
 
 /// Hiding one pairing doesn't hide its lead: not in use, the row resolves to the next
-/// shown pair; in use, it stays on the hidden pair, tagged Hidden.
+/// shown pair; in use, it stays on the hidden pair, still shown. Only a lead whose every
+/// pairing is hidden is tagged Hidden while in use.
 #[test]
 fn a_hidden_pairing_moves_its_leads_row() {
     use crate::model_picker::devin;
@@ -723,7 +724,7 @@ fn a_hidden_pairing_moves_its_leads_row() {
             .collect(),
         ..ModelPreferences::default()
     };
-    let folded = |current: &str| {
+    let folded_with = |preferences: &ModelPreferences, current: &str| {
         let options = devin_options(current);
         let (model, _) = crate::model_picker::model_and_effort(&options);
         let model = model.expect("the model");
@@ -732,11 +733,24 @@ fn a_hidden_pairing_moves_its_leads_row() {
         };
         devin::fold(
             &select.options,
-            &preferences,
+            preferences,
             Some(&select.current_value),
             Some(&model.id),
             None,
         )
+    };
+    let folded = |current: &str| folded_with(&preferences, current);
+    let opus_row = |fold: &devin::DevinFold| {
+        fold.models
+            .iter()
+            .find(|model| {
+                model
+                    .value
+                    .0
+                    .starts_with("fusion-claude-opus-5-5-medium-sidekick-")
+            })
+            .cloned()
+            .expect("Opus's lead row")
     };
     // Not in use: Opus resolves to the next shown pair — SWE-2 High, not the hidden Medium.
     // (The plain "Claude Opus 5.5" row shares the lead's name; match on the pair value.)
@@ -757,22 +771,36 @@ fn a_hidden_pairing_moves_its_leads_row() {
     );
     assert!(!row.is_hidden);
 
-    // In use on the hidden pair: the row stays, tagged Hidden.
-    let fold = folded("fusion-claude-opus-5-5-medium-sidekick-swe-2-medium");
-    let row = fold
-        .models
-        .iter()
-        .find(|model| {
-            model
-                .value
-                .0
-                .starts_with("fusion-claude-opus-5-5-medium-sidekick-")
-        })
-        .expect("Opus's lead row");
+    // In use on the hidden pair: the row stays on it, shown, as its lead is.
+    let row = opus_row(&folded(
+        "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    ));
     assert_eq!(
         row.value.0.as_ref(),
         "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium"
     );
+    assert!(!row.is_hidden);
+
+    // Every Opus pairing hidden: in use, the lead's row stays, tagged Hidden.
+    let all_hidden = ModelPreferences {
+        hidden: devin_options("swe-2-high")
+            .iter()
+            .filter_map(|option| match &option.kind {
+                acp::SessionConfigKind::Select(select) if option.id.0.as_ref() == "model" => {
+                    Some(crate::model_picker::select_choices(&select.options))
+                }
+                _ => None,
+            })
+            .flatten()
+            .map(|(_, value, _)| value.0.to_string())
+            .filter(|value| value.starts_with("fusion-claude-opus-5-5-medium-sidekick-"))
+            .collect(),
+        ..ModelPreferences::default()
+    };
+    let row = opus_row(&folded_with(
+        &all_hidden,
+        "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium",
+    ));
     assert!(row.is_hidden);
 }
 

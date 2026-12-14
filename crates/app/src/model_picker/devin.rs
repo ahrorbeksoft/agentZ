@@ -161,10 +161,10 @@ pub(crate) fn fold(
     }
 
     // One row per lead — every lead in the agent's order — resolving only inside the
-    // pairings still visible: the current pairing's value when it leads it, else the
-    // remembered sidekick's pair, the default pairing's, or its first visible pairing. A
-    // lead with no visible pair — its row can't name a pairing it may offer — lists no
-    // row; the current pairing's stays, tagged Hidden.
+    // pairings still visible: the current pairing's value when it leads it (hidden or
+    // not), else the remembered sidekick's pair, the default pairing's, or its first
+    // visible pairing. A lead with no visible pair lists no row; the current pairing's
+    // stays, tagged Hidden.
     let default_fusion = settings.and_then(|settings| {
         settings.default_fusion.as_deref().or_else(|| {
             config_id
@@ -205,7 +205,10 @@ pub(crate) fn fold(
                 .and_then(|(_, _, _, meta)| takes_images(*meta));
             fold.models.push(PickerModel {
                 group: Some("Fusion".into()),
-                is_hidden: !shown(&value),
+                // A lead shows or hides as a whole: with any pairing visible it's shown,
+                // whichever sidekick it runs with now — a hidden pairing picked from the
+                // Sidekick flyout doesn't hide its lead.
+                is_hidden: visible.sidekicks_for(&lead.id).next().is_none(),
                 value,
                 name: lead.name.clone().into(),
                 suffix,
