@@ -310,9 +310,9 @@ pub struct TextInput {
     is_blinking: bool,
     /// Invalidates pending blinks when blinking restarts or stops.
     blink_epoch: usize,
-    /// Starts blinking when focus arrives from elsewhere (registered on first render, which is
-    /// the first time a window is at hand).
-    focus_subscription: Option<Subscription>,
+    /// Starts/stops blinking on focus, blur and window activation (registered on first render,
+    /// which is the first time a window is at hand).
+    focus_subscriptions: Vec<Subscription>,
     /// Shows a bullet for each character, for secrets, and doesn't copy them.
     masked: bool,
     /// With several lines, how many show before it scrolls.
@@ -388,17 +388,39 @@ impl EventEmitter<TextInputEvent> for TextInput {}
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focus_subscription.is_none() {
+        if self.focus_subscriptions.is_empty() {
             let focus_handle = self.focus_handle.clone();
-            self.focus_subscription =
-                Some(cx.on_focus(&focus_handle, window, |this, window, cx| {
-                    this.cursor_visible = true;
-                    this.schedule_blink(window, cx);
-                    cx.notify();
-                }));
+            self.focus_subscriptions = vec![
+                cx.on_focus(&focus_handle, window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.cursor_visible = true;
+                        this.schedule_blink(window, cx);
+                        cx.notify();
+                    }
+                }),
+                cx.on_blur(&focus_handle, window, |this, _, cx| {
+                    this.stop_blinking(cx);
+                }),
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if this.is_actively_focused(window) {
+                        this.cursor_visible = true;
+                        this.schedule_blink(window, cx);
+                        cx.notify();
+                    } else {
+                        this.stop_blinking(cx);
+                    }
+                }),
+            ];
         }
-        if self.focus_handle.is_focused(window) && !self.is_blinking {
-            self.schedule_blink(window, cx);
+        if self.is_actively_focused(window) {
+            if !self.is_blinking {
+                self.cursor_visible = true;
+                self.schedule_blink(window, cx);
+            }
+        } else if self.is_blinking || self.cursor_visible {
+            self.cursor_visible = false;
+            self.is_blinking = false;
+            self.blink_epoch += 1;
         }
         let preview = self.render_chip_preview(cx);
         div()

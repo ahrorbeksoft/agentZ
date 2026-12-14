@@ -880,7 +880,7 @@ impl PlatformWindow for WebWindow {
     }
 
     fn activate(&self) {
-        self.inner.state.borrow_mut().is_active = true;
+        self.inner.refresh_active_status();
     }
 
     fn is_active(&self) -> bool {

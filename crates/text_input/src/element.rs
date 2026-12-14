@@ -708,6 +708,7 @@ impl Element for TextElement {
                 }
             }
             if focus_handle.is_focused(window)
+                && window.is_window_active()
                 && self.input.read(cx).cursor_visible
                 && let Some(cursor) = prepaint.cursor.take()
             {

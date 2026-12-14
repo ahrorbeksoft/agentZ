@@ -551,6 +551,20 @@ impl TextInput {
         self.pause_blinking(cx);
     }
 
+    pub(super) fn is_actively_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window) && window.is_window_active()
+    }
+
+    pub(super) fn stop_blinking(&mut self, cx: &mut Context<Self>) {
+        if !self.is_blinking && !self.cursor_visible {
+            return;
+        }
+        self.cursor_visible = false;
+        self.is_blinking = false;
+        self.blink_epoch += 1;
+        cx.notify();
+    }
+
     /// Like Zed's editor: the cursor stays solid while it's being moved or typed with, and
     /// blinking resumes a blink interval later.
     pub(super) fn pause_blinking(&mut self, cx: &mut Context<Self>) {
@@ -576,9 +590,8 @@ impl TextInput {
         if epoch != self.blink_epoch {
             return;
         }
-        if !self.focus_handle.is_focused(window) {
-            self.cursor_visible = true;
-            self.is_blinking = false;
+        if !self.is_actively_focused(window) {
+            self.stop_blinking(cx);
             return;
         }
         self.cursor_visible = !self.cursor_visible;

@@ -72,6 +72,7 @@ fn input_with(
     let (host, cx) = cx.add_window_view(|_, cx| Host(cx.new(|cx| build(TextInput::new("", cx)))));
     let input = host.read_with(cx, |host, _| host.0.clone());
     let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+    cx.update(|window, _| window.activate_window());
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
     (input, cx)
@@ -722,4 +723,32 @@ fn word_and_line_navigation_deletion_and_input_handler_paste(cx: &mut TestAppCon
     cx.dispatch_action(Home);
     cx.dispatch_action(DeleteToNextWordEnd);
     assert_eq!(text(&input, cx), "");
+}
+
+#[gpui::test]
+fn cursor_blinks_only_when_focused_and_window_is_active(cx: &mut TestAppContext) {
+    let (input, cx) = input(true, cx);
+    cx.run_until_parked();
+    assert!(input.read_with(cx, |input, _| input.is_blinking && input.cursor_visible));
+
+    // Blurring the input stops blinking and hides the cursor immediately.
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    assert!(input.read_with(cx, |input, _| !input.is_blinking && !input.cursor_visible));
+
+    // Refocusing resumes blinking while the window is active.
+    let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+    assert!(input.read_with(cx, |input, _| input.is_blinking && input.cursor_visible));
+
+    // Deactivating the window stops blinking and hides the cursor even while the handle stays focused.
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(input.read_with(cx, |input, _| !input.is_blinking && !input.cursor_visible));
+
+    // Reactivating resumes blinking automatically.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(input.read_with(cx, |input, _| input.is_blinking && input.cursor_visible));
 }
