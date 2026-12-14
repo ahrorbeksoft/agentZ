@@ -33,19 +33,29 @@ pub struct SetupCard {
 pub enum SetupKind {
     /// The change a catalog tool asked to make, with what it changes, a line each.
     Confirm { title: String, lines: Vec<String> },
-    /// Signing the account in here. `started` once the card became its account's login
-    /// session.
+    /// Signing the account in here. `session` is the login session the card became once the
+    /// user asked to sign in, which a client subscribes to as `ConnectionId::LoginSession`;
+    /// `error` is why the last try failed, while it stays open for another.
     Login {
         agent_id: AgentId,
         account: AccountId,
         name: String,
-        started: bool,
+        account_name: String,
+        session: Option<u64>,
+        error: Option<String>,
     },
     /// An MCP server that needs the user to sign in in a browser (`design/mcp-auth`), with the
     /// page's URL and why a failed step failed.
     McpSignIn {
         server: String,
         url: String,
+        started: bool,
+        error: Option<String>,
+    },
+    /// Pairing a device or a browser (`browsers`). The code and QR go only to the answering
+    /// app — they never sit in the card itself, the transcript or the activity log.
+    Pairing {
+        browsers: bool,
         started: bool,
         error: Option<String>,
     },

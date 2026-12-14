@@ -283,8 +283,13 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::UndoActivity(activity_id),
-            } => self.undo_activity(client, id, activity_id),
+                request:
+                    Request::CompleteSetupLogin {
+                        thread_id,
+                        id: card_id,
+                        address,
+                    },
+            } => self.complete_setup_login(client, id, thread_id, card_id, address),
             Input::Request {
                 client,
                 id,
@@ -333,7 +338,7 @@ impl Server {
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
-                    .retain(|_, login_session| login_session.owner != client);
+                    .retain(|_, login_session| login_session.owner != Some(client));
                 self.sweep_drafts();
             }
             Input::Registry(message) => {
@@ -754,7 +759,7 @@ impl Server {
                     .get(&agent_id)
                     .account(id)
                     .context("there's no such account")?;
-                let login_session_id = self.open_login_session(agent_id, account, client);
+                let login_session_id = self.open_login_session(agent_id, account, Some(client));
                 // Opening the agent's settings checks its login.
                 self.check_login_session_with_command(login_session_id);
                 Ok(Response::LoginSessionOpened(login_session_id))
@@ -1017,7 +1022,7 @@ impl Server {
             | Request::Network(_)
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
-            | Request::UndoActivity(_)
+            | Request::CompleteSetupLogin { .. }
             | Request::RunApprovedTool { .. } => {
                 Err(anyhow!("this request is handled before the others"))
             }

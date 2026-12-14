@@ -13,7 +13,7 @@ use agentz_protocol::setup::{AppCall, MachineCall, SyncCall};
 use agentz_protocol::{Request, Response};
 
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, Undo, arg, bare, failure, invalid, request,
+    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
     request_then, via_app,
 };
 
@@ -43,7 +43,7 @@ pub(super) fn action(
         "agentz_machine_update_server" => Some(machine_update_server(server, arguments)),
         "agentz_machine_update_all" => Some(machine_update_all()),
         "agentz_machine_restart" => Some(machine_restart(server, arguments)),
-        "agentz_machine_icon" => Some(machine_icon(server, arguments)),
+        "agentz_machine_icon" => Some(machine_icon(arguments)),
         _ => None,
     }
 }
@@ -123,9 +123,9 @@ fn account_sync(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         )],
         format!("agentz_account_sync:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::AddTarget {
-            agent_id: agent_id.clone(),
+            agent_id: agent_id,
             account,
-            machine: machine.clone(),
+            machine: machine,
             route_through_source: route,
         }),
         None,
@@ -146,9 +146,9 @@ fn account_sync_remove(
         )],
         format!("agentz_account_sync_remove:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::RemoveTarget {
-            agent_id: agent_id.clone(),
+            agent_id: agent_id,
             account,
-            machine: machine.clone(),
+            machine: machine,
         }),
         None,
     ))
@@ -170,9 +170,9 @@ fn account_sync_route(
         Vec::new(),
         format!("agentz_account_sync_route:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::SetRoute {
-            agent_id: agent_id.clone(),
+            agent_id: agent_id,
             account,
-            machine: machine.clone(),
+            machine: machine,
             on,
         }),
         None,
@@ -192,7 +192,7 @@ fn account_sync_now(
         Vec::new(),
         format!("agentz_account_sync_now:{agent_id}:{account}:{machine:?}"),
         AppCall::Sync(SyncCall::SyncNow {
-            agent_id: agent_id.clone(),
+            agent_id: agent_id,
             account,
             machine,
         }),
@@ -214,12 +214,11 @@ fn account_long_lived_login(
         format!("agentz_account_long_lived_login:{agent_id}:{account}"),
         request(
             Request::AccountSync(AccountSyncRequest::MakeLongLivedLogin {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
             }),
             json!({"started": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -242,7 +241,7 @@ fn account_exit(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         }],
         format!("agentz_account_exit:{agent_id}:{account}:{exit:?}"),
         AppCall::Sync(SyncCall::SetExit {
-            agent_id: agent_id.clone(),
+            agent_id: agent_id,
             account,
             exit,
         }),
@@ -284,7 +283,6 @@ fn network_status() -> Result<CatalogAction, Failure> {
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -344,16 +342,6 @@ fn network_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             lines.push(format!("{name}: {}", if after { "on" } else { "off" }));
         }
     }
-    let undo = Undo::Call {
-        name: "agentz_network_set",
-        arguments: Map::from_iter([
-            ("thisNetwork".to_string(), json!(current.this_network)),
-            ("tailscale".to_string(), json!(current.tailscale)),
-            ("browsers".to_string(), json!(current.browsers)),
-            ("trustTailscale".to_string(), json!(current.trust_tailscale)),
-            ("httpsExit".to_string(), json!(current.https_exit)),
-        ]),
-    };
     let arguments = arguments.clone();
     // The switches land on the status as it is when the call runs — a card answered late
     // doesn't roll back what the user changed meanwhile.
@@ -383,7 +371,6 @@ fn network_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         lines,
         "agentz_network_set".to_string(),
         start,
-        undo,
     ))
 }
 
@@ -415,7 +402,6 @@ fn device_revoke(
             Request::Network(NetworkRequest::Revoke(DeviceId(id.clone()))),
             json!({"revoked": id}),
         ),
-        Undo::None,
     ))
 }
 
@@ -430,9 +416,7 @@ fn machine_revoke(
             "Every account synced to {machine} stops syncing and its logins there are pulled; its Agent HTTPS exit credential here goes too."
         )],
         format!("agentz_machine_revoke:{machine}"),
-        AppCall::Sync(SyncCall::RevokeMachine {
-            machine: machine.clone(),
-        }),
+        AppCall::Sync(SyncCall::RevokeMachine { machine: machine }),
         None,
     ))
 }
@@ -499,13 +483,9 @@ fn machine_remove(
     let machine = machine(arguments)?;
     Ok(via_app(
         format!("Remove the machine {machine}"),
-        vec![format!(
-            "The app stops connecting to it and its synced logins are pulled."
-        )],
+        vec!["The app stops connecting to it and its synced logins are pulled.".to_string()],
         format!("agentz_machine_remove:{machine}"),
-        AppCall::Machine(MachineCall::Remove {
-            machine: machine.clone(),
-        }),
+        AppCall::Machine(MachineCall::Remove { machine: machine }),
         None,
     ))
 }
@@ -547,7 +527,7 @@ fn machine_keep_running(
         )],
         format!("agentz_machine_keep_running:{machine}"),
         AppCall::Machine(MachineCall::KeepRunning {
-            machine: machine.clone(),
+            machine: machine,
             on,
         }),
         None,
@@ -597,14 +577,12 @@ fn machine_restart(
         format!("Restart {machine}'s server"),
         vec!["Its turns stop and continue once it's back.".to_string()],
         format!("agentz_machine_restart:{machine}"),
-        AppCall::Machine(MachineCall::Restart {
-            machine: machine.clone(),
-        }),
+        AppCall::Machine(MachineCall::Restart { machine: machine }),
         None,
     ))
 }
 
-fn machine_icon(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+fn machine_icon(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let icon = match arg::opt_text(arguments, "icon").as_deref() {
         None | Some("") | Some("none") => None,
         Some("server") => Some(MachineKind::Server),
@@ -616,18 +594,10 @@ fn machine_icon(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         Some("mac_studio") | Some("macstudio") => Some(MachineKind::MacStudio),
         Some(other) => return Err(invalid(format!("icon can't be {other}."))),
     };
-    let previous = server.machine_icon.chosen.clone();
     Ok(bare(
         "Set this machine's icon".to_string(),
         Vec::new(),
         "agentz_machine_icon".to_string(),
         request(Request::SetMachineIcon(icon), json!({"set": true})),
-        Undo::Call {
-            name: "agentz_machine_icon",
-            arguments: Map::from_iter([(
-                "icon".to_string(),
-                serde_json::to_value(previous).unwrap_or_default(),
-            )]),
-        },
     ))
 }

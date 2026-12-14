@@ -10,8 +10,7 @@ use agentz_protocol::agents::{
 use agentz_protocol::{Request, Response};
 
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, Undo, arg, bare, failure, invalid, request,
-    request_then,
+    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request, request_then,
 };
 
 /// The agents tools' [`CatalogAction`], or `None` for another area's.
@@ -73,13 +72,7 @@ fn agent_list() -> Result<CatalogAction, Failure> {
         }
         finish(server, Ok(json!({"agents": agents})));
     });
-    Ok(bare(
-        String::new(),
-        Vec::new(),
-        String::new(),
-        start,
-        Undo::None,
-    ))
+    Ok(bare(String::new(), Vec::new(), String::new(), start))
 }
 
 fn agent_install(
@@ -90,7 +83,7 @@ fn agent_install(
     if server.custom_agents.contains_key(&agent_id) {
         return Err(invalid(format!("{agent_id} is a custom agent already.")));
     }
-    // An installed agent's install is an update — its undo can't be an uninstall.
+    // An installed agent's install is an update.
     if matches!(
         server.registry.install_state(&agent_id),
         InstallState::Installed { .. }
@@ -100,7 +93,7 @@ fn agent_install(
         )));
     }
     let name = agent_id.to_string();
-    let mut action = bare(
+    let action = bare(
         format!("Install the agent {name}"),
         vec![
             format!(
@@ -111,12 +104,7 @@ fn agent_install(
         format!("agentz_agent_install:{name}"),
         // The install finishes in the background; the result says it started.
         request(Request::InstallAgent(agent_id), json!({"installing": name})),
-        Undo::Call {
-            name: "agentz_agent_uninstall",
-            arguments: Map::from_iter([("agentId".to_string(), json!(name))]),
-        },
     );
-    action.undo_key = Some(format!("agent:{name}"));
     Ok(action)
 }
 
@@ -143,7 +131,6 @@ fn agent_update(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         // Installing an installed agent gets its newest version; it finishes in the
         // background, so the result says it started.
         request(Request::InstallAgent(agent_id), json!({"updating": name})),
-        Undo::None,
     ))
 }
 
@@ -164,7 +151,7 @@ fn agent_uninstall(
         return Err(invalid(format!("{agent_id} isn't installed.")));
     }
     let name = agent_id.to_string();
-    let mut action = bare(
+    let action = bare(
         format!("Uninstall the agent {name}"),
         vec![format!(
             "{name}'s binary leaves this machine; its accounts, sessions and threads stay and it can be installed again."
@@ -174,13 +161,7 @@ fn agent_uninstall(
             Request::UninstallAgent(agent_id),
             json!({"uninstalled": name}),
         ),
-        Undo::Call {
-            name: "agentz_agent_install",
-            arguments: Map::from_iter([("agentId".to_string(), json!(name))]),
-        },
     );
-    // Installing again supersedes this undo, and this supersedes an install's.
-    action.undo_key = Some(format!("agent:{name}"));
     Ok(action)
 }
 
@@ -193,7 +174,6 @@ fn registry_refresh() -> Result<CatalogAction, Failure> {
             Request::RefreshRegistry { if_stale: false },
             json!({"refreshed": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -232,35 +212,18 @@ fn custom_agent_save(
     let updating = agent_id
         .as_ref()
         .is_some_and(|agent_id| server.custom_agents.contains_key(agent_id));
-    // A new custom agent's undo removes it, once its id is in the result. An update gets
-    // none: the inverse would write the previous command — args, env — into the log.
-    let undo = if updating {
-        Undo::None
-    } else {
-        Undo::FromResult(Box::new(|result| {
-            result
-                .get("agentId")
-                .and_then(Value::as_str)
-                .map(|agent_id| {
-                    (
-                        "agentz_custom_agent_remove" as &'static str,
-                        Map::from_iter([("agentId".to_string(), json!(agent_id))]),
-                    )
-                })
-        }))
-    };
-    let undo_target = agent_id
+    let target = agent_id
         .as_ref()
         .map(|id| id.to_string())
         .unwrap_or_else(|| name.clone());
-    let mut action = bare(
+    let action = bare(
         format!("Save the custom agent {name}"),
         vec![if updating {
             format!("{name}'s command changes to {}", command.path.display())
         } else {
             format!("A custom agent {name} runs {}", command.path.display())
         }],
-        format!("agentz_custom_agent_save:{undo_target}"),
+        format!("agentz_custom_agent_save:{target}"),
         request_then(
             Request::SaveCustomAgent(CustomAgentChange {
                 agent_id,
@@ -280,9 +243,7 @@ fn custom_agent_save(
                 );
             },
         ),
-        undo,
     );
-    action.undo_key = Some(format!("custom-agent:{undo_target}"));
     Ok(action)
 }
 
@@ -295,7 +256,7 @@ fn custom_agent_remove(
         return Err(invalid(format!("There's no custom agent {agent_id}.")));
     };
     let name = custom.name.to_string();
-    let mut action = bare(
+    let action = bare(
         format!("Remove the custom agent {name}"),
         vec![format!(
             "Threads stop being able to start {name}; they can be given another agent."
@@ -306,9 +267,7 @@ fn custom_agent_remove(
             json!({"removed": name}),
         ),
         // Restoring it would log the command it ran — args and env.
-        Undo::None,
     );
-    action.undo_key = Some(format!("custom-agent:{agent_id}"));
     Ok(action)
 }
 
@@ -355,7 +314,6 @@ fn agent_sessions_list(
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -423,11 +381,7 @@ fn agent_sessions_import(
                 };
                 let chosen: Vec<AgentSession> = sessions
                     .into_iter()
-                    .filter(|session| {
-                        session_ids
-                            .iter()
-                            .any(|id| session.session_id.to_string() == *id)
-                    })
+                    .filter(|session| session_ids.contains(&session.session_id))
                     .collect();
                 if chosen.is_empty() {
                     return finish(
@@ -469,6 +423,5 @@ fn agent_sessions_import(
         format!("agentz_agent_sessions_import:{name}"),
         start,
         // Deleting the threads it made is the user's own action.
-        Undo::None,
     ))
 }

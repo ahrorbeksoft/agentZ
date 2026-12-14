@@ -19,6 +19,10 @@ use crate::agents::AgentId;
 use crate::skills::SkillFile;
 use crate::storage::CleanupRules;
 
+mod wordings;
+
+pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
+
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
@@ -75,14 +79,8 @@ pub enum AppCall {
     /// Reads one whitelisted `AppSettings` key, by its snake_case field name.
     GetSetting { key: String },
     /// Writes one whitelisted `AppSettings` key (`null` is a value when the field takes
-    /// it). Writes answer with the previous value for the log's undo; `expected`, when
-    /// given, is the value the write being undone produced — the app refuses the write
-    /// when the setting has moved on since.
-    SetSetting {
-        key: String,
-        value: Value,
-        expected: Option<Value>,
-    },
+    /// it).
+    SetSetting { key: String, value: Value },
     /// A Machines page action.
     Machine(MachineCall),
     /// One of Shared's values (Settings › Shared), which `Machines::sync_servers` then
@@ -249,8 +247,7 @@ pub struct ToolOrigin {
     pub agent: String,
 }
 
-/// One change an agent made, for the Activity log. The private inverse the undo takes is
-/// kept beside it, never in this shared shape.
+/// One change an agent made, for the Activity log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Activity {
     pub id: u64,
@@ -266,8 +263,139 @@ pub struct Activity {
     pub summary: String,
     /// The user confirmed it in a card first.
     pub allowed: bool,
-    /// Its undo still works: not undone, and the change had an inverse to keep.
-    pub can_undo: bool,
     /// The machine it changed.
     pub machine: String,
+    /// Where in Settings what it changed shows, for the link beside it.
+    #[serde(default)]
+    pub place: Option<SettingsPlace>,
+}
+
+/// Where in Settings a catalog change shows, so the agent's row and the Activity page link
+/// to the setting it changed (`design/agent-control-everything` topic 14, without undo).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SettingsPlace {
+    General,
+    Appearance,
+    Notifications,
+    Threads,
+    Subthreads,
+    ThreadTitles,
+    Artifacts,
+    Agents,
+    /// One agent's page: its accounts, defaults and sync.
+    Agent(AgentId),
+    Skills,
+    McpServers,
+    Machines,
+    Sharing,
+    Storage,
+}
+
+impl SettingsPlace {
+    /// Its name as Settings' navigation shows it, for the link and the agent's result.
+    pub fn label(&self) -> String {
+        let section = match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Notifications => "Notifications",
+            Self::Threads => "Threads",
+            Self::Subthreads => "Subthreads",
+            Self::ThreadTitles => "Thread Titles",
+            Self::Artifacts => "Artifacts",
+            Self::Agents => "Agents",
+            Self::Agent(agent_id) => return format!("Settings › Agents › {agent_id}"),
+            Self::Skills => "Skills",
+            Self::McpServers => "MCP Servers",
+            Self::Machines => "Machines",
+            Self::Sharing => "Sharing",
+            Self::Storage => "Storage",
+        };
+        format!("Settings › {section}")
+    }
+}
+
+/// Where in Settings the catalog tool `tool` changes something, called with `arguments`;
+/// `None` for reads and for what has no page there (a thread's own state, spaces).
+pub fn settings_place(
+    tool: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> Option<SettingsPlace> {
+    let text = |key: &str| arguments.get(key).and_then(Value::as_str);
+    let agent = || text("agentId").map(|id| SettingsPlace::Agent(AgentId::new(id)));
+    Some(match tool {
+        "agentz_agent_install" | "agentz_agent_update" => agent()?,
+        // A new custom agent has no id until it's saved.
+        "agentz_custom_agent_save" => agent().unwrap_or(SettingsPlace::Agents),
+        "agentz_agent_uninstall" | "agentz_registry_refresh" | "agentz_custom_agent_remove" => {
+            SettingsPlace::Agents
+        }
+        "agentz_agent_sessions_import" => agent()?,
+        "agentz_shared_use" => match text("section") {
+            Some("skills") => SettingsPlace::Skills,
+            Some("mcp_servers") => SettingsPlace::McpServers,
+            Some("title_generation") => SettingsPlace::ThreadTitles,
+            Some("cleanup_rules") => SettingsPlace::Storage,
+            _ => SettingsPlace::General,
+        },
+        tool if tool.starts_with("agentz_account_") && !tool.ends_with("_list") => agent()?,
+        tool if tool.starts_with("agentz_skill_") && tool != "agentz_skill_list" => {
+            SettingsPlace::Skills
+        }
+        tool if tool.starts_with("agentz_mcp_server_") && tool != "agentz_mcp_server_list" => {
+            SettingsPlace::McpServers
+        }
+        "agentz_network_set"
+        | "agentz_device_pair"
+        | "agentz_device_revoke"
+        | "agentz_machine_revoke" => SettingsPlace::Sharing,
+        tool if tool.starts_with("agentz_machine_") && tool != "agentz_machine_list" => {
+            SettingsPlace::Machines
+        }
+        "agentz_cleanup_rules"
+        | "agentz_clean_up_now"
+        | "agentz_clean_build_output"
+        | "agentz_storage_clear" => SettingsPlace::Storage,
+        "agentz_thread_order" => SettingsPlace::Threads,
+        "agentz_title_generation_set" => SettingsPlace::ThreadTitles,
+        "agentz_terminal_shell" => SettingsPlace::General,
+        "agentz_settings_set" => setting_key_place(text("key")?),
+        _ => return None,
+    })
+}
+
+/// The page an app setting is on.
+fn setting_key_place(key: &str) -> SettingsPlace {
+    match key {
+        "theme_mode"
+        | "light_theme"
+        | "dark_theme"
+        | "accent_color"
+        | "window_background"
+        | "background_picture"
+        | "soften_background_picture"
+        | "background_picture_opacity"
+        | "text_size"
+        | "reduce_motion" => SettingsPlace::Appearance,
+        "sound_volume"
+        | "play_sound_when_finished"
+        | "play_sound_when_input_needed"
+        | "notify_when_unfocused" => SettingsPlace::Notifications,
+        "native_subagents" | "subthread_open_target" | "subthread_limit" => {
+            SettingsPlace::Subthreads
+        }
+        "artifact_auto_open" | "design_defaults" | "project_design_defaults" => {
+            SettingsPlace::Artifacts
+        }
+        "thread_order"
+        | "show_thinking"
+        | "working_group"
+        | "chats"
+        | "auto_archive"
+        | "use_modifier_to_send"
+        | "prompt_suggestions"
+        | "continue_after_restarts" => SettingsPlace::Threads,
+        "title_generation" => SettingsPlace::ThreadTitles,
+        "cleanup_rules" => SettingsPlace::Storage,
+        _ => SettingsPlace::General,
+    }
 }

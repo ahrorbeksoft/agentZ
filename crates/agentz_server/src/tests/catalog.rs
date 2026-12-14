@@ -7,6 +7,7 @@ use super::*;
 
 mod activity;
 mod app_calls;
+mod interactive;
 mod mappings;
 
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor

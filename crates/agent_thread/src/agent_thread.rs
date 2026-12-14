@@ -940,6 +940,24 @@ impl AgentThread {
         self.view.state.setup_cards.push(card);
     }
 
+    /// Moves a card's kind to its next step — a login's session once it started, a sign-in's
+    /// failure — while it's open. False if there's no open card of that id.
+    pub fn update_setup_card(&mut self, id: u64, kind: agentz_protocol::thread::SetupKind) -> bool {
+        match self
+            .view
+            .state
+            .setup_cards
+            .iter_mut()
+            .find(|card| card.id == id)
+        {
+            Some(card) if card.outcome.is_none() => {
+                card.kind = kind;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Folds the card to `outcome` ("You allowed it", "Not answered", …). False if there's no
     /// open card of that id.
     pub fn answer_setup_card(&mut self, id: u64, outcome: &str) -> bool {

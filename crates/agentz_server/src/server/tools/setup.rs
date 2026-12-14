@@ -15,12 +15,14 @@ use serde_json::{Value, json};
 
 use super::{ClientId, Failure, Server, failure, tool_result};
 
+pub(in crate::server) mod interactive;
+
 /// What the action does with its result once it ran.
 pub(in crate::server) type Finish = Box<dyn FnOnce(&mut Server, Result<Value, Failure>) + Send>;
 /// Starts the action with its `Finish`, once the user allowed it.
 pub(in crate::server) type Start = Box<dyn FnOnce(&mut Server, Finish) + Send>;
-/// The call a card answers when it ends, if one still waits: undo cards answer the undo
-/// request as they go up, and the thread hears of the answer through its notice instead.
+/// The call a card answers when it ends, if it still waits; once its wait is up, the thread
+/// hears of the answer through a notice instead.
 pub(in crate::server) type Waiting = Option<(ClientId, u64)>;
 
 /// A card a call waits on, or that outlived its call.
@@ -34,8 +36,13 @@ pub(in crate::server) struct PendingSetup {
     /// What a declined retry of the same action is refused by.
     pub tool: &'static str,
     pub target: String,
-    /// The action to run once allowed, taken on the first answer.
+    /// The action to run once allowed, taken on the first answer; `None` for the
+    /// interactive kinds, whose answers run their steps (`setup/interactive.rs`).
     pub start: Option<Start>,
+    /// The login session a `Login` card opened on Sign In, removed with the card.
+    pub login_session: Option<u64>,
+    /// The pairing a `Pairing` card started, cancelled when it's denied.
+    pub pairing: Option<u64>,
     pub wait_deadline: Instant,
     pub expire_deadline: Instant,
 }
@@ -73,29 +80,40 @@ impl Default for SetupState {
     }
 }
 
+/// What a setup card asks: its kind, what a decline refuses again (`tool` + `target`), and
+/// the machine it names.
+pub(in crate::server) struct SetupPrompt {
+    pub tool: &'static str,
+    /// The title the card opens with (the activity's summary).
+    pub title: String,
+    pub kind: SetupKind,
+    /// The stable target a declined retry is refused by.
+    pub target: String,
+    /// The machine the card acts on, shown when it isn't this one.
+    pub machine: String,
+}
+
 impl Server {
-    /// Raises the card an `Asks` action waits on — `title`, `lines` and `target` already
-    /// spelled out by the action — refused when the user already declined this tool on this
-    /// target and hasn't had a real say since. An open card for the same ask isn't raised
-    /// again: the caller waiting on the duplicate hears it's `waiting_for_user` on the card
-    /// already up.
-    #[expect(clippy::too_many_arguments)]
+    /// Raises the card an `Asks` action waits on — `prompt` already spelled out by the
+    /// action — refused when the user already declined this tool on this target and hasn't
+    /// had a real say since. An open card for the same ask isn't raised again: the caller
+    /// waiting on the duplicate hears it's `waiting_for_user` on the card already up.
+    /// `start` is `None` for the interactive kinds, which their answers drive. Answers the
+    /// card's id.
     pub(in crate::server) fn raise_setup_card(
         &mut self,
         thread_id: ThreadId,
-        tool: &'static str,
-        title: String,
-        lines: Vec<String>,
-        target: String,
-        start: Start,
+        prompt: SetupPrompt,
+        start: Option<Start>,
         waiting: Waiting,
-    ) -> Result<(), Failure> {
+    ) -> Result<u64, Failure> {
+        let tool = prompt.tool;
+        let title = prompt.title.clone();
+        let target = prompt.target.clone();
+        let kind = prompt.kind.clone();
         let duplicate = self.setup.pending.iter().find_map(|(key, pending)| {
-            (key.0 == thread_id
-                && pending.tool == tool
-                && pending.target == target
-                && pending.start.is_some())
-            .then_some(key.1)
+            (key.0 == thread_id && pending.tool == tool && pending.target == target)
+                .then_some(key.1)
         });
         if let (Some((client, call)), Some(card_id)) = (waiting, duplicate) {
             // The ask is already up; a second call waits on it rather than raising another.
@@ -109,7 +127,7 @@ impl Server {
                     "tool": tool,
                 }))),
             );
-            return Ok(());
+            return Ok(card_id);
         }
         if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
             && self.refusal_still_stands(thread_id, refusal)
@@ -125,16 +143,13 @@ impl Server {
         let card = SetupCard {
             id,
             after_entry: thread.map_or(0, |thread| thread.entries.len().saturating_sub(1)),
-            machine: self.machine.hostname.clone(),
+            machine: prompt.machine.clone(),
             because: thread
                 .and_then(|thread| latest_user_message(thread))
                 .map(|(_, text)| first_line(&text))
                 .unwrap_or_default(),
             raised_at: SystemTime::now(),
-            kind: SetupKind::Confirm {
-                title: title.clone(),
-                lines,
-            },
+            kind,
             outcome: None,
         };
         let kind = card.kind.clone();
@@ -151,14 +166,16 @@ impl Server {
                 kind,
                 tool,
                 target,
-                start: Some(start),
+                start,
+                login_session: None,
+                pairing: None,
                 wait_deadline: now + self.setup.wait,
                 expire_deadline: now + self.setup.expiry,
             },
         );
         self.wake_at(now + self.setup.wait);
         self.wake_at(now + self.setup.expiry);
-        Ok(())
+        Ok(id)
     }
 
     /// The user's answer to a card — only an app client gives one, the others have no user
@@ -191,14 +208,27 @@ impl Server {
             ),
             SetupKind::Login { .. } => matches!(
                 answer,
-                SetupAnswer::SignIn | SetupAnswer::NotNow | SetupAnswer::Cancel
+                SetupAnswer::SignIn
+                    | SetupAnswer::NotNow
+                    | SetupAnswer::Cancel
+                    | SetupAnswer::Deny
+                    | SetupAnswer::TryAgain
             ),
             SetupKind::McpSignIn { .. } => matches!(
                 answer,
                 SetupAnswer::SignIn | SetupAnswer::Cancel | SetupAnswer::TryAgain
             ),
+            SetupKind::Pairing { .. } => matches!(
+                answer,
+                SetupAnswer::Allow | SetupAnswer::Deny | SetupAnswer::Cancel
+            ),
         };
         anyhow::ensure!(fits, "that answer doesn't fit this card");
+        // Interactive kinds keep their card while their step runs: their answers go through
+        // the interactive flow, which may keep the card open for a retry.
+        if !matches!(kind, SetupKind::Confirm { .. }) {
+            return interactive::answer_interactive(self, key, answer);
+        }
         let Some(pending) = self.setup.pending.remove(&key) else {
             anyhow::bail!("card {card_id} was answered meanwhile");
         };
@@ -222,8 +252,7 @@ impl Server {
                     SetupAnswer::Deny => "You denied it",
                     SetupAnswer::NotNow => "You chose Not now",
                     SetupAnswer::Cancel => "You cancelled it",
-                    // Login and sign-in answers are wired with their cards in later slices.
-                    _ => anyhow::bail!("that answer isn't wired yet"),
+                    _ => anyhow::bail!("that answer doesn't fit this card"),
                 };
                 self.fold_setup_card(thread_id, card_id, outcome);
                 let (at_entry, queued) = self.user_watermark(thread_id);
@@ -246,7 +275,8 @@ impl Server {
     }
 
     /// Cards whose calls stopped waiting answer `waiting_for_user` now; cards past `expiry`
-    /// fold to "Not answered" and their threads hear of it.
+    /// fold to "Not answered" and their threads hear of it. `Login` cards' sessions are
+    /// checked meanwhile: one that logged in folds the card to who it logged in as.
     pub(in crate::server) fn check_setup_cards(&mut self) {
         let now = Instant::now();
         let mut timed_out = Vec::new();
@@ -261,6 +291,7 @@ impl Server {
                 expired.push((thread_id, card_id));
             }
         }
+        interactive::check_login_sessions(self);
         for (client, id, thread_id, card_id, tool) in timed_out {
             self.send_tool_result(
                 client,
@@ -277,6 +308,7 @@ impl Server {
             let Some(pending) = self.setup.pending.remove(&key) else {
                 continue;
             };
+            interactive::drop_session(self, &pending);
             self.fold_setup_card(key.0, key.1, "Not answered");
             self.finish_setup(
                 key.0,
@@ -291,7 +323,7 @@ impl Server {
     /// which starts its next turn — once the call's wait ended or the caller went away. The
     /// send_changes of the batch this runs in delivers what changed, so this can't call it
     /// (it's called from `check_setup_cards`, inside one).
-    fn finish_setup(
+    pub(in crate::server) fn finish_setup(
         &mut self,
         thread_id: ThreadId,
         waiting: Option<(ClientId, u64)>,
@@ -322,7 +354,12 @@ impl Server {
     }
 
     /// Folds the card to `outcome`, starting the thread if it has to.
-    fn fold_setup_card(&mut self, thread_id: ThreadId, card_id: u64, outcome: &'static str) {
+    pub(in crate::server) fn fold_setup_card(
+        &mut self,
+        thread_id: ThreadId,
+        card_id: u64,
+        outcome: &str,
+    ) {
         if let Err(error) = self.update_thread(ConnectionId::Thread(thread_id), |thread| {
             thread.answer_setup_card(card_id, outcome)
         }) {
@@ -331,7 +368,7 @@ impl Server {
     }
 
     /// Tells the thread of a card's late answer in the user's place, marked as a task notice.
-    fn wake_setup_thread(&mut self, thread_id: ThreadId, text: String) {
+    pub(in crate::server) fn wake_setup_thread(&mut self, thread_id: ThreadId, text: String) {
         if !self.threads.contains_key(&thread_id)
             && let Err(error) = self.start(thread_id)
         {
@@ -354,6 +391,16 @@ impl Server {
         entry <= refusal.at_entry && queued <= refusal.queued
     }
 
+    /// Marks `tool` on `target` declined until the user's next real message — the interactive
+    /// flows' declines refuse the same way a Confirm's do.
+    pub(in crate::server) fn refuse_again(&mut self, pending: &PendingSetup, thread_id: ThreadId) {
+        let (at_entry, queued) = self.user_watermark(thread_id);
+        self.setup.refusals.insert(
+            (thread_id, pending.tool, pending.target.clone()),
+            Refusal { at_entry, queued },
+        );
+    }
+
     /// The newest real user message's index and the queue's length.
     fn user_watermark(&self, thread_id: ThreadId) -> (Option<usize>, usize) {
         self.threads.get(&thread_id).map_or((None, 0), |thread| {
@@ -369,6 +416,12 @@ impl Server {
     pub(crate) fn set_setup_times(&mut self, wait: Duration, expiry: Duration) {
         self.setup.wait = wait;
         self.setup.expiry = expiry;
+    }
+
+    /// How many login sessions are open, for tests of the cards that own them.
+    #[cfg(test)]
+    pub(crate) fn login_session_count(&self) -> usize {
+        self.login_sessions.len()
     }
 
     /// The credential a thread's agent holds, for tests calling as it.

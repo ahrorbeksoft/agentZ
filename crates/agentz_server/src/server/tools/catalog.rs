@@ -11,7 +11,9 @@
 //! ([`Server::send_app_call`]). A `machine` naming another machine makes the call
 //! [`AppCall::Remote`] through the app, after a card for every change; the target's server
 //! runs it via [`Request::RunApprovedTool`]. Every successful change lands in the activity
-//! log (`tools/activity.rs`) with `activityId` and `canUndo` on the result.
+//! log (`tools/activity.rs`) with `activityId` and `setting` — where in Settings it shows —
+//! on the result. Logins, sign-ins and pairing are their own cards
+//! (`tools/setup/interactive.rs`).
 
 mod accounts;
 mod agents;
@@ -30,12 +32,12 @@ use futures::channel::mpsc;
 use projects::ThreadId;
 use serde_json::{Map, Value, json};
 
-use agentz_protocol::setup::{AppCall, ToolOrigin};
+use agentz_protocol::setup::{AppCall, SettingsPlace, ToolOrigin, settings_place};
 use agentz_protocol::{ClientKind, Request, Response, ServerMessage};
 
 use self::definitions::{Tier, Tool};
 use super::super::Client;
-use super::activity::InverseCall;
+use super::activity::Change;
 use super::setup::{Finish, Start};
 use super::{
     Caller, ClientId, Failure, Input, Server, failure, invalid, invalid_with_schema, tool_result,
@@ -136,8 +138,7 @@ pub(super) fn catalog_definitions() -> Vec<Value> {
         .collect()
 }
 
-/// One checked catalog action: what the card asks, what the activity logs, what runs, and
-/// how it can be taken back.
+/// One checked catalog action: what the card asks, what the activity logs, and what runs.
 pub(super) struct CatalogAction {
     /// The card's title and the activity's summary ("Delete the skill \"review\""), the
     /// past tense for the log.
@@ -153,14 +154,8 @@ pub(super) struct CatalogAction {
     /// Asks even where its tier wouldn't: a push, a removal's restore, an update reaching
     /// other machines — the policy the tool's own row can't spell.
     pub must_ask: bool,
-    /// The thing it changes, when it shares its undo's life: a later change with the same
-    /// key clears the undo this one logs — a re-created skill can't be deleted by undoing
-    /// the first create.
-    pub undo_key: Option<String>,
     /// The action's start.
     pub start: Start,
-    /// Its inverse for the activity log.
-    pub undo: Undo,
 }
 
 /// An action the server's own dispatch runs.
@@ -169,7 +164,6 @@ pub(super) fn bare(
     lines: Vec<String>,
     target: String,
     start: Start,
-    undo: Undo,
 ) -> CatalogAction {
     CatalogAction {
         summary,
@@ -177,9 +171,7 @@ pub(super) fn bare(
         target,
         via_app: false,
         must_ask: false,
-        undo_key: None,
         start,
-        undo,
     }
 }
 
@@ -197,39 +189,7 @@ pub(super) fn via_app(
         target,
         via_app: true,
         must_ask: false,
-        undo_key: None,
         start: app_call(call, thread_id),
-        undo: Undo::None,
-    }
-}
-
-/// How a change comes back: the catalog call that undoes it.
-pub(super) enum Undo {
-    /// Nothing takes it back; the result says `canUndo: false`.
-    None,
-    /// This catalog call, ready now.
-    Call {
-        name: &'static str,
-        arguments: Map<String, Value>,
-    },
-    /// Built from the action's result, which may carry the previous value.
-    FromResult(Box<dyn FnOnce(&Value) -> Option<(&'static str, Map<String, Value>)> + Send>),
-}
-
-impl Undo {
-    /// The inverse to log, once the action answered.
-    fn inverse(self, result: &Value) -> Option<InverseCall> {
-        match self {
-            Undo::None => None,
-            Undo::Call { name, arguments } => Some(InverseCall {
-                name: name.to_string(),
-                arguments,
-            }),
-            Undo::FromResult(from) => from(result).map(|(name, arguments)| InverseCall {
-                name: name.to_string(),
-                arguments,
-            }),
-        }
     }
 }
 
@@ -435,20 +395,6 @@ impl Server {
         let Some(tool) = definitions::tool_named(name) else {
             return Some(Err(invalid(format!("There is no tool named {name}."))));
         };
-        self.catalog_run_tool(caller, authenticated, tool, arguments, None, waiting)
-    }
-
-    /// [`catalog_run`] on a resolved tool, `undo_of` marking that activity undone when the
-    /// action it is the inverse of succeeds.
-    fn catalog_run_tool(
-        &mut self,
-        caller: Caller,
-        authenticated: bool,
-        tool: &'static Tool,
-        arguments: &Value,
-        undo_of: Option<u64>,
-        waiting: (ClientId, u64),
-    ) -> Option<Result<Value, Failure>> {
         let Some(arguments) = arguments.as_object() else {
             return Some(Err(invalid("The arguments must be an object.")));
         };
@@ -458,15 +404,28 @@ impl Server {
         if let Err(message) = check_arguments(&tool.schema, arguments) {
             return Some(Err(invalid_with_schema(message, tool.schema.clone())));
         }
-        if tool.name == "agentz_activity_undo" {
-            return self.catalog_undo(caller, authenticated, arguments, waiting);
-        }
         // A change's credential and top-level rule are checked before its action builds —
         // a denied caller learns nothing of what exists.
         if tool.tier != Tier::Read
             && let Err(failure) = self.catalog_caller(&caller, authenticated, tool.name)
         {
             return Some(Err(failure));
+        }
+        if tool.tier == Tier::Card {
+            // The card is raised on the calling thread, whose machine does the step.
+            if let Some(machine) = arguments.get("machine").and_then(Value::as_str)
+                && self.is_other_machine(machine)
+            {
+                return Some(Err(invalid(format!(
+                    "{} runs on the thread's own machine; ask from a thread on {machine}.",
+                    tool.name
+                ))));
+            }
+            let thread_id = match self.catalog_caller(&caller, authenticated, tool.name) {
+                Ok(thread_id) => thread_id,
+                Err(failure) => return Some(Err(failure)),
+            };
+            return self.raise_interactive(thread_id, tool.name, arguments, waiting);
         }
         // A `machine` naming another machine sends the call through the app — except on the
         // tools whose `machine` names what they act on, and `"shared"`, an area's scope.
@@ -482,7 +441,8 @@ impl Server {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
         };
-        self.run_catalog_action(caller, authenticated, tool, action, None, undo_of, waiting)
+        let place = settings_place(tool.name, arguments);
+        self.run_catalog_action(caller, authenticated, tool, action, None, place, waiting)
     }
 
     /// The credential checks every change passes: the session's own credential and a
@@ -565,17 +525,16 @@ impl Server {
                     target,
                     via_app: true,
                     must_ask: false,
-                    undo_key: None,
                     start: app_call(call, Some(thread_id)),
-                    undo: Undo::None,
                 };
+                let place = settings_place(tool.name, arguments);
                 self.run_catalog_action(
                     caller,
                     authenticated,
                     tool,
                     action,
                     Some(machine),
-                    None,
+                    place,
                     waiting,
                 )
             }
@@ -614,7 +573,9 @@ impl Server {
 
     /// Runs a checked action by its tier — a read or `Runs` at once, `Asks` behind a card —
     /// and logs the change it makes. `remote_machine` is the machine a call was relayed to:
-    /// every such change asks, whatever its tier, and the log records that machine.
+    /// every such change asks, whatever its tier, and the log records that machine. `place`
+    /// is where in Settings the change shows, which the log and the result name.
+    #[expect(clippy::too_many_arguments)]
     fn run_catalog_action(
         &mut self,
         caller: Caller,
@@ -622,7 +583,7 @@ impl Server {
         tool: &'static Tool,
         action: CatalogAction,
         remote_machine: Option<String>,
-        undo_of: Option<u64>,
+        place: Option<SettingsPlace>,
         waiting: (ClientId, u64),
     ) -> Option<Result<Value, Failure>> {
         let (client, id) = waiting;
@@ -663,66 +624,58 @@ impl Server {
         }
         let name = tool.name;
         let machine = remote_machine.unwrap_or_else(|| self.machine.hostname.clone());
-        let summary = action.summary.clone();
-        let undo = action.undo;
-        let undo_key = action.undo_key;
         let start = action.start;
-        let start: Start = Box::new(move |server, finish| {
-            if let Some(undone) = undo_of {
-                server.activities.set_pending(undone, true);
-            }
-            let finish: Finish = Box::new(move |server, result| {
-                let result = match result {
-                    Ok(mut value) => {
+        let start: Start = Box::new({
+            let summary = action.summary.clone();
+            let machine = machine.clone();
+            move |server, finish| {
+                let finish: Finish = Box::new(move |server, result| {
+                    let result = result.map(|mut value| {
                         // Only changes log; a read leaves no trace.
                         if let Some(thread_id) = thread_id
                             && is_change
                         {
-                            let inverse = undo.inverse(&value);
-                            let can_undo = inverse.is_some();
-                            let activity_id = server.log_activity(
-                                thread_id, name, summary, asks, machine, inverse, undo_key,
-                            );
-                            if let Some(undone) = undo_of
-                                && let Some(object) = value.as_object_mut()
-                            {
-                                object.insert("undid".to_string(), json!(undone));
-                            }
+                            let setting = place.as_ref().map(SettingsPlace::label);
+                            let activity_id = server.log_activity(Change {
+                                thread_id,
+                                tool: name,
+                                summary,
+                                allowed: asks,
+                                machine,
+                                place,
+                            });
                             if let Some(object) = value.as_object_mut() {
                                 object.insert("activityId".to_string(), json!(activity_id));
-                                object.insert("canUndo".to_string(), json!(can_undo));
+                                if let Some(setting) = setting {
+                                    object.insert("setting".to_string(), json!(setting));
+                                }
                             }
                         }
-                        Ok(value)
-                    }
-                    Err(failure) => Err(failure),
-                };
-                if result.is_ok() {
-                    if let Some(undone) = undo_of {
-                        server.activities.mark_undone(undone);
-                    }
-                } else if let Some(undone) = undo_of {
-                    // A failed undo is free to be tried again.
-                    server.activities.set_pending(undone, false);
-                }
-                if undo_of.is_some() {
-                    server.persist_activities();
-                }
-                finish(server, result);
-            });
-            start(server, finish);
+                        value
+                    });
+                    finish(server, result);
+                });
+                start(server, finish);
+            }
         });
         if asks {
+            let prompt = super::setup::SetupPrompt {
+                tool: tool.name,
+                title: action.summary.clone(),
+                kind: agentz_protocol::thread::SetupKind::Confirm {
+                    title: action.summary,
+                    lines: action.lines,
+                },
+                target: action.target,
+                machine,
+            };
             match self.raise_setup_card(
                 thread_id.expect("a change's thread is checked above"),
-                tool.name,
-                action.summary,
-                action.lines,
-                action.target,
-                start,
+                prompt,
+                Some(start),
                 Some(waiting),
             ) {
-                Ok(()) => None,
+                Ok(_) => None,
                 Err(failure) => Some(Err(failure)),
             }
         } else {
@@ -732,152 +685,6 @@ impl Server {
             start(self, finish);
             None
         }
-    }
-
-    /// `agentz_activity_undo`: the logged change's inverse runs as an ordinary catalog call,
-    /// so its own tier applies — a removal's undo asks again, never silently.
-    fn catalog_undo(
-        &mut self,
-        caller: Caller,
-        authenticated: bool,
-        arguments: &Map<String, Value>,
-        waiting: (ClientId, u64),
-    ) -> Option<Result<Value, Failure>> {
-        if let Err(failure) = self.catalog_caller(&caller, authenticated, "agentz_activity_undo") {
-            return Some(Err(failure));
-        }
-        let id = arguments
-            .get("activityId")
-            .and_then(Value::as_u64)
-            .unwrap_or_default();
-        let Some(entry) = self.activities.find(id) else {
-            return Some(Err(invalid(format!("There's no activity {id}."))));
-        };
-        if entry.undone {
-            return Some(Err(invalid("That change was already undone.")));
-        }
-        if entry.pending {
-            return Some(Err(invalid("That undo is already running.")));
-        }
-        let Some(inverse) = entry.inverse.clone() else {
-            return Some(Err(invalid("That change can't be undone.")));
-        };
-        let Some(tool) = definitions::tool_named(&inverse.name) else {
-            return Some(Err(failure(
-                "orchestration_error",
-                "The undo's tool is gone.",
-            )));
-        };
-        self.catalog_run_tool(
-            caller,
-            authenticated,
-            tool,
-            &Value::Object(inverse.arguments),
-            Some(id),
-            waiting,
-        )
-    }
-
-    /// `Request::UndoActivity`, the user's own click: runs the change's inverse at once when
-    /// it asks for nothing, else raises the card on the change's thread — an undo never
-    /// bypasses an approval the inverse would need.
-    pub(in crate::server) fn undo_activity(&mut self, client: ClientId, id: u64, activity_id: u64) {
-        if !self.client_is_app(client) {
-            self.respond(client, id, Err(anyhow!("only the app undoes activities")));
-            return;
-        }
-        let result = self.undo_activity_inner(client, id, activity_id);
-        if let Some(result) = result {
-            self.respond(client, id, result);
-        }
-    }
-
-    fn undo_activity_inner(
-        &mut self,
-        client: ClientId,
-        id: u64,
-        activity_id: u64,
-    ) -> Option<anyhow::Result<Response>> {
-        let Some(entry) = self.activities.find(activity_id) else {
-            return Some(Err(anyhow!("there's no activity {activity_id}")));
-        };
-        if entry.undone {
-            return Some(Err(anyhow!("that change was already undone")));
-        }
-        if entry.pending {
-            return Some(Err(anyhow!("that undo is already running")));
-        }
-        let Some(inverse) = entry.inverse.clone() else {
-            return Some(Err(anyhow!("that change can't be undone")));
-        };
-        let thread_id = entry.activity.thread_id;
-        let Some(tool) = definitions::tool_named(&inverse.name) else {
-            return Some(Err(anyhow!("the undo's tool is gone")));
-        };
-        let action = match self.catalog_request(tool, &inverse.arguments) {
-            Ok(action) => action,
-            Err(failure) => return Some(Err(anyhow!(failure.message))),
-        };
-        let summary = action.summary.clone();
-        let lines = action.lines.clone();
-        let target = action.target.clone();
-        let undo_key = action.undo_key;
-        let start: Start = Box::new(move |server, finish| {
-            server.activities.set_pending(activity_id, true);
-            let summary = action.summary;
-            let undo = action.undo;
-            let start = action.start;
-            let finish: Finish = Box::new(move |server, result| {
-                let result = match result {
-                    Ok(mut value) => {
-                        let inverse = undo.inverse(&value);
-                        let new_id = server.log_activity(
-                            thread_id,
-                            tool.name,
-                            format!("Undid: {summary}"),
-                            tool.tier == Tier::Asks,
-                            server.machine.hostname.clone(),
-                            inverse,
-                            undo_key,
-                        );
-                        if let Some(object) = value.as_object_mut() {
-                            object.insert("activityId".to_string(), json!(new_id));
-                        }
-                        server.activities.mark_undone(activity_id);
-                        server.persist_activities();
-                        Ok(value)
-                    }
-                    Err(failure) => {
-                        // The undo failed; it's free to be tried again.
-                        server.activities.set_pending(activity_id, false);
-                        Err(failure)
-                    }
-                };
-                finish(server, result);
-            });
-            start(server, finish);
-        });
-        if tool.tier == Tier::Asks {
-            // The undo's own inverse would be a removal or exposure again: the card it
-            // raises asks for that, never silently.
-            if let Err(failure) =
-                self.raise_setup_card(thread_id, tool.name, summary, lines, target, start, None)
-            {
-                return Some(Err(anyhow!(failure.message)));
-            }
-            return Some(Ok(Response::Ok));
-        }
-        let finish: Finish = Box::new(move |server, result| {
-            server.respond(
-                client,
-                id,
-                result
-                    .map(|_| Response::Ok)
-                    .map_err(|failure| anyhow!(failure.message)),
-            );
-        });
-        start(self, finish);
-        None
     }
 
     /// `Request::RunApprovedTool`: a catalog call another machine's user already confirmed,
@@ -905,6 +712,10 @@ impl Server {
             let Some(tool) = definitions::tool_named(&name) else {
                 return Err(invalid(format!("There is no tool named {name}.")));
             };
+            // A card's step runs where its thread is, never relayed.
+            if tool.tier == Tier::Card {
+                return Err(invalid(format!("{name} can't be relayed.")));
+            }
             let Some(arguments) = arguments.as_object() else {
                 return Err(invalid("The arguments must be an object."));
             };
@@ -997,8 +808,8 @@ impl Server {
         }
     }
 
-    /// Whether the client said hello as the app — the only kind that answers cards, relays
-    /// calls and undos activities.
+    /// Whether the client said hello as the app — the only kind that answers cards and
+    /// relays calls.
     pub(in crate::server) fn client_is_app(&self, client: ClientId) -> bool {
         self.clients
             .get(&client)

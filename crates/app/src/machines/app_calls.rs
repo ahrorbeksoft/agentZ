@@ -40,12 +40,8 @@ impl Machines {
                 let result = get_setting(&key, cx);
                 answer(&source, call_id, result, cx);
             }
-            AppCall::SetSetting {
-                key,
-                value,
-                expected,
-            } => {
-                let result = set_setting(&key, value, expected, cx);
+            AppCall::SetSetting { key, value } => {
+                let result = set_setting(&key, value, cx);
                 answer(&source, call_id, result, cx);
             }
             AppCall::Machine(call) => self.machine_call(&source, call_id, call, cx),
@@ -351,10 +347,10 @@ impl Machines {
                 let task = shared_settings::skill_files::create(&name, &description, &body, cx);
                 let source = source.clone();
                 cx.spawn(async move |_, cx| {
-                    let result = task.await.and_then(|skill| -> Result<Value> {
+                    let result = task.await.map(|skill| {
                         let name = skill.name.clone();
                         cx.update(|cx| update_shared(|shared| shared.put_skill(skill), cx));
-                        Ok(json!({"created": name}))
+                        json!({"created": name})
                     });
                     answer_task(&source, call_id, result, cx);
                 })
@@ -364,10 +360,10 @@ impl Machines {
                 let task = shared_settings::skill_files::add(files, cx);
                 let source = source.clone();
                 cx.spawn(async move |_, cx| {
-                    let result = task.await.and_then(|skill| -> Result<Value> {
+                    let result = task.await.map(|skill| {
                         let name = skill.name.clone();
                         cx.update(|cx| update_shared(|shared| shared.put_skill(skill), cx));
-                        Ok(json!({"added": name}))
+                        json!({"added": name})
                     });
                     answer_task(&source, call_id, result, cx);
                 })
@@ -377,7 +373,7 @@ impl Machines {
                 let task = shared_settings::skill_files::delete(name.clone(), cx);
                 let source = source.clone();
                 cx.spawn(async move |_, cx| {
-                    let result = task.await.and_then(|()| -> Result<Value> {
+                    let result = task.await.map(|()| {
                         let deleted = name.clone();
                         cx.update(|cx| {
                             update_shared(
@@ -385,7 +381,7 @@ impl Machines {
                                 cx,
                             )
                         });
-                        Ok(json!({"deleted": deleted}))
+                        json!({"deleted": deleted})
                     });
                     answer_task(&source, call_id, result, cx);
                 })
@@ -514,29 +510,23 @@ impl Machines {
                 };
                 let source = source.clone();
                 cx.spawn(async move |this, cx| {
-                    let result =
-                        synced
-                            .await
-                            .map_err(|error| anyhow!("{error:#}"))
-                            .and_then(|_| {
-                                // The login the new target is owed goes as soon as the
-                                // account's next event syncs it; nudge it now when both are
-                                // connected.
-                                cx.update(|cx| {
-                                    this.update(cx, |this, cx| {
-                                        if let (Some(source_id), Some(target)) = (
-                                            source.read(cx).machine_id(),
-                                            this.machine_named(&machine, cx),
-                                        ) {
-                                            this.push_login_now(
-                                                &source_id, &agent_id, account, target, cx,
-                                            );
-                                        }
-                                    })
-                                    .log_err();
-                                });
-                                Ok(json!({"syncing": machine}))
-                            });
+                    let result = synced.await.map_err(|error| anyhow!("{error:#}")).map(|_| {
+                        // The login the new target is owed goes as soon as the
+                        // account's next event syncs it; nudge it now when both are
+                        // connected.
+                        cx.update(|cx| {
+                            this.update(cx, |this, cx| {
+                                if let (Some(source_id), Some(target)) = (
+                                    source.read(cx).machine_id(),
+                                    this.machine_named(&machine, cx),
+                                ) {
+                                    this.push_login_now(&source_id, &agent_id, account, target, cx);
+                                }
+                            })
+                            .log_err();
+                        });
+                        json!({"syncing": machine})
+                    });
                     answer_task(&source, call_id, result, cx);
                 })
                 .detach();
@@ -677,9 +667,7 @@ impl Machines {
                         );
                     }
                     let revoked = source.read(cx).request(Request::AccountSync(
-                        AccountSyncRequest::RevokeMachine {
-                            machine_id: machine_id.clone(),
-                        },
+                        AccountSyncRequest::RevokeMachine { machine_id },
                     ));
                     Ok((machine, revoked))
                 })();

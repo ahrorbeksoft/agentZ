@@ -6,15 +6,13 @@ use serde_json::{Map, Value, json};
 
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::mcp_servers::{
-    McpServer, McpServerEdit, McpTransport, McpTransportEdit, mcp_summary,
-};
+use agentz_protocol::mcp_servers::{McpServer, McpServerEdit, McpTransportEdit, mcp_summary};
 use agentz_protocol::setup::{AppCall, SharedCall};
 use agentz_protocol::skills::SkillFile;
 use agentz_protocol::{Request, Response};
 
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, Undo, arg, bare, failure, invalid, request,
+    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
     request_then, via_app,
 };
 
@@ -82,13 +80,7 @@ fn skill_list(_server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             .collect();
         finish(server, Ok(json!({"skills": skills})));
     });
-    Ok(bare(
-        String::new(),
-        Vec::new(),
-        String::new(),
-        start,
-        Undo::None,
-    ))
+    Ok(bare(String::new(), Vec::new(), String::new(), start))
 }
 
 fn skill_create(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
@@ -96,23 +88,22 @@ fn skill_create(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     let description = arg::text(arguments, "description");
     let body = arg::text(arguments, "body");
     if shared(arguments) {
-        let mut action = shared_call(
+        let action = shared_call(
             format!("Create Shared's skill {name}"),
             vec!["Every machine that follows Shared gets it.".to_string()],
             format!("agentz_skill_create:shared:{name}"),
             SharedCall::CreateSkill {
-                name: name.clone(),
+                name: name,
                 description,
                 body,
             },
         );
-        action.undo_key = Some(format!("shared-skill:{name}"));
         return Ok(action);
     }
     if skill(&name, server) {
         return Err(invalid(format!("A skill {name} already exists.")));
     }
-    let mut action = bare(
+    let action = bare(
         format!("Create the skill {name}"),
         Vec::new(),
         format!("agentz_skill_create:{name}"),
@@ -124,14 +115,7 @@ fn skill_create(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             },
             json!({"status": "created", "created": name}),
         ),
-        Undo::Call {
-            name: "agentz_skill_delete",
-            arguments: Map::from_iter([("name".to_string(), json!(name))]),
-        },
     );
-    // Creating, deleting and re-creating the skill share its undo's life: a stale undo of
-    // an old create can't delete the skill the user sees now.
-    action.undo_key = Some(format!("skill:{name}"));
     Ok(action)
 }
 
@@ -188,38 +172,27 @@ fn skill_add_folder(
                 },
             );
         }),
-        Undo::FromResult(Box::new(|result| {
-            result
-                .get("added")
-                .and_then(Value::as_str)
-                .map(|name| {
-                    (
-                        "agentz_skill_delete" as &'static str,
-                        Map::from_iter([("name".to_string(), json!(name))]),
-                    )
-                })
-        })),
     ))
 }
 
 fn skill_delete(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
     if shared(arguments) {
-        let mut action = shared_call(
+        let action = shared_call(
             format!("Delete Shared's skill \"{name}\""),
-            vec![format!(
+            vec![
                 "The skill leaves Shared and every machine's agents that load it from there."
-            )],
+                    .to_string(),
+            ],
             format!("agentz_skill_delete:shared:{name}"),
-            SharedCall::DeleteSkill { name: name.clone() },
+            SharedCall::DeleteSkill { name },
         );
-        action.undo_key = Some(format!("shared-skill:{name}"));
         return Ok(action);
     }
     if !skill(&name, server) {
         return Err(invalid(format!("There's no skill {name}.")));
     }
-    let mut action = bare(
+    let action = bare(
         format!("Delete the skill \"{name}\""),
         vec![
             "Its files are deleted and its links from every account; agents no longer load it."
@@ -227,9 +200,7 @@ fn skill_delete(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         ],
         format!("agentz_skill_delete:{name}"),
         request(Request::DeleteSkill(name.clone()), json!({"deleted": name})),
-        Undo::None,
     );
-    action.undo_key = Some(format!("skill:{name}"));
     Ok(action)
 }
 
@@ -274,15 +245,6 @@ fn skill_keep_off(
             },
             json!({"keptOff": keeps}),
         ),
-        Undo::Call {
-            name: "agentz_skill_keep_off",
-            arguments: Map::from_iter([
-                ("name".to_string(), json!(name)),
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.map(|id| id.0))),
-                ("keptOff".to_string(), json!(!keeps)),
-            ]),
-        },
     ))
 }
 
@@ -310,13 +272,7 @@ fn mcp_server_list(
         let servers: Vec<Value> = server.mcp_servers.iter().map(mcp_summary).collect();
         finish(server, Ok(json!({"servers": servers})));
     });
-    Ok(bare(
-        String::new(),
-        Vec::new(),
-        String::new(),
-        start,
-        Undo::None,
-    ))
+    Ok(bare(String::new(), Vec::new(), String::new(), start))
 }
 
 /// The call's `McpServerEdit`: exactly one endpoint, and `args`/`env`/`headers` only when
@@ -386,41 +342,9 @@ fn mcp_server_save(
         ));
     }
     let previous = mcp_server(&replacing.clone().unwrap_or_else(|| name.clone()), server);
-    let merged = edit
-        .merged(previous.as_ref())
-        .map_err(|error| invalid(error.to_string()))?;
+    let merged = edit.merged(previous.as_ref()).map_err(invalid)?;
     let updating = previous.is_some();
-    // An inverse that works: a new server deletes again; an update can only restore an
-    // endpoint that held nothing — its URL or old env is never written to the log.
-    let undo = match &previous {
-        None => Undo::Call {
-            name: "agentz_mcp_server_delete",
-            arguments: Map::from_iter([("name".to_string(), json!(name))]),
-        },
-        Some(previous) => match &previous.transport {
-            McpTransport::Local { command, args, env } if args.is_empty() && env.is_empty() => {
-                let holds = match &merged.transport {
-                    McpTransport::Local { args, env, .. } => !args.is_empty() || !env.is_empty(),
-                    McpTransport::Remote { headers, .. } => !headers.is_empty(),
-                    McpTransport::Agentz => false,
-                };
-                if holds {
-                    Undo::None
-                } else {
-                    Undo::Call {
-                        name: "agentz_mcp_server_save",
-                        arguments: Map::from_iter([
-                            ("name".to_string(), json!(previous.name.clone())),
-                            ("replacing".to_string(), json!(merged.name.clone())),
-                            ("command".to_string(), json!(command)),
-                        ]),
-                    }
-                }
-            }
-            _ => Undo::None,
-        },
-    };
-    let mut action = bare(
+    let action = bare(
         format!("Save the MCP server {name}"),
         vec![if updating {
             format!("{name}'s transport changes; sessions opened from now on get it.")
@@ -435,9 +359,7 @@ fn mcp_server_save(
             },
             json!({"saved": name}),
         ),
-        undo,
     );
-    action.undo_key = Some(format!("mcp-server:{name}"));
     Ok(action)
 }
 
@@ -456,14 +378,14 @@ fn mcp_server_enable(
             Vec::new(),
             format!("agentz_mcp_server_enable:shared:{name}"),
             SharedCall::SetMcpServerEnabled {
-                name: name.clone(),
+                name: name,
                 enabled,
             },
         ));
     }
-    let Some(previous) = mcp_server(&name, server) else {
+    if mcp_server(&name, server).is_none() {
         return Err(invalid(format!("There's no MCP server {name}.")));
-    };
+    }
     Ok(bare(
         format!(
             "{} the MCP server {name}",
@@ -473,18 +395,11 @@ fn mcp_server_enable(
         format!("agentz_mcp_server_enable:{name}"),
         request(
             Request::SetMcpServerEnabled {
-                name: name.clone(),
+                name: name,
                 enabled,
             },
             json!({"enabled": enabled}),
         ),
-        Undo::Call {
-            name: "agentz_mcp_server_enable",
-            arguments: Map::from_iter([
-                ("name".to_string(), json!(name)),
-                ("enabled".to_string(), json!(previous.enabled)),
-            ]),
-        },
     ))
 }
 
@@ -494,19 +409,18 @@ fn mcp_server_delete(
 ) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
     if shared(arguments) {
-        let mut action = shared_call(
+        let action = shared_call(
             format!("Delete Shared's MCP server \"{name}\""),
             vec!["It leaves every machine that follows Shared.".to_string()],
             format!("agentz_mcp_server_delete:shared:{name}"),
-            SharedCall::DeleteMcpServer { name: name.clone() },
+            SharedCall::DeleteMcpServer { name: name },
         );
-        action.undo_key = Some(format!("shared-mcp-server:{name}"));
         return Ok(action);
     }
     if mcp_server(&name, server).is_none() {
         return Err(invalid(format!("There's no MCP server {name}.")));
     }
-    let mut action = bare(
+    let action = bare(
         format!("Delete the MCP server \"{name}\""),
         vec!["Sessions opened from now on don't get it.".to_string()],
         format!("agentz_mcp_server_delete:{name}"),
@@ -514,9 +428,7 @@ fn mcp_server_delete(
             Request::DeleteMcpServer(name.clone()),
             json!({"deleted": name}),
         ),
-        Undo::None,
     );
-    action.undo_key = Some(format!("mcp-server:{name}"));
     Ok(action)
 }
 
@@ -536,7 +448,7 @@ fn mcp_server_keep_off(
     let Some(server_entry) = mcp_server(&name, server) else {
         return Err(invalid(format!("There's no MCP server {name}.")));
     };
-    let mut kept_off = server_entry.kept_off.clone();
+    let mut kept_off = server_entry.kept_off;
     let entry = AgentAccount {
         agent_id: agent_id.clone(),
         account,
@@ -557,20 +469,11 @@ fn mcp_server_keep_off(
         format!("agentz_mcp_server_keep_off:{name}:{agent_id}:{account:?}"),
         request(
             Request::SetMcpServerKeptOff {
-                name: name.clone(),
+                name: name,
                 kept_off,
             },
             json!({"keptOff": keeps}),
         ),
-        Undo::Call {
-            name: "agentz_mcp_server_keep_off",
-            arguments: Map::from_iter([
-                ("name".to_string(), json!(name)),
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.map(|id| id.0))),
-                ("keptOff".to_string(), json!(!keeps)),
-            ]),
-        },
     ))
 }
 

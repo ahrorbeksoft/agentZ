@@ -19,7 +19,7 @@ use agentz_protocol::{ConnectionId, Request, Response};
 use projects::{ThreadId, ThreadSection, order_key};
 
 use super::{
-    CatalogAction, Failure, Server, Tool, Undo, arg, bare, failure, invalid, request, request_then,
+    CatalogAction, Failure, Server, Tool, arg, bare, failure, invalid, request, request_then,
     via_app,
 };
 
@@ -102,10 +102,6 @@ fn thread_snooze(
             Request::SnoozeThread { thread_id, until },
             json!({"snoozed": thread_id.0}),
         ),
-        Undo::Call {
-            name: "agentz_thread_wake",
-            arguments: Map::from_iter([("threadId".to_string(), json!(thread_id.0))]),
-        },
     ))
 }
 
@@ -117,7 +113,6 @@ fn thread_wake(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         Vec::new(),
         format!("agentz_thread_wake:{thread_id:?}"),
         request(Request::WakeThread(thread_id), json!({"woke": thread_id.0})),
-        Undo::None,
     ))
 }
 
@@ -218,7 +213,6 @@ fn thread_reorder(
             Request::ReorderThreads { section, keys },
             json!({"reordered": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -238,7 +232,6 @@ fn thread_regenerate_title(
             Request::RegenerateTitle(thread_id),
             json!({"regenerated": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -266,7 +259,6 @@ fn thread_fork(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -299,7 +291,6 @@ fn thread_fork_subchat(
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -314,7 +305,6 @@ fn thread_merge_back(
         vec!["What happened in it since waits in the thread it was forked from.".to_string()],
         format!("agentz_thread_merge_back:{thread_id:?}"),
         request(Request::MergeBack(thread_id), json!({"merged": true})),
-        Undo::None,
     ))
 }
 
@@ -347,7 +337,6 @@ fn thread_edit(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             },
             json!({"edited": true}),
         ),
-        Undo::None,
     );
     // Putting files back discards uncommitted work — always confirmed.
     action.must_ask = put_files_back;
@@ -380,7 +369,6 @@ fn thread_switch_agent(
             },
             json!({"switched": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -442,7 +430,6 @@ fn thread_config(
             },
             json!({"set": config_id}),
         ),
-        Undo::None,
     ))
 }
 
@@ -478,7 +465,6 @@ fn thread_mode(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             },
             json!({"mode": mode}),
         ),
-        Undo::None,
     ))
 }
 
@@ -503,16 +489,6 @@ fn thread_restore(
     let thread_id = thread(server, arguments)?;
     let scope = scope(arguments)?;
     let title = thread_title(server, thread_id);
-    let mut undo_args = Map::from_iter([
-        ("threadId".to_string(), json!(thread_id.0)),
-        (
-            "scope".to_string(),
-            arguments.get("scope").cloned().unwrap_or(Value::Null),
-        ),
-    ]);
-    if let Some(turn) = arguments.get("turn") {
-        undo_args.insert("turn".to_string(), turn.clone());
-    }
     Ok(bare(
         format!("Restore the thread \"{title}\"'s checkpoint"),
         vec!["The folder's files go back to it; Undo Revert takes that back.".to_string()],
@@ -521,10 +497,6 @@ fn thread_restore(
             Request::RestoreCheckpoint { thread_id, scope },
             json!({"restored": true}),
         ),
-        Undo::Call {
-            name: "agentz_thread_undo_revert",
-            arguments: undo_args,
-        },
     ))
 }
 
@@ -543,7 +515,6 @@ fn thread_undo_revert(
             Request::UndoRevert { thread_id, scope },
             json!({"reverted": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -567,7 +538,6 @@ fn thread_switch_branch(
             },
             json!({"branch": branch}),
         ),
-        Undo::None,
     ))
 }
 
@@ -606,7 +576,6 @@ fn thread_commit(
                 );
             },
         ),
-        Undo::None,
     );
     // Pushing sends the work out — always confirmed.
     action.must_ask = push;
@@ -634,13 +603,6 @@ fn thread_continue_at_reset(
             Request::ContinueAtReset { thread_id, on },
             json!({"continuesAtReset": on}),
         ),
-        Undo::Call {
-            name: "agentz_thread_continue_at_reset",
-            arguments: Map::from_iter([
-                ("threadId".to_string(), json!(thread_id.0)),
-                ("on".to_string(), json!(!on)),
-            ]),
-        },
     ))
 }
 
@@ -655,7 +617,6 @@ fn thread_retry(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             Request::RetryMessage(ConnectionId::Thread(thread_id)),
             json!({"retried": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -673,7 +634,6 @@ fn thread_retry_session(
             Request::RetrySession(ConnectionId::Thread(thread_id)),
             json!({"retried": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -691,7 +651,6 @@ fn thread_reload(
             Request::Reload(ConnectionId::Thread(thread_id)),
             json!({"reloaded": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -717,7 +676,6 @@ fn thread_open_in_editor(
             },
             json!({"opened": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -752,7 +710,6 @@ fn space_action(summary: String, target: String, space_request: SpaceRequest) ->
         Vec::new(),
         target,
         request(Request::Spaces(space_request), json!({"done": true})),
-        Undo::None,
     )
 }
 

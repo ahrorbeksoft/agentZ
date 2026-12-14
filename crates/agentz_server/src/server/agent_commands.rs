@@ -220,7 +220,7 @@ impl Server {
         &mut self,
         agent_id: AgentId,
         account: Option<AccountId>,
-        owner: ClientId,
+        owner: Option<ClientId>,
     ) -> u64 {
         let login_session_id = self.next_login_session_id;
         self.next_login_session_id += 1;

@@ -13,8 +13,8 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::{ConnectionId, Request, Response};
 
 use super::{
-    CatalogAction, Failure, Finish, Server, Start, Tool, Undo, arg, bare, failure, invalid,
-    request, request_then,
+    CatalogAction, Failure, Finish, Server, Start, Tool, arg, bare, failure, invalid, request,
+    request_then,
 };
 
 /// The accounts tools' [`CatalogAction`], or `None` for another area's.
@@ -124,13 +124,7 @@ fn account_list(server: &Server) -> Result<CatalogAction, Failure> {
             })),
         );
     });
-    Ok(bare(
-        String::new(),
-        Vec::new(),
-        String::new(),
-        start,
-        Undo::None,
-    ))
+    Ok(bare(String::new(), Vec::new(), String::new(), start))
 }
 
 fn account_add(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
@@ -159,20 +153,6 @@ fn account_add(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
                 );
             },
         ),
-        Undo::FromResult(Box::new(|result| {
-            result
-                .get("account")
-                .and_then(Value::as_u64)
-                .map(|account| {
-                    (
-                        "agentz_account_remove" as &'static str,
-                        Map::from_iter([
-                            ("agentId".to_string(), result["agentId"].clone()),
-                            ("account".to_string(), json!(account)),
-                        ]),
-                    )
-                })
-        })),
     ))
 }
 
@@ -183,34 +163,18 @@ fn account_rename(
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
     let name = arg::text(arguments, "name");
-    let previous = server
-        .accounts
-        .get(&agent_id)
-        .account(account)
-        .and_then(|account| account.choices.label.clone());
     Ok(bare(
         format!("Rename {agent_id}'s account {account} to \"{name}\""),
         Vec::new(),
         format!("agentz_account_rename:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account: Some(account),
                 change: AccountChange::Rename(Some(name.clone())),
             },
             json!({"renamed": name}),
         ),
-        Undo::Call {
-            name: "agentz_account_rename",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.0)),
-                (
-                    "name".to_string(),
-                    json!(previous.unwrap_or_else(|| account.to_string())),
-                ),
-            ]),
-        },
     ))
 }
 
@@ -220,17 +184,6 @@ fn account_make_default(
 ) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     let account = account(server, &agent_id, arguments)?;
-    let previous = server.accounts.get(&agent_id).default_account;
-    let undo = match previous {
-        Some(previous) => Undo::Call {
-            name: "agentz_account_make_default",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(previous.0)),
-            ]),
-        },
-        None => Undo::None,
-    };
     Ok(bare(
         format!(
             "Make {} {agent_id}'s account for new threads",
@@ -240,13 +193,12 @@ fn account_make_default(
         format!("agentz_account_make_default:{agent_id}:{account:?}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
                 change: AccountChange::MakeDefault,
             },
             json!({"default": account.map(|id| id.0)}),
         ),
-        undo,
     ))
 }
 
@@ -257,11 +209,6 @@ fn account_color(
     let agent_id = agent(server, arguments)?;
     let account = account_named(server, &agent_id, arguments)?;
     let color = arg::opt_text(arguments, "color");
-    let previous = server
-        .accounts
-        .get(&agent_id)
-        .account(account)
-        .and_then(|account| account.choices.color.clone());
     Ok(bare(
         format!(
             "Color {agent_id}'s account {account} {}",
@@ -271,20 +218,12 @@ fn account_color(
         format!("agentz_account_color:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account: Some(account),
                 change: AccountChange::SetColor(color.clone()),
             },
             json!({"color": color}),
         ),
-        Undo::Call {
-            name: "agentz_account_color",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.0)),
-                ("color".to_string(), json!(previous)),
-            ]),
-        },
     ))
 }
 
@@ -299,38 +238,18 @@ fn account_at_limit(
         "continue_at_reset" => AtLimit::ContinueAtReset,
         other => return Err(invalid(format!("atLimit can't be {other}."))),
     };
-    let previous = server
-        .accounts
-        .get(&agent_id)
-        .account(account)
-        .map(|account| account.choices.at_limit);
-    let undo = match previous {
-        Some(previous) => Undo::Call {
-            name: "agentz_account_at_limit",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.0)),
-                (
-                    "atLimit".to_string(),
-                    serde_json::to_value(previous).unwrap_or_default(),
-                ),
-            ]),
-        },
-        None => Undo::None,
-    };
     Ok(bare(
         format!("Set what {agent_id}'s account {account} does at its limit to {at_limit:?}"),
         Vec::new(),
         format!("agentz_account_at_limit:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account: Some(account),
                 change: AccountChange::SetAtLimit(at_limit),
             },
             json!({"atLimit": at_limit}),
         ),
-        undo,
     ))
 }
 
@@ -372,13 +291,12 @@ fn account_copy_settings(
         format!("agentz_account_copy_settings:{agent_id}:{account}"),
         request(
             Request::CopyAccountSettings {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
                 from,
             },
             json!({"copied": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -397,12 +315,11 @@ fn account_refresh_usage(
         format!("agentz_account_refresh_usage:{agent_id}:{account:?}"),
         request(
             Request::RefreshUsage {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
             },
             json!({"refreshed": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -422,12 +339,11 @@ fn account_use_limit_reset(
         format!("agentz_account_use_limit_reset:{agent_id}:{account:?}"),
         request(
             Request::UseLimitReset {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
             },
             json!({"reset": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -517,7 +433,6 @@ fn account_log_out(
         ],
         format!("agentz_account_log_out:{agent_id}:{account:?}"),
         start,
-        Undo::None,
     ))
 }
 
@@ -558,12 +473,11 @@ fn account_remove(
         format!("agentz_account_remove:{agent_id}:{account}"),
         request(
             Request::RemoveAccount {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
             },
             json!({"removed": account.0}),
         ),
-        Undo::None,
     ))
 }
 
@@ -624,10 +538,9 @@ fn account_defaults(
         Vec::new(),
         format!("agentz_account_defaults:{agent_id}"),
         request(
-            settings_request(agent_id.clone(), target, change),
+            settings_request(agent_id, target, change),
             json!({"defaults": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -646,14 +559,9 @@ fn account_models(
         Vec::new(),
         format!("agentz_account_models:{agent_id}"),
         request(
-            settings_request(
-                agent_id.clone(),
-                target,
-                AgentSettingsChange::SetModels(models),
-            ),
+            settings_request(agent_id, target, AgentSettingsChange::SetModels(models)),
             json!({"models": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -704,7 +612,7 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             .map(|shared| shared.env.clone())
             .unwrap_or_default(),
     };
-    let mut env = current.clone();
+    let mut env = current;
     for key in &remove {
         env.remove(key);
     }
@@ -719,36 +627,14 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .map(|key| format!("{key} set"))
         .chain(remove.iter().map(|key| format!("{key} removed")))
         .collect();
-    // An undo can only take away what it added — what it overwrote or removed is gone
-    // without keeping the old values, which may be sensitive, so there is none then.
-    let undo = if remove.is_empty() && add.keys().all(|key| !current.contains_key(key)) {
-        Undo::Call {
-            name: "agentz_account_env",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                (
-                    "account".to_string(),
-                    arguments.get("account").cloned().unwrap_or(Value::Null),
-                ),
-                (
-                    "scope".to_string(),
-                    arguments.get("scope").cloned().unwrap_or(Value::Null),
-                ),
-                ("remove".to_string(), json!(add.keys().collect::<Vec<_>>())),
-            ]),
-        }
-    } else {
-        Undo::None
-    };
     Ok(bare(
         format!("Change {agent_id}'s environment"),
-        vec![format!("{}", changes.join(", "))],
+        vec![changes.join(", ")],
         format!("agentz_account_env:{agent_id}"),
         request(
-            settings_request(agent_id.clone(), target, AgentSettingsChange::SetEnv(env)),
+            settings_request(agent_id, target, AgentSettingsChange::SetEnv(env)),
             json!({"env": true}),
         ),
-        undo,
     ))
 }
 
@@ -778,21 +664,12 @@ fn account_use_shared(
         format!("agentz_account_use_shared:{agent_id}:{account:?}"),
         request(
             Request::UseSharedAccountSettings {
-                agent_id: agent_id.clone(),
+                agent_id: agent_id,
                 account,
                 section,
                 on,
             },
             json!({"useShared": on}),
         ),
-        Undo::Call {
-            name: "agentz_account_use_shared",
-            arguments: Map::from_iter([
-                ("agentId".to_string(), json!(agent_id.to_string())),
-                ("account".to_string(), json!(account.map(|id| id.0))),
-                ("section".to_string(), arguments["section"].clone()),
-                ("on".to_string(), json!(!on)),
-            ]),
-        },
     ))
 }

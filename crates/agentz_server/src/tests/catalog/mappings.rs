@@ -1,11 +1,10 @@
 //! Schema/handler parity: real catalog calls through `call_tool` — a project renamed by
 //! its number, a custom agent's command as a string, server-kept settings, a local cleanup
-//! rule, innocuous environment entries, the app's setting write and its checked undo, an
-//! added account's id, a bad copy source, the safe MCP projection, and a superseded undo.
+//! rule, innocuous environment entries, the app's setting write, an added account's id, a
+//! bad copy source and the safe MCP projection.
 
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::setup::{AppCall, SharedCall, ToolOrigin};
-use agentz_protocol::thread::SetupAnswer;
 
 use super::app_calls::{app_result, next_app_call, peers, the_app};
 use super::*;
@@ -38,7 +37,7 @@ async fn a_project_renames_by_its_number() {
         .await;
     assert!(!renamed.is_error, "{}", renamed.value);
     assert_eq!(renamed.value["renamed"], json!("Renamed Project"));
-    assert_eq!(renamed.value["canUndo"], json!(true));
+    assert!(renamed.value["activityId"].is_u64());
 
     // A text id and an unknown number are refused, not silently ignored.
     for arguments in [
@@ -79,7 +78,7 @@ async fn a_custom_agent_saves_a_string_command() {
         .await;
     assert!(!saved.is_error, "{}", saved.value);
     let agent_id = saved.value["agentId"].as_str().expect("the agent's id");
-    assert_eq!(saved.value["canUndo"], json!(true));
+    assert_eq!(saved.value["setting"], json!("Settings › Agents"));
 
     let listed = client
         .call_tool(caller, "agentz_agent_list", json!({}))
@@ -166,10 +165,10 @@ async fn environment_entries_take_innocuous_names_only() {
     assert_eq!(refused.value["code"], json!("capability_denied"));
 }
 
-/// An app setting write answers the previous value, and the user's undo writes it back
-/// guarded by the value the write left — never over a setting that moved on.
+/// An app setting write goes to the app as the key and value, and the change logs where
+/// it shows: the page the setting is on.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_setting_writes_and_undoes_with_expected() {
+async fn an_app_setting_writes_through_the_app() {
     let Some(server) = catalog_server() else {
         return;
     };
@@ -186,83 +185,23 @@ async fn an_app_setting_writes_and_undoes_with_expected() {
     )
     .await;
     let (call_id, call) = next_app_call(&mut app).await;
-    let AppCall::SetSetting {
-        key,
-        value,
-        expected,
-    } = &call
-    else {
+    let AppCall::SetSetting { key, value } = &call else {
         panic!("a SetSetting call: {call:?}");
     };
     assert_eq!(key, "text_size");
     assert_eq!(value, &json!(20));
-    assert_eq!(expected, &None);
     app.ok(Request::AppCallResult {
         call_id,
-        result: app_result(json!({"key": "text_size", "value": 20, "previous": 14})),
+        result: app_result(json!({"key": "text_size", "value": 20})),
     })
     .await;
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
-    let activity_id = result.value["activityId"].as_u64().expect("activityId");
-
-    // The user's undo writes the previous value back, expected-checked.
-    let undo_id = app.next_id;
-    app.next_id += 1;
-    write_message(
-        &mut app.writer,
-        &ClientMessage::Request {
-            id: undo_id,
-            request: Request::UndoActivity(activity_id),
-        },
-    )
-    .await
-    .expect("request");
-    let (call_id, call) = next_app_call(&mut app).await;
-    let AppCall::SetSetting {
-        key,
-        value,
-        expected,
-    } = &call
-    else {
-        panic!("the undo's SetSetting: {call:?}");
-    };
-    assert_eq!(key, "text_size");
-    assert_eq!(value, &json!(14));
-    assert_eq!(expected, &Some(json!(20)));
-    // Answering the call lands the undo's own response too — either may come first.
-    let ack_id = app.next_id;
-    app.next_id += 1;
-    write_message(
-        &mut app.writer,
-        &ClientMessage::Request {
-            id: ack_id,
-            request: Request::AppCallResult {
-                call_id,
-                result: app_result(json!({"key": "text_size", "value": 14, "previous": 20})),
-            },
-        },
-    )
-    .await
-    .expect("request");
-    tokio::time::timeout(TIMEOUT, async {
-        loop {
-            match app.next_message().await {
-                ServerMessage::Response { id, result } if id == undo_id => {
-                    assert_eq!(result.expect("the undo's response"), Response::Ok);
-                    return;
-                }
-                ServerMessage::Response { id, .. } if id == ack_id => {}
-                ServerMessage::Event(event) => app.apply(event),
-                message => panic!("unexpected message: {message:?}"),
-            }
-        }
-    })
-    .await
-    .expect("the undo answered");
+    assert!(result.value["activityId"].is_u64());
+    assert_eq!(result.value["setting"], json!("Settings › Appearance"));
 }
 
-/// `agentz_account_add` reports the new account's number and its agent for the undo.
+/// `agentz_account_add` reports the new account's number and its agent.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_added_account_reports_its_id() {
     let Some(server) = catalog_server() else {
@@ -278,7 +217,7 @@ async fn an_added_account_reports_its_id() {
     assert!(!added.is_error, "{}", added.value);
     assert_eq!(added.value["agentId"], json!("mock"));
     assert_eq!(added.value["account"], json!(2));
-    assert_eq!(added.value["canUndo"], json!(true));
+    assert_eq!(added.value["setting"], json!("Settings › Agents › mock"));
 }
 
 /// `from` must say where settings come from: "nothing" copies the agent's own files, a
@@ -392,60 +331,6 @@ async fn mcp_lists_never_carry_secret_values() {
     .await;
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
-}
-
-/// A later change of the same thing supersedes the earlier undo: deleting the skill a
-/// create's inverse would remove clears that inverse, so the create can't be undone over
-/// a recreated skill.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_superseded_undo_is_dead() {
-    let Some(server) = catalog_server() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    let thread_id = client.create_thread(&server).await;
-    let caller = tool_token(&server, thread_id).await;
-    let mut app = the_app(&server, peers(Vec::new())).await;
-    let connection = ConnectionId::Thread(thread_id);
-    app.subscribe_thread(connection).await;
-
-    let created = client
-        .call_tool(
-            caller.clone(),
-            "agentz_skill_create",
-            json!({"name": "doomed", "description": "d", "body": "b"}),
-        )
-        .await;
-    let activity_id = created.value["activityId"].as_u64().expect("activityId");
-    assert_eq!(created.value["canUndo"], json!(true));
-
-    // The delete asks; the user allows it.
-    let id = call_started(
-        &mut client,
-        caller.clone(),
-        "agentz_skill_delete",
-        json!({"name": "doomed"}),
-    )
-    .await;
-    let card_id = wait_for_card(&mut app, connection).await;
-    app.ok(Request::AnswerSetupCard {
-        thread_id,
-        id: card_id,
-        answer: SetupAnswer::Allow,
-    })
-    .await;
-    let result = call_answered(&mut client, id).await;
-    assert!(!result.is_error, "{}", result.value);
-
-    // The create's inverse — deleting "doomed" again — is dead: the delete superseded it.
-    let stale = client
-        .call_tool(
-            caller,
-            "agentz_activity_undo",
-            json!({"activityId": activity_id}),
-        )
-        .await;
-    assert!(stale.is_error, "{}", stale.value);
 }
 
 /// A remote read needs no credential — reads ask nothing — while the relayed target never

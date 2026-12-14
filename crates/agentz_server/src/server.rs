@@ -209,7 +209,9 @@ impl Client {
 struct LoginSession {
     agent_id: AgentId,
     account: Option<AccountId>,
-    owner: ClientId,
+    /// The client that opened it, which closes with it; `None` for a login card's, which
+    /// lives as long as its card whoever answers it.
+    owner: Option<ClientId>,
     thread: AgentThread,
 }
 

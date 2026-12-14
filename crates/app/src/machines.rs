@@ -491,7 +491,7 @@ impl Machines {
                         call_id,
                         call,
                         from,
-                    } => this.app_call(client.clone(), *call_id, call.clone(), from.clone(), cx),
+                    } => this.app_call(client, *call_id, call.clone(), from.clone(), cx),
                     ServerClientEvent::ActivityChanged => {}
                     ServerClientEvent::PaneNeedsAttention(pane, status) => {
                         cx.emit(MachinesEvent::PaneNeedsAttention(

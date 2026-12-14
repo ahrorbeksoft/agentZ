@@ -15,36 +15,20 @@ pub(super) fn get_setting(key: &str, cx: &App) -> Result<Value> {
     Ok(json!({key: value}))
 }
 
-/// Writes one whitelisted key, refusing when `expected` says the setting no longer holds
-/// what the caller undid from. Answers the previous value for the log's undo, and
-/// `Machines`' settings subscription pushes what servers follow as it does for the
-/// Settings page.
-pub(super) fn set_setting(
-    key: &str,
-    value: Value,
-    expected: Option<Value>,
-    cx: &mut App,
-) -> Result<Value> {
+/// Writes one whitelisted key; `Machines`' settings subscription pushes what servers follow
+/// as it does for the Settings page.
+pub(super) fn set_setting(key: &str, value: Value, cx: &mut App) -> Result<Value> {
     check_setting_range(key, &value)?;
     let store = AppSettingsStore::global(cx);
     let mut outcome = None;
     store.update(cx, |store, cx| {
         store.update(
-            |settings| {
-                outcome = Some((|| {
-                    if let Some(expected) = &expected
-                        && read_setting(settings, key)? != *expected
-                    {
-                        bail!("{key} changed since; refusing to undo over it");
-                    }
-                    write_setting(settings, key, value.clone())
-                })());
-            },
+            |settings| outcome = Some(write_setting(settings, key, value.clone())),
             cx,
         )
     });
-    let previous = outcome.context("the setting wasn't written")??;
-    Ok(json!({"key": key, "value": value, "previous": previous}))
+    outcome.context("the setting wasn't written")??;
+    Ok(json!({"key": key, "value": value}))
 }
 
 /// The AppSettings keys a catalog call may read and write — each an exact field name; never
@@ -60,14 +44,13 @@ macro_rules! setting_keys {
             }
         }
 
-        /// Sets the field, answering the previous value for the undo to keep.
-        fn write_setting(settings: &mut AppSettings, key: &str, value: Value) -> Result<Value> {
+        /// Sets the field.
+        fn write_setting(settings: &mut AppSettings, key: &str, value: Value) -> Result<()> {
             match key {
                 $($name => {
-                    let new = serde_json::from_value(value)
+                    settings.$field = serde_json::from_value(value)
                         .with_context(|| format!("{key}'s value doesn't fit the setting"))?;
-                    let previous = std::mem::replace(&mut settings.$field, new);
-                    serde_json::to_value(&previous).context("reading it back")
+                    Ok(())
                 })*
                 _ => Err(anyhow!("there's no app setting {key}")),
             }
@@ -153,15 +136,13 @@ mod tests {
     use super::*;
 
     /// Only the whitelisted fields write — never `machines`' SSH targets or `shared`'s raw
-    /// values — and a written setting answers the value it had, for the log's undo.
+    /// values.
     #[test]
     fn only_the_whitelisted_settings_write() {
         let mut settings = AppSettings::default();
-        let previous = write_setting(&mut settings, "sound_volume", json!(0.25)).ok();
-        assert_eq!(previous, Some(json!(1.0)));
+        assert!(write_setting(&mut settings, "sound_volume", json!(0.25)).is_ok());
         assert_eq!(settings.sound_volume, 0.25);
-        let previous = write_setting(&mut settings, "show_thinking", json!(true)).ok();
-        assert_eq!(previous, Some(json!(false)));
+        assert!(write_setting(&mut settings, "show_thinking", json!(true)).is_ok());
         assert!(settings.show_thinking);
 
         for key in [

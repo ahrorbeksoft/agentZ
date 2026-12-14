@@ -420,6 +420,15 @@ pub enum Request {
         id: u64,
         answer: crate::thread::SetupAnswer,
     },
+    /// A login card's browser callback address the user pasted, which a web client can't
+    /// reach itself: the server replays it against the loopback listener the agent's login
+    /// opened, validating it against that login page's redirect target first. Only the app
+    /// may send it, only while the card's login session waits.
+    CompleteSetupLogin {
+        thread_id: ThreadId,
+        id: u64,
+        address: String,
+    },
     /// The app's answer to an [`Event::AppCall`]: only the client the call went to may send
     /// it.
     AppCallResult {
@@ -439,9 +448,6 @@ pub enum Request {
     Activity {
         since: Option<u64>,
     },
-    /// Takes a logged change back, once: [`crate::setup::Activity`]'s `id`. App clients
-    /// only.
-    UndoActivity(u64),
     /// Stops a local server a thread started ([`projects::LocalServer`]): its job, and its
     /// process if it doesn't end in a few seconds.
     StopLocalServer {

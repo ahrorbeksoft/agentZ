@@ -16,7 +16,7 @@ use projects::ThreadOrder;
 use agentz_protocol::setup::APP_SETTING_KEYS;
 
 use super::{
-    CatalogAction, Failure, Server, Tool, Undo, arg, bare, failure, invalid, request, request_then,
+    CatalogAction, Failure, Server, Tool, arg, bare, failure, invalid, request, request_then,
     via_app,
 };
 
@@ -29,7 +29,7 @@ pub(super) fn action(
     match tool.name {
         "agentz_settings_get" => Some(settings_get(server, arguments)),
         "agentz_settings_set" => Some(settings_set(server, arguments)),
-        "agentz_terminal_shell" => Some(terminal_shell(server, arguments)),
+        "agentz_terminal_shell" => Some(terminal_shell(arguments)),
         "agentz_title_generation_set" => Some(title_generation_set(server, arguments)),
         "agentz_storage_status" => Some(storage_status()),
         "agentz_cleanup_rules" => Some(cleanup_rules(server, arguments)),
@@ -43,7 +43,7 @@ pub(super) fn action(
         "agentz_model_price" => Some(model_price(server, arguments)),
         "agentz_artifact_delete" => Some(artifact_delete(server, arguments)),
         "agentz_activity_list" => Some(activity_list(server, arguments)),
-        "agentz_thread_order" => Some(thread_order(server, arguments)),
+        "agentz_thread_order" => Some(thread_order(arguments)),
         _ => None,
     }
 }
@@ -127,7 +127,6 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         Box::new(move |server: &mut Server, finish| {
             finish(server, Ok(json!({"key": key, "value": value})));
         }),
-        Undo::None,
     ))
 }
 
@@ -137,17 +136,17 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         return Err(invalid("value is required (null clears what takes it)."));
     }
     let value = arguments["value"].clone();
-    // The server-kept keys route to the dedicated actions, so their checks and inverses run.
+    // The server-kept keys route to the dedicated actions, so their own checks run.
     match key.as_str() {
         "thread_order" => {
             let mut routed = Map::new();
             routed.insert("order".to_string(), value);
-            return thread_order(server, &routed);
+            return thread_order(&routed);
         }
         "terminal_shell" => {
             let mut routed = Map::new();
             routed.insert("shell".to_string(), value);
-            return terminal_shell(server, &routed);
+            return terminal_shell(&routed);
         }
         "title_generation" => {
             let Some(patch) = value.as_object() else {
@@ -174,53 +173,26 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             "key must be one of the app's settings or {SERVER_KEYS:?}."
         )));
     }
-    let expected = arguments.get("expected").cloned();
     let _ = server;
-    let mut action = via_app(
+    let action = via_app(
         format!("Set the app's {key}"),
         vec![
             "The app's own setting changes on the device the app runs on and is pushed to the machines that follow it.".to_string(),
         ],
         format!("agentz_settings_set:{key}"),
         AppCall::SetSetting {
-            key: key.clone(),
+            key: key,
             value,
-            expected,
         },
         None,
     );
-    // The app answers with the previous value; undo writes it back, checked against what
-    // this write left so a setting that moved on isn't clobbered.
-    action.undo = Undo::FromResult(Box::new(|result| {
-        let previous = result.get("previous")?.clone();
-        let value = result.get("value")?.clone();
-        let key = result.get("key")?.as_str()?.to_string();
-        Some((
-            "agentz_settings_set",
-            Map::from_iter([
-                ("key".to_string(), json!(key)),
-                ("value".to_string(), previous),
-                ("expected".to_string(), value),
-            ]),
-        ))
-    }));
     Ok(action)
 }
 
-fn terminal_shell(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn terminal_shell(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let shell = arguments.get("shell").cloned().unwrap_or(Value::Null);
     let shell: Option<agentz_protocol::terminal::TerminalShell> =
         serde_json::from_value(shell).map_err(|error| invalid(format!("shell: {error}")))?;
-    let undo = Undo::Call {
-        name: "agentz_terminal_shell",
-        arguments: Map::from_iter([(
-            "shell".to_string(),
-            serde_json::to_value(&server.chosen_shell).unwrap_or_default(),
-        )]),
-    };
     Ok(bare(
         "Set the terminal's shell".to_string(),
         Vec::new(),
@@ -240,7 +212,6 @@ fn terminal_shell(
                 );
             },
         ),
-        undo,
     ))
 }
 
@@ -280,7 +251,6 @@ fn title_generation_set(
             Request::SetTitleGeneration(parsed),
             json!({"set": "titleGeneration"}),
         ),
-        Undo::None,
     ))
 }
 
@@ -305,7 +275,6 @@ fn storage_status() -> Result<CatalogAction, Failure> {
                 })),
             );
         }),
-        Undo::None,
     ))
 }
 
@@ -328,7 +297,6 @@ fn cleanup_rules(
             None,
         ));
     }
-    let previous = server.storage.cleanup.rules.clone();
     Ok(bare(
         "Set this machine's cleanup rules".to_string(),
         vec![
@@ -339,13 +307,6 @@ fn cleanup_rules(
             Request::SetCleanupRules(parsed),
             json!({"set": "cleanupRules"}),
         ),
-        Undo::Call {
-            name: "agentz_cleanup_rules",
-            arguments: Map::from_iter([(
-                "rules".to_string(),
-                serde_json::to_value(previous).unwrap_or_default(),
-            )]),
-        },
     ))
 }
 
@@ -355,7 +316,6 @@ fn clean_up_now() -> Result<CatalogAction, Failure> {
         Vec::new(),
         "agentz_clean_up_now".to_string(),
         request(Request::CleanUpNow, json!({"cleaned": true})),
-        Undo::None,
     ))
 }
 
@@ -389,7 +349,6 @@ fn clean_build_output(
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -409,7 +368,6 @@ fn storage_clear(
         Vec::new(),
         format!("agentz_storage_clear:{cache:?}"),
         request(Request::ClearStorage(cache), json!({"cleared": true})),
-        Undo::None,
     ))
 }
 
@@ -434,10 +392,6 @@ fn project_rename(
     let project_id = project(server, arguments)?;
     // An empty or missing name goes back to the folder's — the app's "reset".
     let name = arg::opt_text(arguments, "name").unwrap_or_default();
-    let previous = server
-        .projects
-        .project(project_id)
-        .and_then(|project| project.custom_name.clone());
     Ok(bare(
         match name.is_empty() {
             true => "Reset the project's name".to_string(),
@@ -452,13 +406,6 @@ fn project_rename(
             },
             json!({"renamed": name}),
         ),
-        Undo::Call {
-            name: "agentz_project_rename",
-            arguments: Map::from_iter([
-                ("project".to_string(), json!(project_id.0)),
-                ("name".to_string(), json!(previous.unwrap_or_default())),
-            ]),
-        },
     ))
 }
 
@@ -475,7 +422,6 @@ fn project_icon(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             Request::SetProjectIcon { project_id, icon },
             json!({"set": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -501,7 +447,6 @@ fn workspace_remove(
             },
             json!({"removed": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -565,7 +510,6 @@ fn usage_stats(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
                 );
             },
         ),
-        Undo::None,
     ))
 }
 
@@ -608,7 +552,6 @@ fn model_price(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             Request::SetModelPrice { model, price },
             json!({"set": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -626,7 +569,6 @@ fn artifact_delete(
             Request::DeleteArtifact(ArtifactId(id)),
             json!({"deleted": true}),
         ),
-        Undo::None,
     ))
 }
 
@@ -652,31 +594,19 @@ fn activity_list(
                 })),
             );
         }),
-        Undo::None,
     ))
 }
 
-fn thread_order(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+fn thread_order(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let order = match arg::text(arguments, "order").as_str() {
         "last_activity" => ThreadOrder::LastActivity,
         "created" => ThreadOrder::Created,
         other => return Err(invalid(format!("order can't be {other}."))),
     };
-    let previous = server.projects.thread_order();
     Ok(bare(
         format!("Order threads by {order:?}"),
         Vec::new(),
         "agentz_thread_order".to_string(),
         request(Request::SetThreadOrder(order), json!({"order": true})),
-        Undo::Call {
-            name: "agentz_thread_order",
-            arguments: Map::from_iter([(
-                "order".to_string(),
-                match previous {
-                    ThreadOrder::LastActivity => json!("last_activity"),
-                    ThreadOrder::Created => json!("created"),
-                },
-            )]),
-        },
     ))
 }

@@ -22,8 +22,7 @@ pub(super) struct Tool {
     pub schema: Value,
 }
 
-/// What a call must pass before the action runs (the design's topic 10 A; the `Login` and
-/// `McpSignIn` card kinds come with their tools in a later slice).
+/// What a call must pass before the action runs (the design's topic 10 A).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tier {
     /// Any caller may read, credential or none.
@@ -32,6 +31,9 @@ pub(super) enum Tier {
     Runs,
     /// The user confirms the change in a card first.
     Asks,
+    /// The card is the yes and the user does the step in it: a login, an MCP sign-in, a
+    /// pairing (`tools/setup/interactive.rs`). Only on the thread's own machine.
+    Card,
 }
 
 /// Ends each description, so it can't invite unasked changes.
@@ -499,6 +501,13 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["name"],
         ),
         tool(
+            "agentz_mcp_server_sign_in",
+            Tier::Card,
+            "Ask the user to sign in to a remote MCP server that needs it, in a card in the thread with the server's page.",
+            json!({"name": text(), "scope": scope()}),
+            &["name"],
+        ),
+        tool(
             "agentz_mcp_server_keep_off",
             Tier::Runs,
             "Keep an MCP server off an account's sessions on this machine.",
@@ -563,6 +572,13 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["agentId", "account"],
         ),
         tool(
+            "agentz_account_login",
+            Tier::Card,
+            "Ask the user to sign an account in, in a card in the thread; waits for them. Agents never see the login.",
+            json!({"agentId": agent_id(), "account": account(true)}),
+            &["agentId", "account"],
+        ),
+        tool(
             "agentz_account_long_lived_login",
             Tier::Asks,
             "Run the account's long-lived login setup again (Claude's setup-token), which shares one login with every machine it syncs to.",
@@ -599,6 +615,13 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "trustTailscale": boolean(),
                 "httpsExit": boolean(),
             }),
+            &[],
+        ),
+        tool(
+            "agentz_device_pair",
+            Tier::Card,
+            "Ask the user to pair a device or browser with this machine; the card shows them the code, never the agent.",
+            json!({"browsers": boolean()}),
             &[],
         ),
         tool(
@@ -1071,9 +1094,6 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "key": setting_key(),
                 "value": any(),
-                "expected": {
-                    "description": "For undo only: refuse when the setting no longer holds this value.",
-                },
                 "scope": scope(),
             }),
             &["key"],
@@ -1102,16 +1122,9 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_activity_list",
             Tier::Read,
-            "What agents changed lately: each one's thread, tool, summary, whether the user confirmed, and whether undo still works.",
+            "What agents changed lately: each one's thread, tool, summary, whether the user confirmed, and where in Settings it shows.",
             json!({"since": integer()}),
             &[],
-        ),
-        tool(
-            "agentz_activity_undo",
-            Tier::Runs,
-            "Take one logged change back, once, as its inverse — which asks again when the inverse does.",
-            json!({"activityId": integer()}),
-            &["activityId"],
         ),
     ]
 });
