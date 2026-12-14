@@ -12,7 +12,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
-use ui::{Tooltip, prelude::*};
+use ui::{ScrollAxes, Scrollbars, Tooltip, WithScrollbar as _, prelude::*};
 
 use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
 use super::super::{FlyoutKey, ModelPicker};
@@ -32,7 +32,11 @@ const FLYOUT_RISE: f32 = 6.;
 impl ModelPicker {
     /// Fixed 176 px right column, always bound to `options_target` so Favorites and Search
     /// keep the active model's Effort & Mode editable without resizing the card.
-    pub(super) fn render_right_column(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_right_column(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let border = cx.theme().colors().border;
         let surface_bg = cx.theme().colors().surface_background.opacity(0.45);
         let target = self.options_target(cx);
@@ -150,19 +154,32 @@ impl ModelPicker {
             .border_color(border)
             .child(header.when(is_dimmed, |header| header.opacity(0.5)))
             .child(
-                v_flex()
-                    .id("model-picker-options-body")
-                    .when(is_dimmed, |body| {
-                        body.debug_selector(|| "model-picker-options-dimmed".into())
-                            .opacity(0.5)
-                    })
+                // The scrollbar sits on this non-scrolling wrapper so it stays put.
+                div()
+                    .id("model-picker-options-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.options_scroll)
-                    .p(sized(LIST_PADDING))
-                    .gap(sized(LIST_GAP))
-                    .children(body_items),
+                    .child(
+                        v_flex()
+                            .id("model-picker-options-body")
+                            .debug_selector(|| "model-picker-options-body".into())
+                            .when(is_dimmed, |body| {
+                                body.debug_selector(|| "model-picker-options-dimmed".into())
+                                    .opacity(0.5)
+                            })
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.options_scroll)
+                            .p(sized(LIST_PADDING))
+                            .gap(sized(LIST_GAP))
+                            .children(body_items),
+                    )
+                    .custom_scrollbars(
+                        Scrollbars::always_visible(ScrollAxes::Vertical)
+                            .tracked_scroll_handle(&self.options_scroll),
+                        window,
+                        cx,
+                    ),
             )
             .into_any_element()
     }

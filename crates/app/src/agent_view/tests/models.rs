@@ -4,6 +4,7 @@
 use super::*;
 
 mod fusion;
+mod reads;
 mod tabs;
 
 use std::cell::RefCell;

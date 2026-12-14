@@ -319,6 +319,66 @@ fn opening_and_tabs_scroll_the_current_model_into_view(cx: &mut TestAppContext) 
     assert_eq!(fold.sidekick.expect("the flyout").choices.len(), 11);
 }
 
+/// A fusion model adds Sidekick to the right column: it overflows, and scrolling reaches
+/// Speed at its bottom.
+#[gpui::test]
+fn fusion_options_overflow_and_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = open_devin(2, cx);
+    let mut options = recording_options();
+    // Devin's mock offers low through max for a lead with none of its own, as the live
+    // fixture does; a fourth Thinking row is what takes the column past its fixed height.
+    for option in &mut options {
+        if option.id.0.as_ref() == "thought_level"
+            && let acp::SessionConfigKind::Select(select) = &mut option.kind
+            && let acp::SessionConfigSelectOptions::Ungrouped(choices) = &mut select.options
+        {
+            choices.insert(0, acp::SessionConfigSelectOption::new("low", "Low"));
+        }
+    }
+    install_devin(&view, options.clone(), |_| {}, cx);
+    offer_models(&view, options, cx);
+
+    click_on("who-answers", cx);
+    let max_offset = view.update(cx, |view, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("the picker")
+            .read(cx)
+            .options_scroll
+            .max_offset()
+            .y
+    });
+    assert!(max_offset > px(0.), "the right column overflows");
+
+    let body = cx
+        .debug_bounds("model-picker-options-body")
+        .expect("the options body");
+    let speed = cx
+        .debug_bounds("picker-setting-0-speed")
+        .expect("the Speed row");
+    assert!(speed.bottom() > body.bottom(), "{speed:?} {body:?}");
+
+    view.update(cx, |view, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("the picker")
+            .read(cx)
+            .options_scroll
+            .set_offset(gpui::point(px(0.), -max_offset));
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let speed = cx
+        .debug_bounds("picker-setting-0-speed")
+        .expect("the Speed row");
+    assert!(
+        speed.bottom() <= body.bottom() + px(1.),
+        "{speed:?} {body:?}"
+    );
+}
+
 /// The Sidekick flyout lists every sidekick the agent offers — the one the current lead
 /// can't pair with dimmed, inert — and an enabled pick sends the real pairing value and
 /// closes just the flyout.
