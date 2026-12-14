@@ -44,7 +44,7 @@ use gpui::{
 use parser::CodeBlockMetadata;
 use parser::{
     MarkdownEvent, MarkdownTag, MarkdownTagEnd, ParsedMetadataBlock, parse_links_only,
-    parse_markdown_with_options,
+    parse_markdown_with_punctuation,
 };
 use pulldown_cmark::{Alignment, BlockQuoteKind};
 use rope::Rope;
@@ -549,6 +549,9 @@ pub struct Markdown {
 
 #[derive(Clone, Copy, Default)]
 pub struct MarkdownOptions {
+    /// Shows quotes, dashes and dots as typed rather than curly quotes, dashes and an
+    /// ellipsis: for text a person typed, where a command or JSON must read as written.
+    pub plain_punctuation: bool,
     pub parse_links_only: bool,
     pub parse_html: bool,
     pub render_mermaid_diagrams: bool,
@@ -1330,6 +1333,7 @@ impl Markdown {
         let should_render_mermaid_diagrams = self.options.render_mermaid_diagrams;
         let should_parse_heading_slugs = self.options.parse_heading_slugs;
         let should_parse_metadata_blocks = self.options.render_metadata_blocks;
+        let smart_punctuation = !self.options.plain_punctuation;
         let language_registry = self.language_registry.clone();
         let fallback = self.fallback_code_block_language.clone();
 
@@ -1355,11 +1359,12 @@ impl Markdown {
                 );
             }
 
-            let parsed = parse_markdown_with_options(
+            let parsed = parse_markdown_with_punctuation(
                 &source,
                 should_parse_html,
                 should_parse_heading_slugs,
                 should_parse_metadata_blocks,
+                smart_punctuation,
             );
             let events = parsed.events;
             let language_names = parsed.language_names;
@@ -1769,11 +1774,12 @@ pub fn parse_non_rendered_source_ranges(
             ..Default::default()
         }
     } else {
-        let parsed = parse_markdown_with_options(
+        let parsed = parse_markdown_with_punctuation(
             source,
             options.parse_html,
             options.parse_heading_slugs,
             options.render_metadata_blocks,
+            !options.plain_punctuation,
         );
         ParsedMarkdown {
             events: Arc::from(parsed.events),

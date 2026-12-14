@@ -266,7 +266,13 @@ impl AgentView {
                 // An agent may replay a continued thread's first message with what it brought.
                 // Its images show where they are in it, as the composer's chips.
                 Entry::UserMessage(text) => {
-                    sync_markdown!((index, 0), trim_message_text(without_handoff(text)));
+                    keys.push((index, 0));
+                    self.sync_markdown_as(
+                        (index, 0),
+                        trim_message_text(without_handoff(text)),
+                        true,
+                        cx,
+                    );
                 }
                 Entry::AgentMessage(text) => {
                     for (part, piece) in message_pieces(text).into_iter().enumerate() {
@@ -391,6 +397,25 @@ impl AgentView {
     }
 
     pub(super) fn sync_markdown(&mut self, key: MarkdownKey, text: &str, cx: &mut Context<Self>) {
+        self.sync_markdown_as(key, text, false, cx);
+    }
+
+    fn sync_markdown_as(
+        &mut self,
+        key: MarkdownKey,
+        text: &str,
+        as_typed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .markdowns
+            .get(&key)
+            .is_some_and(|markdown| markdown.read(cx).options().plain_punctuation != as_typed)
+        {
+            self.markdowns.remove(&key);
+            self.markdown_subscriptions.remove(&key);
+            self.pending_markdown_appends.remove(&key);
+        }
         match self.markdowns.get(&key) {
             Some(markdown) => {
                 // Streamed text only grows, so most changes are an append.
@@ -417,6 +442,7 @@ impl AgentView {
                         None,
                         None,
                         MarkdownOptions {
+                            plain_punctuation: as_typed,
                             render_mermaid_diagrams: true,
                             // Folded turns, collapsed tool output and rows outside the
                             // virtual list don't lay this out, so they don't parse.

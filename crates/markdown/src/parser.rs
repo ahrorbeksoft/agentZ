@@ -273,11 +273,28 @@ fn yaml_frontmatter_candidate(text: &str) -> Option<&str> {
     None
 }
 
+#[cfg(test)]
 pub(crate) fn parse_markdown_with_options(
     text: &str,
     parse_html: bool,
     parse_heading_slugs: bool,
     parse_metadata_blocks: bool,
+) -> ParsedMarkdownData {
+    parse_markdown_with_punctuation(
+        text,
+        parse_html,
+        parse_heading_slugs,
+        parse_metadata_blocks,
+        true,
+    )
+}
+
+pub(crate) fn parse_markdown_with_punctuation(
+    text: &str,
+    parse_html: bool,
+    parse_heading_slugs: bool,
+    parse_metadata_blocks: bool,
+    smart_punctuation: bool,
 ) -> ParsedMarkdownData {
     let mut state = ParseState::default();
     let mut language_names = HashSet::default();
@@ -311,7 +328,12 @@ pub(crate) fn parse_markdown_with_options(
         }
     }
     let body_start = frontmatter.last().map_or(0, |(_, range)| range.end);
-    let parser = Parser::new_ext(&text[body_start..], PARSE_OPTIONS);
+    let parse_options = if smart_punctuation {
+        PARSE_OPTIONS
+    } else {
+        PARSE_OPTIONS.difference(Options::ENABLE_SMART_PUNCTUATION)
+    };
+    let parser = Parser::new_ext(&text[body_start..], parse_options);
     let mut link_definition_spans = parser
         .reference_definitions()
         .iter()
@@ -1482,6 +1504,24 @@ mod tests {
                 ..Default::default()
             }
         )
+    }
+
+    #[test]
+    fn test_plain_punctuation() {
+        let plain = parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, false);
+        assert!(
+            plain
+                .events
+                .iter()
+                .all(|(_, event)| !matches!(event, MarkdownEvent::SubstitutedText(_)))
+        );
+        let smart = parse_markdown_with_punctuation("\"a\" -- it's...", false, false, false, true);
+        assert!(
+            smart
+                .events
+                .iter()
+                .any(|(_, event)| matches!(event, MarkdownEvent::SubstitutedText(_)))
+        );
     }
 
     #[test]
