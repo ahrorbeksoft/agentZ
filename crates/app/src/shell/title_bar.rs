@@ -651,6 +651,14 @@ impl Shell {
         let title_bar_bg = colors.title_bar_background;
 
         if !account.is_signed_in() {
+            let tooltip = if matches!(
+                account.status(),
+                crate::user_account::SyncStatus::SessionExpired(_)
+            ) {
+                "Session expired — sign in again to sync"
+            } else {
+                "Sign in to sync machines & settings"
+            };
             return div()
                 .id("title-bar-account-signin")
                 .debug_selector(|| "title-bar-account-signin".into())
@@ -664,7 +672,7 @@ impl Shell {
                                 cx,
                             )
                         }))
-                        .tooltip(Tooltip::text("Sign in to sync machines & settings"))
+                        .tooltip(Tooltip::text(tooltip))
                         .child(
                             h_flex()
                                 .px_1()

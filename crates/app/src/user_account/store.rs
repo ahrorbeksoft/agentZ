@@ -14,7 +14,7 @@ use util::ResultExt as _;
 
 use super::api::{
     AccountApi, ChangePasswordRequest, ChangePasswordVault, DeviceSession, LoginRequest,
-    PutVaultResult, RegisterRequest, RemoteVault,
+    PutVaultResult, RegisterRequest, RemoteVault, is_unauthorized,
 };
 use super::crypto::{
     DEFAULT_KDF_ITERATIONS, decode_vault_key, decrypt_vault, derive_keys, encode_vault_key,
@@ -59,6 +59,7 @@ pub(crate) struct PendingFirstSync {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SyncStatus {
     SignedOut,
+    SessionExpired(String),
     Idle,
     Syncing,
     Synced { at: i64 },
@@ -97,6 +98,8 @@ pub(crate) struct UserAccountStore {
     applying_remote: bool,
     pending_push: Option<Task<()>>,
     _poll_task: Task<()>,
+    #[cfg(target_family = "wasm")]
+    _storage_task: Option<Task<()>>,
     _settings_subscription: Option<Subscription>,
 }
 
@@ -163,6 +166,13 @@ impl UserAccountStore {
             }
         });
 
+        #[cfg(target_family = "wasm")]
+        let storage_task = if persist {
+            watch_storage_session(cx)
+        } else {
+            None
+        };
+
         Self {
             api,
             persist,
@@ -175,6 +185,8 @@ impl UserAccountStore {
             applying_remote: false,
             pending_push: None,
             _poll_task: poll_task,
+            #[cfg(target_family = "wasm")]
+            _storage_task: storage_task,
             _settings_subscription: settings_subscription,
         }
     }
@@ -497,6 +509,83 @@ impl UserAccountStore {
         }
     }
 
+    fn handle_session_expired(&mut self, token: &str, message: String, cx: &mut Context<Self>) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.session_token == token)
+        {
+            return;
+        }
+        self.session = None;
+        self.pending_push = None;
+        self.last_remote_vault = None;
+        self.sessions.clear();
+        self.loading_sessions = false;
+        self.status = SyncStatus::SessionExpired(message);
+        if self.persist {
+            remove_session().log_err();
+        }
+        cx.notify();
+    }
+
+    #[cfg(any(target_family = "wasm", test))]
+    fn apply_external_session(
+        &mut self,
+        stored: Option<StoredAccountSession>,
+        cx: &mut Context<Self>,
+    ) {
+        match stored {
+            None => {
+                if self.session.is_none() {
+                    return;
+                }
+                self.session = None;
+                self.pending_push = None;
+                self.last_remote_vault = None;
+                self.sessions.clear();
+                self.loading_sessions = false;
+                self.status = SyncStatus::SignedOut;
+                cx.notify();
+            }
+            Some(next) => {
+                if let Some(current) = &mut self.session
+                    && current.session_token == next.session_token
+                {
+                    current.vault_key_b64 = next.vault_key_b64;
+                    current.last_revision = next.last_revision;
+                    current.last_synced_at = next.last_synced_at;
+                    current.categories = next.categories;
+                    current.removed_machines = next.removed_machines;
+                    if let Some(at) = next.last_synced_at
+                        && matches!(self.status, SyncStatus::Idle | SyncStatus::Synced { .. })
+                    {
+                        self.status = SyncStatus::Synced { at };
+                    }
+                    cx.notify();
+                    return;
+                }
+                self.pending_push = None;
+                self.last_remote_vault = None;
+                self.sessions.clear();
+                self.loading_sessions = false;
+                self.status = match next.last_synced_at {
+                    Some(at) => SyncStatus::Synced { at },
+                    None => SyncStatus::Idle,
+                };
+                self.session = Some(next);
+                cx.notify();
+                self.sync_now(cx);
+                self.refresh_sessions(cx);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_external_sign_out(&mut self, cx: &mut Context<Self>) {
+        self.apply_external_session(None, cx);
+    }
+
     pub(crate) fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
         let Some(token) = self.session.as_ref().map(|s| s.session_token.clone()) else {
             return;
@@ -508,10 +597,19 @@ impl UserAccountStore {
             let result = api.list_sessions(&token).await;
             let _ = this.update(cx, |this, cx| {
                 this.loading_sessions = false;
-                if let Ok(sessions) = result {
-                    this.sessions = sessions;
+                match result {
+                    Ok(sessions) => {
+                        this.sessions = sessions;
+                        cx.notify();
+                    }
+                    Err(error) if is_unauthorized(&error) => {
+                        this.handle_session_expired(&token, format!("{error:#}"), cx);
+                    }
+                    Err(error) => {
+                        log::warn!("failed to load account sessions: {error:#}");
+                        cx.notify();
+                    }
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -522,14 +620,24 @@ impl UserAccountStore {
             return;
         };
         let api = self.api.clone();
-        cx.spawn(async move |this, cx| {
-            if api.revoke_session(&token, &session_id).await.is_ok() {
-                let _ = this.update(cx, |this, cx| {
-                    this.sessions.retain(|s| s.id != session_id);
-                    cx.notify();
-                });
-            }
-        })
+        cx.spawn(
+            async move |this, cx| match api.revoke_session(&token, &session_id).await {
+                Ok(()) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.sessions.retain(|s| s.id != session_id);
+                        cx.notify();
+                    });
+                }
+                Err(error) if is_unauthorized(&error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.handle_session_expired(&token, format!("{error:#}"), cx);
+                    });
+                }
+                Err(error) => {
+                    log::warn!("failed to revoke account session: {error:#}");
+                }
+            },
+        )
         .detach();
     }
 
@@ -557,7 +665,18 @@ impl UserAccountStore {
                 derive_keys(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS).await?;
 
             // Fetch latest remote revision so we re-encrypt the most up-to-date vault.
-            let remote = api.get_vault(&session.session_token).await?;
+            let remote = match api.get_vault(&session.session_token).await {
+                Ok(remote) => remote,
+                Err(error) => {
+                    if is_unauthorized(&error) {
+                        let message = format!("{error:#}");
+                        let _ = this.update(cx, |this, cx| {
+                            this.handle_session_expired(&session.session_token, message, cx);
+                        });
+                    }
+                    return Err(error);
+                }
+            };
             let merged = match decrypt_remote_vault(&current_keys.vault_key, &remote).await? {
                 Some(remote_vault) => merge_vaults(&snapshot, &remote_vault),
                 None => snapshot,
@@ -614,8 +733,11 @@ impl UserAccountStore {
             return;
         }
         let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {
-            self.status = SyncStatus::Error("Stored vault key is invalid; sign in again.".into());
-            cx.notify();
+            self.handle_session_expired(
+                &session.session_token,
+                "Stored vault key is invalid; sign in again.".into(),
+                cx,
+            );
             return;
         };
         self.status = SyncStatus::Syncing;
@@ -686,7 +808,7 @@ impl UserAccountStore {
             .await;
 
             let _ = this.update(cx, |this, cx| {
-                this.finish_sync(outcome, cx);
+                this.finish_sync(&session.session_token, outcome, cx);
             });
         })
         .detach();
@@ -700,8 +822,11 @@ impl UserAccountStore {
             return;
         }
         let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {
-            self.status = SyncStatus::Error("Stored vault key is invalid; sign in again.".into());
-            cx.notify();
+            self.handle_session_expired(
+                &session.session_token,
+                "Stored vault key is invalid; sign in again.".into(),
+                cx,
+            );
             return;
         };
         self.status = SyncStatus::Syncing;
@@ -746,7 +871,7 @@ impl UserAccountStore {
             .await;
 
             let _ = this.update(cx, |this, cx| {
-                this.finish_sync(outcome, cx);
+                this.finish_sync(&session.session_token, outcome, cx);
             });
         })
         .detach();
@@ -754,9 +879,17 @@ impl UserAccountStore {
 
     fn finish_sync(
         &mut self,
+        token: &str,
         outcome: Result<(u64, i64, Option<VaultPayload>)>,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.session_token == token)
+        {
+            return;
+        }
         match outcome {
             Ok((revision, updated_at, maybe_vault)) => {
                 if let Some(vault) = maybe_vault {
@@ -769,6 +902,10 @@ impl UserAccountStore {
                 }
                 self.persist_session();
                 self.status = SyncStatus::Synced { at: updated_at };
+            }
+            Err(error) if is_unauthorized(&error) => {
+                self.handle_session_expired(token, format!("{error:#}"), cx);
+                return;
             }
             Err(error) => {
                 let msg = format!("{error:#}");
@@ -884,6 +1021,44 @@ fn save_session(session: &StoredAccountSession) -> Result<()> {
 
 fn remove_session() -> Result<()> {
     storage::remove(&session_path())
+}
+
+#[cfg(target_family = "wasm")]
+fn watch_storage_session(cx: &mut Context<UserAccountStore>) -> Option<Task<()>> {
+    use futures::StreamExt as _;
+    use wasm_bindgen::JsCast as _;
+    use wasm_bindgen::closure::Closure;
+
+    let window = web_sys::window()?;
+    let expected_key = storage::storage_key(&session_path());
+    let (sender, mut changed) = futures::channel::mpsc::unbounded::<()>();
+    let on_storage =
+        Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
+            if event.key().is_none() || event.key().as_deref() == Some(expected_key.as_str()) {
+                sender.unbounded_send(()).ok();
+            }
+        });
+    if let Err(error) =
+        window.add_event_listener_with_callback("storage", on_storage.as_ref().unchecked_ref())
+    {
+        log::warn!("failed to watch browser account session storage: {error:?}");
+        return None;
+    }
+    // Kept for the lifetime of the browser tab.
+    on_storage.forget();
+
+    Some(cx.spawn(async move |this, cx| {
+        while changed.next().await.is_some() {
+            let keep_running = this
+                .update(cx, |this, cx| {
+                    this.apply_external_session(load_session(), cx);
+                })
+                .is_ok();
+            if !keep_running {
+                break;
+            }
+        }
+    }))
 }
 
 fn unix_now() -> i64 {

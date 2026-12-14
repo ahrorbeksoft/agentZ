@@ -380,3 +380,232 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
     assert!(labels.contains(&"proton".to_string()));
     assert_eq!(state.lock().unwrap().revision, 2);
 }
+
+#[gpui::test]
+async fn account_store_signs_out_on_401_and_external_sign_out(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use futures::AsyncReadExt as _;
+    use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+
+    use super::api::AccountApi;
+    use super::store::{SyncStatus, UserAccountStore, init_with_client};
+
+    #[derive(Default)]
+    struct MockAuthState {
+        salt: String,
+        kdf_iterations: u32,
+        auth_key: String,
+        revoked: bool,
+        transient_error: bool,
+    }
+
+    let state = Arc::new(Mutex::new(MockAuthState::default()));
+    let logout_calls = Arc::new(AtomicUsize::new(0));
+    let sync_calls = Arc::new(AtomicUsize::new(0));
+    let sessions_401 = Arc::new(AtomicBool::new(false));
+
+    let state_for_http = state.clone();
+    let logout_for_http = logout_calls.clone();
+    let sync_for_http = sync_calls.clone();
+    let sessions_401_for_http = sessions_401.clone();
+    let http = FakeHttpClient::create(move |req| {
+        let state = state_for_http.clone();
+        let logout_calls = logout_for_http.clone();
+        let sync_calls = sync_for_http.clone();
+        let sessions_401 = sessions_401_for_http.clone();
+        async move {
+            let path = req.uri().path().to_string();
+            let method = req.method().as_str().to_string();
+            let mut body = Vec::new();
+            req.into_body().read_to_end(&mut body).await.unwrap();
+            let json: serde_json::Value = if body.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_slice(&body).unwrap()
+            };
+
+            let (status, payload) = match (method.as_str(), path.as_str()) {
+                ("POST", "/api/auth/register") => {
+                    let mut guard = state.lock().unwrap();
+                    guard.salt = json["client_salt"].as_str().unwrap().to_string();
+                    guard.kdf_iterations = json["kdf_iterations"].as_u64().unwrap() as u32;
+                    guard.auth_key = json["auth_key"].as_str().unwrap().to_string();
+                    (
+                        StatusCode::CREATED,
+                        serde_json::json!({
+                            "user": { "id": "u1", "username": "alice" },
+                            "session_id": "s1",
+                            "session_token": "tok-1",
+                            "vault_revision": 0,
+                        }),
+                    )
+                }
+                ("POST", "/api/auth/prelogin") => {
+                    let guard = state.lock().unwrap();
+                    (
+                        StatusCode::OK,
+                        serde_json::json!({
+                            "client_salt": guard.salt,
+                            "kdf_iterations": guard.kdf_iterations,
+                        }),
+                    )
+                }
+                ("POST", "/api/auth/login") => (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "user": { "id": "u1", "username": "alice" },
+                        "session_id": "s2",
+                        "session_token": "tok-2",
+                        "vault_revision": 0,
+                    }),
+                ),
+                ("POST", "/api/auth/logout") => {
+                    logout_calls.fetch_add(1, Ordering::SeqCst);
+                    (StatusCode::OK, serde_json::json!({ "ok": true }))
+                }
+                ("GET", "/api/auth/sessions") => {
+                    if sessions_401.load(Ordering::SeqCst) {
+                        (
+                            StatusCode::UNAUTHORIZED,
+                            serde_json::json!({ "error": "Session expired or signed out." }),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            serde_json::json!({
+                                "sessions": [{
+                                    "id": "s1",
+                                    "device_name": "Chrome on macOS",
+                                    "device_kind": "browser",
+                                    "created_at": 100,
+                                    "last_seen_at": 100,
+                                    "current": true
+                                }]
+                            }),
+                        )
+                    }
+                }
+                ("GET", "/api/sync/vault") => {
+                    sync_calls.fetch_add(1, Ordering::SeqCst);
+                    let guard = state.lock().unwrap();
+                    if guard.revoked {
+                        (
+                            StatusCode::UNAUTHORIZED,
+                            serde_json::json!({ "error": "Session expired or signed out." }),
+                        )
+                    } else if guard.transient_error {
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            serde_json::json!({ "error": "temporary D1 outage" }),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            serde_json::json!({
+                                "revision": 0,
+                                "nonce": null,
+                                "ciphertext": null,
+                                "updated_at": null,
+                            }),
+                        )
+                    }
+                }
+                ("PUT", "/api/sync/vault") => (
+                    StatusCode::OK,
+                    serde_json::json!({ "revision": 1, "updated_at": 2000 }),
+                ),
+                _ => (
+                    StatusCode::NOT_FOUND,
+                    serde_json::json!({ "error": "not found" }),
+                ),
+            };
+
+            Ok(Response::builder()
+                .status(status)
+                .header("Content-Type", "application/json")
+                .body(AsyncBody::from(serde_json::to_vec(&payload).unwrap()))
+                .unwrap())
+        }
+    });
+
+    cx.update(|cx| {
+        theme::init(theme::LoadThemes::JustBase, cx);
+        crate::app_settings::init_for_test(cx);
+        let api = AccountApi::with_base_url(http, "https://agent.1lc.uz");
+        init_with_client(api, cx);
+    });
+
+    let store = cx.read(|cx| UserAccountStore::try_global(cx).unwrap());
+    let reg = store.update(cx, |s, cx| {
+        s.register("alice".into(), "supersecret123".into(), cx)
+    });
+    reg.await.unwrap();
+    cx.run_until_parked();
+
+    // Transient 500 keeps the session signed in and surfaces a normal sync error.
+    state.lock().unwrap().transient_error = true;
+    store.update(cx, |s, cx| s.sync_now(cx));
+    cx.run_until_parked();
+    store.read_with(cx, |s, _| {
+        assert!(s.is_signed_in());
+        assert_eq!(s.status(), &SyncStatus::Error("temporary D1 outage".into()));
+    });
+
+    // 401 during sync_now clears the dead session and enters SessionExpired.
+    {
+        let mut guard = state.lock().unwrap();
+        guard.transient_error = false;
+        guard.revoked = true;
+    }
+    store.update(cx, |s, cx| s.sync_now(cx));
+    cx.run_until_parked();
+    store.read_with(cx, |s, _| {
+        assert!(!s.is_signed_in());
+        assert!(s.sessions().is_empty());
+        assert_eq!(
+            s.status(),
+            &SyncStatus::SessionExpired("Session expired or signed out.".into())
+        );
+    });
+
+    // Subsequent sync_now calls are a no-op once signed out.
+    let calls_before = sync_calls.load(Ordering::SeqCst);
+    store.update(cx, |s, cx| s.sync_now(cx));
+    cx.run_until_parked();
+    assert_eq!(sync_calls.load(Ordering::SeqCst), calls_before);
+
+    // Sign back in and verify 401 on refresh_sessions also clears the expired session.
+    state.lock().unwrap().revoked = false;
+    let login = store.update(cx, |s, cx| {
+        s.login("alice".into(), "supersecret123".into(), cx)
+    });
+    login.await.unwrap();
+    cx.run_until_parked();
+    sessions_401.store(true, Ordering::SeqCst);
+    store.update(cx, |s, cx| s.refresh_sessions(cx));
+    cx.run_until_parked();
+    store.read_with(cx, |s, _| {
+        assert!(!s.is_signed_in());
+        assert_eq!(
+            s.status(),
+            &SyncStatus::SessionExpired("Session expired or signed out.".into())
+        );
+    });
+
+    // Sign back in and verify cross-tab sign-out signs out locally without hitting /api/auth/logout.
+    sessions_401.store(false, Ordering::SeqCst);
+    let login = store.update(cx, |s, cx| {
+        s.login("alice".into(), "supersecret123".into(), cx)
+    });
+    login.await.unwrap();
+    cx.run_until_parked();
+    let logouts_before = logout_calls.load(Ordering::SeqCst);
+    store.update(cx, |s, cx| s.simulate_external_sign_out(cx));
+    store.read_with(cx, |s, _| {
+        assert!(!s.is_signed_in());
+        assert_eq!(s.status(), &SyncStatus::SignedOut);
+    });
+    assert_eq!(logout_calls.load(Ordering::SeqCst), logouts_before);
+}

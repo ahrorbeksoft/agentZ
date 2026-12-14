@@ -30,11 +30,21 @@ impl SettingsPage {
 
         let account = store.read(cx);
         if !account.is_signed_in() {
+            let (title, description) = match account.status() {
+                SyncStatus::SessionExpired(reason) => (
+                    "Session expired — sign in again".to_string(),
+                    format!("{reason} Sign in again to resume cloud sync."),
+                ),
+                _ => (
+                    "End-to-end encrypted cloud sync".to_string(),
+                    "Sign in to sync your saved machines, Tailscale routes, encrypted device tokens, and preferences across every Mac, Linux box, and browser.".to_string(),
+                ),
+            };
             return vec![render_section(
                 "agentZ Account",
                 vec![render_row(
-                    "End-to-end encrypted cloud sync",
-                    "Sign in to sync your saved machines, Tailscale routes, encrypted device tokens, and preferences across every Mac, Linux box, and browser.",
+                    title,
+                    description,
                     h_flex()
                         .gap_2()
                         .child(
@@ -360,6 +370,7 @@ impl SettingsPage {
 pub(crate) fn sync_status_short(status: &SyncStatus, last_synced: Option<i64>) -> String {
     match status {
         SyncStatus::SignedOut => "Signed out".into(),
+        SyncStatus::SessionExpired(_) => "Session expired".into(),
         SyncStatus::Syncing => "Syncing…".into(),
         SyncStatus::NeedsFirstSyncChoice(_) => "Choose how to sync".into(),
         SyncStatus::Error(_) => "Sync error".into(),
@@ -377,6 +388,9 @@ fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, S
             "Syncing encrypted vault…".into(),
             "Uploading and merging encrypted changes with agent.1lc.uz.".into(),
         ),
+        SyncStatus::SessionExpired(reason) => {
+            ("Session expired — sign in again".into(), reason.clone())
+        }
         SyncStatus::Error(err) => ("Sync paused — error".into(), err.clone()),
         SyncStatus::NeedsFirstSyncChoice(_) => (
             "Waiting for first-sync choice".into(),

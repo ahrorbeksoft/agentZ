@@ -117,6 +117,7 @@ web-sys = { workspace = true, features = [
     "SpeechSynthesisErrorEvent",
     "SpeechSynthesisUtterance",
     "Storage",
+    "StorageEvent",
     "SubtleCrypto",
     "Url",
     "Window",

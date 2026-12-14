@@ -56,6 +56,11 @@ pub fn remove(path: &Path) -> Result<()> {
 }
 
 #[cfg(target_family = "wasm")]
+pub(crate) fn storage_key(path: &Path) -> String {
+    key(path)
+}
+
+#[cfg(target_family = "wasm")]
 fn key(path: &Path) -> String {
     format!("agentZ:{}", path.display())
 }

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, Request, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -199,19 +199,42 @@ impl AccountApi {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct ApiError {
+    pub status: StatusCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// Returns true when the server rejected the request with HTTP 401 Unauthorized.
+pub(crate) fn is_unauthorized(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ApiError>()
+        .is_some_and(|err| err.status == StatusCode::UNAUTHORIZED)
+}
+
 fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
-    if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(body)
+    let message = if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(body)
         && !err.error.is_empty()
     {
-        return anyhow!("{}", err.error);
-    }
-    let text = String::from_utf8_lossy(body);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        anyhow!("server returned HTTP {}", status.as_u16())
+        err.error
     } else {
-        anyhow!("HTTP {}: {trimmed}", status.as_u16())
-    }
+        let text = String::from_utf8_lossy(body);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            format!("server returned HTTP {}", status.as_u16())
+        } else {
+            format!("HTTP {}: {trimmed}", status.as_u16())
+        }
+    };
+    anyhow::Error::new(ApiError { status, message })
 }
 
 #[derive(Deserialize)]
