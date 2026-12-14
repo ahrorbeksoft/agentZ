@@ -3907,8 +3907,28 @@ of an owner-only file holding it, to read inside the command that needs it
   `Deleted`. Only on the thread's machine: the card answers over that machine's connection
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
+- **The card** (`app/src/secret_card.rs`, topic 1 A): t3code's `SecretRequestCard` inside the
+  form card's frame: a lock and the label in its header; the reason, "Open {host}" with the
+  full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
+  and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
+  `secret: false`) in its body; Save securely beside a single field or in the footer for
+  several, and a footer with the shield, where the values go, and Decline. `SecretCard` is
+  standalone: it answers through a `SendSecretAnswer`, and `for_thread` sends over the
+  thread's own client (`AgentThread::answer_secret_request`, whose errors are only the
+  `SECRET_*` messages). Save replaces the typed fields with empty ones, so neither the card
+  nor an undo keeps the value; Enter saves once every field has text. GPUI has no way to tell
+  password managers to leave a field alone, so none is told.
+- **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
+  "Asking for" or "Asked for" the label with a lock; the row hides while its card waits, and
+  once answered says "Saved · kept until 15:42 tomorrow" with Delete now on hover, "Declined",
+  "Request ended", "No answer in time" or "Deleted".
+- **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
+  permissions and elicitations. A subthread's card shows in its parent too, headed
+  "{subthread} asks", and answers over the subthread's own machine (topic 12 B).
 - **Waiting**: a pending card is Awaiting Input, with its notification, sound and Waiting list
-  row (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control.
+  row (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
+  also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
+  so a parent shows Awaiting Input for its subthreads' cards, though not for their questions.
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
   and `secret-cancel <json>` prompts over MCP-over-ACP, and searches the data folder, the
   thread's state and `agentz_thread_read` for the value.

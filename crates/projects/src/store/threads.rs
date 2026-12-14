@@ -250,6 +250,7 @@ impl ProjectStore {
             self.working_threads.remove(&id);
             self.blocked_threads.remove(&id);
             self.awaiting_input_threads.remove(&id);
+            self.secret_threads.remove(&id);
             self.waiting_threads.remove(&id);
             self.busy_since.remove(&id);
             self.changed();
@@ -463,6 +464,7 @@ impl ProjectStore {
                 self.working_threads.remove(&id);
                 self.blocked_threads.remove(&id);
                 self.awaiting_input_threads.remove(&id);
+                self.secret_threads.remove(&id);
                 self.waiting_threads.remove(&id);
                 self.busy_since.remove(&id);
                 self.terminal_agents.remove(&id);

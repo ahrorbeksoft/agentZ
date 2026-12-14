@@ -469,6 +469,7 @@ impl AgentView {
             .is_some();
         if tool_calls::is_subagent(tool_call)
             || self.is_asking_questions(tool_call, cx)
+            || self.is_requesting_secret(tool_call, cx)
             || (!needs_confirmation
                 && (self.delegated_subthreads.contains_key(&index)
                     || tool_calls::published_artifact(tool_call).is_some()))

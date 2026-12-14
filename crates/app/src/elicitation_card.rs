@@ -587,7 +587,7 @@ fn url_host(url: &str) -> Option<(String, Option<String>)> {
 
 /// Splits a URL into pieces that can wrap, at `/`, `?`, `&` or `#` once a piece is long
 /// enough, never dropping a character, as Zed does.
-fn display_url_segments(url: &str) -> Vec<SharedString> {
+pub(crate) fn display_url_segments(url: &str) -> Vec<SharedString> {
     let mut segments = Vec::new();
     let mut segment = String::new();
     let mut segment_chars = 0;

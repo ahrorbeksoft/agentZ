@@ -57,6 +57,8 @@ impl Server {
                 .set_thread_blocked(*thread_id, !thread.state.permission_requests.is_empty());
             self.projects
                 .set_thread_awaiting_input(*thread_id, thread.is_awaiting_input());
+            self.projects
+                .set_thread_asking_for_secret(*thread_id, thread.has_pending_secret_request());
         }
         // A subthread's end changes its parent's, and a stopped agent's work is over.
         let waiting: Vec<(ThreadId, bool)> = self

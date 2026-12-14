@@ -216,6 +216,7 @@ pub enum OwnTool {
     TerminalWait,
     CommandRun,
     BackgroundWait,
+    RequestSecret,
     ProjectAdd,
     ProjectList,
     DocumentPublish,
@@ -256,6 +257,7 @@ impl OwnTool {
         Self::TerminalWait,
         Self::CommandRun,
         Self::BackgroundWait,
+        Self::RequestSecret,
         Self::ProjectAdd,
         Self::ProjectList,
         Self::DocumentPublish,
@@ -356,6 +358,7 @@ impl OwnTool {
             Self::ArtifactList => "Listed artifacts".to_string(),
             Self::ArtifactRead => counted("Read an artifact", "Read {} artifacts"),
             Self::Usage => "Read agents' usage".to_string(),
+            Self::RequestSecret => counted("Asked for a secret", "Asked for {} secrets"),
         }
     }
 

@@ -56,6 +56,7 @@ mod prompt_history;
 mod prompt_suggestion;
 mod rendered_markdown;
 mod reply_footer;
+mod secret_requests;
 mod send_button;
 mod sending;
 mod side_thread;
@@ -598,6 +599,10 @@ pub struct AgentView {
     login_dialog: Option<(Entity<LoginDialog>, Subscription)>,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
+    /// The secrets the agent waits for (`request_secret`, design/secrets).
+    secret_cards: Vec<Entity<crate::secret_card::SecretCard>>,
+    /// Subthreads at any depth waiting for input, whose secret requests are answered here too.
+    secret_subthreads: HashMap<ThreadId, secret_requests::SecretSubthread>,
     /// The header title's menu: Pin, Rename, Regenerate Title, Archive, Delete.
     title_menu: PopoverMenuHandle<ContextMenu>,
     /// The who-answers chip's picker, which ⌥⌘/ opens.
@@ -706,6 +711,7 @@ impl AgentView {
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+                this.sync_secret_cards(cx);
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),
@@ -886,6 +892,8 @@ impl AgentView {
             login,
             login_dialog: None,
             elicitation_cards: Vec::new(),
+            secret_cards: Vec::new(),
+            secret_subthreads: HashMap::default(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             open_model_picker: Rc::default(),
@@ -938,6 +946,7 @@ impl AgentView {
         this.sync_entries(cx);
         let thread = this.thread.clone();
         sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+        this.sync_secret_cards(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
         this

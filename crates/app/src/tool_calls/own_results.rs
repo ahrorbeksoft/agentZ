@@ -194,7 +194,9 @@ impl OwnTool {
             | Self::TaskSend
             | Self::PendingRequest
             | Self::TerminalStart
-            | Self::TerminalSend => None,
+            | Self::TerminalSend
+            // Its outcome shows under its row, from the request the thread keeps.
+            | Self::RequestSecret => None,
         }
     }
 
@@ -436,7 +438,7 @@ impl OwnTool {
             Self::TerminalStart => terminal_line(output).into_iter().collect(),
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
-            Self::BackgroundWait | Self::Usage => Vec::new(),
+            Self::BackgroundWait | Self::Usage | Self::RequestSecret => Vec::new(),
             // The card carries everything a publish has to show.
             Self::DocumentPublish | Self::DesignPublish => Vec::new(),
             Self::ArtifactList => output

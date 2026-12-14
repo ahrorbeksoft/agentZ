@@ -434,6 +434,14 @@ impl OwnTool {
                 None,
                 None,
             ),
+            // What the card asked for; its outcome shows under the row, from the request.
+            Self::RequestSecret => (
+                verbs("Ask for", "Asking for", "Asked for"),
+                Some(Subject::title(
+                    argument("label").unwrap_or_else(|| "a secret".to_string()),
+                )),
+                None,
+            ),
         };
         let mut verb = match state {
             CallState::Running => verbs.present,

@@ -308,10 +308,17 @@ fn subthreads_belong_to_their_parent() {
     store.set_thread_blocked(grandchild, true);
     assert!(store.is_thread_or_subthread_blocked(parent));
     assert!(!store.is_thread_blocked(parent));
+    // A subthread's secret card shows in its parent, its question doesn't.
+    store.set_thread_awaiting_input(child, true);
+    assert!(!store.is_thread_or_subthread_asking_for_secret(parent));
+    store.set_thread_asking_for_secret(child, true);
+    let copy = ProjectStore::from_snapshot(store.snapshot());
+    assert!(copy.is_thread_or_subthread_asking_for_secret(parent));
 
     store.delete_thread(parent);
     assert!(store.threads().is_empty());
     assert!(!store.is_thread_blocked(grandchild));
+    assert!(store.snapshot().secret_threads.is_empty());
 }
 
 /// A task saved while tasks had roles still loads, a queued one with its model and effort.
