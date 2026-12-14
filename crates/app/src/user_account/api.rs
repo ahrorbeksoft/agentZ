@@ -262,6 +262,7 @@ pub(crate) struct PreloginResponse {
 #[derive(Serialize)]
 pub(crate) struct RegisterRequest<'a> {
     pub username: &'a str,
+    pub invite_code: &'a str,
     pub client_salt: &'a str,
     pub kdf_iterations: u32,
     pub auth_key: &'a str,

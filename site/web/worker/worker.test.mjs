@@ -8,11 +8,13 @@ import worker from "./index.ts";
 // Minimal D1 adapter backed by Node's built-in SQLite for deterministic local tests.
 function createTestDb() {
   const sqlite = new DatabaseSync(":memory:");
-  const migration = fs.readFileSync(
-    path.join(import.meta.dirname, "../migrations/0001_accounts.sql"),
-    "utf8"
-  );
-  sqlite.exec(migration);
+  for (const file of ["0001_accounts.sql", "0002_invites.sql"]) {
+    const migration = fs.readFileSync(
+      path.join(import.meta.dirname, "../migrations", file),
+      "utf8"
+    );
+    sqlite.exec(migration);
+  }
 
   function prepare(query) {
     let params = [];
@@ -61,15 +63,17 @@ function createTestDb() {
   };
 }
 
-function makeEnv() {
+function makeEnv(overrides = {}) {
   return {
     DB: createTestDb(),
     PRELOGIN_PEPPER: "test-pepper",
+    INVITE_CODES: "alpha-invite",
     ASSETS: {
       async fetch(req) {
         return new Response(`asset:${new URL(req.url).pathname}`, { status: 200 });
       },
     },
+    ...overrides,
   };
 }
 
@@ -110,9 +114,28 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   const salt1 = b64Bytes(16, 1);
   const authKey1 = b64Bytes(32, 2);
 
+  // Register requires a valid invite code
+  const noInvite = await api(env, "POST", "/api/auth/register", {
+    username: "ahrorbek",
+    client_salt: salt1,
+    kdf_iterations: 200000,
+    auth_key: authKey1,
+  });
+  assert.equal(noInvite.status, 403);
+
+  const badInvite = await api(env, "POST", "/api/auth/register", {
+    username: "ahrorbek",
+    invite_code: "wrong-code",
+    client_salt: salt1,
+    kdf_iterations: 200000,
+    auth_key: authKey1,
+  });
+  assert.equal(badInvite.status, 403);
+
   // Register
   const reg = await api(env, "POST", "/api/auth/register", {
     username: "ahrorbek",
+    invite_code: "alpha-invite",
     client_salt: salt1,
     kdf_iterations: 200000,
     auth_key: authKey1,
@@ -127,6 +150,7 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
   // Duplicate username rejected case-insensitively
   const dup = await api(env, "POST", "/api/auth/register", {
     username: "Ahrorbek",
+    invite_code: "alpha-invite",
     client_salt: salt1,
     kdf_iterations: 200000,
     auth_key: authKey1,
@@ -242,4 +266,52 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
 
   const afterDelete = await api(env, "GET", "/api/auth/me", undefined, macAuth);
   assert.equal(afterDelete.status, 401);
+});
+
+test("D1 invite_codes enforces max_uses and expiry", async () => {
+  const env = makeEnv({ INVITE_CODES: undefined });
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO invite_codes (code, max_uses, uses, note, created_at, expires_at) VALUES (?, ?, 0, ?, ?, ?)"
+  )
+    .bind("one-shot-code", 1, "friend", now, now + 3600)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO invite_codes (code, max_uses, uses, note, created_at, expires_at) VALUES (?, ?, 0, ?, ?, ?)"
+  )
+    .bind("expired-code", 5, "old", now - 7200, now - 60)
+    .run();
+
+  const salt = b64Bytes(16, 1);
+  const authKey = b64Bytes(32, 2);
+
+  // Expired invite rejected
+  const expired = await api(env, "POST", "/api/auth/register", {
+    username: "alice",
+    invite_code: "expired-code",
+    client_salt: salt,
+    kdf_iterations: 200000,
+    auth_key: authKey,
+  });
+  assert.equal(expired.status, 403);
+
+  // Single-use invite succeeds once
+  const first = await api(env, "POST", "/api/auth/register", {
+    username: "alice",
+    invite_code: "one-shot-code",
+    client_salt: salt,
+    kdf_iterations: 200000,
+    auth_key: authKey,
+  });
+  assert.equal(first.status, 201);
+
+  // Exhausted single-use invite rejected on second user
+  const second = await api(env, "POST", "/api/auth/register", {
+    username: "bob_user",
+    invite_code: "one-shot-code",
+    client_salt: salt,
+    kdf_iterations: 200000,
+    auth_key: authKey,
+  });
+  assert.equal(second.status, 403);
 });

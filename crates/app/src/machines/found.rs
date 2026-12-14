@@ -62,9 +62,19 @@ impl Machines {
         }
     }
 
-    /// Keeps the id each saved machine's server reports in its profile.
+    /// Keeps the id each saved machine's server reports in its profile, and prunes any
+    /// saved remote profile that matches this desktop machine's own id (e.g. synced from web).
     pub(super) fn sync_machine_ids(&mut self, cx: &mut Context<Self>) {
         let store = AppSettingsStore::global(cx);
+        let local_machine_id = self.local_machine_id(cx);
+        let has_self_profile = local_machine_id.as_deref().is_some_and(|local_id| {
+            store
+                .read(cx)
+                .settings()
+                .machines
+                .iter()
+                .any(|profile| crate::user_account::is_self_machine(profile, Some(local_id)))
+        });
         let learned: Vec<(u64, String)> = self
             .clients
             .iter()
@@ -85,7 +95,7 @@ impl Machines {
                 (saved.as_ref() != Some(&machine_id)).then_some((id, machine_id))
             })
             .collect();
-        if learned.is_empty() {
+        if learned.is_empty() && !has_self_profile {
             return;
         }
         store.update(cx, |store, cx| {
@@ -99,6 +109,11 @@ impl Machines {
                         {
                             profile.machine_id = Some(machine_id);
                         }
+                    }
+                    if let Some(local_id) = local_machine_id.as_deref() {
+                        settings.machines.retain(|profile| {
+                            !crate::user_account::is_self_machine(profile, Some(local_id))
+                        });
                     }
                 },
                 cx,

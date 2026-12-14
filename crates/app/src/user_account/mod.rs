@@ -8,6 +8,7 @@ pub(crate) mod vault;
 
 pub(crate) use api::DeviceSession;
 pub(crate) use store::{FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, init};
+pub(crate) use vault::is_self_machine;
 
 #[cfg(test)]
 mod tests;

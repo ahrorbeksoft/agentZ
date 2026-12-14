@@ -23,6 +23,8 @@ export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
   PRELOGIN_PEPPER?: string;
+  /** Optional comma-separated reusable invite codes (in addition to D1 `invite_codes`). */
+  INVITE_CODES?: string;
 }
 
 const SESSION_COOKIE = "agentz_session";
@@ -372,6 +374,19 @@ function validateVaultPayload(
   return { nonce, ciphertext };
 }
 
+function matchesEnvInviteCode(candidate: string, envCodes: string | undefined): boolean {
+  if (!envCodes) return false;
+  const candidateBytes = encoder.encode(candidate);
+  for (const raw of envCodes.split(",")) {
+    const allowed = raw.trim();
+    if (!allowed) continue;
+    if (constantTimeEqual(candidateBytes, encoder.encode(allowed))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function handleApi(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -409,12 +424,18 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     }
     const body = await readJson<{
       username?: unknown;
+      invite_code?: unknown;
       client_salt?: unknown;
       kdf_iterations?: unknown;
       auth_key?: unknown;
       device_name?: unknown;
       device_kind?: unknown;
     }>(request);
+
+    const inviteCode = typeof body?.invite_code === "string" ? body.invite_code.trim() : "";
+    if (!inviteCode) {
+      return errorResponse(403, "An invite code is required. Registrations are currently invite-only.");
+    }
 
     const username = validateUsername(body?.username);
     if (!username) {
@@ -433,10 +454,24 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       return errorResponse(409, "That username is already taken.");
     }
 
+    const now = nowSecs();
+    let consumedDbInvite = false;
+    if (!matchesEnvInviteCode(inviteCode, env.INVITE_CODES)) {
+      const consumed = await env.DB.prepare(
+        "UPDATE invite_codes SET uses = uses + 1 " +
+          "WHERE code = ? AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)"
+      )
+        .bind(inviteCode, now)
+        .run();
+      if ((consumed.meta?.changes ?? 0) !== 1) {
+        return errorResponse(403, "Invalid or expired invite code.");
+      }
+      consumedDbInvite = true;
+    }
+
     const userId = randomId();
     const serverSalt = toBase64(randomBytes(16));
     const authHash = await hashAuthKey(kdf.authKey, serverSalt);
-    const now = nowSecs();
 
     try {
       await env.DB.prepare(
@@ -456,6 +491,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         )
         .run();
     } catch {
+      if (consumedDbInvite) {
+        await env.DB.prepare(
+          "UPDATE invite_codes SET uses = MAX(uses - 1, 0) WHERE code = ?"
+        )
+          .bind(inviteCode)
+          .run();
+      }
       return errorResponse(409, "That username is already taken.");
     }
 

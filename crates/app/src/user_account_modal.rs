@@ -29,6 +29,7 @@ pub enum UserAccountModalMode {
 
 pub struct UserAccountModal {
     mode: UserAccountModalMode,
+    invite_code_input: Entity<TextInput>,
     username_input: Entity<TextInput>,
     current_password_input: Entity<TextInput>,
     password_input: Entity<TextInput>,
@@ -44,15 +45,15 @@ impl Focusable for UserAccountModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.mode {
             UserAccountModalMode::ChangePassword => self.current_password_input.focus_handle(cx),
-            UserAccountModalMode::SignIn | UserAccountModalMode::CreateAccount => {
-                self.username_input.focus_handle(cx)
-            }
+            UserAccountModalMode::SignIn => self.username_input.focus_handle(cx),
+            UserAccountModalMode::CreateAccount => self.invite_code_input.focus_handle(cx),
         }
     }
 }
 
 impl UserAccountModal {
     pub fn new(mode: UserAccountModalMode, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let invite_code_input = cx.new(|cx| TextInput::new("Invite code", cx));
         let username_input = cx.new(|cx| TextInput::new("username", cx));
         let current_password_input = cx.new(|cx| TextInput::new("Current password", cx).masked());
         let password_input = cx.new(|cx| TextInput::new("Password", cx).masked());
@@ -62,13 +63,17 @@ impl UserAccountModal {
             UserAccountModalMode::ChangePassword => {
                 window.focus(&current_password_input.focus_handle(cx), cx);
             }
-            UserAccountModalMode::SignIn | UserAccountModalMode::CreateAccount => {
+            UserAccountModalMode::SignIn => {
                 window.focus(&username_input.focus_handle(cx), cx);
+            }
+            UserAccountModalMode::CreateAccount => {
+                window.focus(&invite_code_input.focus_handle(cx), cx);
             }
         }
 
         Self {
             mode,
+            invite_code_input,
             username_input,
             current_password_input,
             password_input,
@@ -101,6 +106,7 @@ impl UserAccountModal {
                 self.password_input.focus_handle(cx),
             ],
             UserAccountModalMode::CreateAccount => vec![
+                self.invite_code_input.focus_handle(cx),
                 self.username_input.focus_handle(cx),
                 self.password_input.focus_handle(cx),
                 self.confirm_password_input.focus_handle(cx),
@@ -128,7 +134,8 @@ impl UserAccountModal {
                     && !self.password_input.read(cx).text().is_empty()
             }
             UserAccountModalMode::CreateAccount => {
-                !self.username_input.read(cx).text().trim().is_empty()
+                !self.invite_code_input.read(cx).text().trim().is_empty()
+                    && !self.username_input.read(cx).text().trim().is_empty()
                     && self.password_input.read(cx).text().len() >= 8
                     && !self.confirm_password_input.read(cx).text().is_empty()
             }
@@ -154,6 +161,7 @@ impl UserAccountModal {
             return;
         };
 
+        let invite_code = self.invite_code_input.read(cx).text().trim().to_string();
         let username = self.username_input.read(cx).text().trim().to_string();
         let password = self.password_input.read(cx).text().to_string();
         let confirm = self.confirm_password_input.read(cx).text().to_string();
@@ -191,6 +199,11 @@ impl UserAccountModal {
                 cx.notify();
             }
             UserAccountModalMode::CreateAccount => {
+                if invite_code.is_empty() {
+                    self.error = Some("An invite code is required to create an account.".into());
+                    cx.notify();
+                    return;
+                }
                 if username.len() < 3 {
                     self.error = Some("Username must be at least 3 characters.".into());
                     cx.notify();
@@ -207,7 +220,9 @@ impl UserAccountModal {
                     return;
                 }
                 self.error = None;
-                let task = store.update(cx, |store, cx| store.register(username, password, cx));
+                let task = store.update(cx, |store, cx| {
+                    store.register(username, password, invite_code, cx)
+                });
                 self.submitting = Some(cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| {
@@ -424,7 +439,7 @@ impl Render for UserAccountModal {
             ),
             UserAccountModalMode::CreateAccount => (
                 "Create agentZ Account",
-                "Your password encrypts your vault on this device before syncing to agent.1lc.uz.",
+                "Invite-only for now. Your password encrypts your vault on this device before syncing to agent.1lc.uz.",
                 "Create Account",
                 "Creating account…",
             ),
@@ -485,6 +500,7 @@ impl Render for UserAccountModal {
             }
             UserAccountModalMode::CreateAccount => {
                 fields = fields
+                    .child(self.render_field("Invite Code", self.invite_code_input.clone(), cx))
                     .child(self.render_field("Username", self.username_input.clone(), cx))
                     .child(self.render_field("Password", self.password_input.clone(), cx))
                     .child(self.render_field(

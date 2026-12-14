@@ -16,12 +16,16 @@ impl Machines {
     /// Follows the saved machines: connects to newly enabled ones, and drops removed or
     /// disabled ones, whose servers keep running.
     pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
+        let local_machine_id = self.local_machine_id(cx);
         let profiles: Vec<MachineProfile> = AppSettingsStore::global(cx)
             .read(cx)
             .settings()
             .machines
             .iter()
-            .filter(|profile| profile.enabled)
+            .filter(|profile| {
+                profile.enabled
+                    && !crate::user_account::is_self_machine(profile, local_machine_id.as_deref())
+            })
             .cloned()
             .collect();
         let mut changed = false;

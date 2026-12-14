@@ -464,6 +464,18 @@ impl Machines {
             .is_some_and(|client| client.read(cx).is_online())
     }
 
+    /// This desktop machine's own server `machine_id`, once its local server has connected.
+    pub fn local_machine_id(&self, cx: &App) -> Option<String> {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = cx;
+            None
+        }
+        #[cfg(not(target_family = "wasm"))]
+        self.client(MachineId::Local, cx)
+            .and_then(|client| client.read(cx).machine_id())
+    }
+
     fn add(&mut self, client: Entity<ServerClient>, cx: &mut Context<Self>) {
         let machine = client.read(cx).machine();
         let projects = client.read(cx).projects().clone();

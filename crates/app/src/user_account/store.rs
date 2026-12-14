@@ -22,7 +22,7 @@ use super::crypto::{
 };
 use super::vault::{
     SyncCategories, SyncedAgentDefaults, VaultPayload, apply_vault_to_settings, apply_vault_tokens,
-    capture_local_vault, has_meaningful_local_state, machine_sync_key, merge_vaults,
+    capture_local_vault, is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
 };
 use crate::app_settings::AppSettingsStore;
 use crate::machines::Machines;
@@ -265,19 +265,37 @@ impl UserAccountStore {
         settings_store: &Entity<AppSettingsStore>,
         cx: &mut Context<Self>,
     ) {
+        let local_id = local_machine_id(cx);
+        let self_key = local_id.as_deref().map(|id| format!("id:{id}"));
         let current_keys: HashSet<String> = settings_store
             .read(cx)
             .settings()
             .machines
             .iter()
+            .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
             .map(machine_sync_key)
             .collect();
+        let pruned_self_only = self_key.as_deref().is_some_and(|key| {
+            self.known_machine_keys.contains(key)
+                && self.known_machine_keys.len() == current_keys.len() + 1
+                && current_keys
+                    .iter()
+                    .all(|existing| self.known_machine_keys.contains(existing))
+        });
         if !self.applying_remote
             && let Some(session) = &mut self.session
         {
             let now = unix_now();
             let mut removed_any = false;
+            if let Some(key) = self_key.as_deref()
+                && session.removed_machines.remove(key).is_some()
+            {
+                removed_any = true;
+            }
             for old_key in &self.known_machine_keys {
+                if self_key.as_deref() == Some(old_key.as_str()) {
+                    continue;
+                }
                 if !current_keys.contains(old_key) {
                     session.removed_machines.insert(old_key.clone(), now);
                     removed_any = true;
@@ -294,7 +312,11 @@ impl UserAccountStore {
         }
         self.known_machine_keys = current_keys;
 
-        if self.applying_remote || !self.is_signed_in() || self.has_pending_first_sync() {
+        if self.applying_remote
+            || pruned_self_only
+            || !self.is_signed_in()
+            || self.has_pending_first_sync()
+        {
             return;
         }
         self.schedule_push(cx);
@@ -305,6 +327,7 @@ impl UserAccountStore {
         &mut self,
         username: String,
         password: String,
+        invite_code: String,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let api = self.api.clone();
@@ -321,6 +344,7 @@ impl UserAccountStore {
             let auth = api
                 .register(&RegisterRequest {
                     username: username.trim(),
+                    invite_code: invite_code.trim(),
                     client_salt: &salt,
                     kdf_iterations: DEFAULT_KDF_ITERATIONS,
                     auth_key: &derived.auth_key_b64,
@@ -407,14 +431,29 @@ impl UserAccountStore {
                 let local_settings = AppSettingsStore::try_global(cx)
                     .map(|store| store.read(cx).settings().clone())
                     .unwrap_or_default();
-                let local_has_state = has_meaningful_local_state(&local_settings);
+                let local_id = local_machine_id(cx);
                 let needs_choice = match remote_vault {
-                    Some(vault) if local_has_state => {
-                        let cloud_machines =
-                            vault.machines.as_ref().map_or(0, |m| m.profiles.len());
+                    Some(vault)
+                        if needs_first_sync_choice(
+                            &local_settings,
+                            &vault,
+                            local_id.as_deref(),
+                        ) =>
+                    {
+                        let local_machines = local_settings
+                            .machines
+                            .iter()
+                            .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
+                            .count();
+                        let cloud_machines = vault.machines.as_ref().map_or(0, |m| {
+                            m.profiles
+                                .iter()
+                                .filter(|profile| !is_self_machine(profile, local_id.as_deref()))
+                                .count()
+                        });
                         this.status =
                             SyncStatus::NeedsFirstSyncChoice(Box::new(PendingFirstSync {
-                                local_machines: local_settings.machines.len(),
+                                local_machines,
                                 cloud_machines,
                                 remote_revision: remote.revision,
                                 remote_vault: vault,
@@ -498,6 +537,8 @@ impl UserAccountStore {
         if self.persist {
             remove_session().log_err();
         }
+        #[cfg(target_family = "wasm")]
+        self.clear_browser_synced_machines(cx);
         cx.notify();
 
         if let Some(session) = previous {
@@ -506,6 +547,22 @@ impl UserAccountStore {
                 let _ = api.logout(&session.session_token).await;
             })
             .detach();
+        }
+    }
+
+    /// On web, signing out disconnects synced machines and removes their browser tokens from
+    /// `localStorage` so a shared browser does not retain live credentials.
+    #[cfg(target_family = "wasm")]
+    fn clear_browser_synced_machines(&mut self, cx: &mut Context<Self>) {
+        crate::web_storage::replace_tokens(&BTreeMap::new()).log_err();
+        if let Some(settings_store) = AppSettingsStore::try_global(cx)
+            && !settings_store.read(cx).settings().machines.is_empty()
+        {
+            self.applying_remote = true;
+            settings_store.update(cx, |store, cx| {
+                store.update(|settings| settings.machines.clear(), cx);
+            });
+            self.applying_remote = false;
         }
     }
 
@@ -546,6 +603,8 @@ impl UserAccountStore {
                 self.sessions.clear();
                 self.loading_sessions = false;
                 self.status = SyncStatus::SignedOut;
+                #[cfg(target_family = "wasm")]
+                self.clear_browser_synced_machines(cx);
                 cx.notify();
             }
             Some(next) => {
@@ -743,6 +802,7 @@ impl UserAccountStore {
         self.status = SyncStatus::Syncing;
         cx.notify();
         let api = self.api.clone();
+        let has_cached_remote = self.last_remote_vault.is_some();
         let local_snapshot = self.capture_current_vault(cx);
 
         cx.spawn(async move |this, cx| {
@@ -797,6 +857,15 @@ impl UserAccountStore {
                             Some(remote_vault),
                         ))
                     }
+                } else if !has_cached_remote {
+                    // Hydrate `last_remote_vault` after restart so later pushes preserve
+                    // opposite-platform tokens and this desktop machine's remote profile.
+                    let remote_vault = decrypt_remote_vault(&vault_key, &remote).await?;
+                    Ok((
+                        remote.revision,
+                        remote.updated_at.unwrap_or_else(unix_now),
+                        remote_vault,
+                    ))
                 } else {
                     Ok((
                         remote.revision,
@@ -832,16 +901,27 @@ impl UserAccountStore {
         self.status = SyncStatus::Syncing;
         cx.notify();
         let api = self.api.clone();
+        let needs_remote_hydration = self.last_remote_vault.is_none() && session.last_revision > 0;
         let local_snapshot = self.capture_current_vault(cx);
 
         cx.spawn(async move |this, cx| {
             let outcome: Result<(u64, i64, Option<VaultPayload>)> = async {
-                let plaintext = serde_json::to_vec(&local_snapshot)?;
+                let (expected_revision, to_push) = if needs_remote_hydration {
+                    let remote = api.get_vault(&session.session_token).await?;
+                    let payload = match decrypt_remote_vault(&vault_key, &remote).await? {
+                        Some(remote_vault) => merge_vaults(&local_snapshot, &remote_vault),
+                        None => local_snapshot.clone(),
+                    };
+                    (remote.revision, payload)
+                } else {
+                    (session.last_revision, local_snapshot.clone())
+                };
+                let plaintext = serde_json::to_vec(&to_push)?;
                 let (nonce, ciphertext) = encrypt_vault(vault_key, plaintext).await?;
                 match api
                     .put_vault(
                         &session.session_token,
-                        session.last_revision,
+                        expected_revision,
                         &nonce,
                         &ciphertext,
                     )
@@ -850,7 +930,7 @@ impl UserAccountStore {
                     PutVaultResult::Updated {
                         revision,
                         updated_at,
-                    } => Ok((revision, updated_at, Some(local_snapshot))),
+                    } => Ok((revision, updated_at, Some(to_push))),
                     PutVaultResult::Conflict(latest) => {
                         let remote_vault = decrypt_remote_vault(&vault_key, &latest)
                             .await?
@@ -928,12 +1008,14 @@ impl UserAccountStore {
             .unwrap_or_default();
         let now = unix_now();
         let agent_defaults = capture_agent_defaults(now, cx);
+        let local_id = local_machine_id(cx);
         capture_local_vault(
             &settings,
             &categories,
             agent_defaults,
             &removed,
             self.last_remote_vault.as_ref(),
+            local_id.as_deref(),
             now,
         )
     }
@@ -946,7 +1028,8 @@ impl UserAccountStore {
         };
         let mut next = settings_store.read(cx).settings().clone();
         let before = next.clone();
-        apply_vault_to_settings(vault, &mut next, &categories);
+        let local_id = local_machine_id(cx);
+        apply_vault_to_settings(vault, &mut next, &categories, local_id.as_deref());
         if next != before {
             self.applying_remote = true;
             settings_store.update(cx, |store, cx| {
@@ -955,6 +1038,10 @@ impl UserAccountStore {
             self.applying_remote = false;
         }
     }
+}
+
+fn local_machine_id(cx: &App) -> Option<String> {
+    Machines::try_global(cx).and_then(|machines| machines.read(cx).local_machine_id(cx))
 }
 
 fn capture_agent_defaults(now: i64, cx: &App) -> Option<SyncedAgentDefaults> {

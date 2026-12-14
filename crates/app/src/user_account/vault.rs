@@ -239,18 +239,73 @@ pub(crate) fn machine_sync_key(profile: &MachineProfile) -> String {
     format!("label:{}", profile.display_label())
 }
 
-/// Whether this device already has local machines or non-default settings worth prompting
-/// Merge vs Replace on first sign-in (`design/user-account`, topic 5 B).
-pub(crate) fn has_meaningful_local_state(settings: &AppSettings) -> bool {
+/// Whether `profile` represents this desktop machine itself (so Desktop shouldn't add itself
+/// as a remote machine when pulling a vault populated by a browser or another device).
+pub(crate) fn is_self_machine(profile: &MachineProfile, local_machine_id: Option<&str>) -> bool {
+    let Some(local_id) = local_machine_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    profile
+        .machine_id
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|id| id == local_id)
+}
+
+/// Whether signing in should prompt Merge / Use Cloud / Keep Local: true only when this device
+/// has meaningful local machines or non-default settings not already matching the cloud vault.
+pub(crate) fn needs_first_sync_choice(
+    settings: &AppSettings,
+    remote: &VaultPayload,
+    local_machine_id: Option<&str>,
+) -> bool {
+    let remote_machine_keys: std::collections::HashSet<String> = remote
+        .machines
+        .as_ref()
+        .map(|machines| machines.profiles.iter().map(machine_sync_key).collect())
+        .unwrap_or_default();
+    let has_local_only_machine = settings
+        .machines
+        .iter()
+        .filter(|profile| !is_self_machine(profile, local_machine_id))
+        .any(|profile| !remote_machine_keys.contains(&machine_sync_key(profile)));
+    if has_local_only_machine {
+        return true;
+    }
+
     let default = AppSettings::default();
-    !settings.machines.is_empty()
-        || settings.theme_mode != default.theme_mode
-        || settings.dark_theme != default.dark_theme
-        || settings.light_theme != default.light_theme
-        || settings.accent_color != default.accent_color
-        || !settings.favorite_models.is_empty()
-        || !settings.saved_layouts.is_empty()
-        || settings.shared != default.shared
+    let has_divergent_prefs = match &remote.preferences {
+        Some(prefs) => {
+            (settings.theme_mode != default.theme_mode && settings.theme_mode != prefs.theme_mode)
+                || (settings.dark_theme != default.dark_theme
+                    && settings.dark_theme != prefs.dark_theme)
+                || (settings.light_theme != default.light_theme
+                    && settings.light_theme != prefs.light_theme)
+                || (settings.accent_color != default.accent_color
+                    && settings.accent_color != prefs.accent_color)
+                || (!settings.favorite_models.is_empty()
+                    && settings.favorite_models != prefs.favorite_models)
+                || (!settings.saved_layouts.is_empty()
+                    && settings.saved_layouts != prefs.saved_layouts)
+        }
+        None => {
+            settings.theme_mode != default.theme_mode
+                || settings.dark_theme != default.dark_theme
+                || settings.light_theme != default.light_theme
+                || settings.accent_color != default.accent_color
+                || !settings.favorite_models.is_empty()
+                || !settings.saved_layouts.is_empty()
+        }
+    };
+    if has_divergent_prefs {
+        return true;
+    }
+
+    settings.shared != default.shared
+        && remote
+            .shared_setup
+            .as_ref()
+            .is_none_or(|setup| setup.shared != settings.shared)
 }
 
 pub(crate) fn load_local_desktop_tokens() -> BTreeMap<String, SyncedDesktopToken> {
@@ -374,13 +429,14 @@ pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategori
 }
 
 /// Captures a local vault snapshot for upload (preserving any untouched remote tokens from the
-/// opposite platform so desktop doesn't wipe web tokens or vice versa).
+/// opposite platform and this desktop machine's own remote profile so other devices keep it).
 pub(crate) fn capture_local_vault(
     settings: &AppSettings,
     categories: &SyncCategories,
     agent_defaults: Option<SyncedAgentDefaults>,
     removed_machines: &BTreeMap<String, i64>,
     previous_remote: Option<&VaultPayload>,
+    local_machine_id: Option<&str>,
     now: i64,
 ) -> VaultPayload {
     let machines = if categories.machines {
@@ -396,10 +452,36 @@ pub(crate) fn capture_local_vault(
             .unwrap_or_default();
         web_tokens.extend(load_local_web_tokens());
 
+        let mut profiles: Vec<MachineProfile> = settings
+            .machines
+            .iter()
+            .filter(|profile| !is_self_machine(profile, local_machine_id))
+            .cloned()
+            .collect();
+        if let Some(local_id) = local_machine_id
+            && let Some(remote_machines) = previous_remote.and_then(|v| v.machines.as_ref())
+        {
+            for profile in &remote_machines.profiles {
+                if is_self_machine(profile, Some(local_id)) {
+                    profiles.push(profile.clone());
+                }
+            }
+        }
+
+        let self_key = local_machine_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("id:{id}"));
+        let removed: BTreeMap<String, i64> = removed_machines
+            .iter()
+            .filter(|(key, _)| self_key.as_deref() != Some(key.as_str()))
+            .map(|(key, &ts)| (key.clone(), ts))
+            .collect();
+
         Some(SyncedMachines {
             updated_at: now,
-            profiles: settings.machines.clone(),
-            removed: removed_machines.clone(),
+            profiles,
+            removed,
             desktop_tokens,
             web_tokens,
         })
@@ -562,11 +644,17 @@ pub(crate) fn apply_vault_to_settings(
     vault: &VaultPayload,
     settings: &mut AppSettings,
     categories: &SyncCategories,
+    local_machine_id: Option<&str>,
 ) {
     if categories.machines
         && let Some(machines) = &vault.machines
     {
-        settings.machines = machines.profiles.clone();
+        settings.machines = machines
+            .profiles
+            .iter()
+            .filter(|profile| !is_self_machine(profile, local_machine_id))
+            .cloned()
+            .collect();
     }
     if categories.preferences
         && let Some(preferences) = &vault.preferences

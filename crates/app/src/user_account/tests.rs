@@ -7,7 +7,8 @@ use super::crypto::{
 };
 use super::vault::{
     SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences, VaultPayload,
-    apply_vault_to_settings, has_meaningful_local_state, machine_sync_key, merge_vaults,
+    apply_vault_to_settings, capture_local_vault, machine_sync_key, merge_vaults,
+    needs_first_sync_choice,
 };
 
 #[test]
@@ -154,17 +155,90 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
         shared_setup: false,
         agent_defaults: false,
     };
-    apply_vault_to_settings(&merged, &mut settings, &only_machines);
+    apply_vault_to_settings(&merged, &mut settings, &only_machines, None);
     assert_eq!(settings.machines.len(), 2);
     assert_eq!(settings.theme_mode, AppSettings::default().theme_mode);
+
+    // Desktop excludes its own local machine_id when applying a vault, yet preserves that
+    // profile in the cloud vault so browsers and other machines keep it.
+    let mut mac_settings = AppSettings::default();
+    apply_vault_to_settings(
+        &merged,
+        &mut mac_settings,
+        &only_machines,
+        Some("mid-devbox"),
+    );
+    assert_eq!(mac_settings.machines.len(), 1);
+    assert_eq!(mac_settings.machines[0].label, "proton");
+
+    let mut bogus_removed = BTreeMap::new();
+    bogus_removed.insert("id:mid-devbox".to_string(), 999);
+    let captured = capture_local_vault(
+        &mac_settings,
+        &only_machines,
+        None,
+        &bogus_removed,
+        Some(&merged),
+        Some("mid-devbox"),
+        300,
+    );
+    let captured_machines = captured.machines.as_ref().unwrap();
+    let captured_labels: Vec<&str> = captured_machines
+        .profiles
+        .iter()
+        .map(|m| m.label.as_str())
+        .collect();
+    assert!(captured_labels.contains(&"devbox1"));
+    assert!(captured_labels.contains(&"proton"));
+    assert!(!captured_machines.removed.contains_key("id:mid-devbox"));
 }
 
 #[test]
 fn detects_meaningful_local_state_for_first_sign_in_prompt() {
+    let empty_remote = VaultPayload::default();
     let mut settings = AppSettings::default();
-    assert!(!has_meaningful_local_state(&settings));
+    assert!(!needs_first_sync_choice(&settings, &empty_remote, None));
     settings.theme_mode = ThemeMode::Light;
-    assert!(has_meaningful_local_state(&settings));
+    assert!(needs_first_sync_choice(&settings, &empty_remote, None));
+
+    // Re-signing in when local machines and preferences already match the cloud vault
+    // should not trigger the Merge / Use Cloud / Keep Local prompt.
+    let mac = MachineProfile {
+        id: 1,
+        label: "MacBook".into(),
+        target: "".into(),
+        machine_id: Some("mid-mac".into()),
+        addresses: vec!["mac.tail.ts.net".into()],
+        enabled: true,
+    };
+    settings.machines.push(mac.clone());
+    let matching_remote = VaultPayload {
+        version: 1,
+        machines: Some(SyncedMachines {
+            updated_at: 100,
+            profiles: vec![mac],
+            ..SyncedMachines::default()
+        }),
+        preferences: Some(SyncedPreferences {
+            updated_at: 100,
+            theme_mode: ThemeMode::Light,
+            ..SyncedPreferences::default()
+        }),
+        shared_setup: None,
+        agent_defaults: None,
+    };
+    assert!(!needs_first_sync_choice(&settings, &matching_remote, None));
+
+    // Adding a local-only machine not present in cloud triggers the choice prompt.
+    settings.machines.push(MachineProfile {
+        id: 2,
+        label: "devbox1".into(),
+        target: "me@devbox1".into(),
+        machine_id: Some("mid-devbox".into()),
+        addresses: vec![],
+        enabled: true,
+    });
+    assert!(needs_first_sync_choice(&settings, &matching_remote, None));
 }
 
 #[gpui::test]
@@ -321,7 +395,12 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
 
     let store = cx.read(|cx| UserAccountStore::try_global(cx).unwrap());
     let reg = store.update(cx, |s, cx| {
-        s.register("alice".into(), "supersecret123".into(), cx)
+        s.register(
+            "alice".into(),
+            "supersecret123".into(),
+            "invite-1".into(),
+            cx,
+        )
     });
     reg.await.unwrap();
     cx.run_until_parked();
@@ -539,7 +618,12 @@ async fn account_store_signs_out_on_401_and_external_sign_out(cx: &mut gpui::Tes
 
     let store = cx.read(|cx| UserAccountStore::try_global(cx).unwrap());
     let reg = store.update(cx, |s, cx| {
-        s.register("alice".into(), "supersecret123".into(), cx)
+        s.register(
+            "alice".into(),
+            "supersecret123".into(),
+            "invite-1".into(),
+            cx,
+        )
     });
     reg.await.unwrap();
     cx.run_until_parked();
