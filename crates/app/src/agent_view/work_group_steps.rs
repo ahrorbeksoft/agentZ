@@ -8,13 +8,14 @@ use std::rc::Rc;
 use agentz_protocol::thread::Entry;
 use collections::HashMap;
 use gpui::{
-    AnyElement, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas, fill,
+    AnyElement, App, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas, fill,
     linear_color_stop, linear_gradient, point, size,
 };
 use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
 use super::AgentView;
+use super::tool_call::tool_call_motion_key;
 
 /// A closed step's row until it's drawn, t3code's `compactWorkEntryHeight`.
 const STEP_ROW_HEIGHT: Pixels = px(24.);
@@ -66,7 +67,7 @@ impl AgentView {
         // back, so the box grows with a row as it opens.
         let opened: Vec<bool> = steps
             .iter()
-            .map(|(index, entry)| self.is_step_open(*index, entry))
+            .map(|(index, entry)| self.is_step_open(*index, entry, cx))
             .collect();
         let entries: Vec<usize> = steps.iter().map(|(index, _)| *index).collect();
         let closed = closed_height(&entries, &scroll.closed_heights.borrow());
@@ -174,10 +175,21 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// Whether a step's row is open to its output or its thought.
-    fn is_step_open(&self, index: usize, entry: &Entry) -> bool {
+    /// Whether a step's row is open or still moving between open and closed, so its height
+    /// isn't recorded as its closed height.
+    fn is_step_open(&self, index: usize, entry: &Entry, cx: &App) -> bool {
         match entry {
-            Entry::ToolCall(tool_call) => self.toggled_tool_calls.contains(&tool_call.id),
+            Entry::ToolCall(tool_call) => {
+                self.toggled_tool_calls.contains(&tool_call.id)
+                    || self
+                        .moving_contents
+                        .contains_key(&tool_call_motion_key(&tool_call.id))
+                    || self
+                        .thread
+                        .read(cx)
+                        .permission_request(&tool_call.id)
+                        .is_some()
+            }
             Entry::AgentThought(_) => self.toggled_thoughts.contains(&index),
             _ => false,
         }

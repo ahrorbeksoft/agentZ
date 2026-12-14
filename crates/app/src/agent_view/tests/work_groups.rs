@@ -649,6 +649,72 @@ fn a_step_opens_where_it_is_in_a_scrolled_run(cx: &mut TestAppContext) {
     assert_eq!(bounds(format!("work-group-steps-{start}"), cx), steps);
 }
 
+/// Closing an animated tool call in a scrolled run must not record its still-shrinking height as
+/// its closed height (which would inflate the overflow spacer and clip/jump the rows below).
+#[gpui::test]
+fn closing_a_tool_call_in_a_scrolled_run_does_not_jump_or_clip(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let start = open_running_run(&view, 15, cx);
+    // Give the penultimate tool call multi-line output so opening and closing animates cleanly.
+    let entry = start + 27;
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        let mut updated = thread.entries()[entry].clone();
+        if let Entry::ToolCall(call) = &mut updated {
+            call.text = vec!["line 1\nline 2\nline 3\nline 4\nline 5\nline 6".into()];
+        }
+        thread.replace_entry_for_test(entry, updated, cx);
+    });
+    cx.run_until_parked();
+
+    scroll_over(format!("work-group-steps-{start}"), -2000., cx);
+    let closed_steps = bounds(format!("work-group-steps-{start}"), cx);
+    let row = bounds(format!("tool-call-row-{entry}"), cx);
+    assert!(closed_steps.contains(&row.center()));
+
+    // Open the tool call and let its open animation settle.
+    click_on(leak(format!("tool-call-row-{entry}")), cx);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let opened_steps = bounds(format!("work-group-steps-{start}"), cx);
+    assert!(opened_steps.size.height > closed_steps.size.height);
+
+    // Click to close and inspect mid-animation: the box must shrink smoothly between its open
+    // and closed heights — never shrinking below `closed_steps` and clipping the rows below.
+    let toggle_bounds = bounds(format!("tool-call-row-{entry}"), cx);
+    cx.simulate_click(toggle_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        let mid_steps = bounds(format!("work-group-steps-{start}"), cx);
+        assert!(
+            mid_steps.size.height >= closed_steps.size.height - px(1.),
+            "closing shrank the steps box below its closed height: {mid_steps:?} < {closed_steps:?}"
+        );
+        let last_row = bounds(format!("tool-call-row-{}", start + 29), cx);
+        assert!(
+            last_row.bottom() <= mid_steps.bottom() + px(1.),
+            "closing clipped the row below out of the steps box: {last_row:?} vs {mid_steps:?}"
+        );
+    }
+
+    // Once the close animation completes, the box settles back to its closed height.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let final_steps = bounds(format!("work-group-steps-{start}"), cx);
+    assert!(
+        (final_steps.size.height - closed_steps.size.height).abs() <= px(1.),
+        "box did not settle back to its closed height: {final_steps:?} vs {closed_steps:?}"
+    );
+}
+
 /// Scroll to end's pill over a row: a click on it goes to the end, and doesn't fold or open
 /// the row under it too.
 #[gpui::test]
