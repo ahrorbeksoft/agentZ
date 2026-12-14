@@ -20,34 +20,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Ensure D1 database and apply migrations
+      - name: Apply D1 migrations
         working-directory: site/web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          raw=$(npx --yes wrangler@4.173.1 d1 list --json)
-          db_id=$(printf '%s' "$raw" | node -e '
-            const raw = require("fs").readFileSync(0, "utf8");
-            const start = raw.indexOf("[");
-            const end = raw.lastIndexOf("]");
-            if (start < 0 || end < start) process.exit(1);
-            const list = JSON.parse(raw.slice(start, end + 1));
-            const found = list.find((d) => d.name === "agentz-accounts");
-            if (found) process.stdout.write(found.uuid);
-          ')
-          if [ -z "$db_id" ]; then
-            db_id=$(npx --yes wrangler@4.173.1 d1 create agentz-accounts | grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1)
-          fi
-          test -n "$db_id"
-          node -e '
-            const fs = require("fs");
-            const id = process.argv[1];
-            const path = "wrangler.jsonc";
-            const text = fs.readFileSync(path, "utf8").replace("00000000-0000-0000-0000-000000000000", id);
-            fs.writeFileSync(path, text);
-          ' "$db_id"
-          npx --yes wrangler@4.173.1 d1 migrations apply agentz-accounts --remote
+        run: npx --yes wrangler@4.173.1 d1 migrations apply agentz-accounts --remote
       - name: Install Rust
         run: |
           rustup toolchain install
