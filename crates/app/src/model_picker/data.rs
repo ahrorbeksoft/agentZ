@@ -3,7 +3,7 @@
 //! canonical Mode, Speed and model settings. Zero usage data lives in the picker.
 
 use agentz_protocol::models::{FavoriteModel, ModelGrammar};
-use search_folding::fuzzy_match;
+use search_folding::{SearchText as _, fuzzy_match};
 
 use super::devin;
 use super::*;
@@ -572,43 +572,164 @@ impl ModelPicker {
         }
     }
 
-    /// Searches across every agent and account: fuzzy, accent-insensitive match against model
-    /// name — plus its group and sidekick suffix, so "fusion swe" finds a lead's row — (or
-    /// target name when model name alone doesn't match, so typing an agent or account name
-    /// surfaces its models too).
+    /// Searches across every agent and account: fuzzy, accent-insensitive matches of model
+    /// names first, then models found only through their agent, account, group or sidekick
+    /// suffix. Agent and group words are prefixes of whole words, so "son" doesn't match
+    /// "Fusion", while "fusion swe" still finds a lead's row.
     fn search_all_models(&self) -> Vec<SearchMatch> {
         let query = &self.search_query;
         if query.is_empty() {
             return Vec::new();
         }
-        let mut results = Vec::new();
+        let mut name_results = Vec::new();
+        let mut other_results = Vec::new();
         for (target_index, target) in self.targets.iter().enumerate() {
             let target_label = target.label();
-            let target_matches = fuzzy_match(query, &target_label).is_some();
             for model in &self.target_data(target_index).models {
-                if let Some(positions) = fuzzy_match(query, &model.name) {
-                    results.push(SearchMatch {
+                let full_name = model.full_name();
+                match model_match(
+                    query,
+                    &target_label,
+                    model.group.as_deref(),
+                    &model.name,
+                    &full_name,
+                ) {
+                    Some(ModelMatch::Name(positions)) => name_results.push(SearchMatch {
                         target: target_index,
                         model: model.clone(),
                         positions,
-                    });
-                    continue;
-                }
-                let full_name = model.full_name();
-                if target_matches
-                    || fuzzy_match(query, &format!("{target_label} {full_name}")).is_some()
-                    || model.group.as_ref().is_some_and(|group| {
-                        fuzzy_match(query, &format!("{group} {full_name}")).is_some()
-                    })
-                {
-                    results.push(SearchMatch {
+                    }),
+                    Some(ModelMatch::Other) => other_results.push(SearchMatch {
                         target: target_index,
                         model: model.clone(),
                         positions: Vec::new(),
-                    });
+                    }),
+                    None => {}
                 }
             }
         }
-        results
+        name_results.extend(other_results);
+        name_results
+    }
+}
+
+/// How a model matches the search: by its own name (with the matched positions), or only
+/// through its agent, group or sidekick suffix.
+#[derive(Debug, PartialEq)]
+enum ModelMatch {
+    Name(Vec<usize>),
+    Other,
+}
+
+/// Whether a model matches the folded query. The first words of the query can name its agent
+/// or group only as prefixes of whole words there; the rest must fuzzy-match the model's full
+/// name, suffix included. This keeps agent names from fuzzy-matching letters inside them.
+fn model_match(
+    query: &str,
+    target_label: &str,
+    group: Option<&str>,
+    name: &str,
+    full_name: &str,
+) -> Option<ModelMatch> {
+    if let Some(positions) = fuzzy_match(query, name) {
+        return Some(ModelMatch::Name(positions));
+    }
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let label_words: Vec<&str> = target_label
+        .split_whitespace()
+        .chain(group.into_iter().flat_map(str::split_whitespace))
+        .collect();
+    for prefix_count in 0..=words.len() {
+        let (agent_words, model_words) = words.split_at(prefix_count);
+        if !agent_words.iter().all(|query_word| {
+            label_words
+                .iter()
+                .any(|label_word| label_word.search_starts_with(query_word))
+        }) {
+            continue;
+        }
+        let model_query = model_words.join(" ");
+        if fuzzy_match(&model_query, full_name).is_some() {
+            return Some(ModelMatch::Other);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matched(
+        query: &str,
+        target_label: &str,
+        group: Option<&str>,
+        name: &str,
+        full_name: &str,
+    ) -> Option<ModelMatch> {
+        model_match(query, target_label, group, name, full_name)
+    }
+
+    #[test]
+    fn agent_and_group_words_are_prefixes_not_fuzzy_letters() {
+        let full_name = "Claude Opus 5.5 + SWE-2 Medium";
+        assert_eq!(
+            matched(
+                "son",
+                "Fusion Mock",
+                Some("Fusion"),
+                "Claude Opus 5.5",
+                full_name,
+            ),
+            None
+        );
+        assert!(matches!(
+            matched(
+                "son",
+                "Fusion Mock",
+                Some("Fusion"),
+                "Claude Sonnet 5.5",
+                "Claude Sonnet 5.5 + SWE-2 Medium",
+            ),
+            Some(ModelMatch::Name(_))
+        ));
+        assert_eq!(
+            matched(
+                "usion",
+                "Fusion Mock",
+                Some("Fusion"),
+                "Claude Opus 5.5",
+                full_name,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn agent_and_group_prefixes_find_their_models() {
+        let full_name = "Claude Opus 5.5 + SWE-2 Medium";
+        for query in ["fus", "fusion swe", "mock opus"] {
+            assert_eq!(
+                matched(
+                    query,
+                    "Fusion Mock",
+                    Some("Fusion"),
+                    "Claude Opus 5.5",
+                    full_name,
+                ),
+                Some(ModelMatch::Other),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            matched(
+                "older",
+                "Fusion Mock",
+                Some("Older"),
+                "Claude Opus 4.6",
+                "Claude Opus 4.6",
+            ),
+            Some(ModelMatch::Other)
+        );
     }
 }

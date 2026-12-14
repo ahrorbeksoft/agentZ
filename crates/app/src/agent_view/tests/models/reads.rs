@@ -1,0 +1,89 @@
+//! Tests of the picker starting an agent whose models were never read as its tab opens.
+
+use super::*;
+
+/// Installs Mock and Codex, with Codex's account in the given login state and no known models.
+fn install_unread_codex(
+    view: &Entity<AgentView>,
+    logged_in: Option<bool>,
+    cx: &mut VisualTestContext,
+) -> Entity<ServerClient> {
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| install_agents(&client, &[("mock", "Mock"), ("codex", "Codex")], cx));
+    let mut codex_accounts = first_account(None);
+    if let Some(account) = codex_accounts.account_mut(AccountId(1)) {
+        account.logged_in = logged_in;
+    }
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test(
+            [
+                (AgentId::new("mock"), first_account(None)),
+                (AgentId::new("codex"), codex_accounts),
+            ]
+            .into(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    client
+}
+
+fn record_requests(
+    client: &Entity<ServerClient>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<Request>>> {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let recorded = requests.clone();
+        client.hold_unanswered_for_test();
+        client.answer_for_test(move |request| {
+            recorded.borrow_mut().push(request.clone());
+            None
+        })
+    });
+    requests
+}
+
+fn login_sessions(requests: &Rc<RefCell<Vec<Request>>>) -> Vec<(String, Option<AccountId>)> {
+    requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::OpenLoginSession { agent_id, account } => {
+                Some((agent_id.0.to_string(), *account))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tab whose account was never read starts its agent and says its models are loading.
+#[gpui::test]
+fn a_never_read_accounts_tab_reads_its_models(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_unread_codex(&view, None, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests = record_requests(&client, cx);
+
+    click_on("who-answers", cx);
+    click_selector("picker-target-codex-1", cx);
+    assert_eq!(
+        login_sessions(&requests),
+        vec![("codex".to_string(), Some(AccountId(1)))]
+    );
+    assert!(cx.debug_bounds("picker-models-loading").is_some());
+}
+
+/// An account known logged out isn't started for the picker: its agent may log in by itself.
+#[gpui::test]
+fn a_logged_out_accounts_tab_isnt_read(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_unread_codex(&view, Some(false), cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    let requests = record_requests(&client, cx);
+
+    click_on("who-answers", cx);
+    click_selector("picker-target-codex-1", cx);
+    assert!(login_sessions(&requests).is_empty());
+    assert!(cx.debug_bounds("picker-models-loading").is_none());
+}

@@ -476,7 +476,7 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
 
 /// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
 /// project, the parent, then the subthread, marked, with the model, how long it works and
-/// Stop), "Subagent of · parent" at the top of the conversation, which opens the parent,
+/// Stop), "Subthread of · parent" at the top of the conversation, which opens the parent,
 /// its task folded to a line naming the parent, and a composer, as the user can message
 /// it. The agent's own subagents are read-only: their conversation runs to the bottom.
 #[gpui::test]
@@ -521,6 +521,14 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
             "{selector} is not shown on a subthread"
         );
     }
+    assert!(
+        cx.debug_bounds("parent-divider-label-Subthread-of")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("parent-divider-label-Subagent-of")
+            .is_none()
+    );
     // The divider is above the task, and opens the parent.
     assert!(
         cx.debug_bounds("parent-divider")
@@ -567,6 +575,14 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("thread-header-child-kind-Subagent")
             .is_some()
+    );
+    assert!(
+        cx.debug_bounds("parent-divider-label-Subagent-of")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("parent-divider-label-Subthread-of")
+            .is_none()
     );
     let bar = cx.debug_bounds("read-only-bar").expect("the read-only bar");
     let conversation = cx

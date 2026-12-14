@@ -2063,7 +2063,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. The
   footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  in the panel's colors: accent, amber from 80%, red from 90%; hover for tokens and cost) right
+  in the panel's colors: accent, amber from 80%, red from 90%, on a visible track, hidden under half full; hover for tokens and cost) right
   before the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
@@ -2107,8 +2107,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     replaces the draft with a terminal thread, the user's shell
     (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread`). It
     offered one per agent with a CLI, on its accounts, until the user removed them.
-  - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
-    and accent-insensitively across every agent and account at once) over a scrollable list of
+  - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing matches model
+    names fuzzily and accent-insensitively across every agent and account at once; agent,
+    account and group words match only as whole-word prefixes, with the rest of the query
+    matching the model's full name) over a scrollable list of
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
     picker_models}`; hidden models stay out except the active one, dimmed and tagged Hidden).
   - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
@@ -2161,10 +2163,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
   opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
-  offers again (`model_picker/reads.rs`): the server starts it once on that account, logged in,
-  with no prompt (`Request::OpenLoginSession`, as Settings' agent page does), learns its options
-  and stops it; the tab shows the account's last offer until the new one replaces it, with
-  nothing shown loading. Favorites are global (`AppSettings::favorite_models`),
+  offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
+  known logged in, or when login is unknown and no models are known yet, with no prompt
+  (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
+  the tab shows the account's last offer until the new one replaces it, or "Loading models…"
+  while a target with none is read. Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.
@@ -2475,8 +2478,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `ThreadState::queued_messages`, with Edit, Steer, Send Now (`SendQueuedMessageNow`, which
   moves it to the front and cancels the turn at once) and ×, and Clear All. The list starts
   open, as Zed's does, and opens again whenever the user queues a message. Its images show as
-  thumbnails. Edit takes the message off the queue and back into the composer with its chips
-  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  thumbnails. Edit keeps the message's place in the queue, marked "Editing…", and puts it in
+  the composer with its chips (files, folders, threads, images) as they were
+  (`AgentView::restore_prompt`); Send updates it in place (`Request::UpdateQueuedMessage`),
+  while Escape leaves the edit. Zed's queue
   keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
   `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
@@ -4367,8 +4372,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
-  card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`)
-  and is marked while one of its subthreads is open, and the details popover says what its
+  card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`),
+  which opens a menu of its subthreads that opens the one picked, and is marked while one of
+  its subthreads is open; the details popover says what its
   lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
 - **An open subthread** opens where Settings › Subthreads › Where they open says
@@ -4384,8 +4390,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
   "Subchat" — and Stop while an agent's own stoppable subagent runs. As t3code's subagent (the
   user's screenshot of December 8, 2026), the conversation opens with t3code's divider
-  (`TimelineSystemDivider`, `render_parent_divider`): "Subagent of · parent" (a subchat's
-  "Context from · parent"), a pill that opens the parent. Messages from other threads' agents,
+  (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
+  parent" for an agent's own subagent, and a subchat's "Context from · parent"), a pill that
+  opens the parent. Messages from other threads' agents,
   the task among them, fold to t3code's one-line bubble (`FoldedMessageHeader`,
   `render_folded_bubble`): speech bubbles, the sender's title, the first line as plain text (see
   Previews without Markdown) and ⌄, which opens the whole message under it (replacing

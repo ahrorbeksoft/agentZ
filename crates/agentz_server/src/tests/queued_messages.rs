@@ -77,6 +77,46 @@ async fn queued_messages_outlive_the_app_and_the_server() {
         .await;
 }
 
+/// Editing a queued message replaces its text in place: its id and order are the queue's.
+#[tokio::test(flavor = "multi_thread")]
+async fn updating_a_queued_message_keeps_its_place() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client.start_waiting_turn(thread_id).await;
+    client.queue(thread_id, "first").await;
+    client.queue(thread_id, "second").await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id) == ["first", "second"])
+        .await;
+    let first = client.thread(connection).state.queued_messages[0].id;
+
+    client
+        .ok(Request::UpdateQueuedMessage {
+            connection,
+            id: first,
+            prompt: PromptPart::text("first, edited"),
+        })
+        .await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id) == ["first, edited", "second"])
+        .await;
+    assert_eq!(client.thread(connection).state.queued_messages[0].id, first);
+    client
+        .request(Request::UpdateQueuedMessage {
+            connection,
+            id: first + 100,
+            prompt: PromptPart::text("gone"),
+        })
+        .await
+        .expect_err("an unknown queued message");
+}
+
 /// Steering a queued message, for an agent that can't take one into its turn: it goes first
 /// and the turn stops once its current step is done, here at once because the step waits for
 /// permission.

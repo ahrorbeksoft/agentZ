@@ -144,6 +144,30 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     assert!(compacts(&client, cx));
 }
 
+/// The context ring shows once the context is half full: a shorter arc reads as a spinner.
+#[gpui::test]
+fn the_context_ring_shows_once_half_full(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::ContextUsage;
+
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    for (used, shows) in [(20_000, false), (100_000, true)] {
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.usage = Some(ContextUsage {
+                        used,
+                        size: 200_000,
+                    })
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("context-usage").is_some(), shows, "{used}");
+    }
+}
+
 /// An archived thread takes no messages, so there's nothing to start.
 #[gpui::test]
 fn an_archived_thread_shows_its_conversation(cx: &mut TestAppContext) {

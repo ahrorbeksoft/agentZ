@@ -48,7 +48,7 @@ fn composer_text(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> String
 }
 
 /// Zed's `handle_message_editor_move_up`: Up in the empty composer takes the last queued
-/// message back into it to edit, before any sent prompt.
+/// message into it to edit while it keeps its place in the queue, before any sent prompt.
 #[gpui::test]
 fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -80,7 +80,7 @@ fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(composer_text(&view, cx), "And the changelog");
     assert!(
-        sent(&client, cx)
+        !sent(&client, cx)
             .iter()
             .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 4, .. }))
     );
@@ -307,7 +307,7 @@ fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(composer_text(&view, cx), "Then the docs");
     assert!(
-        sent(&client, cx)
+        !sent(&client, cx)
             .iter()
             .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 3, .. }))
     );
