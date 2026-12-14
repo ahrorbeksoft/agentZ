@@ -1,0 +1,48 @@
+/* Thread callouts: the foot of an open thread (agent_view/layout.rs): the conversation, the
+   MCP sign-in card (mcp_sign_in.rs), the error callout over the composer (notices.rs), and
+   the composer card with its strip (composer.rs). Over board/mock.css. */
+.m .tc-head { height: 36px; flex: none; padding: 0 8px; gap: 4px; border-bottom: 1px solid var(--b); background: var(--panel); }
+.m .tc-conv { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; position: relative; }
+.m .tc-col { width: 100%; max-width: 736px; display: flex; flex-direction: column; font-size: 13px; line-height: 21px; }
+.m .tc-user { display: flex; justify-content: flex-end; padding: 12px 20px 4px; }
+.m .tc-user > div { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: #3d424c; }
+.m .tc-agent { padding: 6px 20px; }
+.m .tc-work { margin: 0 20px 6px; min-height: 24px; display: flex; align-items: center; gap: 6px; color: #8b909d; font-size: 13px; }
+.m .tc-work .chev { width: 24px; display: inline-grid; place-items: center; flex: none; }
+
+/* Docked under the conversation, centered at the composer's width (16 px sides, 736 max). */
+.m .tc-dock { flex: none; display: flex; justify-content: center; padding: 0 16px; }
+.m .tc-dock-in { width: 100%; max-width: 736px; min-width: 0; display: flex; flex-direction: column; }
+.m .tc-comp { border: 1px solid #3f4550; border-radius: 16px; background: var(--panel); padding: 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); overflow: hidden; }
+.m .tc-comp .ph { padding: 4px 6px 0; height: 44px; font-size: 14px; }
+.m .tc-comp .bar { white-space: nowrap; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 2px; color: var(--mu); font-size: 12px; }
+.m .tc-send { width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--ac); color: #1b1f26; flex: none; }
+.m .tc-strip { height: 26px; display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: 12px; color: var(--mu); }
+
+/* Zed's Callout (ui/src/components/callout.rs): 8 px padding, the severity's 14 px icon, a
+   12 px title, actions and × on the title's line, a 12 px muted description. */
+.m .tc-callout { display: flex; align-items: flex-start; gap: 8px; padding: 8px; font-size: 12px; line-height: 18px; min-width: 0; }
+.m .tc-callout .ic { height: 18px; display: inline-flex; align-items: center; flex: none; }
+.m .tc-callout .tt { flex: 1; min-width: 0; color: var(--t); }
+.m .tc-callout .ds { color: var(--mu); }
+.m .tc-callout .acts { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.m .tc-ib { width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: 4px; color: var(--mu); flex: none; }
+
+/* Buttons. Zed's Button: 22 px (ButtonSize::Default) or 18 px (Compact), 12 px label
+   (LabelSize::Small) or 14 px (Default). agentZ's ActionButton: 28 px, 13 px. */
+.m .tc-b { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; border: 1px solid transparent; border-radius: 6px; color: var(--t); }
+.m .tc-b.filled { background: #2e343e; }
+.m .tc-b.outlined { background: #2e343e; border-color: #363c46; }
+.m .tc-b.subtle { background: transparent; }
+.m .tc-b.tinted { background: rgba(116,173,232,.10); border-color: #293b5b; color: var(--ac); }
+.m .tc-b.action { background: rgba(116,173,232,.10); border-color: #293b5b; color: var(--ac); font-weight: 600; }
+.m .tc-b.t3 { background: var(--ac); color: #1b1f26; font-weight: 500; }
+.m .tc-b.t3ghost { background: transparent; font-weight: 500; }
+.m .tc-b .end { display: inline-flex; color: var(--mu); }
+
+/* t3code's Alert (components/ui/alert.tsx) and sign-in card (chat/McpSignInCard.tsx). */
+.m .tc-alert { border-radius: 12px; border: 1px solid; padding: 10px 12px; font-size: 13px; line-height: 19px; display: flex; gap: 8px; align-items: flex-start; }
+.m .tc-tile { width: 36px; height: 36px; border-radius: 8px; border: 1px solid rgba(70,75,87,.6); background: var(--ed); display: grid; place-items: center; flex: none; color: var(--t); }
+
+.tc-pair { display: flex; gap: 22px; align-items: flex-start; }
+.tc-cap { font: 11px/1.3 -apple-system, "IBM Plex Sans", sans-serif; color: #8d93a0; margin-top: 6px; max-width: 700px; }
