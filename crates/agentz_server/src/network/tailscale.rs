@@ -22,6 +22,9 @@ pub(super) struct TailscaleState {
     installed: bool,
     /// The last `tailscale status`; `None` when it failed, as when the daemon is stopped.
     status: Option<Status>,
+    /// Whether this server process has synced `tailscale serve` to its current port yet.
+    /// Not saved on disk, so a fresh process heals any stale `tailscale serve` target.
+    serve_synced: bool,
     /// Why `tailscale serve` couldn't be turned on or off.
     serve_error: Option<String>,
 }
@@ -134,7 +137,7 @@ impl Network {
             return;
         };
         let port = self.port();
-        let (browsers, served, can_serve) = {
+        let (browsers, served, serve_synced, can_serve) = {
             let state = self.inner.state.lock();
             let can_serve = state
                 .tailscale
@@ -144,11 +147,12 @@ impl Network {
             (
                 state.settings.switches.browsers,
                 state.settings.served,
+                state.tailscale.serve_synced,
                 can_serve,
             )
         };
         let (result, served) = match (browsers, port) {
-            (true, Some(port)) if can_serve && served != Some(port) => {
+            (true, Some(port)) if can_serve && (served != Some(port) || !serve_synced) => {
                 log::info!("turning on tailscale serve for port {port}");
                 (cli.serve_on(port).await, Some(port))
             }
@@ -163,6 +167,7 @@ impl Network {
         match result {
             Ok(()) => {
                 state.tailscale.serve_error = None;
+                state.tailscale.serve_synced = served.is_some();
                 state.settings.served = served;
                 if let Err(error) = save_settings(&self.inner.folder, &state.settings) {
                     log::error!("{error:#}");

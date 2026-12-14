@@ -255,6 +255,48 @@ async fn browsers_turn_tailscale_serve_on_and_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn restart_resyncs_tailscale_serve_even_when_saved_port_matches() {
+    let data_dir = tempfile::tempdir().expect("a data directory");
+    let port = (17_600..17_800)
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .expect("a free port");
+    let network_dir = data_dir.path().join("network");
+    std::fs::create_dir_all(&network_dir).expect("network folder");
+    std::fs::write(
+        network_dir.join("settings.json"),
+        serde_json::json!({
+            "this_network": true,
+            "tailscale": true,
+            "browsers": true,
+            "trust_tailscale": true,
+            "https_exit": false,
+            "port": port,
+            "served": port,
+        })
+        .to_string(),
+    )
+    .expect("writes saved settings");
+
+    let fake = FakeTailscale::new();
+    let (inputs, _received) = futures::channel::mpsc::unbounded();
+    let network =
+        crate::network::Network::new(data_dir.path(), tokio::runtime::Handle::current(), inputs);
+    network.listen_on_loopback_for_test();
+    network.use_tailscale_for_test(fake.cli());
+    network.refresh_tailscale().await;
+    network.apply(true).await;
+    assert_eq!(
+        fake.changes(),
+        [format!("serve --bg --https=443 http://127.0.0.1:{port}")]
+    );
+
+    // Once synced for this process, applying again with the same port does not re-run it.
+    network.apply(false).await;
+    assert_eq!(fake.changes().len(), 1);
+    network.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn without_tailscale_sharing_says_so() {
     let Some(server) = TestServer::start() else {
         return;

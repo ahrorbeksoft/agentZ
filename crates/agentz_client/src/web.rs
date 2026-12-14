@@ -233,7 +233,7 @@ impl Socket {
         match self.events.next().await {
             Some(SocketEvent::Opened) => Ok(()),
             Some(SocketEvent::Closed(reason)) => {
-                bail!("{reason}; is Browsers on in its Settings › Sharing?")
+                bail!("{reason}; is agentZ running on that machine with Tailscale connected?")
             }
             Some(SocketEvent::Message(_)) => bail!("the machine spoke before the browser"),
             None => bail!("the connection closed"),

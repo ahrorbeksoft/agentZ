@@ -66,7 +66,7 @@ pub fn check_browser_address(address: &str) -> anyhow::Result<()> {
     }
     anyhow::bail!(
         "A browser reaches a machine at its Tailscale name (devbox1.tail4c2e.ts.net), as its \
-         Settings › Sharing shows with Browsers on."
+         Settings › Sharing shows."
     )
 }
 
