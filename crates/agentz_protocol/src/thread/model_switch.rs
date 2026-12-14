@@ -93,6 +93,15 @@ impl ThreadView {
             .iter()
             .filter(|turn| turn.entries_end <= index)
             .max_by_key(|turn| turn.entries_end)?;
+        // The thread went on with another agent or account since that turn: the switch's
+        // divider shows it, and a message after it, steered into the new agent's running
+        // turn, isn't measured against the old agent's model.
+        if (previous.entries_end..index).any(|entry| {
+            self.handoff_marks(entry)
+                .any(|mark| matches!(mark.source, super::HandoffSource::Agent { .. }))
+        }) {
+            return None;
+        }
         let turn = self
             .state
             .finished_turns

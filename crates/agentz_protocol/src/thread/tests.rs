@@ -403,6 +403,53 @@ fn model_switches_show_between_turns_of_the_same_agent() {
     assert_eq!(view.model_switch(4), None);
 }
 
+/// A message steered into the turn of the agent a thread was switched to isn't measured
+/// against the old agent's model: the switch's divider already shows the change.
+#[test]
+fn no_model_switch_after_another_agent_takes_over() {
+    let devin = ThreadAgent {
+        agent_id: "devin".into(),
+        name: "Devin".into(),
+        account: Some(projects::AccountId(5)),
+    };
+    let claude = ThreadAgent {
+        agent_id: "claude".into(),
+        name: "Claude Agent".into(),
+        account: None,
+    };
+    let mut view = ThreadView::default();
+    view.entries = vec![
+        Entry::UserMessage("Build it".into()),
+        Entry::AgentMessage("Building".into()),
+        Entry::UserMessage("Go on".into()),
+        Entry::AgentMessage("Going on".into()),
+        Entry::UserMessage("Drop topic 10".into()),
+    ];
+    view.state.finished_turns = vec![TurnTime {
+        model: Some("Fusion".into()),
+        effort: Some("High".into()),
+        model_changes: Vec::new(),
+        ..turn(1..2, &devin, TurnOutcome::Stopped)
+    }];
+    view.state.handoffs = vec![HandoffMark {
+        entry: 2,
+        source: HandoffSource::Agent {
+            from: devin,
+            to: claude,
+            since: 0,
+        },
+        made_at: SystemTime::UNIX_EPOCH,
+    }];
+    // Claude's turn runs, on Opus.
+    view.state.turn_started_at = Some(SystemTime::UNIX_EPOCH);
+    view.state.turn_started_on = Some(ModelChoice {
+        model: Some("Opus 5.5".into()),
+        effort: Some("High".into()),
+    });
+    assert_eq!(view.model_switch(2), None);
+    assert_eq!(view.model_switch(4), None);
+}
+
 #[test]
 fn subchats_bring_the_conversation_and_what_runs_since() {
     let mut view = ThreadView::default();
