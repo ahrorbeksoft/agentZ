@@ -929,13 +929,15 @@ fn runtime_changes_do_not_write_the_state() {
         std::fs::metadata(path).expect("the state is written").ino()
     }
 
-    // A durable write replaces the file, so its creation time stands for its identity here.
+    // A durable write replaces the file, so its last write stands for its identity here. Not
+    // its creation time: NTFS gives a file that replaces another of its name within 15 seconds
+    // the old one's creation time ("file tunneling").
     #[cfg(windows)]
     fn file_identity(path: &std::path::Path) -> u64 {
         use std::os::windows::fs::MetadataExt as _;
         std::fs::metadata(path)
             .expect("the state is written")
-            .creation_time()
+            .last_write_time()
     }
 
     let dir = tempfile::tempdir().expect("temp dir");
