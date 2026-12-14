@@ -149,6 +149,26 @@ fn an_archived_thread_keeps_its_branch_in_the_details_card(cx: &mut TestAppConte
     assert!(cx.debug_bounds("inspector-branch").is_some());
 }
 
+/// A chat's panel says which machine it runs on but has no folder to reveal: chats aren't
+/// files in its project.
+#[gpui::test]
+fn a_chats_panel_has_no_folder(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    let mut chat = thread(6, Some("chat-session"));
+    chat.project_id = ProjectId::CHATS;
+    chat.workspace = Some("/tmp/chats/chat-session".into());
+    snapshot.threads.push(chat);
+    let (view, cx) = open_in(snapshot, 6, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Hello".into())], cx)
+    });
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-machine").is_some());
+    assert!(cx.debug_bounds("inspector-reveal-folder").is_none());
+}
+
 const SHOW_FOLDER: &str = if cfg!(target_os = "macos") {
     "MENU_ITEM-Show in Finder"
 } else if cfg!(target_os = "windows") {

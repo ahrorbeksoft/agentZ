@@ -39,7 +39,7 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
     let panel = bounds("thread-inspector", cx);
     let checkout = bounds("new-thread-checkout", cx);
     let machine = bounds("new-thread-machine", cx);
-    let branch = bounds("new-thread-branch", cx);
+    let branch = bounds("inspector-branch", cx);
     for part in [checkout, machine, branch] {
         assert!(panel.contains(&part.center()));
     }
@@ -50,7 +50,10 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
     assert!(machine.bottom() <= checkout.top());
     assert!(checkout.bottom() <= open_in.top());
     assert!(open_in.bottom() <= branch.top());
+    assert!(cx.debug_bounds("new-thread-branch").is_none());
     assert!(cx.debug_bounds("panel-terminal").is_none());
+    click_on("inspector-branch", cx);
+    assert!(cx.debug_bounds("inspector-branch-menu").is_some());
     // Its rows are as wide as the panel's, not chips.
     assert!(checkout.size.width > panel.size.width * 0.8);
 }
@@ -196,6 +199,10 @@ fn a_chat_has_no_project_or_checkout(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread-checkout-menu").is_none());
     assert!(cx.debug_bounds("new-thread-branch").is_none());
     assert!(cx.debug_bounds("thread-header-chat").is_some());
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.header_title(cx)),
+        "New chat"
+    );
     assert!(cx.debug_bounds("thread-header-project").is_none());
     assert!(cx.debug_bounds("thread-header-folder").is_none());
     cx.update(|window, cx| {

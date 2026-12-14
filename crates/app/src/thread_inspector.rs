@@ -257,7 +257,11 @@ impl ThreadInspector {
         let label = machines.label(machine, cx);
         let icon = machines.machine_icon(machine, cx);
         let route_mark = machines.route_mark(machine, cx);
-        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let folder = self
+            .store
+            .read(cx)
+            .thread_folder(self.thread_id)
+            .filter(|_| !self.is_chat(cx));
         // Revealed by the system the user is at: This Mac's, or a browser's own computer's.
         let is_local = crate::machine_files::can_reveal(machine, cx);
         rows::row_frame("inspector-machine")

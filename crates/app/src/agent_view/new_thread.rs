@@ -166,7 +166,10 @@ impl AgentView {
                             .ml_2()
                             .child(self.render_headline_project_menu(&project, offers_chat, cx)),
                     )
-                    .child("?"),
+                    .child(
+                        // The project trigger brings the padding a button keeps at its right.
+                        div().ml(-DynamicSpacing::Base04.rems(cx)).child("?"),
+                    ),
             )
             .when(offers_chat, |headline| {
                 headline.child(self.render_start_chat_link(cx))

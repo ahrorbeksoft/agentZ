@@ -607,10 +607,12 @@ impl Sidebar {
                 .h_8()
                 .px_2p5()
                 .child(
-                    Label::new(if *has_projects {
-                        "No threads yet"
-                    } else {
+                    Label::new(if !*has_projects {
                         "No projects yet"
+                    } else if self.machines.read(cx).scope(cx) == Scope::Chats {
+                        "No chats yet"
+                    } else {
+                        "No threads yet"
                     })
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),

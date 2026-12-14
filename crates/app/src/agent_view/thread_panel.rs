@@ -238,11 +238,15 @@ impl AgentView {
         }
         let style = ChipStyle::PanelRow;
         let branch = match self.planned_workspace(cx) {
-            Some(plan) if self.replacing.is_none() => {
-                Some(self.render_base_picker(plan, style, cx))
+            Some(plan) if self.replacing.is_none() => self.render_base_picker(plan, style, cx),
+            // The checkout's own branch is the sent thread's row, which opens the branch picker.
+            None if self.replacing.is_none() => {
+                return inputs
+                    .inspector
+                    .update(cx, |inspector, cx| inspector.render_branch_block(cx));
             }
-            _ => self.render_strip_branch("new-thread-branch", style, cx),
-        }?;
+            _ => self.render_strip_branch("new-thread-branch", style, cx)?,
+        };
         Some(
             div()
                 // Its menus' keys (Escape, Enter, the arrows) are bound in the composer's
@@ -507,7 +511,13 @@ pub(super) fn panel_row_content(icon: impl Into<AgentIcon>, label: SharedString)
         .px_1()
         .gap(rows::ROW_PADDING)
         .child(icon.into().size(IconSize::Medium).color(Color::Muted))
-        .child(div().flex_1().min_w_0().child(rows::RowLabel(label)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_left()
+                .child(rows::RowLabel(label)),
+        )
 }
 
 /// What a thread changed: files, and lines added and removed.
