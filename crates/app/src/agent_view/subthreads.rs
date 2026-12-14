@@ -25,9 +25,10 @@ use super::thread_panel::load_change_stat;
 use super::{AgentView, AgentViewEvent, MarkdownKey, OpenParentThread, summary_part};
 
 impl AgentView {
-    /// Follows the subthreads that wait for a permission answer, and stops following those
-    /// that no longer do.
+    /// Follows the subthreads that wait for a permission answer, or for a secret
+    /// ([`Self::sync_secret_subthreads`]), and stops following those that no longer do.
     pub(super) fn sync_blocked_subthreads(&mut self, cx: &mut Context<Self>) {
+        self.sync_secret_subthreads(cx);
         let store = self.store.clone();
         let blocked: Vec<ThreadId> = store
             .read(cx)

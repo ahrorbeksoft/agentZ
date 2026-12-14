@@ -49,6 +49,7 @@ impl ProjectStore {
             working_threads: HashSet::default(),
             blocked_threads: HashSet::default(),
             awaiting_input_threads: HashSet::default(),
+            secret_threads: HashSet::default(),
             waiting_threads: HashSet::default(),
             busy_since: BTreeMap::new(),
             terminal_agents: BTreeMap::new(),
@@ -335,6 +336,8 @@ impl ProjectStore {
             .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
         self.awaiting_input_threads
             .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
+        self.secret_threads
+            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
         self.waiting_threads
             .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
         self.busy_since
@@ -364,6 +367,8 @@ impl ProjectStore {
         let mut awaiting_input_threads: Vec<_> =
             self.awaiting_input_threads.iter().copied().collect();
         awaiting_input_threads.sort();
+        let mut secret_threads: Vec<_> = self.secret_threads.iter().copied().collect();
+        secret_threads.sort();
         let mut waiting_threads: Vec<_> = self.waiting_threads.iter().copied().collect();
         waiting_threads.sort();
         let busy_since = self
@@ -381,6 +386,7 @@ impl ProjectStore {
             working_threads,
             blocked_threads,
             awaiting_input_threads,
+            secret_threads,
             waiting_threads,
             busy_since,
             terminal_agents: self
@@ -449,6 +455,7 @@ impl ProjectStore {
         self.working_threads = snapshot.working_threads.into_iter().collect();
         self.blocked_threads = snapshot.blocked_threads.into_iter().collect();
         self.awaiting_input_threads = snapshot.awaiting_input_threads.into_iter().collect();
+        self.secret_threads = snapshot.secret_threads.into_iter().collect();
         self.waiting_threads = snapshot.waiting_threads.into_iter().collect();
         self.busy_since = snapshot.busy_since.into_iter().collect();
         self.terminal_agents = snapshot.terminal_agents.into_iter().collect();

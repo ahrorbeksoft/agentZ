@@ -116,6 +116,26 @@ impl ProjectStore {
         }
     }
 
+    /// The thread, or a subthread of it at any depth, has a secret card waiting: the card
+    /// shows in the parent's conversation too (design/secrets topic 12 B).
+    pub fn is_thread_or_subthread_asking_for_secret(&self, id: ThreadId) -> bool {
+        self.thread_and_subthreads(id)
+            .into_iter()
+            .any(|id| self.secret_threads.contains(&id))
+    }
+
+    /// Marks whether the thread has a secret card waiting.
+    pub fn set_thread_asking_for_secret(&mut self, id: ThreadId, asking: bool) {
+        let changed = if asking {
+            self.thread(id).is_some() && self.secret_threads.insert(id)
+        } else {
+            self.secret_threads.remove(&id)
+        };
+        if changed {
+            self.runtime_changed();
+        }
+    }
+
     pub fn record_thread_activity(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
             thread.last_activity_at = Some(crate::clock::now());

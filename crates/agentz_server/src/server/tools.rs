@@ -32,6 +32,7 @@ mod launch;
 mod pending_requests;
 mod project_tools;
 mod relay;
+mod secret_requests;
 mod setup;
 mod task_holds;
 mod tasks;
@@ -150,6 +151,9 @@ struct Caller {
     relayed: bool,
     /// The call named `project_id` with `project`, so a thread id must be in that project.
     named_project: bool,
+    /// A thread's call through the CLI (`AGENTZ_THREAD_ID`), not its agent's MCP server: a
+    /// script's, which agentZ may not see as a tool call of a turn.
+    from_cli: bool,
 }
 
 impl Caller {
@@ -178,7 +182,7 @@ impl Caller {
 
 /// What a chat may call: reading every project's threads, diffs and workspaces, and delegated
 /// tasks, terminals and commands in its own folder. Nothing that starts or changes a thread.
-const CHAT_TOOLS: [&str; 23] = [
+const CHAT_TOOLS: [&str; 24] = [
     "orchestrator_capabilities",
     "agentz_usage",
     "agentz_thread_list",
@@ -197,6 +201,7 @@ const CHAT_TOOLS: [&str; 23] = [
     "agentz_terminal_wait",
     "agentz_command_run",
     "agentz_background_wait",
+    "request_secret",
     "agentz_document_publish",
     "agentz_design_publish",
     "agentz_artifact_list",
@@ -384,6 +389,7 @@ impl Server {
         let mut answers = Vec::new();
         for call in std::mem::take(&mut self.pending_tool_calls) {
             if !self.clients.contains_key(&call.client) {
+                self.drop_waiting_call(&call);
                 continue;
             }
             let timed_out = now >= call.deadline;
@@ -443,6 +449,7 @@ impl Server {
                     thread_id: None,
                     relayed: true,
                     named_project: false,
+                    from_cli: false,
                 });
             }
             ToolCaller::Relayed(None) => {
@@ -451,6 +458,7 @@ impl Server {
                     thread_id: None,
                     relayed: true,
                     named_project: false,
+                    from_cli: false,
                 });
             }
             ToolCaller::Directory(path) | ToolCaller::Relayed(Some(path)) => {
@@ -482,6 +490,7 @@ impl Server {
                     thread_id: None,
                     relayed: matches!(caller, ToolCaller::Relayed(_)),
                     named_project: false,
+                    from_cli: false,
                 });
             }
         };
@@ -496,6 +505,7 @@ impl Server {
             thread_id: Some(thread_id),
             relayed: false,
             named_project: false,
+            from_cli: matches!(caller, ToolCaller::Thread(_)),
         })
     }
 
@@ -517,7 +527,11 @@ impl Server {
         } else {
             CHAT_TOOLS.as_slice()
         };
-        if caller.is_chat() && !allowed.contains(&name) && name != TASK_WAIT {
+        if caller.is_chat()
+            && !allowed.contains(&name)
+            && name != TASK_WAIT
+            && name != secret_requests::SECRET_WAIT
+        {
             return Err(failure(
                 "capability_denied",
                 format!(
@@ -602,6 +616,8 @@ impl Server {
             "agentz_terminal_wait" => self.terminal_wait(caller, &arguments, timed_out),
             "agentz_command_run" => self.command_run(caller, &arguments),
             "agentz_background_wait" => self.background_wait(caller, &arguments),
+            "request_secret" => self.request_secret(caller, &arguments),
+            secret_requests::SECRET_WAIT => self.wait_for_secret(&arguments, timed_out),
             "agentz_project_add" => self.project_add(&arguments),
             "agentz_project_list" => self.project_list(caller),
             "agentz_document_publish" => self.document_publish(caller, &arguments),

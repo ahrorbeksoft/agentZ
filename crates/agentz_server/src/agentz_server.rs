@@ -41,6 +41,7 @@ pub mod previous_binary;
 mod proxy_connect;
 mod repositories;
 pub mod restart_update;
+mod secret_files;
 pub mod self_update;
 mod server;
 #[cfg(unix)]

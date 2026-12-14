@@ -216,6 +216,7 @@ pub enum OwnTool {
     TerminalWait,
     CommandRun,
     BackgroundWait,
+    RequestSecret,
     ProjectAdd,
     ProjectList,
     DocumentPublish,
@@ -258,6 +259,7 @@ impl OwnTool {
         Self::TerminalWait,
         Self::CommandRun,
         Self::BackgroundWait,
+        Self::RequestSecret,
         Self::ProjectAdd,
         Self::ProjectList,
         Self::DocumentPublish,
@@ -365,6 +367,7 @@ impl OwnTool {
                 "Searched agentZ's tools {} times",
             ),
             Self::ToolCall => counted("Called an agentZ tool", "Called {} agentZ tools"),
+            Self::RequestSecret => counted("Asked for a secret", "Asked for {} secrets"),
         }
     }
 

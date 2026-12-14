@@ -50,6 +50,7 @@ mod project_store;
 mod project_switcher;
 mod registry_store;
 mod save_layout_modal;
+mod secret_card;
 mod server_client;
 mod settings_page;
 mod setup_card;
@@ -220,6 +221,7 @@ fn init_for_test(cx: &mut App) {
     thread_inspector::init(cx);
     agent_login::init(cx);
     elicitation_card::init(cx);
+    secret_card::init(cx);
     terminal_view::init(cx);
     terminal_thread_view::init(cx);
     new_space_picker::init(cx);
@@ -384,6 +386,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             thread_inspector::init(cx);
             agent_login::init(cx);
             elicitation_card::init(cx);
+            secret_card::init(cx);
             sidebar::init(cx);
             diff_panel::init(cx);
             terminal_view::init(cx);

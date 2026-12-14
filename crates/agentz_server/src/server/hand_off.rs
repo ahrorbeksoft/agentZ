@@ -141,6 +141,7 @@ impl Server {
 
     fn start_hand_off(&mut self, sockets: Sockets, reply: HandOffReply) {
         self.handing_off = true;
+        self.cancel_secret_requests_for_hand_off();
         let mut threads = Vec::new();
         for (thread_id, thread) in &mut self.threads {
             if thread.can_hand_off() && thread.pause() {

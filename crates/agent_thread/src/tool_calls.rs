@@ -466,6 +466,9 @@ pub(crate) fn note_end(tool_call: &mut ToolCall) {
 /// Formats a tool's raw input the way Zed does: plain values as text, anything else as a
 /// pretty-printed JSON code block.
 fn raw_input_text(value: &serde_json::Value) -> Option<String> {
+    // A secret passed to `request_secret` is never kept (design/secrets topic 8 A).
+    let hidden = crate::secret_requests::hide_secret_values(value);
+    let value = hidden.as_ref().unwrap_or(value);
     match value {
         serde_json::Value::Null => None,
         serde_json::Value::Bool(value) => Some(value.to_string()),

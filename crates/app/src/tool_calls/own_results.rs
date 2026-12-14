@@ -196,7 +196,9 @@ impl OwnTool {
             | Self::PendingRequest
             | Self::TerminalStart
             | Self::TerminalSend
-            | Self::ToolCall => None,
+            | Self::ToolCall
+            // Its outcome shows under its row, from the request the thread keeps.
+            | Self::RequestSecret => None,
         }
     }
 
@@ -438,7 +440,7 @@ impl OwnTool {
             Self::TerminalStart => terminal_line(output).into_iter().collect(),
             Self::TerminalRead | Self::TerminalWait => printed("text").into_iter().collect(),
             Self::CommandRun => printed("output").into_iter().collect(),
-            Self::BackgroundWait | Self::Usage => Vec::new(),
+            Self::BackgroundWait | Self::Usage | Self::RequestSecret => Vec::new(),
             Self::ToolSearch => output
                 .get("tools")
                 .and_then(Value::as_array)

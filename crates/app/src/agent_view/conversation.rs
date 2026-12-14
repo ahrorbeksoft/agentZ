@@ -251,6 +251,7 @@ impl AgentView {
                 .map(|card| div().px_5().py_1p5().child(card.clone()).into_any_element()),
         );
         rows.extend(self.render_open_setup_cards());
+        rows.extend(self.render_secret_cards());
         // What the agent left running ends the conversation, as in t3code.
         rows.extend(self.render_background_work_line(cx));
         rows
@@ -332,6 +333,7 @@ impl AgentView {
         });
         let elsewhere = (!self.blocked_subthreads.is_empty()
             || self.has_open_setup_card()
+            || self.has_waiting_secret_card(cx)
             || self.elicitation_cards.iter().any(|card| {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()

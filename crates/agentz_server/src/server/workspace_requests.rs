@@ -660,6 +660,8 @@ impl Server {
             edits: &[],
             // The fork's session is told them itself.
             instructions: None,
+            // Its secrets' files are the source thread's.
+            secret_requests: &[],
         };
         self.transcript_saver.save(fork, transcript).log_err();
         continuations::save(&self.data_dir, fork, &handoffs).log_err();

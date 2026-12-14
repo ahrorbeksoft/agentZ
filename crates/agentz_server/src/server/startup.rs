@@ -67,6 +67,7 @@ impl Server {
             .context("the threads can't be read, so the server won't start")?;
         projects.set_chats_folder(data_dir.join("chats"));
         let unfinished_work = restarts::load(&data_dir).log_err().unwrap_or_default();
+        let secret_files = crate::secret_files::SecretFiles::load(&data_dir);
         let restarts = restarts::Restarts::new(
             &data_dir,
             restarts::load_setting(&data_dir).log_err().unwrap_or(true),
@@ -198,6 +199,8 @@ impl Server {
             setup: tools::SetupState::default(),
             app_calls: tools::AppCalls::default(),
             activities,
+            secret_files,
+            secret_calls: HashMap::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.snapshot(),
@@ -414,6 +417,17 @@ impl Server {
                     server.refresh_copy_statuses();
                 }));
                 if inputs.unbounded_send(refresh).is_err() {
+                    break;
+                }
+            }
+        });
+        server.sweep_secret_files();
+        let inputs = server.inputs.clone();
+        server.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(crate::secret_files::SWEEP_INTERVAL).await;
+                let sweep = Input::Run(Box::new(|server: &mut Server| server.sweep_secret_files()));
+                if inputs.unbounded_send(sweep).is_err() {
                     break;
                 }
             }

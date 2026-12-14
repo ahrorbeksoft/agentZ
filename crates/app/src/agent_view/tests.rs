@@ -27,6 +27,7 @@ mod panel_blocks;
 mod panel_usage;
 mod permissions;
 mod prompt_suggestions;
+mod secret_requests;
 mod setup_cards;
 mod steering;
 mod subagents;

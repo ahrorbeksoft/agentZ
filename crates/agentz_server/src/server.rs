@@ -306,6 +306,11 @@ pub(crate) struct Server {
     app_calls: tools::AppCalls,
     /// The log of the changes the catalog made (`tools/activity.rs`).
     activities: tools::Activities,
+    /// The private files secrets went to ([`crate::secret_files`]).
+    secret_files: crate::secret_files::SecretFiles,
+    /// The secret requests by `clientRequestId` (keyed with their thread), so a retry waits
+    /// on the same card or gets the same file.
+    secret_calls: HashMap<String, (ThreadId, u64)>,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,

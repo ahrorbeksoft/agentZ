@@ -6,8 +6,11 @@ use std::ops::Deref;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{ConnectionStatus, ThreadState, ThreadUpdate, ThreadView};
+use agentz_protocol::thread::{
+    ConnectionStatus, SecretAnswer, ThreadState, ThreadUpdate, ThreadView, secret_answer_error,
+};
 use agentz_protocol::{ConnectionId, Request, Response};
+use anyhow::anyhow;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
 use projects::ThreadId;
 
@@ -523,6 +526,29 @@ impl AgentThread {
         }
     }
 
+    /// A request whose answer the caller waits for: `Ok` once the server did it.
+    fn request_with_answer(
+        &self,
+        request: impl FnOnce(ConnectionId) -> Request,
+        cx: &App,
+    ) -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+        use futures::FutureExt as _;
+        let Some(connection) = self.connection else {
+            return futures::future::ready(Err(anyhow!(
+                "the agent's connection hasn't opened yet"
+            )))
+            .boxed();
+        };
+        let response = self.client.read(cx).request(request(connection));
+        async move {
+            match response.await? {
+                Response::Ok => Ok(()),
+                response => Err(anyhow!("unexpected response: {response:?}")),
+            }
+        }
+        .boxed()
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.request(Request::Reload, cx)
     }
@@ -573,6 +599,45 @@ impl AgentThread {
             },
             cx,
         )
+    }
+
+    /// Answers a secret card on the thread's own server. Its error is only ever one of the
+    /// known `SECRET_*` messages ([`secret_answer_error`]), never what was typed.
+    pub fn answer_secret_request(
+        &mut self,
+        request: u64,
+        answer: SecretAnswer,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), &'static str>> {
+        let response = self.request_with_answer(
+            |connection| Request::AnswerSecretRequest {
+                connection,
+                request,
+                answer,
+            },
+            cx,
+        );
+        cx.background_spawn(async move {
+            response
+                .await
+                .map_err(|error| secret_answer_error(&format!("{error:#}")))
+        })
+    }
+
+    /// Deletes a saved secret's files at once (its row's Delete now).
+    pub fn delete_secret_files(&mut self, request: u64, cx: &mut Context<Self>) -> Task<()> {
+        let response = self.request_with_answer(
+            |connection| Request::DeleteSecretFiles {
+                connection,
+                request,
+            },
+            cx,
+        );
+        cx.background_spawn(async move {
+            if let Err(error) = response.await {
+                log::error!("deleting a secret's files failed: {error:#}");
+            }
+        })
     }
 
     pub fn dismiss_elicitation(&mut self, elicitation: u64, cx: &mut Context<Self>) {

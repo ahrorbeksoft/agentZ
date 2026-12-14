@@ -14,7 +14,7 @@ use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 use crate::animated_height::{Motion, animated_height};
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::{
-    self, CallState, OwnPart, OwnResult, SpanStyle, ThreadLine, ThreadState, ToolCallKind,
+    self, CallState, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState, ToolCallKind,
 };
 
 use super::format::{diff_stat, format_duration, one_line};
@@ -35,7 +35,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // While its card asks the agent's own questions, the card is their one title.
-        if self.is_asking_questions(tool_call, cx) {
+        if self.is_asking_questions(tool_call, cx) || self.is_requesting_secret(tool_call, cx) {
             return div().into_any_element();
         }
         let needs_confirmation = self
@@ -354,7 +354,14 @@ impl AgentView {
             .answer
             .as_ref()
             .filter(|_| !needs_confirmation)
-            .map(|answer| render_answer_line(index, answer, cx));
+            .map(|answer| render_answer_line(index, answer, cx))
+            .or_else(|| match &kind {
+                ToolCallKind::Own {
+                    tool: OwnTool::RequestSecret,
+                    ..
+                } => self.render_secret_outcome(index, tool_call, cx),
+                _ => None,
+            });
 
         let border = Self::tool_card_border_color(cx);
         let content = if is_card {
@@ -705,6 +712,10 @@ pub(super) fn is_plan(tool_call: &ToolCall) -> bool {
 pub(super) fn tool_call_icon(tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
     // t3code's icons by what a call did (`workEntryIconName`).
     let icon = match kind {
+        ToolCallKind::Own {
+            tool: OwnTool::RequestSecret,
+            ..
+        } => IconName::Lock,
         ToolCallKind::Own { .. } => IconName::AgentZ,
         ToolCallKind::Subagent(_) => IconName::Bot,
         ToolCallKind::Plain => match tool_call.kind {

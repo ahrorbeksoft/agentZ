@@ -409,6 +409,19 @@ pub enum Request {
         elicitation: u64,
         action: acp::ElicitationAction,
     },
+    /// Answers a secret card (`request_secret`, design/secrets): saves the values to their
+    /// private files on the thread's server, or declines. Its errors are only the
+    /// `SECRET_*` messages of [`crate::thread`], never what was typed.
+    AnswerSecretRequest {
+        connection: ConnectionId,
+        request: u64,
+        answer: crate::thread::SecretAnswer,
+    },
+    /// Deletes a saved secret's files at once (the row's Delete now).
+    DeleteSecretFiles {
+        connection: ConnectionId,
+        request: u64,
+    },
     /// Hides an opened URL elicitation the agent never said was done. It was answered when
     /// opened, so the agent hears nothing.
     DismissElicitation {

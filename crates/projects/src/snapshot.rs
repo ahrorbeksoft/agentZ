@@ -22,6 +22,11 @@ pub struct ProjectsSnapshot {
     pub blocked_threads: Vec<ThreadId>,
     /// Threads whose agent asked for input (ACP's elicitation) that the user hasn't given.
     pub awaiting_input_threads: Vec<ThreadId>,
+    /// Threads with a secret card waiting (`request_secret`), also in
+    /// `awaiting_input_threads`. A parent shows Awaiting Input for its subthreads' cards, as
+    /// they show in its conversation too, but not for their questions.
+    #[serde(default)]
+    pub secret_threads: Vec<ThreadId>,
     /// Threads whose turn ended with their work still going: a background task, or tasks
     /// delegated to subthreads. They complete once it's over.
     pub waiting_threads: Vec<ThreadId>,
@@ -126,6 +131,7 @@ impl ProjectsSnapshot {
             working_threads: self.working_threads.clone(),
             blocked_threads: self.blocked_threads.clone(),
             awaiting_input_threads: self.awaiting_input_threads.clone(),
+            secret_threads: self.secret_threads.clone(),
             waiting_threads: self.waiting_threads.clone(),
             busy_since: self.busy_since.clone(),
             terminal_agents: self.terminal_agents.clone(),

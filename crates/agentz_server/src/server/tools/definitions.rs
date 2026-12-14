@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{
     MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
     MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, catalog, commands,
-    project_tools, relay, terminals, usage,
+    project_tools, relay, secret_requests, terminals, usage,
 };
 
 /// The tools as MCP tool definitions, for `tools/list`. Names, descriptions and behavior follow
@@ -54,7 +54,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
     // One delegated task's settings; `delegate_tasks` takes its idempotency key once for all.
     let delegated_task_properties = |with_request_id: bool| {
         let mut properties = json!({
-            "task": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "A self-contained task for one delegated child agent."},
+            "task": {"type": "string", "maxLength": MAX_PROMPT_CHARS, "description": "A self-contained task for one delegated child agent. No secrets in task: pass a file from request_secret."},
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
             "agentId": {"type": "string", "description": "An installed agent from orchestrator_capabilities. Defaults to this thread's agent."},
             "account": account,
@@ -416,6 +416,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         tools.extend(terminals::definitions());
         tools.extend(commands::definitions());
         tools.extend(background_wait::definitions());
+        tools.extend(secret_requests::definitions());
         tools.extend(project_tools::definitions());
         tools.extend(artifact_tools::definitions(design_defaults));
         tools.extend(usage::definitions());

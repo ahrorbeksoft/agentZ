@@ -170,7 +170,9 @@ impl ProjectStore {
         if self.store.is_thread_or_subthread_blocked(id) {
             return Some(ThreadStatus::PendingApproval);
         }
-        if self.store.is_thread_awaiting_input(id) {
+        if self.store.is_thread_awaiting_input(id)
+            || self.store.is_thread_or_subthread_asking_for_secret(id)
+        {
             return Some(ThreadStatus::AwaitingInput);
         }
         if self

@@ -81,6 +81,7 @@ mod project_skills;
 mod project_tools;
 mod queued_messages;
 mod restarts;
+mod secret_requests;
 mod server;
 mod sessions;
 mod skills_found;
