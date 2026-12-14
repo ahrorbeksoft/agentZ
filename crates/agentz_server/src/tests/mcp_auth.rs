@@ -615,6 +615,8 @@ async fn debug_never_holds_a_secret() {
         },
         signed_in_at: SystemTime::now(),
         renewed_at: None,
+        source: None,
+        targets: Default::default(),
     };
     let printed = format!("{grant:?}");
     for secret in ["grant-secret", "access-secret", "refresh-secret"] {

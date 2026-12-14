@@ -106,6 +106,7 @@ where
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
         NetworkWelcome::Accepted { .. }
         | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::McpSignIn(_)
         | NetworkWelcome::SyncStopped => bail!("it let a probe in"),
     }
 }

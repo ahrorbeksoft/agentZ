@@ -329,6 +329,9 @@ pub enum NetworkWelcome {
     Server(ServerIdentity),
     /// The latest login, for [`NetworkHello::SyncedLogin`].
     SyncedLogin(Box<crate::account_sync::SyncedLogin>),
+    /// The latest copy of an MCP sign-in, for a
+    /// [`crate::account_sync::SyncPull::McpSignIn`] pull.
+    McpSignIn(Box<crate::mcp_sync::McpCopy>),
     /// The token no longer syncs anything: the source stopped syncing the account there,
     /// or was asked to ([`crate::account_sync::SyncPull::Stop`]).
     SyncStopped,

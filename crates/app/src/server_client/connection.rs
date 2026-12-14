@@ -58,6 +58,7 @@ impl ServerClient {
         self.page_theme_sent = None;
         self.watches_storage_sent = false;
         self.session_loaded = false;
+        self.mcp_servers_received = false;
         self.is_outdated = is_outdated;
         self.status = MachineStatus::Online;
         #[cfg(not(target_family = "wasm"))]
@@ -107,6 +108,7 @@ impl ServerClient {
         self.status = status;
         self.queued_session_events = None;
         self.session_loaded = false;
+        self.mcp_servers_received = false;
         if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
             feed.update(cx, |feed, cx| feed.disconnected(cx));
         }

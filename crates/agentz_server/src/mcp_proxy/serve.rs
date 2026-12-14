@@ -735,7 +735,9 @@ fn decode(segment: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-/// What the actor answers about which credential a hop takes.
+/// What the actor answers about which credential a hop takes. `Debug` never shows
+/// the token itself.
+#[derive(Clone)]
 pub(crate) enum Access {
     /// `Bearer <this>` is sent upstream.
     Token(String),
@@ -745,6 +747,17 @@ pub(crate) enum Access {
     Gone,
     /// Renewal is failing transiently; the request fails retryably, the grant stays.
     Later,
+}
+
+impl std::fmt::Debug for Access {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Access::Token(_) => f.write_str("Access::Token(..)"),
+            Access::Anonymous => f.write_str("Access::Anonymous"),
+            Access::Gone => f.write_str("Access::Gone"),
+            Access::Later => f.write_str("Access::Later"),
+        }
+    }
 }
 
 /// What the actor hands a routed request: the upstream address, its configured headers,

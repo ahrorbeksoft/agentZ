@@ -117,6 +117,15 @@ impl Server {
         rejected: Option<String>,
         reply: oneshot::Sender<Access>,
     ) {
+        // A copy never renews itself — its owner does, asked over the pull channel.
+        if self
+            .mcp_auth
+            .grant(&name, &url)
+            .is_some_and(|grant| grant.source.is_some())
+        {
+            self.mcp_copy_access(name, url, rejected, reply);
+            return;
+        }
         match self.access_decision(&name, &url, within, rejected.as_deref()) {
             Decision::Access(access) => {
                 if matches!(access, Access::Gone) {
@@ -299,20 +308,9 @@ impl Server {
             }
         };
         for reply in waiters {
-            if reply.send(answer_cloned(&answer)).is_err() {
+            if reply.send(answer.clone()).is_err() {
                 log::debug!("an mcp access answer went nowhere");
             }
         }
-    }
-}
-
-/// `Access` isn't cloned across waiters: the token is the only payload, so the last
-/// waiter gets the original and the rest get equivalent answers.
-fn answer_cloned(access: &Access) -> Access {
-    match access {
-        Access::Token(token) => Access::Token(token.clone()),
-        Access::Anonymous => Access::Anonymous,
-        Access::Gone => Access::Gone,
-        Access::Later => Access::Later,
     }
 }

@@ -13,13 +13,15 @@ mod tests;
 mod tests_http;
 mod tokens;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+use agentz_protocol::account_sync::PullAccess;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport, OAuthClient};
 use agentz_protocol::mcp_sign_in::{McpSignInState, McpSignInStatus};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use collections::HashMap;
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
@@ -35,7 +37,6 @@ pub(crate) use flow::{
     build_authorization_url, failure_page, generate_pkce_challenge, oauth_state,
     start_callback_listener, success_page,
 };
-#[cfg(test)]
 pub(crate) use registration::RegistrationVia;
 pub(crate) use registration::{
     OAuthClientRegistration, ResolvedClient, resolve_client_registration,
@@ -72,6 +73,69 @@ pub(crate) struct Grant {
     pub signed_in_at: SystemTime,
     #[serde(default)]
     pub renewed_at: Option<SystemTime>,
+    /// On a copy: the machine whose sign-in this is, and how to ask it for the next
+    /// access token. `None` on the owner's grant — it alone holds the refresh token
+    /// and renews.
+    #[serde(default)]
+    pub source: Option<GrantSource>,
+    /// On an owner's grant: each target machine's pull token and name, by its machine
+    /// id — a `SyncPull::McpSignIn` pull is honored only for the target its token
+    /// names. Never on a copy: a copy shares nothing further.
+    #[serde(default)]
+    pub targets: BTreeMap<String, PullTarget>,
+}
+
+/// A copy's owner and how to reach it again (`Grant::source`, design/mcp-auth topic 10).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GrantSource {
+    /// `MachineInfo::id` of the owner's server.
+    pub machine_id: String,
+    /// Its host name ("Signed in through …").
+    pub machine_name: String,
+    /// How this machine pulls the next copy; `None` while the owner listens nowhere
+    /// the app knows of — the row asks for a push instead.
+    pub pull: Option<PullAccess>,
+}
+
+impl std::fmt::Debug for GrantSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrantSource")
+            .field("machine_id", &self.machine_id)
+            .field("machine_name", &self.machine_name)
+            .field(
+                "pull",
+                &self
+                    .pull
+                    .as_ref()
+                    .map(|pull| (pull.fingerprint.as_str(), pull.addresses.len())),
+            )
+            .finish()
+    }
+}
+
+/// A target the owner mints copies for (`Grant::targets`).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PullTarget {
+    /// What the app called the target ("used by …").
+    pub name: String,
+    /// The token its server presents on a pull — the copy it answers is for this
+    /// machine only.
+    pub token: String,
+}
+
+impl std::fmt::Debug for PullTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PullTarget")
+            .field("name", &self.name)
+            .field("token", &"[redacted]")
+            .finish()
+    }
+}
+
+/// A copy's revision, and its owner's: its last renewal, or its sign-in. Pushes and
+/// pulls ask for newer than this.
+pub(crate) fn revision(grant: &Grant) -> SystemTime {
+    grant.renewed_at.unwrap_or(grant.signed_in_at)
 }
 
 impl std::fmt::Debug for Grant {
@@ -87,6 +151,8 @@ impl std::fmt::Debug for Grant {
             .field("tokens", &self.tokens)
             .field("signed_in_at", &self.signed_in_at)
             .field("renewed_at", &self.renewed_at)
+            .field("source", &self.source)
+            .field("targets", &self.targets)
             .finish_non_exhaustive()
     }
 }
@@ -148,6 +214,9 @@ pub(crate) struct SignIns {
     /// Per server name, bumped on every config change so a late result can't apply to a
     /// newer configuration.
     generations: HashMap<String, u64>,
+    /// Copies whose renewal wanted a push the app should make (no pull, or one that
+    /// keeps failing): names the row's `renewal_requested`.
+    copy_rejections: collections::HashSet<String>,
 }
 
 impl Default for SignIns {
@@ -158,6 +227,7 @@ impl Default for SignIns {
             notes: HashMap::default(),
             probed_fine: HashMap::default(),
             generations: HashMap::default(),
+            copy_rejections: collections::HashSet::default(),
         }
     }
 }
@@ -219,6 +289,26 @@ impl SignIns {
             status.scopes = grant.scopes.clone();
             status.issuer = Some(grant.issuer.to_string());
             status.registration = Some(format!("{:?}", grant.registration.via));
+            match &grant.source {
+                // A copy: where the sign-in lives, and whether this machine's pull
+                // can't renew it so the app should push a fresh one.
+                Some(source) => {
+                    status.via = Some(source.machine_name.clone());
+                    status.via_id = Some(source.machine_id.clone());
+                    // Only an actual refusal asks the app for a push — time alone
+                    // must not spin the owner into refreshing short-lived tokens.
+                    status.renewal_requested = self.copy_rejections.contains(&server.name);
+                }
+                // An owner's: the machines its copies went to.
+                None => {
+                    status.used_by = grant
+                        .targets
+                        .values()
+                        .map(|target| target.name.clone())
+                        .collect();
+                    status.used_by_ids = grant.targets.keys().cloned().collect();
+                }
+            }
             return Some(status);
         }
         self.notes.get(&server.name).map(|note| {
@@ -252,6 +342,7 @@ impl SignIns {
         grants.push(grant.clone());
         save(data_dir, &grants)?;
         self.notes.remove(&grant.name);
+        self.copy_rejections.remove(&grant.name);
         self.grants = grants;
         Ok(())
     }
@@ -324,6 +415,7 @@ impl SignIns {
         self.invalidate_attempt(name);
         self.notes.remove(name);
         self.probed_fine.remove(name);
+        self.copy_rejections.remove(name);
         let url = now
             .filter(|server| can_sign_in(server))
             .and_then(|server| sign_in_url(server).map(str::to_string));
@@ -377,6 +469,125 @@ impl SignIns {
     /// config changes.
     pub(crate) fn probed_fine(&mut self, name: &str) {
         self.probed_fine.insert(name.to_string(), ());
+    }
+
+    /// The copy under `name` can't renew itself — the row asks the app to push one.
+    pub(crate) fn copy_rejected(&mut self, name: &str) {
+        self.copy_rejections.insert(name.to_string());
+    }
+
+    /// The target `token` names: (server, url, its machine id) — a pull is honored only
+    /// for the target its token was minted for, on the exact server and address.
+    pub(crate) fn pull_target(&self, token: &str) -> Option<(String, String, String)> {
+        self.grants.iter().find_map(|grant| {
+            grant
+                .targets
+                .iter()
+                .find(|(_, target)| crate::network::constant_time_eq(&target.token, token))
+                .map(|(machine_id, _)| (grant.name.clone(), grant.url.clone(), machine_id.clone()))
+        })
+    }
+
+    /// The copy a `SyncPull::McpSignIn` or an Export hands `target_id`: registers the
+    /// target (a token it alone gets) when new, and answers the token. Written before
+    /// the memory changes, as grants are kept.
+    pub(crate) fn ensure_pull_target(
+        &mut self,
+        data_dir: &Path,
+        name: &str,
+        url: &str,
+        target_id: &str,
+        target_name: &str,
+    ) -> Result<String> {
+        let index = self
+            .grants
+            .iter()
+            .position(|grant| grant.name == name && grant.url == url)
+            .with_context(|| format!("no sign-in to \"{name}\" to share"))?;
+        let mut grants = self.grants.clone();
+        let grant = &mut grants[index];
+        let target = match grant.targets.get_mut(target_id) {
+            Some(target) => {
+                target.name = target_name.to_string();
+                target
+            }
+            None => {
+                grant.targets.insert(
+                    target_id.to_string(),
+                    PullTarget {
+                        name: target_name.to_string(),
+                        token: crate::network::random_text(32)?,
+                    },
+                );
+                grant.targets.get_mut(target_id).expect("just inserted")
+            }
+        };
+        let token = target.token.clone();
+        save(data_dir, &grants)?;
+        self.grants = grants;
+        Ok(token)
+    }
+
+    /// `target_id` uses `name`'s sign-in no longer: its pull token dies. Whether one
+    /// was there.
+    pub(crate) fn remove_pull_target(
+        &mut self,
+        data_dir: &Path,
+        name: &str,
+        url: &str,
+        target_id: &str,
+    ) -> Result<bool> {
+        let Some(index) = self
+            .grants
+            .iter()
+            .position(|grant| grant.name == name && grant.url == url)
+        else {
+            return Ok(false);
+        };
+        let mut grants = self.grants.clone();
+        if grants[index].targets.remove(target_id).is_none() {
+            return Ok(false);
+        }
+        save(data_dir, &grants)?;
+        self.grants = grants;
+        Ok(true)
+    }
+
+    /// The owner's copy under (`name`, `url`) goes — the source stopped sharing it.
+    /// Only a copy from `machine_id` is dropped; this machine's own sign-in and
+    /// another owner's copy stay. Whether one went.
+    pub(crate) fn drop_copy(
+        &mut self,
+        data_dir: &Path,
+        name: &str,
+        url: &str,
+        machine_id: &str,
+    ) -> Result<bool> {
+        let is_the_copy = self.grant(name, url).is_some_and(|grant| {
+            grant
+                .source
+                .as_ref()
+                .is_some_and(|source| source.machine_id == machine_id)
+        });
+        if !is_the_copy {
+            return Ok(false);
+        }
+        let grants: Vec<Grant> = self
+            .grants
+            .iter()
+            .filter(|grant| !(grant.name == name && grant.url == url))
+            .cloned()
+            .collect();
+        save(data_dir, &grants)?;
+        self.notes.remove(name);
+        self.copy_rejections.remove(name);
+        self.grants = grants;
+        Ok(true)
+    }
+
+    /// Every grant, for the copy-pull sweep.
+    pub(crate) fn grants(&self) -> &[Grant] {
+        &self.grants
     }
 
     /// Whether the machine already knows this server's sign-in state (kept, under way, or

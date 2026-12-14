@@ -269,6 +269,11 @@ impl Server {
                 id,
                 request: Request::McpSignIn(request),
             } => self.mcp_sign_in_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::McpSync(request),
+            } => self.mcp_sync_request(client, id, request),
             Input::Run(then) => then(self),
             Input::Request {
                 client,
@@ -993,7 +998,8 @@ impl Server {
             | Request::Network(_)
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
-            | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
+            | Request::McpSignIn(_)
+            | Request::McpSync(_) => Err(anyhow!("this request is handled before the others")),
         }
     }
 

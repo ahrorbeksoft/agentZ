@@ -30,6 +30,7 @@ mod machine;
 pub mod machine_load;
 pub mod mcp_servers;
 pub mod mcp_sign_in;
+pub mod mcp_sync;
 pub mod message_search;
 mod messages;
 pub mod models;

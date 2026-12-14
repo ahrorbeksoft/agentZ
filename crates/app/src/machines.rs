@@ -25,6 +25,7 @@ use agentz_protocol::artifacts::{Artifact, PageTheme};
 
 mod found;
 mod login_pushes;
+mod mcp_pushes;
 pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
@@ -214,6 +215,10 @@ pub struct Machines {
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
     /// Account sync's pushes of logins between machines, while they're sent.
     login_pushes: HashMap<login_pushes::LoginPushKey, login_pushes::LoginPush>,
+    /// MCP sign-in copies being pushed between machines, by (source, target, server).
+    mcp_pushes: HashMap<mcp_pushes::McpPushKey, mcp_pushes::McpPush>,
+    /// `SourceStopped`/`RemoveTarget` notices in flight between machines.
+    mcp_stops: HashMap<(mcp_pushes::McpPushKey, mcp_pushes::McpStopKind), mcp_pushes::McpStop>,
     /// The app's theme for every machine's pages, given to each as it connects.
     page_theme: Option<PageTheme>,
     /// Cached project groups and O(1) lookups, invalidated when store revisions or grouping
@@ -263,6 +268,8 @@ pub fn init(cx: &mut App) {
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             login_pushes: HashMap::default(),
+            mcp_pushes: HashMap::default(),
+            mcp_stops: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             #[cfg(target_family = "wasm")]
@@ -301,6 +308,8 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
             login_pushes: HashMap::default(),
+            mcp_pushes: HashMap::default(),
+            mcp_stops: HashMap::default(),
             page_theme: None,
             project_groups_cache: RefCell::new(None),
             found: Vec::new(),
