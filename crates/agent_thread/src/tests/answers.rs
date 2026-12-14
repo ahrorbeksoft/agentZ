@@ -167,6 +167,53 @@ async fn a_questions_answer_stays_on_its_tool_call() {
     );
 }
 
+/// Both of an agent's questions are answered: a choice for one, the cases ticked for the
+/// other, and the reply the agent sees carries both fields.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_questions_keep_both_answers() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("questions".into()));
+    thread
+        .wait_until(|thread| !thread.elicitations().is_empty())
+        .await;
+    let elicitation = thread.thread.elicitations()[0].clone();
+    let content: std::collections::BTreeMap<_, _> = [
+        (
+            "question_0".to_string(),
+            acp::ElicitationContentValue::String("Jest".into()),
+        ),
+        (
+            "question_1".to_string(),
+            acp::ElicitationContentValue::StringArray(vec!["Discounts".into(), "Rounding".into()]),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    thread.update(|thread| {
+        thread.respond_to_elicitation(
+            elicitation.id,
+            acp::ElicitationAction::Accept(acp::ElicitationAcceptAction::new().content(content)),
+        )
+    });
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(
+        tool_call_answer(&thread.thread, "Asking for your input"),
+        Some(ToolAnswer::Answered {
+            asked: Some("Test runner, Cases".into()),
+            answers: vec!["Jest".into(), "Discounts, Rounding".into()],
+        })
+    );
+    let reply = agent_text(&thread.thread);
+    assert!(reply.contains("question_0"), "{reply}");
+    assert!(reply.contains("question_1"), "{reply}");
+}
+
 /// The permission option chosen stays on its tool call, and a No ends it failed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_permissions_answer_stays_on_its_tool_call() {
