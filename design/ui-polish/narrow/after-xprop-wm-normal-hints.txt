@@ -1,0 +1,3 @@
+WM_NORMAL_HINTS(WM_SIZE_HINTS):
+		program specified minimum size: 360 by 240
+		program specified maximum size: 16384 by 16384

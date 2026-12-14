@@ -97,6 +97,8 @@ pub struct DiffPanel {
     rows: Rc<Vec<Row>>,
     list_state: ListState,
     is_full_screen: bool,
+    /// Whether the window leaves no room beside the thread, so full screen is the only layout.
+    only_full_screen: bool,
     /// A file asked for by a tool call's Open, until a scope with its changes has loaded.
     pending_reveal: Option<PendingReveal>,
     _load: Task<()>,
@@ -112,6 +114,13 @@ impl DiffPanel {
     pub fn set_full_screen(&mut self, is_full_screen: bool, cx: &mut Context<Self>) {
         if self.is_full_screen != is_full_screen {
             self.is_full_screen = is_full_screen;
+            cx.notify();
+        }
+    }
+
+    pub fn set_only_full_screen(&mut self, only: bool, cx: &mut Context<Self>) {
+        if self.only_full_screen != only {
+            self.only_full_screen = only;
             cx.notify();
         }
     }
@@ -161,6 +170,7 @@ impl DiffPanel {
             rows: Rc::new(Vec::new()),
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
             is_full_screen: false,
+            only_full_screen: false,
             pending_reveal: None,
             _load: Task::ready(()),
             _live_refresh: None,
