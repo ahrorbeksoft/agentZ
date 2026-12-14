@@ -179,8 +179,9 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     spaces_view: Entity<SpacesView>,
     update_button: Entity<crate::updates::UpdateButton>,
-    /// A draft New Thread is making, so another press doesn't make a second.
-    _starting_draft: Option<Task<()>>,
+    /// A draft New Thread is making, so another press doesn't make a second, and whether it
+    /// belongs to a Workspaces pane (so opening a thread in Agents view cancels only Agents drafts).
+    _starting_draft: Option<(bool, Task<()>)>,
     switcher_handle: PopoverMenuHandle<ProjectSwitcher>,
     artifacts_handle: PopoverMenuHandle<ArtifactsList>,
     /// What the Artifacts button's list opens at, once: a card's Show in List. Shared with the
@@ -515,6 +516,10 @@ impl Shell {
             .projects()
             .read(cx)
             .has_snapshot();
+        #[cfg(target_family = "wasm")]
+        if self.has_pending_browser_route() {
+            return div().into_any_element();
+        }
         if !has_session || self._starting_draft.is_some() {
             return div().into_any_element();
         }

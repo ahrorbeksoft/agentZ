@@ -257,6 +257,13 @@ impl Shell {
         self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);
         self.pending_draft = None;
+        if self
+            ._starting_draft
+            .as_ref()
+            .is_some_and(|(for_pane, _)| !*for_pane)
+        {
+            self._starting_draft = None;
+        }
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_active_thread(Some(thread_id), cx)
         });

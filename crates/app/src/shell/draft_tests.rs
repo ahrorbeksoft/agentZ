@@ -344,3 +344,22 @@ fn cmd_z_undoes_archiving_the_open_thread(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(unarchived(cx), 1, "the composer's undo");
 }
+
+/// Opening an existing thread while a startup or New Thread draft RPC is still in flight cancels
+/// the pending draft so it cannot hijack the thread the user (or browser URL) opened.
+#[gpui::test]
+fn opening_an_existing_thread_cancels_an_in_flight_draft(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    // `set_snapshot` kicked off `open_pending_draft`, whose `create_thread` task hasn't resolved
+    // yet until `run_until_parked`. Opening thread 5 now must win over that in-flight draft.
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_thread(local_thread(5), window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(5));
+}

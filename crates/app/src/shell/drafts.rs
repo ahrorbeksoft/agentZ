@@ -218,6 +218,10 @@ impl Shell {
         if !self.shows_agents() || self.active_thread.is_some() || self._starting_draft.is_some() {
             return;
         }
+        #[cfg(target_family = "wasm")]
+        if self.has_pending_browser_route() {
+            return;
+        }
         if !Machines::local(cx)
             .read(cx)
             .projects()
@@ -309,20 +313,24 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self._starting_draft = Some(cx.spawn_in(window, async move |this, cx| {
-            let created = created.await;
-            this.update_in(cx, |this, window, cx| {
-                this._starting_draft = None;
-                match created {
-                    Ok(thread) => {
-                        let draft = ThreadKey { machine, thread };
-                        this.show_new_thread(draft, pane, window, cx);
+        let for_pane = pane.is_some();
+        self._starting_draft = Some((
+            for_pane,
+            cx.spawn_in(window, async move |this, cx| {
+                let created = created.await;
+                this.update_in(cx, |this, window, cx| {
+                    this._starting_draft = None;
+                    match created {
+                        Ok(thread) => {
+                            let draft = ThreadKey { machine, thread };
+                            this.show_new_thread(draft, pane, window, cx);
+                        }
+                        Err(error) => log::error!("couldn't start a thread: {error:#}"),
                     }
-                    Err(error) => log::error!("couldn't start a thread: {error:#}"),
-                }
-            })
-            .log_err();
-        }));
+                })
+                .log_err();
+            }),
+        ));
     }
 
     /// Shows a thread just started: in the pane it was asked for from, or on its own.

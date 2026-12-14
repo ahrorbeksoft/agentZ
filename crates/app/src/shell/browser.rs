@@ -41,15 +41,39 @@ mod history {
 
     use crate::web_routes::Route;
 
+    #[derive(Clone, Copy)]
+    pub(super) enum PendingRoute {
+        /// Waiting for the thread the page was opened at to arrive with its machine.
+        Waiting { route: Route, asked_at: f64 },
+        /// `show_route` has been deferred for the initial route and hasn't finished yet.
+        Applying(Route),
+    }
+
     thread_local! {
         /// The path last put in the address bar.
         pub(super) static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
-        /// The thread the page was opened at, until its machine has it, and when it was
-        /// asked for (`Date.now()`), to stop waiting for one that never comes.
-        pub(super) static OPENED_AT: RefCell<Option<(Route, f64)>> = const { RefCell::new(None) };
+        /// The route the page was opened at, until its machine has it and `show_route` runs,
+        /// with when it was asked for (`Date.now()`), to stop waiting for one that never comes.
+        pub(super) static OPENED_AT: RefCell<Option<PendingRoute>> = const { RefCell::new(None) };
         /// Set by Back or Forward: what they show next takes the place of the entry they
         /// went to, keeping the entries after it for Forward.
         pub(super) static REPLACE_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn has_pending_route() -> bool {
+        OPENED_AT.with(|opened| opened.borrow().is_some())
+    }
+
+    pub(super) fn take_applying(route: Route) -> bool {
+        OPENED_AT.with(|opened| {
+            let mut opened = opened.borrow_mut();
+            if matches!(*opened, Some(PendingRoute::Applying(pending)) if pending == route) {
+                *opened = None;
+                true
+            } else {
+                false
+            }
+        })
     }
 
     pub(super) fn location_path() -> String {
@@ -124,8 +148,12 @@ impl Shell {
 
         let opened_at = Route::parse(&history::location_path());
         if opened_at != Route::Home {
-            history::OPENED_AT
-                .with(|opened| *opened.borrow_mut() = Some((opened_at, js_sys::Date::now())));
+            history::OPENED_AT.with(|opened| {
+                *opened.borrow_mut() = Some(history::PendingRoute::Waiting {
+                    route: opened_at,
+                    asked_at: js_sys::Date::now(),
+                });
+            });
         }
         let (sender, mut popped) = futures::channel::mpsc::unbounded::<String>();
         let on_pop = Closure::<dyn FnMut()>::new(move || {
@@ -190,32 +218,53 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether the shell is still waiting to open the route the browser page loaded at.
+    pub(super) fn has_pending_browser_route(&self) -> bool {
+        history::has_pending_route()
+    }
+
     /// Called as the shell draws: opens the thread the page was opened at once it's there,
     /// and otherwise puts what's shown in the address bar, as a new entry of the history.
     pub(super) fn sync_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let route = self.route();
-        if let Some((opened_at, asked_at)) = history::OPENED_AT.with(|opened| *opened.borrow()) {
-            let arrived = match opened_at {
-                Route::Thread(thread) => self.thread(thread, cx).is_some(),
-                Route::Home | Route::Workspaces | Route::Settings | Route::Usage | Route::Stats => {
-                    true
+        if let Some(pending) = history::OPENED_AT.with(|opened| *opened.borrow()) {
+            match pending {
+                history::PendingRoute::Applying(_) => return,
+                history::PendingRoute::Waiting {
+                    route: opened_at,
+                    asked_at,
+                } => {
+                    let arrived = match opened_at {
+                        Route::Thread(thread) => self.thread(thread, cx).is_some(),
+                        Route::Home
+                        | Route::Workspaces
+                        | Route::Settings
+                        | Route::Usage
+                        | Route::Stats => true,
+                    };
+                    // It wins over the new thread the app opens as it starts, until it's clearly
+                    // not coming.
+                    let gave_up = js_sys::Date::now() - asked_at > OPENED_THREAD_WAIT_MS;
+                    if arrived && !gave_up {
+                        history::OPENED_AT.with(|opened| {
+                            *opened.borrow_mut() = Some(history::PendingRoute::Applying(opened_at));
+                        });
+                        cx.defer_in(window, move |this, window, cx| {
+                            if history::take_applying(opened_at) {
+                                this.show_route(opened_at, window, cx);
+                                history::mark_ready();
+                            }
+                        });
+                        return;
+                    }
+                    if !gave_up {
+                        return;
+                    }
+                    history::OPENED_AT.with(|opened| opened.borrow_mut().take());
+                    cx.defer_in(window, |this, window, cx| {
+                        this.open_pending_draft(window, cx);
+                    });
                 }
-            };
-            // It wins over the new thread the app opens as it starts, until it's clearly not
-            // coming.
-            let gave_up = js_sys::Date::now() - asked_at > OPENED_THREAD_WAIT_MS;
-            if arrived || gave_up {
-                history::OPENED_AT.with(|opened| opened.borrow_mut().take());
-            }
-            if arrived && !gave_up {
-                cx.defer_in(window, move |this, window, cx| {
-                    this.show_route(opened_at, window, cx);
-                    history::mark_ready();
-                });
-                return;
-            }
-            if !gave_up {
-                return;
             }
         }
         history::mark_ready();
