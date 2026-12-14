@@ -236,7 +236,7 @@ impl Server {
                     &from.machine_id,
                     &access.fingerprint,
                     &access.token,
-                    pull.clone(),
+                    pull,
                 )
                 .await
                 {
@@ -270,9 +270,6 @@ impl Server {
                 Ok(PulledLogin::Stopped) => {
                     server.forget_synced_login(&agent_id, account);
                     Ok(())
-                }
-                Ok(PulledLogin::McpSignIn(_)) => {
-                    Err(anyhow!("the source answered with the wrong kind of login"))
                 }
                 Err(error) => Err(error),
             };

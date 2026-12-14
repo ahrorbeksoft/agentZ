@@ -111,22 +111,6 @@ pub struct McpSignInStatus {
     /// (`"configured"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registration: Option<String>,
-    /// The machine the sign-in lives on, when it isn't this one ("Signed in through …").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<String>,
-    /// `via`'s machine id — the app picks the owner by id, the row shows the name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via_id: Option<String>,
-    /// The machines using this machine's sign-in ("used by …").
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub used_by: Vec<String>,
-    /// `used_by`'s machine ids — the app tells the owner to forget one that's gone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub used_by_ids: Vec<String>,
-    /// The copy on this machine needs a fresh access token its own pull can't get
-    /// (the owner listens nowhere it can reach): the app pushes one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub renewal_requested: bool,
 }
 
 impl McpSignInStatus {
@@ -139,11 +123,6 @@ impl McpSignInStatus {
             scopes: Vec::new(),
             issuer: None,
             registration: None,
-            via: None,
-            via_id: None,
-            used_by: Vec::new(),
-            used_by_ids: Vec::new(),
-            renewal_requested: false,
         }
     }
 }

@@ -223,7 +223,6 @@ impl ServerClient {
     }
 
     pub(super) fn set_mcp_servers(&mut self, mcp_servers: Vec<McpServer>, cx: &mut Context<Self>) {
-        self.mcp_servers_received = true;
         if mcp_servers != self.mcp_servers {
             self.mcp_servers = mcp_servers;
             cx.notify();

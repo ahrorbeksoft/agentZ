@@ -414,8 +414,6 @@ impl Server {
                                 tokens,
                                 signed_in_at: std::time::SystemTime::now(),
                                 renewed_at: None,
-                                source: None,
-                                targets: Default::default(),
                             },
                         )
                         .map_err(|error| anyhow!("keeping the sign-in: {error:#}"))
@@ -426,7 +424,6 @@ impl Server {
                             answer_callback(reply, 200);
                         }
                         server.mcp_proxy.credential_changed(&name);
-                        server.release_mcp_pull(&name);
                         server.refresh_sign_in_statuses();
                         if let Some((client, id)) = requester {
                             server.respond(client, id, Ok(Response::Ok));
@@ -452,23 +449,12 @@ impl Server {
     /// Log Out: the grant comes off the machine at once; the issuer's RFC 7009 endpoint,
     /// when it has one, is told off the actor and whatever it answers stands.
     fn log_out_sign_in(&mut self, client: ClientId, id: u64, name: &str) {
-        if let Some(owner) = self.mcp_copy_owner_name(name) {
-            self.respond(
-                client,
-                id,
-                Err(anyhow!(
-                    "\"{name}\" is signed in through {owner}; sign out there, or stop sharing it from here."
-                )),
-            );
-            return;
-        }
         let data_dir = self.data_dir.clone();
         self.mcp_auth.invalidate_attempt(name);
         match self.mcp_auth.take_grant(&data_dir, name) {
             Ok(Some(grant)) => {
                 self.mcp_auth.note(name, Note::Needs);
                 self.mcp_proxy.credential_changed(name);
-                self.release_mcp_pull(name);
                 self.refresh_sign_in_statuses();
                 if let Some(endpoint) = grant.revocation_endpoint.clone() {
                     let http_client = self.http_client.clone();
@@ -615,7 +601,6 @@ impl Server {
         {
             self.mcp_auth.server_changed(&data_dir, replaced, None);
             self.mcp_proxy.server_removed(replaced);
-            self.release_mcp_pull(replaced);
             self.mcp_sign_in_server_gone(replaced, None);
         }
         if let Some(saved) = saved {
@@ -626,7 +611,6 @@ impl Server {
                 .cloned();
             self.mcp_auth
                 .server_changed(&data_dir, &saved, server.as_ref());
-            self.release_mcp_pull(&saved);
             // A session's route for the server only survives while it still names the
             // address, headers and authorization it was registered for.
             let (url, headers, authorization) = server
@@ -695,7 +679,6 @@ impl Server {
         let data_dir = self.data_dir.clone();
         self.mcp_auth.server_changed(&data_dir, name, None);
         self.mcp_proxy.server_removed(name);
-        self.release_mcp_pull(name);
         self.mcp_sign_in_server_gone(name, None);
         self.refresh_sign_in_statuses();
     }
@@ -727,7 +710,6 @@ impl Server {
         self.mcp_auth
             .sign_in_ended(&self.data_dir, name, &url, rejected)
             .log_err();
-        self.release_mcp_pull(name);
         // The mid-thread card (topic 4): the thread's own, once per turn — and
         // only while a turn runs: a session's handshake asking has none, and a
         // notice holds no call (`requested_by: None`, never `waiting`). A 401 on a

@@ -77,7 +77,6 @@ impl Server {
             self.renew_if_due(&agent_id, account);
         }
         self.pull_expiring_copies();
-        self.pull_expiring_mcp_copies();
     }
 
     pub(super) fn account_sync_request(
@@ -471,17 +470,6 @@ impl Server {
         pull: SyncPull,
         answer: oneshot::Sender<NetworkWelcome>,
     ) {
-        // An MCP sign-in pull answers on its own channel: only the token bound to the
-        // target on the grant itself is honored — an account sync token isn't.
-        if let SyncPull::McpSignIn {
-            server,
-            url,
-            rejected_revision,
-        } = pull
-        {
-            self.answer_synced_mcp_sign_in(token, server, url, rejected_revision, answer);
-            return;
-        }
         let Some((agent_id, account, machine_id)) = self.sync_token_owner(&token) else {
             answer.send(NetworkWelcome::SyncStopped).ok();
             return;
@@ -503,7 +491,6 @@ impl Server {
                 return;
             }
             SyncPull::Latest { renew } => renew,
-            SyncPull::McpSignIn { .. } => unreachable!("answered before the account lookup"),
         };
         if self.start_renewal(&agent_id, account, renew) {
             self.account_sync

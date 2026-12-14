@@ -5,6 +5,15 @@ is. The board decides what it looks like and the open behavior choices; this say
 part would live, for the recommended picks (topics 1 A, 2 C, 3 B, 4 B, 5 B, 6 C, 7 B, 8 B,
 9 A, 10 B, 11 C, 12 A, 13 A, 14 B). Where another pick changes the plan, it says how.
 
+**Changed after the round (the user's word of December 14, 2026): topics 10 and 11 are
+dropped as overkill.** No machine owns a sign-in for others: no access tokens pushed or
+pulled between machines, no renewals asked of another machine, no "Signed in through This
+Mac" or "via This Mac", no Authenticate Here Instead, no Log Out that signs out other
+machines. Each machine signs in by itself (its row says Needs sign-in, with Authenticate:
+topic 5's browser step, forwarded over SSH, or topic 6's paste-back), and its own server
+renews its own token. Topic 12 stays, simplified: Shared never holds a token, and its row
+lists the machines where the server is signed in. What follows is amended to match.
+
 There are two ways into one sign-in: the server's row in Settings › MCP Servers (topic 1),
 and a card in the thread when an agent added a server that needs one (topic 3, the user's
 word of December 14, 2026, for agents adding servers themselves in the parallel round
@@ -61,12 +70,11 @@ and the proxy never carries vendor traffic.
       token_endpoint: Url,
       client: OAuthClientRegistration, // client_id, issued client_secret (DCR) or none (CIMD)
       access_token: String,
-      refresh_token: Option<String>,   // None on a machine that got the sign-in from another
+      refresh_token: Option<String>,
       expires_at: Option<SystemTime>,
       scopes: Vec<String>,             // as granted, for topic 2
       signed_in_at: SystemTime,
       renewed_at: SystemTime,
-      source: SignInSource,            // Here, or From { machine_id, machine_name } (topic 10 B)
   }
   ```
 
@@ -77,7 +85,7 @@ and the proxy never carries vendor traffic.
   `oauth: Option<OAuthClient { client_id, client_secret }>` with `#[serde(default)]`; Shared
   carries the client ID, never a secret (a secret is per machine, like topic 14 C's values).
 - The clients see only `McpSignInStatus { state, signed_in_at, renewed_at, scopes, issuer,
-  via: Option<machine name>, used_by: Vec<machine name>, error }` per server, in
+  error }` per server, in
   `Event::McpServers` beside each `McpServer` (a new field, `#[serde(default)]`).
 
 ## Signing in (port of Zed's `oauth.rs`)
@@ -198,45 +206,29 @@ authorization server offers RFC 7009 revocation, revokes the refresh token.
   `Complete` and checks the call's answer, the card's entry, and that a Start from the
   Settings side completes the same pending sign-in. An app test renders the card's states.
 
-## Other machines (topic 10 B, topic 11 C, topic 12 A)
+## Other machines (topic 12 A, topics 10 and 11 dropped)
 
-- The machine that ran the browser step is the sign-in's **source**; it alone has the refresh
-  token and renews. Any of the user's machines whose server of the same name has the same
-  canonical URL uses it automatically (topic 11 C), unless it has its own sign-in
-  (Authenticate Here Instead) or was told not to.
-- **Copies** are `McpSignIn` with `refresh_token: None` and `source: From { … }`. While the app
-  is open it pushes each renewal (`Machines::sync_mcp_sign_ins`, beside `sync_logins`: an
-  `ExportMcpSignIn` on the source, `StoreMcpSignIn` on the target). With it closed, the
-  target pulls from the source's network listener, extending account sync's pull
-  (`NetworkHello::SyncedLogin` gains a `McpSignIn { server, url }` ask; same per-target token,
-  TLS pinned, machine id checked first): before forwarding with a token within 5 minutes of
-  its end, on a 401, and every 5 minutes while one runs within 15 minutes of its end. The
-  source answers with its current access token, renewing first if it's within 10 minutes.
+- Every machine signs in by itself and renews its own grant; nothing about a sign-in crosses
+  machines. A server of the same name and URL on another machine needs its own sign-in there.
 - **Why not Shared**: Shared lives in the app's settings and is pushed as written, so every
   machine would hold the refresh token and renew it. Rotating refresh tokens (OAuth 2.1, and
   most hosted MCP servers' authorization servers) sign out every machine but the first to
-  renew, and reuse detection revokes the whole grant, the source's included. Shared carries
-  only the server (and a client ID).
-- **The rows**: `McpSignInStatus.via` ("Signed in through This Mac") and `used_by` ("used by
-  proton and devbox1"), which the source learns from pulls and pushes. Log Out on the source
-  asks first and sends `McpSignInGone` to targets (pushed or at their next pull, which the
-  source refuses), as account sync's `SourceStopped`.
-- With topic 10 C, the target's relay forwards each request to the source's relay over the
-  paired link instead of holding a token; with 10 D, B plus the target's relay dialing the
-  upstream through the source's Agent HTTPS exit (CONNECT), which needs the exit's host list
-  to admit the MCP server's host for that grant.
+  renew, and reuse detection revokes the whole grant. Shared carries only the server (and a
+  client ID).
+- **Shared's row** lists the machines whose server of that name and URL is signed in
+  ("Signed in on This Mac and proton", or "Not signed in on any machine"), each machine's
+  state on hover, and Authenticate on This Mac while This Mac isn't signed in.
 
 ## Protocol
 
-- `Request::McpSignIn(McpSignInRequest::{Start, Complete, Cancel, LogOut, UseFrom { server,
-  machine }, SignInHere { server }})`; answers `McpSignInStarted`, `Ok`.
+- `Request::McpSignIn(McpSignInRequest::{Start, Complete, Cancel, LogOut})`; answers
+  `McpSignInStarted`, `Ok`.
 - `McpServer` gains `sign_in: Option<McpSignInStatus>` in `Event::McpServers` (states
   `NeedsSignIn`, `Authenticating`, `SignedIn`, `Expired`, `ClientNeeded`, `Error(String)`,
   `None` for servers that don't sign in). A server's need is learned by a probe when it's
   saved and when a session starts: an unauthenticated `POST` of `initialize` (or the stateless
   revision's `server/discover`), whose 401 `WWW-Authenticate` starts discovery, as Zed's
   `AuthRequired` does.
-- Account sync's network messages gain the MCP ask and answer above.
 - `McpTransport::Remote` gains `oauth: Option<OAuthClient>`; variables and headers may hold
   `${NAME}` (topic 14 B), filled from the server's login shell environment in
   `for_session` and the relay, a missing one noted on the row.
@@ -260,9 +252,6 @@ authorization server offers RFC 7009 revocation, revokes the refresh token.
   <tool> <json>` prompt that calls an HTTP MCP server given in its session (as a real agent
   would) and an `mcp-stdio …` one that starts a stdio server, so `tests/agent_control.rs`-style
   tests run the real relay and the real `mcp-bridge --server`.
-- **Two servers**: account sync's two-server tests (`tests/account_sync*`) gain an MCP
-  sign-in pushed and pulled, renewed only on the source, a target asking near expiry, and
-  the refresh token never reaching the target's file (asserted on disk, 0600).
 - **App**: headless GPUI tests for the row's states, Authenticate's panel, the Configure
   form's Sign-in section, and the thread notice, with `ServerClient::new_for_test` holding
   statuses.
@@ -274,7 +263,7 @@ authorization server offers RFC 7009 revocation, revokes the refresh token.
 3. The relay and `mcp-bridge --server`; sessions routed through it (topics 8, 9, 13).
 4. The thread's sign-in card for a server an agent added (topic 3), and the notice when a
    sign-in ends (topic 4), on the same card.
-5. Other machines over account sync's push and pull (topics 10, 11, 12).
+5. Shared's row listing where it's signed in (topic 12; topics 10 and 11 dropped).
 6. The web app's callback page and the CIMD document on agent.1lc.uz (topics 6, 7), and
    `${NAME}` values (topic 14).
 7. AGENTS.md's rule and `docs/architecture.md`'s MCP Servers section.

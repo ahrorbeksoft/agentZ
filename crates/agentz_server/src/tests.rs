@@ -63,7 +63,6 @@ mod machines;
 mod mcp_auth;
 mod mcp_cards;
 mod mcp_proxy;
-mod mcp_sync;
 mod message_edits;
 mod message_search;
 mod mid_turn;

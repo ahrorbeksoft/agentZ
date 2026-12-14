@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agentz_protocol::account_sync::{SyncPull, SyncedLogin};
-use agentz_protocol::mcp_sync::McpCopy;
 use agentz_protocol::network::{
     DeviceId, DeviceKind, NetworkHello, NetworkWelcome, ServerIdentity,
 };
@@ -177,7 +176,6 @@ pub async fn identify(
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
         NetworkWelcome::Accepted { .. }
         | NetworkWelcome::SyncedLogin(_)
-        | NetworkWelcome::McpSignIn(_)
         | NetworkWelcome::SyncStopped => bail!("the server didn't say who it is"),
     }
 }
@@ -244,7 +242,6 @@ pub async fn say_hello(
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
         NetworkWelcome::Server(_)
         | NetworkWelcome::SyncedLogin(_)
-        | NetworkWelcome::McpSignIn(_)
         | NetworkWelcome::SyncStopped => {
             bail!("the server answered out of turn")
         }
@@ -255,8 +252,6 @@ pub async fn say_hello(
 #[derive(Debug)]
 pub enum PulledLogin {
     Login(Box<SyncedLogin>),
-    /// The freshest copy of an MCP sign-in (`SyncPull::McpSignIn`).
-    McpSignIn(Box<McpCopy>),
     /// It no longer syncs the account here.
     Stopped,
 }
@@ -288,7 +283,6 @@ pub async fn pull_synced_login(
         .context("the server closed the connection")?;
     match welcome {
         NetworkWelcome::SyncedLogin(login) => Ok(PulledLogin::Login(login)),
-        NetworkWelcome::McpSignIn(copy) => Ok(PulledLogin::McpSignIn(copy)),
         NetworkWelcome::SyncStopped => Ok(PulledLogin::Stopped),
         NetworkWelcome::Refused(reason) => bail!("{reason}"),
         NetworkWelcome::Accepted { .. } | NetworkWelcome::Server(_) => {

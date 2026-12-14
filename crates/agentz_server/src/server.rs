@@ -33,7 +33,6 @@ mod mcp_over_acp;
 mod mcp_renewal;
 mod mcp_server_requests;
 mod mcp_sign_in;
-mod mcp_sync;
 mod message_edits;
 mod message_searches;
 mod model_preferences;
@@ -252,13 +251,6 @@ pub(crate) struct Server {
     mcp_proxy: crate::mcp_proxy::Sessions,
     /// The MCP sign-in renewals in flight, by server name — one per server (`mcp_renewal`).
     renewals: mcp_renewal::Renewals,
-    /// A copy's pull to its owner in flight — and hops waiting on a copy's push —
-    /// by server name (`mcp_sync::pull`).
-    mcp_pulls: HashMap<String, mcp_sync::McpPullFlight>,
-    /// Bumped per pull flight, so a late answer can't end a newer one.
-    mcp_pull_flights: u64,
-    /// When each copy last asked its owner, for the sweep's pace (`mcp_sync::pull`).
-    mcp_pulled_at: HashMap<String, Instant>,
     /// Tool calls holding on an MCP sign-in's card, in order asked (`mcp_cards`).
     mcp_sign_in_waits: Vec<mcp_cards::McpSignInWait>,
     /// Bumped per sign-in wait, so a late timer can't end a newer one.

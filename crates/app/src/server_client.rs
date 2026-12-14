@@ -213,9 +213,6 @@ pub struct ServerClient {
     queued_session_events: Option<Vec<Event>>,
     /// The session snapshot arrived this connection, so what's kept reads as the server has it.
     session_loaded: bool,
-    /// The machine's `mcp_servers` list actually arrived this connection (the snapshot's or an
-    /// `Event::McpServers`) — sync acts on a stale list carried over a reconnect otherwise.
-    mcp_servers_received: bool,
     /// How far installing the server on the machine is, while connecting.
     #[cfg(not(target_family = "wasm"))]
     upload_progress: Option<UploadProgress>,
@@ -315,7 +312,6 @@ impl ServerClient {
                 machine_load: None,
                 queued_session_events: None,
                 session_loaded: false,
-                mcp_servers_received: false,
                 #[cfg(not(target_family = "wasm"))]
                 upload_progress: None,
                 retry_now: None,
@@ -401,12 +397,6 @@ impl ServerClient {
     /// Whether what's kept of the machine's settings is the server's, this connection.
     pub fn is_session_loaded(&self) -> bool {
         self.is_online() && self.session_loaded
-    }
-
-    /// Whether the `mcp_servers` list arrived since this connection: until it has, what's
-    /// held may be a previous session's — MCP sign-in sync doesn't act on it.
-    pub fn mcp_servers_received(&self) -> bool {
-        self.is_online() && self.session_loaded && self.mcp_servers_received
     }
 
     pub fn is_installed(&self, agent_id: &AgentId, cx: &App) -> bool {

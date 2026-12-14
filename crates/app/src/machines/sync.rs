@@ -103,7 +103,6 @@ impl Machines {
         self.sync_shared_settings(cx);
         self.sync_page_theme(cx);
         self.sync_logins(cx);
-        self.sync_mcp_sign_ins(cx);
     }
 
     /// Gives each machine that follows Shared its thread titles, cleanup rules, skills and MCP

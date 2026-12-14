@@ -48,7 +48,7 @@ async fn sync(client: &mut TestClient, request: AccountSyncRequest) -> Response 
 }
 
 /// The source's listener on 127.0.0.1, where targets pull.
-pub(super) async fn listen(server: &TestServer, client: &mut TestClient) {
+async fn listen(server: &TestServer, client: &mut TestClient) {
     server
         .handle
         .on_server(|server| server.network_for_test().listen_on_loopback_for_test())

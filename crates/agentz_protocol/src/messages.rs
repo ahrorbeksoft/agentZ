@@ -204,8 +204,6 @@ pub enum Response {
     McpSignInStarted {
         authorization_url: String,
     },
-    /// [`Request::McpSync`]'s answer to `Export`: the target's copy of the sign-in.
-    McpCopy(Box<crate::mcp_sync::McpCopy>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

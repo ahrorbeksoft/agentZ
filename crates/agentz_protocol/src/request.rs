@@ -675,9 +675,6 @@ pub enum Request {
     /// [`Response::McpSignInStarted`]), finish it from a pasted address, cancel it, or
     /// log out.
     McpSignIn(McpSignInRequest),
-    /// An MCP server's sign-in shared across the user's machines: the app moves copies
-    /// between them (design/mcp-auth topics 10-12).
-    McpSync(crate::mcp_sync::McpSyncRequest),
     /// Its accounts menu: the accounts a skill isn't linked into.
     SetSkillKeptOff {
         name: String,

@@ -253,7 +253,7 @@ pub enum AccountSyncResponse {
 }
 
 /// What a target asks the source for over the network.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncPull {
     /// The latest login. `renew` has Codex renew its login first, when it nears its end
     /// or the vendor refused the copy.
@@ -262,14 +262,6 @@ pub enum SyncPull {
     /// the target's last one going out through the source's Agent HTTPS exit, whose credential
     /// for the target then goes too.
     Stop { release_exit: bool },
-    /// An MCP sign-in's fresh copy (design/mcp-auth topic 10): the owner's current
-    /// access token for `server` at `url`, renewed first when the copy
-    /// `rejected_revision` names is still the owner's — the target's upstream refused it.
-    McpSignIn {
-        server: String,
-        url: String,
-        rejected_revision: Option<SystemTime>,
-    },
 }
 
 #[cfg(test)]
