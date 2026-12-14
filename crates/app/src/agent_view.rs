@@ -650,6 +650,9 @@ pub struct AgentView {
     forking: Option<Task<()>>,
     /// The user's message being edited in the composer (Edit from Here).
     editing: Option<message_edits::EditingMessage>,
+    /// The queued message in the composer to edit, which keeps its place in the queue until
+    /// Send updates it.
+    editing_queued: Option<u64>,
     /// What the edits whose divider was opened replaced, by when each was made.
     replaced_messages: HashMap<SystemTime, message_edits::ReplacedMessages>,
     /// The header's Merge Back, while it's on its way.
@@ -943,6 +946,7 @@ impl AgentView {
             continue_error: None,
             forking: None,
             editing: None,
+            editing_queued: None,
             replaced_messages: HashMap::default(),
             merging: None,
             switching_agent: None,

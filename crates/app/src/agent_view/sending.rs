@@ -241,6 +241,18 @@ impl AgentView {
             self.send_edit(prompt, cx);
             return;
         }
+        if let Some(id) = self.editing_queued_message(cx) {
+            self.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            self.attachment_error = None;
+            self.editing_queued = None;
+            self.thread.update(cx, |thread, cx| {
+                thread.update_queued_message(id, prompt, cx)
+            });
+            cx.notify();
+            return;
+        }
+        self.editing_queued = None;
         // The mentions stay, so undo brings the message back whole, as in Zed.
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
@@ -297,6 +309,9 @@ impl AgentView {
             return;
         }
         if self.cancel_edit(cx) {
+            return;
+        }
+        if self.cancel_queued_edit(cx) {
             return;
         }
         self.stop_turn(cx);

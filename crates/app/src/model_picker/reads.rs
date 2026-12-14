@@ -1,8 +1,10 @@
 //! Reading an agent's models again as its tab is opened. A tab that isn't this composer's
 //! session shows what its account offered last time, read when its last session opened; opening
 //! the tab starts the agent on that account with no prompt, as Settings' agent page does, and
-//! the server learns what it offers now. Until then the tab keeps showing the last offer, with
-//! nothing shown loading, and the new one takes its place as the account's settings change.
+//! the server learns what it offers now. An account never read (`logged_in` unknown) starts the
+//! same way when nothing is known of its models; one known logged out doesn't, as it may begin
+//! a login by itself. Until then the tab keeps showing the last offer, or that it is loading,
+//! and the new one takes its place as the account's settings change.
 
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AppContext as _, Context, Entity, Subscription};
@@ -18,8 +20,9 @@ pub(super) struct OfferRead {
 
 impl ModelPicker {
     /// Starts the target's agent once while the picker is open, unless it's the composer's own
-    /// (its session reports its options already) or its account isn't logged in: an agent
-    /// started logged out may begin a login by itself.
+    /// (its session reports its options already) or its account is known logged out: an agent
+    /// started logged out may begin a login by itself. An account whose login is unknown starts
+    /// too when nothing is known of its models yet, as Settings' agent page does.
     pub(super) fn read_offers(&mut self, target: usize, cx: &mut Context<Self>) {
         if self.offer_reads.contains_key(&target) {
             return;
@@ -38,8 +41,13 @@ impl ModelPicker {
             .read(cx)
             .agent_accounts(&picker_target.agent_id)
             .and_then(|accounts| accounts.account(account))
-            .is_some_and(|account| account.logged_in == Some(true));
-        if !logged_in {
+            .map(|account| account.logged_in);
+        let Some(logged_in) = logged_in else {
+            return;
+        };
+        let unknown_without_models =
+            logged_in.is_none() && self.target_data(target).models.is_empty();
+        if logged_in != Some(true) && !unknown_without_models {
             return;
         }
         let client = self.client.clone();
@@ -63,5 +71,10 @@ impl ModelPicker {
                 _done: done,
             }),
         );
+    }
+
+    /// Whether this target's agent is still starting to read what it offers.
+    pub(super) fn is_reading_offers(&self, target: usize) -> bool {
+        matches!(self.offer_reads.get(&target), Some(Some(_)))
     }
 }

@@ -306,10 +306,16 @@ pub enum Request {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
     },
-    /// Takes a message out of the queue, unsent: to delete it, or to edit it.
+    /// Takes a message out of the queue, unsent: to delete it.
     RemoveQueuedMessage {
         connection: ConnectionId,
         id: u64,
+    },
+    /// Replaces a queued message's prompt, keeping its place in the queue: an edit of it.
+    UpdateQueuedMessage {
+        connection: ConnectionId,
+        id: u64,
+        prompt: Vec<PromptPart>,
     },
     /// Zed's Steer: an agent that takes messages into its turn gets this one at once; for any
     /// other, it goes first and the turn ends once the agent's current step is done

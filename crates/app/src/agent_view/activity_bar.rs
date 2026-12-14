@@ -149,6 +149,7 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let editing = self.editing_queued_message(cx);
         let thread = self.thread.read(cx);
         let messages = thread.state.queued_messages.clone();
         let is_steering = thread.state.steering_queued;
@@ -305,58 +306,71 @@ impl AgentView {
                             )
                             .children(images),
                     )
-                    .child(
-                        h_flex()
-                            .when(!is_next, |this| this.visible_on_hover("queue-entry"))
-                            .gap_1()
-                            .min_w(rems_from_px(160_f32))
-                            .justify_end()
-                            .child(
-                                IconButton::new(("delete-queued", index), IconName::Trash)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Remove Message from Queue"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.thread.update(cx, |thread, cx| {
-                                            thread.remove_queued_message(id, cx)
-                                        });
-                                    })),
-                            )
-                            .child(
-                                IconButton::new(("edit-queued", index), IconName::Pencil)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(Tooltip::text("Edit"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.edit_queued_message(id, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("steer-queued", index), "Steer")
-                                    .label_size(LabelSize::Small)
-                                    .style(ButtonStyle::Outlined)
-                                    .toggle_state(is_next && is_steering)
-                                    .selected_style(ButtonStyle::Tinted(ui::TintColor::Accent))
-                                    .tooltip(Tooltip::text(
-                                        "Send once the agent finishes the step it's on",
-                                    ))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.list_state.scroll_to_end();
-                                        this.thread.update(cx, |thread, cx| {
-                                            thread.steer_queued_message(id, cx)
-                                        });
-                                    })),
-                            )
-                            .child(
-                                Button::new(("send-queued-now", index), "Send Now")
-                                    .label_size(LabelSize::Small)
-                                    .when(is_next, |this| this.style(ButtonStyle::Outlined))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.list_state.scroll_to_end();
-                                        this.thread.update(cx, |thread, cx| {
-                                            thread.send_queued_message_now(id, cx)
-                                        });
-                                    })),
-                            ),
-                    )
+                    .when(editing == Some(id), |this| {
+                        this.child(
+                            div()
+                                .debug_selector(move || format!("queued-editing-{index}"))
+                                .child(
+                                    Label::new("Editing…")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                ),
+                        )
+                    })
+                    .when(editing != Some(id), |this| {
+                        this.child(
+                            h_flex()
+                                .when(!is_next, |this| this.visible_on_hover("queue-entry"))
+                                .gap_1()
+                                .min_w(rems_from_px(160_f32))
+                                .justify_end()
+                                .child(
+                                    IconButton::new(("delete-queued", index), IconName::Trash)
+                                        .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Remove Message from Queue"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.thread.update(cx, |thread, cx| {
+                                                thread.remove_queued_message(id, cx)
+                                            });
+                                        })),
+                                )
+                                .child(
+                                    IconButton::new(("edit-queued", index), IconName::Pencil)
+                                        .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Edit"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.edit_queued_message(id, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("steer-queued", index), "Steer")
+                                        .label_size(LabelSize::Small)
+                                        .style(ButtonStyle::Outlined)
+                                        .toggle_state(is_next && is_steering)
+                                        .selected_style(ButtonStyle::Tinted(ui::TintColor::Accent))
+                                        .tooltip(Tooltip::text(
+                                            "Send once the agent finishes the step it's on",
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.list_state.scroll_to_end();
+                                            this.thread.update(cx, |thread, cx| {
+                                                thread.steer_queued_message(id, cx)
+                                            });
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("send-queued-now", index), "Send Now")
+                                        .label_size(LabelSize::Small)
+                                        .when(is_next, |this| this.style(ButtonStyle::Outlined))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.list_state.scroll_to_end();
+                                            this.thread.update(cx, |thread, cx| {
+                                                thread.send_queued_message_now(id, cx)
+                                            });
+                                        })),
+                                ),
+                        )
+                    })
                     .into_any_element(),
             );
         }
@@ -474,8 +488,21 @@ impl AgentView {
         self.thread.update(cx, |thread, cx| thread.clear_queue(cx));
     }
 
-    /// Puts a queued message back in the composer, its mentions as chips again, and takes it
-    /// out of the queue.
+    /// The queued message being edited, only while it's still in the queue: it may have been
+    /// sent, steered, removed or cleared meanwhile, and then the composer holds a normal draft.
+    pub(super) fn editing_queued_message(&self, cx: &App) -> Option<u64> {
+        let id = self.editing_queued?;
+        self.thread
+            .read(cx)
+            .state
+            .queued_messages
+            .iter()
+            .any(|message| message.id == id)
+            .then_some(id)
+    }
+
+    /// Puts a queued message back in the composer, its mentions as chips again, and keeps its
+    /// place in the queue.
     pub(super) fn edit_queued_message(
         &mut self,
         id: u64,
@@ -493,11 +520,22 @@ impl AgentView {
         else {
             return;
         };
-        self.thread
-            .update(cx, |thread, cx| thread.remove_queued_message(id, cx));
+        self.editing_queued = Some(id);
         self.restore_prompt(&message.prompt, cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Leaves a queued message's edit without stopping the turn.
+    pub(super) fn cancel_queued_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.editing_queued_message(cx).is_none() {
+            return false;
+        }
+        self.editing_queued = None;
+        self.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+        cx.notify();
+        true
     }
 
     /// The bar above the message editor: plan, edited files and queued messages. What the

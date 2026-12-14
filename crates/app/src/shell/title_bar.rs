@@ -4,7 +4,7 @@
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
 use ui::{
     ButtonLike, ContextMenu, PopoverMenu, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, Tooltip, prelude::*,
+    ToggleButtonSimple, ToggleButtonWithIcon, Tooltip, prelude::*,
 };
 
 use super::attention::render_waiting_badge;
@@ -22,6 +22,13 @@ pub(super) const TITLE_BAR_HEIGHT: Pixels = px(40.);
 
 /// Leaves room for the macOS traffic lights.
 pub(super) const TRAFFIC_LIGHTS_WIDTH: Pixels = px(80.);
+
+/// Under this width the title bar's words give way to icons, names in tooltips, as the
+/// composer's controls do (`design/thread-narrow`, topic 3 B).
+const COMPACT_TITLE_BAR_WIDTH: Pixels = px(800.);
+/// Under this width the Agents | Workspaces switch is two icons and the project switcher drops
+/// its name, so everything fits the 360 px minimum window with the window controls.
+const ICON_TABS_WIDTH: Pixels = px(480.);
 
 impl Shell {
     /// A card's Show in List: the Artifacts button's list, at the artifact. A chat's artifact,
@@ -56,50 +63,63 @@ impl Shell {
 
     /// The Artifacts button, after the project picker (`design/artifacts-2`, topic 1B): drawn
     /// as the picker is, it opens the list of the picked project's artifacts.
-    fn render_artifacts_button(&self, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_artifacts_button(
+        &self,
+        count: usize,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let artifact_to_select = self.artifact_to_select.clone();
         let shell = cx.entity().downgrade();
+        let trigger = ButtonLike::new("artifacts-button").child(
+            h_flex()
+                .px_1()
+                .gap_1p5()
+                .child(
+                    Icon::new(IconName::Layers)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .when(!compact, |this| {
+                    this.child(Label::new("Artifacts").size(LabelSize::Small))
+                })
+                .child(
+                    Label::new(count.to_string())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+        );
+        let menu = PopoverMenu::new("artifacts-list")
+            .with_handle(self.artifacts_handle.clone())
+            .menu(move |window, cx| {
+                let selected = artifact_to_select.take();
+                let shell = shell.clone();
+                let open_thread = move |key, window: &mut Window, cx: &mut App| {
+                    shell
+                        .update(cx, |shell, cx| shell.open_thread(key, window, cx))
+                        .ok();
+                };
+                Some(cx.new(|cx| ArtifactsList::new(selected, open_thread, window, cx)))
+            })
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(0.), px(4.)));
+        let menu = if compact {
+            menu.trigger_with_tooltip(trigger, Tooltip::text("Artifacts"))
+        } else {
+            menu.trigger(trigger)
+        };
         // Keeps a press on the button from starting a window drag.
         div()
             .debug_selector(|| "artifacts-button".into())
+            .flex_none()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                PopoverMenu::new("artifacts-list")
-                    .with_handle(self.artifacts_handle.clone())
-                    .menu(move |window, cx| {
-                        let selected = artifact_to_select.take();
-                        let shell = shell.clone();
-                        let open_thread = move |key, window: &mut Window, cx: &mut App| {
-                            shell
-                                .update(cx, |shell, cx| shell.open_thread(key, window, cx))
-                                .ok();
-                        };
-                        Some(cx.new(|cx| ArtifactsList::new(selected, open_thread, window, cx)))
-                    })
-                    .trigger(
-                        ButtonLike::new("artifacts-button").child(
-                            h_flex()
-                                .px_1()
-                                .gap_1p5()
-                                .child(
-                                    Icon::new(IconName::Layers)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                )
-                                .child(Label::new("Artifacts").size(LabelSize::Small))
-                                .child(
-                                    Label::new(count.to_string())
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                ),
-                        ),
-                    )
-                    .anchor(gpui::Anchor::TopLeft)
-                    .offset(gpui::point(px(0.), px(4.))),
-            )
+            .child(menu)
     }
 
     pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let width = window.viewport_size().width;
+        let compact = width < COMPACT_TITLE_BAR_WIDTH;
+        let icon_tabs = width < ICON_TABS_WIDTH;
         let colors = cx.theme().colors();
         let tabs_border = colors.border;
         let machines = self.machines.read(cx);
@@ -147,20 +167,61 @@ impl Shell {
                     .ok();
             })
         };
-        let view_tabs = ToggleButtonGroup::single_row(
-            "main-view",
-            [
-                view_tab("Agents", MainView::Agents),
-                view_tab("Workspaces", MainView::Workspaces),
-            ],
-        )
-        .style(ToggleButtonGroupStyle::Filled)
-        .auto_width()
-        .label_size(LabelSize::Small)
-        .selected_index(match self.view {
+        let selected_index = match self.view {
             MainView::Agents => 0,
             MainView::Workspaces => 1,
-        });
+        };
+        let view_tabs = if icon_tabs {
+            let agents_shell = shell.clone();
+            let workspaces_shell = shell.clone();
+            ToggleButtonGroup::single_row(
+                "main-view",
+                [
+                    ToggleButtonWithIcon::icon_only(
+                        "Agents",
+                        IconName::Sparkle,
+                        move |_, window, cx| {
+                            agents_shell
+                                .update(cx, |shell, cx| {
+                                    shell.set_view(MainView::Agents, window, cx)
+                                })
+                                .ok();
+                        },
+                    )
+                    .tooltip(Tooltip::text("Agents")),
+                    ToggleButtonWithIcon::icon_only(
+                        "Workspaces",
+                        IconName::Terminal,
+                        move |_, window, cx| {
+                            workspaces_shell
+                                .update(cx, |shell, cx| {
+                                    shell.set_view(MainView::Workspaces, window, cx)
+                                })
+                                .ok();
+                        },
+                    )
+                    .tooltip(Tooltip::text("Workspaces")),
+                ],
+            )
+            .style(ToggleButtonGroupStyle::Filled)
+            .auto_width()
+            .label_size(LabelSize::Small)
+            .selected_index(selected_index)
+            .into_any_element()
+        } else {
+            ToggleButtonGroup::single_row(
+                "main-view",
+                [
+                    view_tab("Agents", MainView::Agents),
+                    view_tab("Workspaces", MainView::Workspaces),
+                ],
+            )
+            .style(ToggleButtonGroupStyle::Filled)
+            .auto_width()
+            .label_size(LabelSize::Small)
+            .selected_index(selected_index)
+            .into_any_element()
+        };
         let shows_switcher = self.view == MainView::Agents;
         // The other view's agents waiting on the user, counted beside its side of the switch.
         let badge = match self.view {
@@ -202,9 +263,113 @@ impl Shell {
         } else {
             colors.title_bar_inactive_background
         };
+        let sidebar_is_open = if self.view == MainView::Agents
+            && crate::responsive::sidebar_is_drawer(window)
+        {
+            self.tablet_drawer_open
+        } else if self.view == MainView::Workspaces && crate::responsive::is_narrow_desktop(window)
+        {
+            self.spaces_view.read(cx).is_sidebar_drawer_open()
+        } else {
+            !is_sidebar_hidden(cx)
+        };
+
+        let sidebar_toggle = div()
+            .debug_selector(|| "toggle-sidebar".into())
+            .flex_none()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                IconButton::new(
+                    "toggle-sidebar",
+                    if sidebar_is_open {
+                        IconName::ThreadsSidebarLeftOpen
+                    } else {
+                        IconName::ThreadsSidebarLeftClosed
+                    },
+                )
+                .icon_size(IconSize::Small)
+                .tooltip(|_, cx| Tooltip::for_action("Toggle Sidebar", &ToggleSidebar, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_sidebar(&ToggleSidebar, window, cx)
+                })),
+            );
+
+        let project_switcher = shows_switcher.then(|| {
+            // Keeps a press on the switcher from starting a window drag.
+            div()
+                .debug_selector(|| "project-switcher".into())
+                .min_w_0()
+                .flex_shrink(1.)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    PopoverMenu::new("project-switcher")
+                        .with_handle(self.switcher_handle.clone())
+                        .menu(move |window, cx| {
+                            let shell = shell.clone();
+                            let open_project_settings =
+                                move |project_id, window: &mut Window, cx: &mut App| {
+                                    shell
+                                        .update(cx, |shell, cx| {
+                                            shell.open_project_settings(project_id, window, cx)
+                                        })
+                                        .ok();
+                                };
+                            Some(
+                                cx.new(|cx| {
+                                    ProjectSwitcher::new(open_project_settings, window, cx)
+                                }),
+                            )
+                        })
+                        .trigger_with_tooltip(
+                            ButtonLike::new("project-switcher-trigger").child(
+                                h_flex()
+                                    .min_w_0()
+                                    .px_1()
+                                    .gap_1p5()
+                                    .child(scope_icon)
+                                    .when(!icon_tabs, |this| {
+                                        this.child(
+                                            div()
+                                                .max_w((width * 0.2).clamp(px(72.), px(240.)))
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .child(
+                                                    Label::new(scope_label)
+                                                        .size(LabelSize::Small)
+                                                        .truncate(),
+                                                ),
+                                        )
+                                    })
+                                    .children(scope_machines)
+                                    .child(
+                                        Icon::new(IconName::ChevronDown)
+                                            .size(IconSize::XSmall)
+                                            .color(Color::Muted),
+                                    ),
+                            ),
+                            |_, cx| {
+                                Tooltip::for_action("Switch Project", &ToggleProjectSwitcher, cx)
+                            },
+                        )
+                        .anchor(gpui::Anchor::TopLeft)
+                        .offset(gpui::point(px(0.), px(4.))),
+                )
+        });
+
+        let left_group = h_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .gap_2()
+            .child(sidebar_toggle)
+            .children(project_switcher)
+            .when_some(artifact_count.filter(|_| shows_switcher), |group, count| {
+                group.child(self.render_artifacts_button(count, compact, cx))
+            });
 
         h_flex()
             .id("title-bar")
+            .debug_selector(|| "title-bar".into())
             .window_control_area(WindowControlArea::Drag)
             .h(TITLE_BAR_HEIGHT)
             .flex_none()
@@ -227,7 +392,7 @@ impl Shell {
             .when(right_controls.is_none(), |title_bar| title_bar.pr_3())
             .gap_2()
             .border_b_1()
-            .border_color(colors.border)
+            .border_color(tabs_border)
             .bg(title_bar_background)
             .map(|title_bar| match decorations {
                 Decorations::Client { tiling } => title_bar.rounded_top_corners(tiling).when(
@@ -265,117 +430,32 @@ impl Shell {
                     window.zoom_window();
                 }
             })
-            .child(
-                // Keeps a press on the button from starting a window drag.
-                div()
-                    .debug_selector(|| "toggle-sidebar".into())
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        IconButton::new(
-                            "toggle-sidebar",
-                            if is_sidebar_hidden(cx) {
-                                IconName::ThreadsSidebarLeftClosed
-                            } else {
-                                IconName::ThreadsSidebarLeftOpen
-                            },
-                        )
-                        .icon_size(IconSize::Small)
-                        .tooltip(|_, cx| Tooltip::for_action("Toggle Sidebar", &ToggleSidebar, cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_sidebar(&ToggleSidebar, window, cx)
-                        })),
-                    ),
-            )
-            .when(
-                crate::responsive::is_tablet_portrait(window) && self.view == MainView::Agents,
-                |title_bar| {
-                    let is_open = self.tablet_drawer_open;
-                    title_bar.child(
-                        IconButton::new("tablet-sidebar-toggle", IconName::ListTree)
-                            .icon_size(IconSize::Small)
-                            .icon_color(if is_open { Color::Accent } else { Color::Muted })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tablet_drawer_open = !this.tablet_drawer_open;
-                                cx.notify();
-                            })),
-                    )
-                },
-            )
-            .when(shows_switcher, |title_bar| {
-                title_bar.child(
-                    // Keeps a press on the switcher from starting a window drag.
-                    div()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            PopoverMenu::new("project-switcher")
-                                .with_handle(self.switcher_handle.clone())
-                                .menu(move |window, cx| {
-                                    let shell = shell.clone();
-                                    let open_project_settings =
-                                        move |project_id, window: &mut Window, cx: &mut App| {
-                                            shell
-                                                .update(cx, |shell, cx| {
-                                                    shell.open_project_settings(
-                                                        project_id, window, cx,
-                                                    )
-                                                })
-                                                .ok();
-                                        };
-                                    Some(cx.new(|cx| {
-                                        ProjectSwitcher::new(open_project_settings, window, cx)
-                                    }))
-                                })
-                                .trigger_with_tooltip(
-                                    ButtonLike::new("project-switcher-trigger").child(
-                                        h_flex()
-                                            .px_1()
-                                            .gap_1p5()
-                                            .child(scope_icon)
-                                            .child(Label::new(scope_label).size(LabelSize::Small))
-                                            .children(scope_machines)
-                                            .child(
-                                                Icon::new(IconName::ChevronDown)
-                                                    .size(IconSize::XSmall)
-                                                    .color(Color::Muted),
-                                            ),
-                                    ),
-                                    |_, cx| {
-                                        Tooltip::for_action(
-                                            "Switch Project",
-                                            &ToggleProjectSwitcher,
-                                            cx,
-                                        )
-                                    },
-                                )
-                                .anchor(gpui::Anchor::TopLeft)
-                                .offset(gpui::point(px(0.), px(4.))),
-                        ),
-                )
-            })
-            .when_some(
-                artifact_count.filter(|_| shows_switcher),
-                |title_bar, count| title_bar.child(self.render_artifacts_button(count, cx)),
-            )
-            .child(div().flex_1())
-            .child(self.update_button.clone())
+            .child(left_group)
+            .child(div().flex_none().child(self.update_button.clone()))
             .children(self.render_connection_status(cx))
             .child(
                 // Keeps a press on the tabs from starting a window drag. Outlined in the
                 // title bar's own border color: Zed's outlined group fades it to near nothing.
                 div()
+                    .debug_selector(|| "main-view-tabs".into())
+                    .flex_none()
                     .rounded_md()
                     .border_1()
                     .border_color(tabs_border)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(view_tabs),
             )
-            .child(self.render_account_button(cx))
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.render_account_button(compact, cx)),
+            )
             .children(right_controls)
             .into_any_element()
     }
 
     /// Title-bar account avatar & menu (`design/user-account`, topic 6 D).
-    fn render_account_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_account_button(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(store) = crate::user_account::UserAccountStore::try_global(cx) else {
             return div().into_any_element();
         };
@@ -416,11 +496,13 @@ impl Shell {
                                         .size(IconSize::Small)
                                         .color(Color::Muted),
                                 )
-                                .child(
-                                    Label::new("Sign in")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                ),
+                                .when(!compact, |this| {
+                                    this.child(
+                                        Label::new("Sign in")
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted),
+                                    )
+                                }),
                         ),
                 )
                 .into_any_element();

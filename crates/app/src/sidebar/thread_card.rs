@@ -281,7 +281,9 @@ impl Sidebar {
                 .h_full()
                 .px_1()
                 .cursor_pointer()
-                .tooltip(Tooltip::text("Snooze Thread"))
+                .when(!is_snooze_menu_open, |this| {
+                    this.tooltip(Tooltip::text("Snooze Thread"))
+                })
                 .child(
                     svg()
                         .path(IconName::Clock.path())
@@ -565,6 +567,10 @@ impl Sidebar {
                         jump_hint.is_none()
                             && (running_subthreads > 0 || (is_active && subthread_count > 0)),
                         |this| {
+                            let is_subthreads_menu_open = self
+                                .subthreads_menu
+                                .as_ref()
+                                .is_some_and(|menu| menu.thread == thread_id);
                             let (count, tooltip) = if running_subthreads > 0 {
                                 (
                                     running_subthreads,
@@ -584,7 +590,21 @@ impl Sidebar {
                                     })
                                     .flex_none()
                                     .gap_0p5()
-                                    .tooltip(Tooltip::text(tooltip))
+                                    .cursor_pointer()
+                                    .when(!is_subthreads_menu_open, |this| {
+                                        this.tooltip(Tooltip::text(tooltip))
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            this.deploy_subthreads_menu(
+                                                thread_id,
+                                                event.position(),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ))
                                     .child(
                                         Icon::new(IconName::Bot)
                                             .size(IconSize::XSmall)

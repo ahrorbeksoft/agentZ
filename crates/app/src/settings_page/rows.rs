@@ -373,11 +373,14 @@ fn render_row_layout(
                 .gap_0p5()
                 .child(
                     h_flex()
+                        .min_w_0()
                         .gap_2()
                         .child(
                             h_flex()
+                                .min_w_0()
+                                .flex_shrink(1.)
                                 .gap_1()
-                                .child(render_row_title(title.clone()))
+                                .child(div().min_w_0().child(render_row_title(title.clone())))
                                 .children(reset),
                         )
                         .children(note),

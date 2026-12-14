@@ -57,6 +57,8 @@ mod modal_tests;
 mod modals;
 #[cfg(test)]
 mod model_menu_tests;
+#[cfg(test)]
+mod narrow_tests;
 mod navigation;
 mod routes;
 #[cfg(test)]
@@ -234,7 +236,8 @@ pub struct Shell {
     mobile_showing_thread: bool,
     /// Phone left-edge swipe-back gesture origin (`design/mobile-view`, topic 14 A).
     mobile_edge_swipe_start: Option<gpui::Point<Pixels>>,
-    /// Tablet portrait (`640..1024px`, `w < h`): whether the overlay sidebar drawer is open.
+    /// Whether the overlay sidebar drawer is open where it can't sit inline: tablet portrait,
+    /// or a narrow desktop window.
     tablet_drawer_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -354,7 +357,7 @@ impl Shell {
                             return;
                         }
                         // On the phone the list is the landing: nothing else opens over it.
-                        if crate::responsive::is_phone(window) {
+                        if crate::responsive::has_phone_chrome(window) {
                             return;
                         }
                         match next.filter(|_| this.shows_agents()) {
@@ -651,6 +654,20 @@ impl Render for Shell {
                         | OverlayKind::UpdateDialog
                 )
             );
+        let shows_workspaces = self.view == MainView::Workspaces;
+        let sidebar_is_drawer = crate::responsive::sidebar_is_drawer(window);
+        if !sidebar_is_drawer && self.tablet_drawer_open {
+            self.tablet_drawer_open = false;
+        }
+        let show_inline_sidebar = !shows_workspaces && !is_sidebar_hidden(cx) && !sidebar_is_drawer;
+        let content_width = window.viewport_size().width
+            - if show_inline_sidebar {
+                SIDEBAR_WIDTH
+            } else {
+                px(0.)
+            };
+        let diff_fits_beside =
+            !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_DIFF_PANEL_WIDTH;
         // Beside the thread, or filling its area when full screen.
         let diff_panel = self.diff_panel.clone();
         let undo_revert_available = self
@@ -662,9 +679,10 @@ impl Render for Shell {
             .as_ref()
             .is_some_and(|panel| panel.read(cx).has_undo_notice());
         let diff_layout = self.diff_layout();
-        let is_diff_full_screen = diff_layout.is_full_screen && diff_panel.is_some();
+        let is_diff_full_screen =
+            (diff_layout.is_full_screen || !diff_fits_beside) && diff_panel.is_some();
         let border = cx.theme().colors().border;
-        let is_phone_shell = crate::responsive::is_phone(window);
+        let is_phone_shell = crate::responsive::has_phone_chrome(window);
         let active_view = self
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
@@ -672,7 +690,11 @@ impl Render for Shell {
         if let Some(ThreadView::Agent(view)) = &active_view {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
-        let shows_workspaces = self.view == MainView::Workspaces;
+        if let Some(panel) = &diff_panel {
+            panel.update(cx, |panel, cx| {
+                panel.set_only_full_screen(!diff_fits_beside, cx)
+            });
+        }
         self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
@@ -822,11 +844,10 @@ impl Render for Shell {
                 }
             })
             .when(!shows_workspaces, |shell| {
-                let is_phone = crate::responsive::is_phone(window);
-                let is_tablet_portrait = crate::responsive::is_tablet_portrait(window);
+                let is_phone_chrome = crate::responsive::has_phone_chrome(window);
                 let is_touch = crate::responsive::is_touch_layout(window);
 
-                if is_phone {
+                if is_phone_chrome {
                     // Phone (< 640px): one page at a time (`design/mobile-view`, topics 2 A,
                     // 3 B & 4 C), with left-edge swipe back from a pushed thread (topic 14 A).
                     let showing_thread = self.mobile_showing_thread && self.active_thread.is_some();
@@ -883,8 +904,7 @@ impl Render for Shell {
                     return shell.child(div().flex_1().min_h_0().w_full().child(page));
                 }
 
-                let show_inline_sidebar = !is_sidebar_hidden(cx) && !is_tablet_portrait;
-                let show_tablet_drawer = is_tablet_portrait && self.tablet_drawer_open;
+                let show_sidebar_drawer = sidebar_is_drawer && self.tablet_drawer_open;
 
                 shell.child(
                     h_flex()
@@ -896,7 +916,7 @@ impl Render for Shell {
                             row.child(
                                 div()
                                     .flex_1()
-                                    .min_w(if is_tablet_portrait {
+                                    .min_w(if sidebar_is_drawer {
                                         px(0.)
                                     } else {
                                         SIDEBAR_WIDTH
@@ -951,31 +971,15 @@ impl Render for Shell {
                                     }),
                             )
                         })
-                        .when(show_tablet_drawer, |row| {
-                            row.child(
-                                div()
-                                    .id("tablet-sidebar-backdrop")
-                                    .absolute()
-                                    .inset_0()
-                                    .bg(gpui::black().opacity(0.32))
-                                    .occlude()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.tablet_drawer_open = false;
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(SIDEBAR_WIDTH)
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
-                                            })
-                                            .child(self.sidebar.clone()),
-                                    ),
-                            )
+                        .when(show_sidebar_drawer, |row| {
+                            row.child(crate::sidebar_drawer::render_sidebar_drawer(
+                                "sidebar-drawer",
+                                self.sidebar.clone().into_any_element(),
+                                cx.listener(|this, _, _, cx| {
+                                    this.tablet_drawer_open = false;
+                                    cx.notify();
+                                }),
+                            ))
                         }),
                 )
             })

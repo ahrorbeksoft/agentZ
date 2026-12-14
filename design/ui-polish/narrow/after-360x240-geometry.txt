@@ -1,0 +1,3 @@
+Window 2097153
+  Position: 0,0 (screen: 0)
+  Geometry: 360x240

@@ -16,12 +16,19 @@ use super::AgentView;
 use super::composer::control_label;
 use super::format::humanize_token_count;
 
+/// How full the context is before its ring shows: under half full the arc is short and reads
+/// as a loading spinner beside Send.
+const CONTEXT_RING_FROM: f32 = 0.5;
+
 impl AgentView {
     /// Zed's context ring: how full the agent's context window is, with details on hover.
     pub(super) fn render_context_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let usage = thread.context_usage()?;
         let ratio = crate::thread_inspector::context_ratio(usage.used, usage.size);
+        if ratio < CONTEXT_RING_FROM {
+            return None;
+        }
         let percentage = SharedString::from(format!("{}%", (ratio * 100.).round() as u32));
         let used = SharedString::from(humanize_token_count(usage.used));
         let size = SharedString::from(humanize_token_count(usage.size));
@@ -42,6 +49,7 @@ impl AgentView {
             SharedString::from(format!("Context {percentage} \u{2022} {used} / {size}"));
         let ring = ui::CircularProgress::new(usage.used as f32, usage.size as f32, px(16.), cx)
             .stroke_width(px(2.))
+            .bg_color(cx.theme().colors().border)
             .progress_color(progress_color);
         let tooltip = move |window: &mut Window, cx: &mut App| {
             let percentage = percentage.clone();
@@ -89,6 +97,7 @@ impl AgentView {
             return Some(
                 h_flex()
                     .id("context-usage")
+                    .debug_selector(|| "context-usage".into())
                     .mt_px()
                     .mr_1()
                     .child(ring)

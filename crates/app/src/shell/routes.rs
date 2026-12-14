@@ -7,7 +7,7 @@
 use gpui::{Context, Window};
 
 use super::{MainView, Shell, UsageSheet};
-use crate::responsive::is_phone;
+use crate::responsive::has_phone_chrome;
 use crate::web_routes::Route;
 
 #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
@@ -24,7 +24,7 @@ impl Shell {
             }
         } else if self.view == MainView::Workspaces {
             Route::Workspaces
-        } else if is_phone(window) && !self.mobile_showing_thread {
+        } else if has_phone_chrome(window) && !self.mobile_showing_thread {
             Route::Home
         } else {
             self.active_thread.map_or(Route::Home, Route::Thread)
@@ -49,7 +49,7 @@ impl Shell {
                     self.close_usage_sheet(window, cx);
                 }
                 self.set_view(MainView::Agents, window, cx);
-                if is_phone(window) && self.mobile_showing_thread {
+                if has_phone_chrome(window) && self.mobile_showing_thread {
                     self.mobile_go_back(window, cx);
                 }
             }

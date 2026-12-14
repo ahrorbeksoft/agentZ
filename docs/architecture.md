@@ -574,14 +574,23 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 
 ### Window, sidebar and settings
 
-- **Window** (`shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
+- **Window** (`main_window.rs`, `responsive.rs`, `sidebar_drawer.rs`, `shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
   Project…), the Waiting button,
   connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
   side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
   sidebar; the open thread; the
-  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The connection status
+  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
+  keeps its title bar and window controls at every width (`responsive::keeps_desktop_chrome`);
+  the phone chrome is the web app's, and tests stand in for the web unless they take
+  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons, and under
+  480 px Agents | Workspaces is two icons. Under 640 px, and in tablet portrait, the sidebar
+  is a drawer over the thread opened by the title bar's toggle (`sidebar_drawer.rs`), as
+  Workspaces' is in a narrow desktop window. Sheets fill the space under the title bar there,
+  and the Changes panel takes the thread's place whenever fewer than 600 px are left for it
+  beside the thread after any inline sidebar. The window's minimum size is Zed's 360 × 240
+  (`main_window.rs`). The connection status
   (`Shell::render_connection_status`, the user's choice of designs) is each machine that can't
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
@@ -957,7 +966,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the whole window): Settings opens as a sheet centered over the window below the title bar,
   growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
   `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
-  panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
+  panel stay drawn behind it. In a narrow desktop window it fills the whole space under the
+  title bar instead. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
@@ -1675,7 +1685,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   fences keep their plain text style, and Copy and Wrap are unchanged.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
-  that scrolls: a tool call's output (an edit's long lines sideways), the Agents, Plan and
+  that scrolls: a tool call's output (an edit's long lines sideways in their card), the Agents, Plan and
   queue lists, the handoff preview and the new thread screen. Each goes on a
   wrapper that doesn't scroll, and a tool call's handle and scrollbar are kept by its id, since
   the conversation's rows share their call sites.
@@ -2053,7 +2063,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. The
   footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  in the panel's colors: accent, amber from 80%, red from 90%; hover for tokens and cost) right
+  in the panel's colors: accent, amber from 80%, red from 90%, on a visible track, hidden under half full; hover for tokens and cost) right
   before the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
@@ -2097,8 +2107,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     replaces the draft with a terminal thread, the user's shell
     (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread`). It
     offered one per agent with a CLI, on its accounts, until the user removed them.
-  - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
-    and accent-insensitively across every agent and account at once) over a scrollable list of
+  - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing matches model
+    names fuzzily and accent-insensitively across every agent and account at once; agent,
+    account and group words match only as whole-word prefixes, with the rest of the query
+    matching the model's full name) over a scrollable list of
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
     picker_models}`; hidden models stay out except the active one, dimmed and tagged Hidden).
   - Right `176 px` docked column (`model_picker/render/controls.rs`): `36 px` header aligned on
@@ -2151,10 +2163,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
   opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
-  offers again (`model_picker/reads.rs`): the server starts it once on that account, logged in,
-  with no prompt (`Request::OpenLoginSession`, as Settings' agent page does), learns its options
-  and stops it; the tab shows the account's last offer until the new one replaces it, with
-  nothing shown loading. Favorites are global (`AppSettings::favorite_models`),
+  offers again (`model_picker/reads.rs`): the server starts it once on that account when it's
+  known logged in, or when login is unknown and no models are known yet, with no prompt
+  (`Request::OpenLoginSession`, as Settings' agent page does), learns its options and stops it;
+  the tab shows the account's last offer until the new one replaces it, or "Loading models…"
+  while a target with none is read. Favorites are global (`AppSettings::favorite_models`),
   one ordered list of agent, model and the account of an agent with several; in the ★ Favorites
   tab dragging rows orders them and plain muted ⌘1–⌘9 hints mark the first nine. Settings' Models tab keeps
   its stars writing the same list but has no favorites list of its own.
@@ -2376,7 +2389,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   90% of the text color (`reply_style`), bold text (`MarkdownStyle::strong`, an agentZ hook in
   the markdown crate) and headings semibold at the full text color so they lead, inline code at
   0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
-  lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
+  lines (12 px mono under 640 px), and tables at the body's 14 px with t3code's cell padding
+  (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
   (`render_reply_footer`, `design/thread-timeline` topic 8 B), or, when work followed the reply
   in its turn, after that work at the turn's end, as Zed places a turn's controls after its
@@ -2464,8 +2478,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `ThreadState::queued_messages`, with Edit, Steer, Send Now (`SendQueuedMessageNow`, which
   moves it to the front and cancels the turn at once) and ×, and Clear All. The list starts
   open, as Zed's does, and opens again whenever the user queues a message. Its images show as
-  thumbnails. Edit takes the message off the queue and back into the composer with its chips
-  (files, folders, threads, images) as they were (`AgentView::restore_prompt`). Zed's queue
+  thumbnails. Edit keeps the message's place in the queue, marked "Editing…", and puts it in
+  the composer with its chips (files, folders, threads, images) as they were
+  (`AgentView::restore_prompt`); Send updates it in place (`Request::UpdateQueuedMessage`),
+  while Escape leaves the edit. Zed's queue
   keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
   `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
@@ -4356,8 +4372,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
-  card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`)
-  and is marked while one of its subthreads is open, and the details popover says what its
+  card shows t3code's running-subagents badge (a bot and a count, `sidebar/thread_card.rs`),
+  which opens a menu of its subthreads that opens the one picked, and is marked while one of
+  its subthreads is open; the details popover says what its
   lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
 - **An open subthread** opens where Settings › Subthreads › Where they open says
@@ -4373,8 +4390,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
   "Subchat" — and Stop while an agent's own stoppable subagent runs. As t3code's subagent (the
   user's screenshot of December 8, 2026), the conversation opens with t3code's divider
-  (`TimelineSystemDivider`, `render_parent_divider`): "Subagent of · parent" (a subchat's
-  "Context from · parent"), a pill that opens the parent. Messages from other threads' agents,
+  (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
+  parent" for an agent's own subagent, and a subchat's "Context from · parent"), a pill that
+  opens the parent. Messages from other threads' agents,
   the task among them, fold to t3code's one-line bubble (`FoldedMessageHeader`,
   `render_folded_bubble`): speech bubbles, the sender's title, the first line as plain text (see
   Previews without Markdown) and ⌄, which opens the whole message under it (replacing

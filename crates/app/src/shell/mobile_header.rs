@@ -1,5 +1,5 @@
 //! The phone's headers (`design/mobile-view`, topic 3 B): the two-row header over the Agents
-//! list and Workspaces (project switcher, New, avatar; the Agents | Workspaces switch) and the
+//! list and Workspaces (project switcher, New, avatar; the Threads | Workspaces switch) and the
 //! pushed thread's header (Back, the title with where it runs, the thread's menu). Each is
 //! padded by the top safe-area inset, so its background runs under the status bar (topic 15 A).
 //! The slim attention banner for other threads waiting on the user (topic 11 A) goes under
@@ -66,7 +66,7 @@ impl Shell {
     }
 
     /// Row one of the two-row header (`top-nav-B`): the project switcher, New and the avatar.
-    /// Row two is the Agents | Workspaces switch, full width. Settings leaves the row for the
+    /// Row two is the Threads | Workspaces switch, full width. Settings leaves the row for the
     /// avatar's menu: at phone width every chrome button costs the list's width.
     pub(super) fn render_mobile_two_row_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
@@ -219,7 +219,7 @@ impl Shell {
             .border_1()
             .border_color(border)
             .p(px(2.))
-            .child(segment("Agents", MainView::Agents, "mobile-tab-agents"))
+            .child(segment("Threads", MainView::Agents, "mobile-tab-agents"))
             .child(segment(
                 "Workspaces",
                 MainView::Workspaces,

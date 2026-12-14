@@ -39,6 +39,9 @@ mod selection_menu;
 mod selection_tests;
 mod shelves;
 mod snoozing;
+mod subthreads_menu;
+#[cfg(test)]
+mod subthreads_menu_tests;
 mod switching;
 #[cfg(test)]
 mod switching_tests;
@@ -65,6 +68,7 @@ pub(crate) use parts::{
 };
 use selection::CardSelection;
 use snoozing::SnoozeMenu;
+use subthreads_menu::SubthreadsMenu;
 #[cfg(test)]
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
@@ -183,6 +187,7 @@ pub struct Sidebar {
     /// Whether the Snoozed shelf is open. This window's alone.
     snoozed_expanded: bool,
     snooze_menu: Option<SnoozeMenu>,
+    subthreads_menu: Option<SubthreadsMenu>,
     undo_notice: Option<UndoNotice>,
     /// The thread whose details popover is showing, after hovering it for a moment.
     details_thread: Option<ThreadKey>,
@@ -279,6 +284,7 @@ impl Sidebar {
             working_expanded: true,
             snoozed_expanded: false,
             snooze_menu: None,
+            subthreads_menu: None,
             undo_notice: None,
             details_thread: None,
             details_delay: None,
@@ -329,7 +335,7 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let phone = crate::responsive::is_phone(window);
+        let phone = crate::responsive::has_phone_chrome(window);
         // The field's offer names what it searches at the width it's drawn: the phone's
         // "Search threads", the desktop's shorter one.
         let placeholder = if phone { "Search threads" } else { "Search…" };
@@ -377,6 +383,7 @@ impl Render for Sidebar {
             })
             .children(self.render_raised_thread(cx))
             .children(self.render_snooze_menu())
+            .children(self.render_subthreads_menu())
             .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot("sidebar-foot", cx))
             .into_any_element()

@@ -11,6 +11,7 @@ use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::setup::{AppCall, SharedCall};
 use agentz_protocol::storage::{CleanupRules, StorageCache};
 use agentz_protocol::usage_stats::{ModelPrice, UsageRange, UsageStatsQuery};
+use agentz_protocol::workspace::WorkspaceRemoval;
 use agentz_protocol::{Request, Response};
 use projects::ThreadOrder;
 
@@ -539,12 +540,29 @@ fn workspace_remove(
             "Refused while it has uncommitted changes.".to_string()
         }],
         format!("agentz_workspace_remove:{path}"),
-        request(
+        // Removing answers with how it went, not a bare `Ok`: a folder with work it would
+        // lose is kept until asked again with `force`.
+        request_then(
             Request::RemoveWorkspace {
                 path: std::path::PathBuf::from(path),
                 force,
             },
-            json!({"removed": true}),
+            |server, result, finish| {
+                let answer = match result {
+                    Ok(Response::WorkspaceRemoval(WorkspaceRemoval::Removed)) => {
+                        Ok(json!({"removed": true}))
+                    }
+                    Ok(Response::WorkspaceRemoval(WorkspaceRemoval::NeedsConfirmation(reason))) => {
+                        Ok(json!({"removed": false, "needsForce": reason}))
+                    }
+                    Ok(_) => Err(failure(
+                        "orchestration_error",
+                        "the request answered with an unexpected response kind".to_string(),
+                    )),
+                    Err(error) => Err(failure("orchestration_error", error.to_string())),
+                };
+                finish(server, answer);
+            },
         ),
     ))
 }

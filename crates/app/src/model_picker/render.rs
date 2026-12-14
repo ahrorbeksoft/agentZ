@@ -562,27 +562,33 @@ impl ModelPicker {
             .child(self.target_icon(target_info, cx))
             .child(
                 h_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap_1p5()
                     .child(
-                        div().min_w_0().child(
-                            Label::new(model.name.clone())
-                                .size(LabelSize::Small)
-                                .weight(if is_current {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .when(model.is_hidden, |label| label.color(Color::Placeholder))
-                                .truncate(),
-                        ),
+                        div()
+                            .when(model.suffix.is_some(), |this| this.flex_none())
+                            .when(model.suffix.is_none(), |this| this.min_w_0())
+                            .child(
+                                Label::new(model.name.clone())
+                                    .size(LabelSize::Small)
+                                    .weight(if is_current {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .when(model.is_hidden, |label| label.color(Color::Placeholder))
+                                    .truncate(),
+                            ),
                     )
                     .when_some(model.suffix.clone(), |row, suffix| {
                         row.child(
-                            Label::new(suffix)
-                                .size(secondary_size())
-                                .color(Color::Muted)
-                                .truncate(),
+                            div().min_w_0().child(
+                                Label::new(suffix)
+                                    .size(secondary_size())
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            ),
                         )
                     })
                     .when(is_current, |row| {
@@ -600,7 +606,6 @@ impl ModelPicker {
                         )
                     }),
             )
-            .child(div().flex_1())
             .when(model.takes_images == Some(false), |row| {
                 row.child(no_image_mark(target, &value))
             })
@@ -787,14 +792,22 @@ impl ModelPicker {
                     let data = self.target_data(target);
                     let models = &data.models;
                     if models.is_empty() {
+                        let is_loading = self.is_reading_offers(target);
                         list_rows.push(
                             div()
+                                .when(is_loading, |row| {
+                                    row.debug_selector(|| "picker-models-loading".into())
+                                })
                                 .px_3()
                                 .py_3()
                                 .child(
-                                    Label::new("Models load when this agent starts")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
+                                    Label::new(if is_loading {
+                                        "Loading models…"
+                                    } else {
+                                        "Models load when this agent starts"
+                                    })
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
                                 )
                                 .into_any_element(),
                         );
@@ -919,7 +932,7 @@ impl Render for ModelPicker {
             .overflow_hidden()
             .child(self.render_rail(cx))
             .child(self.render_middle_column(cx))
-            .child(self.render_right_column(cx));
+            .child(self.render_right_column(window, cx));
 
         let flyout = self.render_flyout(window, cx);
 
