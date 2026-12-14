@@ -64,6 +64,9 @@ pub(crate) struct HandedOffThread {
     /// The credential its agent's MCP bridge calls the server's tools with.
     #[serde(default)]
     pub token: Option<String>,
+    /// The credential its agent's remote MCP servers relay under (`mcp_proxy`).
+    #[serde(default)]
+    pub mcp_token: Option<String>,
 }
 
 /// An agent's stdin, stdout and stderr.

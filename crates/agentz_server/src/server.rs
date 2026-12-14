@@ -29,8 +29,11 @@ mod limit_waits;
 mod local_server_scans;
 mod login_checks;
 mod machine_load_requests;
+mod mcp_cards;
 mod mcp_over_acp;
+mod mcp_renewal;
 mod mcp_server_requests;
+mod mcp_sign_in;
 mod message_edits;
 mod message_searches;
 mod model_preferences;
@@ -166,6 +169,10 @@ pub(crate) struct FollowUp {
     /// The subthread and question this wakes the parent to, which it isn't sent once the
     /// question was answered or dismissed.
     question: Option<(ThreadId, u64)>,
+    /// A sign-in's word to a call that waited for it — sent like a task result, with no
+    /// task it announces (`mcp_cards`).
+    #[serde(default)]
+    mcp_notice: bool,
 }
 
 struct Client {
@@ -262,6 +269,15 @@ pub(crate) struct Server {
     /// The tool credentials, each given to one thread's agent for its MCP server (the bridge's,
     /// or the server id on its ACP connection). Dropped with the agent.
     tool_sessions: HashMap<String, ThreadId>,
+    /// The agent sessions' MCP relay routes, by session credential (`mcp_proxy`). Revoked
+    /// everywhere `tool_sessions` is — same lifecycle.
+    mcp_proxy: crate::mcp_proxy::Sessions,
+    /// The MCP sign-in renewals in flight, by server name — one per server (`mcp_renewal`).
+    renewals: mcp_renewal::Renewals,
+    /// Tool calls holding on an MCP sign-in's card, in order asked (`mcp_cards`).
+    mcp_sign_in_waits: Vec<mcp_cards::McpSignInWait>,
+    /// Bumped per sign-in wait, so a late timer can't end a newer one.
+    mcp_sign_in_wait_generation: u64,
     follow_ups: HashMap<ThreadId, VecDeque<FollowUp>>,
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.
@@ -365,6 +381,9 @@ pub(crate) struct Server {
     skill_accounts_revision: u64,
     /// agentZ's MCP servers, given to every session opened.
     mcp_servers: Vec<McpServer>,
+    /// The machine's OAuth sign-ins to them (design/mcp-auth); the public half of them is
+    /// `mcp_servers`' `sign_in`.
+    mcp_auth: crate::mcp_auth::SignIns,
     threads: HashMap<ThreadId, AgentThread>,
     login_sessions: HashMap<u64, LoginSession>,
     next_login_session_id: u64,

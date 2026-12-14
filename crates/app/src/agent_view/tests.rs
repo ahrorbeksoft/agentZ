@@ -17,6 +17,7 @@ mod header_and_panel;
 mod limits;
 mod machines;
 mod markdown_lifecycle;
+mod mcp_sign_in;
 mod message_edits;
 mod models;
 mod motion;

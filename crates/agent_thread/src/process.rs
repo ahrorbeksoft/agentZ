@@ -169,6 +169,7 @@ impl AgentThread {
             self.view.state.sent_times.clear();
             self.view.state.handoffs.clear();
             self.view.state.agent_updates.clear();
+            self.view.state.mcp_sign_in_cards.clear();
             self.view.state.plan.clear();
             self.view.state.plans.clear();
         }
@@ -306,6 +307,7 @@ impl AgentThread {
                 std::mem::take(&mut self.view.state.sent_times),
                 std::mem::take(&mut self.view.state.handoffs),
                 std::mem::take(&mut self.view.state.agent_updates),
+                std::mem::take(&mut self.view.state.mcp_sign_in_cards),
             )
         });
         self.reload();
@@ -318,6 +320,7 @@ impl AgentThread {
             sent_times,
             handoffs,
             agent_updates,
+            mcp_sign_in_cards,
         )) = conversation
         {
             self.view.entries = entries;
@@ -328,6 +331,7 @@ impl AgentThread {
             self.view.state.sent_times = sent_times;
             self.view.state.handoffs = handoffs;
             self.view.state.agent_updates = agent_updates;
+            self.view.state.mcp_sign_in_cards = mcp_sign_in_cards;
         }
     }
 

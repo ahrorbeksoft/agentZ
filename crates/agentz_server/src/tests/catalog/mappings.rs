@@ -271,6 +271,8 @@ async fn mcp_lists_never_carry_secret_values() {
                         env: vec![("ENV_MARK".to_string(), "mark3r".to_string())],
                     },
                     kept_off: Vec::new(),
+                    sign_in: None,
+                    missing_environment: Vec::new(),
                 },
                 McpServer {
                     name: "remote-one".to_string(),
@@ -278,8 +280,11 @@ async fn mcp_lists_never_carry_secret_values() {
                     transport: McpTransport::Remote {
                         url: "https://user:mark3r@host.example/mcp?api_key=mark3r".to_string(),
                         headers: vec![("Authorization".to_string(), "mark3r".to_string())],
+                        oauth: None,
                     },
                     kept_off: Vec::new(),
+                    sign_in: None,
+                    missing_environment: Vec::new(),
                 },
             ]);
         })

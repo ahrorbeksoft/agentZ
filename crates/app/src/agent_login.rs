@@ -549,7 +549,7 @@ impl AgentLogin {
 /// The ports to forward from the agent's machine for a login page: the page's own, when it's on
 /// `localhost`, and those of the `localhost` addresses it sends the browser back to (OAuth's
 /// `redirect_uri`, and whatever else it names in its query).
-fn loopback_forwards(page: &str) -> Vec<LocalForward> {
+pub(crate) fn loopback_forwards(page: &str) -> Vec<LocalForward> {
     let Ok(page) = url::Url::parse(page) else {
         return Vec::new();
     };

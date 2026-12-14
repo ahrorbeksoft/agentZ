@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
+use crate::mcp_sign_in::McpSignInDialog;
 use agentz_protocol::artifacts::ArtifactId;
 use collections::HashMap;
 use gpui::{
@@ -197,6 +198,8 @@ pub struct Shell {
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
     /// Add Skill's Import from Agents… dialog, over Settings.
     import_skills_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
+    /// A server's sign-in, over Settings or a thread's card (design/mcp-auth).
+    mcp_sign_in: Option<(Entity<McpSignInDialog>, Subscription)>,
     overlay: Option<Overlay>,
     /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
@@ -258,6 +261,9 @@ impl Shell {
                     ),
                     SpacesViewEvent::Confirm(request) => {
                         this.open_confirm_dialog(request.clone(), window, cx)
+                    }
+                    SpacesViewEvent::OpenMcpSignIn(dialog) => {
+                        this.open_mcp_sign_in(dialog.clone(), window, cx)
                     }
                     SpacesViewEvent::SaveLayout { root, panes, name } => {
                         this.open_save_layout(root.clone(), panes.clone(), name.clone(), window, cx)
@@ -464,6 +470,7 @@ impl Shell {
             confirm_dialog: None,
             account_dialog: None,
             import_skills_dialog: None,
+            mcp_sign_in: None,
             overlay: None,
             settings_page: None,
             usage_sheet: None,
@@ -591,6 +598,7 @@ impl Render for Shell {
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
             || self.import_skills_dialog.is_some()
+            || self.mcp_sign_in.is_some()
             || matches!(
                 self.overlay_kind(),
                 Some(
@@ -854,6 +862,11 @@ impl Render for Shell {
                     })
                     .or_else(|| {
                         self.import_skills_dialog
+                            .as_ref()
+                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
+                    })
+                    .or_else(|| {
+                        self.mcp_sign_in
                             .as_ref()
                             .map(|(dialog, _)| AnyView::from(dialog.clone()))
                     })

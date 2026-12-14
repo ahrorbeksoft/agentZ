@@ -1,6 +1,8 @@
 # Signing in to MCP servers once: design decisions
 
-Picked on the design board (`design/mcp-auth/`, see `design/README.md`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
+Picked on the design board (`design/mcp-auth/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
+
+**Status: settled.** All 14 topics are decided. `design-board handoff mcp-auth` exports the picked mocks for building.
 
 ## 1. Sign-in on a server’s row: C. Only in Configure; the row has a tag
 

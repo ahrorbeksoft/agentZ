@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AgentAccount;
+use crate::mcp_sign_in::McpSignInStatus;
 
 /// The name of the server agentZ gives every thread for its own tools.
 pub const AGENTZ_SERVER_NAME: &str = "agentz";
@@ -79,6 +80,15 @@ pub struct McpServer {
     /// The accounts its accounts menu keeps it off, so an account added later gets it.
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
+    /// Where the machine's sign-in to it stands, as the server last published it
+    /// (design/mcp-auth). The server owns it: it's left out of `mcp-servers.json` and
+    /// ignored on [`Request::SaveMcpServer`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<McpSignInStatus>,
+    /// The `${NAME}`s its variables and headers name that aren't set on the machine
+    /// (topic 14). Owned by the server like [`McpServer::sign_in`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_environment: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +105,13 @@ pub enum McpTransport {
     Remote {
         url: String,
         headers: Vec<(String, String)>,
+        /// A client the user registered with the server's issuer themselves, tried once
+        /// agentZ's own client document and dynamic registration both failed for a sign-in
+        /// (design/mcp-auth topic 7). Only its ID is kept here: a secret goes to the server
+        /// on [`McpSignInRequest::Start`](crate::mcp_sign_in::McpSignInRequest::Start) and
+        /// stays privately with the grant it makes. Shared carries the ID, never a secret.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        oauth: Option<OAuthClient>,
     },
     /// agentZ's own tools (`agentz-server mcp-bridge`), named [`AGENTZ_SERVER_NAME`]. It's
     /// always listed, first, and can be switched off and kept off accounts, but not configured
@@ -159,10 +176,12 @@ impl McpServerEdit {
                 Some(McpTransport::Remote {
                     url: old,
                     headers: old_headers,
+                    oauth,
                 }),
             ) if url == old => McpTransport::Remote {
                 url: url.clone(),
                 headers: headers.clone().unwrap_or_else(|| old_headers.clone()),
+                oauth: oauth.clone(),
             },
             (edit, previous_transport) => {
                 let holds = previous_transport.is_some_and(|transport| match transport {
@@ -188,18 +207,24 @@ impl McpServerEdit {
                         args: args.clone().unwrap_or_default(),
                         env: env.clone().unwrap_or_default(),
                     },
+                    // A client registered with the old address's issuer doesn't carry over.
                     McpTransportEdit::Remote { url, headers } => McpTransport::Remote {
                         url: url.clone(),
                         headers: headers.clone().unwrap_or_default(),
+                        oauth: None,
                     },
                 }
             }
         };
+        // Where its sign-in stands and what its environment lacks are the server's to
+        // publish, so an edit carries none.
         Ok(McpServer {
             name: self.name.clone(),
             enabled,
             transport,
             kept_off,
+            sign_in: None,
+            missing_environment: Vec::new(),
         })
     }
 }
@@ -215,7 +240,7 @@ pub fn mcp_summary(server: &McpServer) -> serde_json::Value {
             "command": command,
             "env": env.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
         }),
-        McpTransport::Remote { url, headers } => json!({
+        McpTransport::Remote { url, headers, .. } => json!({
             "kind": "remote",
             "host": endpoint_host(url),
             "headers": headers.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
@@ -240,6 +265,13 @@ fn endpoint_host(url: &str) -> &str {
     authority.rsplit('@').next().unwrap_or(authority)
 }
 
+/// A client the user registered with a server's issuer themselves (design/mcp-auth topic 7):
+/// only the ID. A secret is submitted on sign-in and kept privately with the grant it makes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthClient {
+    pub client_id: String,
+}
+
 impl McpServer {
     /// agentZ's own server as it's first listed: on for every account.
     pub fn agentz() -> Self {
@@ -248,6 +280,8 @@ impl McpServer {
             enabled: true,
             transport: McpTransport::Agentz,
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -264,6 +298,53 @@ impl McpServer {
 
     pub fn is_remote(&self) -> bool {
         matches!(self.transport, McpTransport::Remote { .. })
+    }
+
+    /// A server with an `Authorization` header is never signed in (topic 13): the header is
+    /// used instead, so it gets no Authenticate and keeps no grant.
+    pub fn has_static_authorization(&self) -> bool {
+        match &self.transport {
+            McpTransport::Remote { headers, .. } => headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
+            _ => false,
+        }
+    }
+
+    /// The `${NAME}`s its variables and headers name, filled on each machine from its
+    /// environment (topic 14). [`McpServer::missing_environment`] lists the unset ones.
+    pub fn environment_references(&self) -> Vec<String> {
+        let values: &[(String, String)] = match &self.transport {
+            McpTransport::Local { env, .. } => env,
+            McpTransport::Remote { headers, .. } => headers,
+            McpTransport::Agentz => &[],
+        };
+        let mut names = Vec::new();
+        for (_, value) in values {
+            let mut rest = value.as_str();
+            while let Some(from) = rest.find("${") {
+                rest = &rest[from + 2..];
+                let Some(to) = rest.find('}') else {
+                    break;
+                };
+                let name = &rest[..to];
+                if environment_name_valid(name) && !names.iter().any(|seen| seen == name) {
+                    names.push(name.to_string());
+                }
+                rest = &rest[to + 1..];
+            }
+        }
+        names
+    }
+
+    /// The names in `environment_references` that `lookup` can't fill — the row then
+    /// says they're missing, and sessions skip the server (it would start without its
+    /// credential).
+    pub fn missing_environment(&self, lookup: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        self.environment_references()
+            .into_iter()
+            .filter(|name| lookup(name).is_none())
+            .collect()
     }
 
     /// The command line or the URL, as its row shows it.
@@ -297,12 +378,22 @@ impl McpServer {
                 }
                 no_duplicates(env, "environment variable")
             }
-            McpTransport::Remote { url, headers } => {
+            McpTransport::Remote {
+                url,
+                headers,
+                oauth,
+            } => {
                 if url.trim().is_empty() {
                     return Err("URL is required.".into());
                 }
                 if let Err(error) = url::Url::parse(url) {
                     return Err(format!("Invalid URL: {error}"));
+                }
+                if oauth
+                    .as_ref()
+                    .is_some_and(|oauth| oauth.client_id.trim().is_empty())
+                {
+                    return Err("OAuth client ID is required.".into());
                 }
                 no_duplicates(headers, "header")
             }
@@ -318,6 +409,52 @@ fn no_duplicates(pairs: &[(String, String)], label: &str) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// A `${NAME}` environment reference's name: `[A-Za-z_][A-Za-z0-9_]*` — anything else is
+/// literal text.
+pub fn environment_name_valid(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A server name for the relay's path — percent-encoded so spaces are `%20`, never `+`.
+pub fn relay_path_name(name: &str) -> String {
+    percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+/// Fills each `${NAME}` in `value` from `lookup`, one pass — the replacement text is
+/// not expanded again, and a name `lookup` doesn't know is left as written (callers
+/// check [`McpServer::missing_environment`] first). Only `[A-Za-z_][A-Za-z0-9_]*` names
+/// are references.
+pub fn expand_environment(value: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut expanded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(from) = rest.find("${") {
+        expanded.push_str(&rest[..from]);
+        rest = &rest[from + 2..];
+        let Some(to) = rest.find('}') else {
+            expanded.push_str("${");
+            break;
+        };
+        let name = &rest[..to];
+        if environment_name_valid(name)
+            && let Some(filled) = lookup(name)
+        {
+            expanded.push_str(&filled);
+        } else {
+            expanded.push_str("${");
+            expanded.push_str(name);
+            expanded.push('}');
+        }
+        rest = &rest[to + 1..];
+    }
+    expanded.push_str(rest);
+    expanded
 }
 
 #[cfg(test)]
@@ -337,6 +474,8 @@ mod tests {
                     .collect(),
             },
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -350,8 +489,11 @@ mod tests {
                     .iter()
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect(),
+                oauth: None,
             },
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 

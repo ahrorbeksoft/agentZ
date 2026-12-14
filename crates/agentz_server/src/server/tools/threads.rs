@@ -455,6 +455,7 @@ impl Server {
                             from,
                             task: None,
                             question: None,
+                            mcp_notice: false,
                         });
                     self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
                         .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
@@ -474,6 +475,7 @@ impl Server {
                             from,
                             task: None,
                             question: None,
+                            mcp_notice: false,
                         });
                     "queued"
                 }

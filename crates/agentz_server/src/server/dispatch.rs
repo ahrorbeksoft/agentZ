@@ -265,6 +265,11 @@ impl Server {
                 id,
                 request: Request::AccountSync(request),
             } => self.account_sync_request(client, id, request),
+            Input::Request {
+                client,
+                id,
+                request: Request::McpSignIn(request),
+            } => self.mcp_sign_in_request(client, id, request),
             Input::Run(then) => then(self),
             Input::Request {
                 client,
@@ -1071,9 +1076,8 @@ impl Server {
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
             | Request::CompleteSetupLogin { .. }
-            | Request::RunApprovedTool { .. } => {
-                Err(anyhow!("this request is handled before the others"))
-            }
+            | Request::RunApprovedTool { .. }
+            | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
         }
     }
 

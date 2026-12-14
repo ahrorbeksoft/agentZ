@@ -397,7 +397,7 @@ async fn open_session(
 
 /// Every agent takes stdio servers; HTTP and SSE ones only go to agents that announce them, as
 /// ACP asks. So do servers on the ACP connection itself, each in place of the stdio server of
-/// its name (the `mcp-bridge` to the same tools), which goes to the agents that don't take them.
+/// its name — an `mcp-bridge` to the same tools — which goes to the agents that don't take them.
 pub(crate) fn servers_the_agent_takes(
     capabilities: &acp::McpCapabilities,
     mcp_servers: Vec<acp::McpServer>,
@@ -406,6 +406,7 @@ pub(crate) fn servers_the_agent_takes(
         .iter()
         .filter_map(|server| match server {
             acp::McpServer::Acp(server) if capabilities.acp => Some(server.name.clone()),
+            acp::McpServer::Http(server) if capabilities.http => Some(server.name.clone()),
             _ => None,
         })
         .collect();

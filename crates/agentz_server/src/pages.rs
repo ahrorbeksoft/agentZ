@@ -310,6 +310,9 @@ async fn serve(
             content_length = value.trim().parse().unwrap_or(0);
         }
     }
+    if target.starts_with("/mcp/up/") {
+        return crate::mcp_proxy::serve(reader, writing, &head, &inputs).await;
+    }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
         .map(|(key, value)| (key.into_owned(), value.into_owned()))

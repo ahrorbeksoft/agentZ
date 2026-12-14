@@ -163,6 +163,9 @@ impl AgentView {
                 })
             }
             AgentViewEvent::Confirm(request) => cx.emit(AgentViewEvent::Confirm(request.clone())),
+            AgentViewEvent::OpenMcpSignIn(dialog) => {
+                cx.emit(AgentViewEvent::OpenMcpSignIn(dialog.clone()))
+            }
             AgentViewEvent::OpenAgentModels { agent_id } => {
                 cx.emit(AgentViewEvent::OpenAgentModels {
                     agent_id: agent_id.clone(),

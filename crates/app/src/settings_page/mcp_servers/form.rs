@@ -2,7 +2,7 @@
 //! command and variables, or URL and headers, saved to the machine or to Shared.
 
 use agentz_protocol::Request;
-use agentz_protocol::mcp_servers::{McpServer, McpTransport};
+use agentz_protocol::mcp_servers::{McpServer, McpTransport, OAuthClient};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
@@ -46,6 +46,9 @@ impl McpServerForm {
             &self.env
         };
         fields.extend(rows.iter().flat_map(|row| [&row.key, &row.value]));
+        if self.remote {
+            fields.extend([&self.client_id, &self.client_secret]);
+        }
         fields
     }
 
@@ -60,9 +63,15 @@ impl McpServerForm {
                 .collect()
         };
         let transport = if self.remote {
+            // The client ID field's, falling back to the configured client's — a client
+            // the user registered is kept with the server (its secret never is).
+            let client_id = text(&self.client_id);
             McpTransport::Remote {
                 url: text(&self.url),
                 headers: pairs(&self.headers),
+                oauth: (!client_id.is_empty())
+                    .then(|| OAuthClient { client_id })
+                    .or_else(|| self.oauth.clone()),
             }
         } else {
             McpTransport::Local {
@@ -82,6 +91,8 @@ impl McpServerForm {
             enabled: self.enabled,
             transport,
             kept_off: self.kept_off.clone(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 }
@@ -94,20 +105,27 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (command, args, env, url, headers) = match server.map(|server| &server.transport) {
+        let (command, args, env, url, headers, oauth) = match server.map(|server| &server.transport)
+        {
             Some(McpTransport::Local { command, args, env }) => (
                 command.clone(),
                 args.join(" "),
                 env.clone(),
                 String::new(),
                 Vec::new(),
+                None,
             ),
-            Some(McpTransport::Remote { url, headers }) => (
+            Some(McpTransport::Remote {
+                url,
+                headers,
+                oauth,
+            }) => (
                 String::new(),
                 String::new(),
                 Vec::new(),
                 url.clone(),
                 headers.clone(),
+                oauth.clone(),
             ),
             Some(McpTransport::Agentz) | None => Default::default(),
         };
@@ -122,6 +140,19 @@ impl SettingsPage {
             server.map_or("", |server| server.name.as_str()),
             cx,
         );
+        let client_id = new_text_input(
+            "Client ID",
+            oauth
+                .as_ref()
+                .map(|oauth| oauth.client_id.as_str())
+                .unwrap_or(""),
+            cx,
+        );
+        let client_secret = cx.new(|cx| {
+            let mut input = TextInput::new("Client secret, if the issuer gave one", cx).masked();
+            input.set_text("", cx);
+            input
+        });
         window.focus(&name.focus_handle(cx), cx);
         self.mcp_servers_page = McpServersPage::Form(McpServerForm {
             scope: self.lists_view(SharedSection::McpServers, cx),
@@ -137,6 +168,10 @@ impl SettingsPage {
             env: rows(Pairs::Env, env, cx),
             url: new_text_input("https://example.com/mcp", &url, cx),
             headers: rows(Pairs::Headers, headers, cx),
+            oauth,
+            client_id,
+            client_secret,
+            static_auth_confirmed: false,
             error: None,
             saving: None,
         });
@@ -149,19 +184,24 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn save_mcp_server_form(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_mcp_server_form(&mut self, cx: &mut Context<Self>) {
         let client: Entity<ServerClient> = self.agents_client(cx);
-        let McpServersPage::Form(form) = &mut self.mcp_servers_page else {
-            return;
+        let (shared, server) = match &mut self.mcp_servers_page {
+            McpServersPage::Form(form) if form.saving.is_none() => {
+                (form.scope == MachineScope::Shared, form.server(cx))
+            }
+            _ => return,
         };
-        if form.scope == MachineScope::Shared {
+        if self.confirm_mcp_static_auth(&server, cx) {
+            return;
+        }
+        if shared {
             self.save_shared_mcp_server(cx);
             return;
         }
-        if form.saving.is_some() {
+        let McpServersPage::Form(form) = &mut self.mcp_servers_page else {
             return;
-        }
-        let server = form.server(cx);
+        };
         let others = client
             .read(cx)
             .mcp_servers()
@@ -293,11 +333,14 @@ impl SettingsPage {
                 form,
                 Pairs::Env,
                 "Environment Variables",
-                "Environment variables provided to the server process.",
+                // The machine's own variables fill `${NAME}` in the pairs (topic 14).
+                "Environment variables provided to the server process. ${NAME} uses the \
+                 machine's own environment variable.",
                 window,
                 cx,
             )
         };
+        let sign_in = self.render_mcp_sign_in_section(form, window, cx);
         let error = form
             .error
             .clone()
@@ -327,6 +370,7 @@ impl SettingsPage {
             .into_any_element();
         [server, pairs]
             .into_iter()
+            .chain(sign_in)
             .chain(error)
             .chain([actions])
             .collect()

@@ -20,6 +20,7 @@ use crate::go_to_picker::{GoToPicker, thread_places};
 #[cfg(not(target_family = "wasm"))]
 use crate::machine_modal::MachineModal;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
+use crate::mcp_sign_in::McpSignInDialog;
 use crate::save_layout_modal::{LayoutPane, SaveLayoutModal};
 use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
@@ -40,6 +41,7 @@ impl Shell {
         }
         let had_account_dialog = self.account_dialog.take().is_some();
         let had_import_skills_dialog = self.import_skills_dialog.take().is_some();
+        let had_mcp_sign_in = self.drop_mcp_sign_in(cx);
         let had_new_thread_modal = self.new_thread_modal.take().is_some();
         let had_add_project_modal = self.add_project_modal.take().is_some();
         let had_worktree_modal = self.worktree_modal.take().is_some();
@@ -59,6 +61,7 @@ impl Shell {
             || had_confirm_dialog
             || had_account_dialog
             || had_import_skills_dialog
+            || had_mcp_sign_in
             || overlay.is_some()
         {
             self.focus_main(window, cx);
@@ -82,6 +85,7 @@ impl Shell {
             || self.confirm_dialog.is_some()
             || self.account_dialog.is_some()
             || self.import_skills_dialog.is_some()
+            || self.mcp_sign_in.is_some()
         {
             return false;
         }
@@ -397,6 +401,33 @@ impl Shell {
             });
         self.confirm_dialog = Some((dialog, subscription));
         cx.notify();
+    }
+
+    /// A server's sign-in, from a card's Sign In or a settings row's Authenticate: over
+    /// whatever is under it, focused on the paste field.
+    pub(super) fn open_mcp_sign_in(
+        &mut self,
+        dialog: Entity<McpSignInDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.mcp_sign_in = Some((dialog.clone(), subscription));
+        window.focus(&dialog.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Drops the sign-in's dialog, ending an attempt still waiting for its browser step.
+    /// Returns whether one was open, for the focus it had.
+    pub(super) fn drop_mcp_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((dialog, _)) = self.mcp_sign_in.take() else {
+            return false;
+        };
+        dialog.update(cx, |dialog, cx| dialog.will_dismiss(cx));
+        true
     }
 
     /// The settings page's account dialog, which the page focuses as it opens it.

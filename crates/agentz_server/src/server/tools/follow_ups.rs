@@ -79,13 +79,18 @@ impl Server {
             let Some(queue) = self.follow_ups.get_mut(&thread_id) else {
                 continue;
             };
+            // A turn that takes steering takes a task's notice — and a sign-in's,
+            // which goes the same way though it announces no task.
             let follow_up = if steers {
-                if !queue.iter().any(|follow_up| follow_up.task.is_some()) {
+                if !queue
+                    .iter()
+                    .any(|follow_up| follow_up.task.is_some() || follow_up.mcp_notice)
+                {
                     continue;
                 }
                 queue
                     .iter()
-                    .position(|follow_up| follow_up.task.is_some())
+                    .position(|follow_up| follow_up.task.is_some() || follow_up.mcp_notice)
                     .and_then(|position| queue.remove(position))
             } else {
                 queue.pop_front()
@@ -123,6 +128,12 @@ impl Server {
             // the turn: a restart then would lose it.
             if again {
                 thread.send_again_from(text, from);
+            } else if follow_up.mcp_notice {
+                if steers {
+                    thread.steer_task_notice(text, from, Vec::new());
+                } else {
+                    thread.send_task_notice(text, from, Vec::new());
+                }
             } else if ended_tasks.is_empty() {
                 thread.send_from(text, from);
             } else if steers {
@@ -462,6 +473,7 @@ impl Server {
                     from: ThreadCreator::Thread(task),
                     task: Some(task),
                     question: None,
+                    mcp_notice: false,
                 });
         }
     }
@@ -514,6 +526,7 @@ impl Server {
                         from: ThreadCreator::Thread(task),
                         task: None,
                         question: Some((task, question)),
+                        mcp_notice: false,
                     });
             }
         }

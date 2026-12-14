@@ -41,6 +41,7 @@ mod images;
 mod keeping;
 mod layout;
 mod limit_notice;
+mod mcp_sign_in;
 mod mentions;
 mod message_edits;
 mod messages;
@@ -383,6 +384,8 @@ pub enum AgentViewEvent {
     },
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
+    /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
+    OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
     /// The header's project was clicked: a new thread in it, as in t3code.
     NewThreadInProject(ProjectId),
     /// The new thread was made again with another agent, account, checkout or machine, or as

@@ -346,6 +346,7 @@ impl Server {
                     from: ThreadCreator::Server,
                     task: None,
                     question: None,
+                    mcp_notice: false,
                 });
             self.update_thread(ConnectionId::Thread(thread_id), |_| {})
                 .context("continuing after the restart")

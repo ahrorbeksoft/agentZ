@@ -54,6 +54,7 @@ fn lay_out_entries(
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     })
@@ -247,6 +248,7 @@ fn hidden_thoughts_draw_no_row() {
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -295,6 +297,7 @@ fn steps_waiting_on_the_user_stay_in_view() {
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -328,6 +331,7 @@ fn turn_ends_and_updates_follow_their_turns() {
         turn_ends: &[(0, 8), (1, 9)],
         agent_updates: &[8, 9],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -395,6 +399,7 @@ fn lay_out_steered(
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers,
         model_changes: &[],
     })
@@ -629,6 +634,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[2],
     });
@@ -660,6 +666,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[2],
     });

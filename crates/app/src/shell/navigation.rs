@@ -169,6 +169,9 @@ impl Shell {
                             window,
                             cx,
                         ),
+                        SettingsPageEvent::OpenMcpSignIn(dialog) => {
+                            this.open_mcp_sign_in(dialog.clone(), window, cx)
+                        }
                         SettingsPageEvent::ChooseIcon(picker) => this.open_settings_overlay(
                             OverlayKind::ProjectIcon,
                             picker.clone(),
@@ -183,7 +186,7 @@ impl Shell {
                         ),
                     });
                 // From Usage or Stats, focus goes back where it would have from them.
-                if !self.replace_sheet() {
+                if !self.replace_sheet(cx) {
                     self.sheet_previous_focus = window.focused(cx);
                 }
                 self.settings_page = Some((page.clone(), subscription));
@@ -212,6 +215,7 @@ impl Shell {
             return;
         }
         self.account_dialog = None;
+        self.drop_mcp_sign_in(cx);
         self.give_back_sheet_focus(window, cx);
     }
 
@@ -372,6 +376,9 @@ impl Shell {
                 }
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
+                }
+                AgentViewEvent::OpenMcpSignIn(dialog) => {
+                    this.open_mcp_sign_in(dialog.clone(), window, cx)
                 }
                 AgentViewEvent::NewThreadInProject(project) => this.start_draft(
                     ProjectKey {

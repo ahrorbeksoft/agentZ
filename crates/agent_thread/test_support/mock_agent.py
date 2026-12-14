@@ -237,6 +237,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 
 LOGIN_FILE = os.environ.get("MOCK_LOGIN_FILE")
 if LOGIN_FILE and os.environ.get("MOCK_HOME"):
@@ -1433,15 +1435,85 @@ def call_mcp_tool_over_acp(server, name, arguments, cancel):
     return "".join(block.get("text", "") for block in result["content"])
 
 
-def call_mcp_tool(name=None, arguments=None, cancel=False):
-    """Speaks MCP's stdio transport (newline-delimited JSON-RPC) to the first stdio server, or
-    MCP-over-ACP to the first server on the ACP connection."""
-    server = next((s for s in mcp_servers if s.get("type") == "acp"), None)
+def call_http_mcp_tool(server, name, arguments):
+    """Speaks MCP's streamable HTTP transport to a named `http` server: initialize (which
+    keeps the session id it issues), then tools/call; the answer's `data:` payloads or
+    JSON body come back as text."""
+    try:
+        return call_http_mcp_tool_inner(server, name, arguments)
+    except Exception as error:
+        return "error: " + str(error)
+
+
+def call_http_mcp_tool_inner(server, name, arguments):
+    session_id = None
+    request_id = [0]
+
+    def post(payload, notify=False):
+        if not notify:
+            request_id[0] += 1
+            payload = dict(payload, id=request_id[0])
+        req = urllib.request.Request(
+            server["url"],
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json",
+                     "Accept": "application/json, text/event-stream",
+                     **({"Mcp-Session-Id": session_id} if session_id else {}),
+                     **{h["name"]: h["value"] for h in server.get("headers", [])}},
+            method="POST")
+        try:
+            return urllib.request.urlopen(req)
+        except urllib.error.HTTPError as error:
+            return error
+
+    with post({"jsonrpc": "2.0", "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "mock-agent", "version": "0"}}}) as opened:
+        session_id = opened.headers.get("Mcp-Session-Id")
+        read_mcp_reply(opened)  # initialize's answer
+    post({"jsonrpc": "2.0", "method": "notifications/initialized"}, notify=True).close()
+    with post({"jsonrpc": "2.0", "method": "tools/call",
+               "params": {"name": name or "", "arguments": arguments or {}}}) as opened:
+        body = read_mcp_reply(opened)
+    if "error" in body:
+        return "error: " + body["error"].get("message", "unknown")
+    return "".join(block.get("text", "") for block in body.get("result", {}).get("content", []))
+
+
+def read_mcp_reply(opened):
+    """The last JSON-RPC message of an MCP HTTP answer — its JSON body, or the `data:`
+    payloads of its SSE stream."""
+    if opened.headers.get("Content-Type", "").startswith("text/event-stream"):
+        data, last = "", {}
+        for raw in opened.read().decode().splitlines():
+            if raw.startswith("data:"):
+                data += raw[5:].lstrip()
+            elif not raw.strip() and data:
+                last = json.loads(data)
+                data = ""
+        if data:
+            last = json.loads(data)
+        return last
+    return json.loads(opened.read() or b"{}")
+
+
+def call_mcp_tool(name=None, arguments=None, cancel=False, server_name=None):
+    """Speaks MCP to a server of the session: MCP-over-ACP for an `acp` one, the stdio
+    transport (newline-delimited JSON-RPC) of the named stdio server — or the first,
+    without a name — else streamable HTTP for an `http` one."""
+    server = next((s for s in mcp_servers if s.get("type") == "acp"
+                   and (server_name is None or s["name"] == server_name)), None)
     if server is not None:
         return call_mcp_tool_over_acp(server, name, arguments, cancel)
-    server = next((s for s in mcp_servers if "command" in s), None)
+    server = next((s for s in mcp_servers if "command" in s
+                   and (server_name is None or s["name"] == server_name)), None)
     if server is None:
-        return "no stdio MCP server"
+        server = next((s for s in mcp_servers if s.get("type") == "http"
+                       and (server_name is None or s["name"] == server_name)), None)
+        if server is not None:
+            return call_http_mcp_tool(server, name, arguments)
+    if server is None:
+        return "no MCP server" + (f" named {server_name}" if server_name else "")
     env = dict(os.environ)
     env.update({variable["name"]: variable["value"] for variable in server.get("env", [])})
     process = subprocess.Popen([server["command"], *server.get("args", [])], env=env,
@@ -1462,6 +1534,8 @@ def call_mcp_tool(name=None, arguments=None, cancel=False):
         result = request(3, "tools/call", {"name": name or tools[0]["name"],
                                            "arguments": arguments or {}})["result"]
         return "".join(block.get("text", "") for block in result["content"])
+    except Exception as error:
+        return "error: " + str(error)
     finally:
         process.stdin.close()
         process.wait()
@@ -1810,6 +1884,20 @@ for message in incoming():
             update(params["sessionId"], text_chunk(
                 "agent_message_chunk",
                 "CLI: " + (output.stdout.strip() or f"exit {output.returncode}")))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("mcp-show "):
+            name = prompt_text[9:]
+            found = next((s for s in mcp_servers if s["name"] == name), None)
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", "MCP: " + json.dumps(found)))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith(("mcp-http ", "mcp-stdio ")):
+            parts = prompt_text.split(" ", 3)
+            server_name, tool = parts[1], (parts[2] if len(parts) > 2 else None)
+            arguments = json.loads(parts[3]) if len(parts) > 3 else None
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk",
+                "MCP: " + call_mcp_tool(tool, arguments, server_name=server_name)))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "late-shell":
             update(params["sessionId"], text_chunk("agent_message_chunk", "Started the sets."))

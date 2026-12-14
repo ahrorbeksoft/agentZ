@@ -110,4 +110,6 @@ cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
 # The fallback font the app loads the first time a glyph is missing (`web_fonts.rs`).
 cp -R site/web/fonts "$out/fonts"
+# agentZ's OAuth client metadata document (design/mcp-auth topic 7).
+cp -R site/web/oauth "$out/oauth"
 echo "Built $out ($(du -sh "$out" | cut -f1))"

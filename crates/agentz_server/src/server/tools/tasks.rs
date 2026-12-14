@@ -67,6 +67,7 @@ impl Server {
             from,
             task: None,
             question: None,
+            mcp_notice: false,
         };
         // It goes after the task's own prompt, once the task starts.
         if delegated.is_queued() {

@@ -1,0 +1,11 @@
+{
+  "client_id": "https://agent.1lc.uz/oauth/client-metadata.json",
+  "client_name": "agentZ",
+  "redirect_uris": [
+    "http://127.0.0.1/callback",
+    "https://agent.1lc.uz/oauth/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

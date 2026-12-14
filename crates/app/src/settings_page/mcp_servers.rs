@@ -4,10 +4,10 @@
 //! Shared's servers (design/settings-2, topic 2) go to every machine that uses shared settings.
 
 mod form;
+mod sign_in;
 
 use std::rc::Rc;
 
-use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, InstallState};
@@ -49,6 +49,15 @@ pub(super) struct McpServerForm {
     env: Vec<EnvRow>,
     url: Entity<TextInput>,
     headers: Vec<EnvRow>,
+    /// A configured server's OAuth client (design/mcp-auth): the form has no fields for it
+    /// yet, so an opened server's is kept as it is.
+    oauth: Option<agentz_protocol::mcp_servers::OAuthClient>,
+    /// The client the user registered with the issuer, which `ClientNeeded` shows (topic 7):
+    /// its ID is kept with the server, the secret only handed to Start.
+    client_id: Entity<TextInput>,
+    client_secret: Entity<TextInput>,
+    /// The "Log out …? Its header will be used instead." answer's been given once.
+    static_auth_confirmed: bool,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
 }
@@ -239,7 +248,6 @@ impl SettingsPage {
 
     /// The installed agents, with what each said it takes when it last started.
     fn mcp_agents(&self, cx: &App) -> Vec<McpAgent> {
-        let client = self.agents_client(cx);
         self.registry(cx)
             .read(cx)
             .agents()
@@ -248,10 +256,6 @@ impl SettingsPage {
             .map(|agent| McpAgent {
                 id: agent.id().clone(),
                 name: agent.name().to_string(),
-                capabilities: client
-                    .read(cx)
-                    .agent_settings(&agent.id().0)
-                    .mcp_capabilities,
             })
             .collect()
     }
@@ -279,7 +283,7 @@ impl SettingsPage {
                     agents
                         .iter()
                         .find(|other| other.id == *agent.id())
-                        .is_some_and(|agent| agent.gets(server))
+                        .is_some_and(|agent| agent.gets())
                 },
             );
             let page = cx.weak_entity();
@@ -302,6 +306,16 @@ impl SettingsPage {
         let configured = server.clone();
         // agentZ's own server is only switched, as Zed lists an extension's without Configure.
         let editable = !server.is_agentz() && row != ServerRow::Given;
+        let sign_in = if row == ServerRow::Shared {
+            self.mcp_shared_sign_in(server, cx)
+        } else {
+            self.mcp_row_sign_in(server, row, cx)
+        };
+        let sign_in::RowSignIn {
+            lines: sign_in_lines,
+            action: sign_in_action,
+            tooltip: sign_in_tooltip,
+        } = sign_in;
         h_flex()
             .debug_selector(move || selector)
             .px_4()
@@ -330,7 +344,14 @@ impl SettingsPage {
                             ))
                             .when(row == ServerRow::Given, |title| {
                                 title.child(account_tag("Shared", Color::Muted, cx))
-                            }),
+                            })
+                            .children(
+                                // A shared server's sign-in is each machine's; its row says
+                                // where below instead.
+                                (row != ServerRow::Shared)
+                                    .then(|| self.mcp_sign_in_tag(server, cx))
+                                    .flatten(),
+                            ),
                     )
                     .child(
                         div().min_w_0().overflow_hidden().child(
@@ -341,17 +362,35 @@ impl SettingsPage {
                                 .truncate(),
                         ),
                     )
-                    .children(not_given_notes(server, agents).into_iter().map(|note| {
+                    .children(not_given_notes(agents).into_iter().map(|note| {
                         Label::new(note)
                             .size(LabelSize::XSmall)
                             .color(Color::Placeholder)
-                    })),
+                    }))
+                    .child(
+                        v_flex()
+                            .id((
+                                "mcp-sign-in-lines",
+                                index
+                                    + match row {
+                                        ServerRow::Own => 0,
+                                        ServerRow::Shared => 1000,
+                                        ServerRow::Given => 2000,
+                                    },
+                            ))
+                            .gap_0p5()
+                            .when_some(sign_in_tooltip, |lines, tooltip| {
+                                lines.tooltip(Tooltip::text(tooltip))
+                            })
+                            .children(sign_in_lines),
+                    ),
             )
             .child(
                 h_flex()
                     .flex_none()
                     .gap_1()
                     .children(accounts_menu)
+                    .children(sign_in_action)
                     .when(editable, |actions| {
                         actions
                             .child(
@@ -531,8 +570,6 @@ fn render_no_servers(message: &'static str) -> AnyElement {
 struct McpAgent {
     id: AgentId,
     name: String,
-    /// `None` until it has started.
-    capabilities: Option<acp::McpCapabilities>,
 }
 
 impl McpAgent {
@@ -540,23 +577,16 @@ impl McpAgent {
         IGNORES_MCP_SERVERS.contains(&self.id.0.as_ref())
     }
 
-    /// Whether it's given the server: it doesn't ignore ACP's servers, and for a remote one,
-    /// didn't say it takes local ones only.
-    fn gets(&self, server: &McpServer) -> bool {
-        !self.ignores_servers() && !(server.is_remote() && self.takes_local_only())
-    }
-
-    fn takes_local_only(&self) -> bool {
-        self.capabilities
-            .as_ref()
-            .is_some_and(|capabilities| !capabilities.http)
+    /// Whether it's given the server: it doesn't ignore ACP's servers — local-only agents
+    /// take a remote one through agentZ's bridge (design/mcp-auth topic 13).
+    fn gets(&self) -> bool {
+        !self.ignores_servers()
     }
 }
 
-/// Which agents don't get the server, and why: those that ignore ACP's MCP servers, and for a
-/// remote one, those that said they only take local ones. Agents that haven't started yet
-/// aren't named.
-fn not_given_notes(server: &McpServer, agents: &[McpAgent]) -> Vec<String> {
+/// Which agents don't get the server, and why: those that ignore ACP's MCP servers.
+/// Agents that haven't started yet aren't named.
+fn not_given_notes(agents: &[McpAgent]) -> Vec<String> {
     let names = |which: &dyn Fn(&McpAgent) -> bool| -> Vec<String> {
         agents
             .iter()
@@ -565,20 +595,6 @@ fn not_given_notes(server: &McpServer, agents: &[McpAgent]) -> Vec<String> {
             .collect()
     };
     let mut notes = Vec::new();
-    if server.is_remote() {
-        let local_only = names(&|agent| !agent.ignores_servers() && agent.takes_local_only());
-        if !local_only.is_empty() {
-            let verb = if local_only.len() == 1 {
-                "takes"
-            } else {
-                "take"
-            };
-            notes.push(format!(
-                "Not given to {}, which {verb} local servers only.",
-                join_with_and(local_only)
-            ));
-        }
-    }
     let ignoring = names(&McpAgent::ignores_servers);
     if !ignoring.is_empty() {
         let verb = if ignoring.len() == 1 {

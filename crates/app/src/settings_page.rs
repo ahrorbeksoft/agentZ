@@ -165,6 +165,8 @@ pub enum SettingsPageEvent {
     ImportDialog(Entity<skills::ImportSkillsDialog>),
     /// Show Add Skill's Add from GitHub… dialog, in the shell's overlay layer.
     GitHubDialog(Entity<skills::AddFromGitHubDialog>),
+    /// A server's sign-in, in the shell's modal layer (design/mcp-auth).
+    OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
     /// Show a project's Choose icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.

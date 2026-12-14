@@ -12,10 +12,17 @@ use futures::channel::mpsc;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
+mod upstream;
+
 /// The newest MCP revision this bridge speaks; older ones a client asks for are accepted, since
 /// tools work the same in all of them.
 const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+
+/// `mcp-bridge --server <name>`: the stdio copy of a routed remote MCP server.
+pub(crate) async fn run_upstream(name: &str) -> Result<()> {
+    upstream::run(name).await
+}
 
 pub(crate) async fn run() -> Result<()> {
     let token = std::env::var("AGENTZ_MCP_TOKEN").context("AGENTZ_MCP_TOKEN isn't set")?;

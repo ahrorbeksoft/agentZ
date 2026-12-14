@@ -211,6 +211,10 @@ pub enum Response {
     RepoSkills(crate::skills::RepoSkills),
     /// The files of the skill [`Request::ReadSkill`] named.
     SkillFiles(Vec<crate::skills::SkillFile>),
+    /// [`Request::McpSignIn`]'s answer to `Start`: the page to open in the browser.
+    McpSignInStarted {
+        authorization_url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

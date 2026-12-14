@@ -169,6 +169,9 @@ impl SpacesView {
                         AgentViewEvent::Confirm(request) => {
                             cx.emit(SpacesViewEvent::Confirm(request.clone()))
                         }
+                        AgentViewEvent::OpenMcpSignIn(dialog) => {
+                            cx.emit(SpacesViewEvent::OpenMcpSignIn(dialog.clone()))
+                        }
                         // A pane shows its own header, without the thread's project.
                         AgentViewEvent::NewThreadInProject(_) => {}
                         // A pane has no details card.

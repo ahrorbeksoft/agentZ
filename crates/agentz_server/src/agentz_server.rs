@@ -29,6 +29,8 @@ mod local_servers;
 mod mac_permissions;
 mod machine_kind;
 mod machine_load;
+mod mcp_auth;
+pub(crate) mod mcp_proxy;
 mod mcp_servers;
 pub mod mcp_tools;
 mod message_search;
@@ -152,7 +154,8 @@ pub struct CustomAgent {
 #[derive(Clone)]
 pub struct ServerHandle {
     runtime: tokio::runtime::Handle,
-    inputs: mpsc::UnboundedSender<Input>,
+    /// The actor's inbox — tests send `Input::Run` on it to drive internals directly.
+    pub(crate) inputs: mpsc::UnboundedSender<Input>,
     welcome: Arc<ServerWelcome>,
     next_client_id: Arc<AtomicU64>,
     stopped: tokio::sync::watch::Receiver<bool>,

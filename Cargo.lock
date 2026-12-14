@@ -228,6 +228,7 @@ dependencies = [
  "collections",
  "gpui_shared_string",
  "log",
+ "percent-encoding",
  "projects",
  "serde",
  "serde_json",
@@ -9148,6 +9149,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

@@ -541,6 +541,8 @@ mod tests {
                 env: Vec::new(),
             },
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 

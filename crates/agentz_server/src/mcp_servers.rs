@@ -26,7 +26,18 @@ pub fn load(data_dir: &Path) -> Result<Vec<McpServer>> {
 }
 
 fn save(data_dir: &Path, servers: &[McpServer]) -> Result<()> {
-    write_json(&path(data_dir), &servers)
+    // `sign_in` and `missing_environment` are the machine's runtime state, not the
+    // server's config: they never reach the file (or Shared, which pushes it as written).
+    let stripped: Vec<McpServer> = servers
+        .iter()
+        .cloned()
+        .map(|mut server| {
+            server.sign_in = None;
+            server.missing_environment.clear();
+            server
+        })
+        .collect();
+    write_json(&path(data_dir), &stripped)
 }
 
 /// Adds `server`, or puts it in place of the one named `replacing`, and saves them.
@@ -37,6 +48,9 @@ pub fn save_server(
     mut server: McpServer,
 ) -> Result<()> {
     server.name = server.name.trim().to_string();
+    // The machine's runtime state: a client's Save never carries it in.
+    server.sign_in = None;
+    server.missing_environment.clear();
     if replacing == Some(AGENTZ_SERVER_NAME) {
         return Err(anyhow!("agentZ's own server can't be configured."));
     }
@@ -97,33 +111,194 @@ pub fn gives_agentz(servers: &[McpServer], account: &AgentAccount) -> bool {
         .is_none_or(|server| server.reaches(account))
 }
 
+/// A configured header the relay or a probe must never send as written: hop-by-hop and
+/// framing headers are the transport's own (`Authorization` and `Mcp-Session-Id` are the
+/// relay's to apply, not the client's to forward as configured).
+fn header_the_transport_owns(name: &str) -> bool {
+    name.eq_ignore_ascii_case("connection")
+        || name.eq_ignore_ascii_case("keep-alive")
+        || name.eq_ignore_ascii_case("proxy-authenticate")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("te")
+        || name.eq_ignore_ascii_case("trailer")
+        || name.eq_ignore_ascii_case("transfer-encoding")
+        || name.eq_ignore_ascii_case("upgrade")
+        || name.eq_ignore_ascii_case("host")
+        || name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("mcp-session-id")
+}
+
+/// A remote server's configured headers with each `${NAME}` filled from the machine's
+/// environment, minus the ones a client can't speak for the transport.
+fn expand_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(name, _)| !header_the_transport_owns(name))
+        .map(|(name, value)| {
+            (
+                name.clone(),
+                agentz_protocol::mcp_servers::expand_environment(value, &|key| {
+                    std::env::var(key).ok()
+                }),
+            )
+        })
+        .collect()
+}
+
+/// The remote server's configured headers with each `${NAME}` filled from the machine's
+/// environment — split into what the relay forwards as-is and a configured
+/// `Authorization` it applies itself, only on the last hop.
+pub fn expanded_headers(headers: &[(String, String)]) -> (Vec<(String, String)>, Option<String>) {
+    let expanded = expand_headers(headers);
+    let authorization = expanded
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .map(|(_, value)| value.clone());
+    let headers = expanded
+        .into_iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
+        .collect();
+    (headers, authorization)
+}
+
+/// All of a remote server's configured headers with each `${NAME}` filled — probes send
+/// them as configured (a static `Authorization` means no probe runs at all).
+pub fn expanded_headers_all(headers: &[(String, String)]) -> Vec<(String, String)> {
+    expand_headers(headers)
+}
+
+pub use agentz_protocol::mcp_servers::relay_path_name;
+
+/// The `${NAME}`s a server's variables and headers name that this machine's environment
+/// can't fill — its row says they're missing, and sessions skip it.
+pub fn missing_environment(server: &McpServer) -> Vec<String> {
+    server.missing_environment(|name| std::env::var(name).ok())
+}
+
+/// The session's relay: the pages server's port, the session's credential the relay
+/// trades for the machine's, the names a route was registered for, and the binary
+/// `mcp-bridge` runs. `None` without agent control or a pages server — then a remote
+/// goes direct as before, unless a sign-in protects it (`sign_in` isn't `None`), which
+/// is never given direct.
+pub struct Relay<'a> {
+    pub port: u16,
+    pub token: &'a str,
+    pub routed: &'a std::collections::HashSet<String>,
+    pub executable: &'a Path,
+}
+
 /// What a session on `account` is given of the user's servers. agentZ's own is added by the
-/// thread, with its credential ([`gives_agentz`]).
-pub fn for_session(servers: &[McpServer], account: &AgentAccount) -> Vec<acp::McpServer> {
+/// thread, with its credential ([`gives_agentz`]). With a [`Relay`] each routed remote is
+/// emitted twice under its name — the relayed HTTP address (which `servers_the_agent_takes`
+/// keeps for agents taking HTTP) and the `mcp-bridge` stdio copy (for agents taking only
+/// stdio). A configured `Authorization` still goes direct for HTTP (topic 13); the bridge
+/// relays it for stdio. A server naming an environment variable the machine can't fill is
+/// skipped entirely — it would run without its credential.
+pub fn for_session(
+    servers: &[McpServer],
+    account: &AgentAccount,
+    relay: Option<&Relay<'_>>,
+) -> Vec<acp::McpServer> {
     servers
         .iter()
         .filter(|server| server.reaches(account))
-        .filter_map(|server| match &server.transport {
-            McpTransport::Local { command, args, env } => Some(acp::McpServer::Stdio(
-                acp::McpServerStdio::new(server.name.clone(), find_program(command))
-                    .args(args.clone())
-                    .env(
-                        env.iter()
-                            .map(|(name, value)| acp::EnvVariable::new(name, value))
-                            .collect(),
-                    ),
-            )),
-            McpTransport::Remote { url, headers } => Some(acp::McpServer::Http(
-                acp::McpServerHttp::new(server.name.clone(), url.clone()).headers(
-                    headers
-                        .iter()
-                        .map(|(name, value)| acp::HttpHeader::new(name, value))
-                        .collect(),
-                ),
-            )),
-            McpTransport::Agentz => None,
+        .filter(|server| missing_environment(server).is_empty())
+        .flat_map(|server| -> Vec<acp::McpServer> {
+            match &server.transport {
+                McpTransport::Local { command, args, env } => {
+                    vec![acp::McpServer::Stdio(
+                        acp::McpServerStdio::new(server.name.clone(), find_program(command))
+                            .args(args.clone())
+                            .env(
+                                env.iter()
+                                    .map(|(name, value)| {
+                                        acp::EnvVariable::new(
+                                            name,
+                                            agentz_protocol::mcp_servers::expand_environment(
+                                                value,
+                                                &|key| std::env::var(key).ok(),
+                                            ),
+                                        )
+                                    })
+                                    .collect(),
+                            ),
+                    )]
+                }
+                McpTransport::Remote { url, headers, .. } => {
+                    let (mut all_headers, authorization) = expanded_headers(headers);
+                    if let Some(authorization) = authorization {
+                        all_headers.push(("Authorization".to_string(), authorization));
+                    }
+                    let direct = || {
+                        acp::McpServer::Http(
+                            acp::McpServerHttp::new(server.name.clone(), url.clone()).headers(
+                                all_headers
+                                    .iter()
+                                    .map(|(name, value)| acp::HttpHeader::new(name, value))
+                                    .collect(),
+                            ),
+                        )
+                    };
+                    let routed = relay.is_some_and(|relay| relay.routed.contains(&server.name));
+                    match (server.has_static_authorization(), routed) {
+                        // HTTP agents take a configured Authorization direct; the bridge is
+                        // for the stdio-only ones (the relay then applies it itself).
+                        (true, true) => match relay {
+                            Some(relay) => vec![direct(), bridge(server, relay)],
+                            None => vec![direct()],
+                        },
+                        (true, false) => vec![direct()],
+                        // Remotes without a configured Authorization go through the relay —
+                        // signed-in or not, so a session can sign in later (topic 13).
+                        (false, true) => {
+                            let Some(relay) = relay else {
+                                return Vec::new();
+                            };
+                            let relayed = acp::McpServer::Http(
+                                acp::McpServerHttp::new(
+                                    server.name.clone(),
+                                    format!(
+                                        "http://127.0.0.1:{}/mcp/up/{}",
+                                        relay.port,
+                                        relay_path_name(&server.name)
+                                    ),
+                                )
+                                .headers(vec![
+                                    acp::HttpHeader::new(
+                                        "Authorization",
+                                        format!("Bearer {}", relay.token),
+                                    ),
+                                ]),
+                            );
+                            vec![relayed, bridge(server, relay)]
+                        }
+                        // No relay: direct as before, unless a sign-in protects the server —
+                        // that one an agent never reaches itself.
+                        (false, false) if server.sign_in.is_none() => vec![direct()],
+                        (false, false) => Vec::new(),
+                    }
+                }
+                McpTransport::Agentz => Vec::new(),
+            }
         })
         .collect()
+}
+
+/// The `mcp-bridge` stdio copy of a routed remote, carrying the session credential and the
+/// relay's port — the route's name is all it needs to ask for.
+fn bridge(server: &McpServer, relay: &Relay<'_>) -> acp::McpServer {
+    acp::McpServer::Stdio(
+        acp::McpServerStdio::new(server.name.clone(), relay.executable.to_path_buf())
+            .args(vec![
+                "mcp-bridge".to_string(),
+                "--server".to_string(),
+                server.name.clone(),
+            ])
+            .env(vec![
+                acp::EnvVariable::new("AGENTZ_MCP_TOKEN", relay.token),
+                acp::EnvVariable::new("AGENTZ_MCP_PORT", relay.port.to_string()),
+            ]),
+    )
 }
 
 /// ACP asks for the program's absolute path. A bare name is looked up on the server's `PATH`,
@@ -156,6 +331,8 @@ mod tests {
             enabled: true,
             transport,
             kept_off: Vec::new(),
+            sign_in: None,
+            missing_environment: Vec::new(),
         }
     }
 
@@ -184,6 +361,7 @@ mod tests {
                 McpTransport::Remote {
                     url: "https://mcp.linear.app/mcp".into(),
                     headers: Vec::new(),
+                    oauth: None,
                 },
             ),
         )?;
@@ -221,7 +399,7 @@ mod tests {
             agent_id: AgentId::new(agent_id.to_string()),
             account: account.map(AccountId),
         };
-        let given = for_session(&servers, &account("claude", None));
+        let given = for_session(&servers, &account("claude", None), None);
         assert_eq!(
             given,
             [acp::McpServer::Stdio(
@@ -230,7 +408,7 @@ mod tests {
                     .env(vec![acp::EnvVariable::new("GITHUB_TOKEN", "secret")])
             )]
         );
-        assert!(for_session(&servers, &account("cline", None)).is_empty());
+        assert!(for_session(&servers, &account("cline", None), None).is_empty());
 
         // Kept off one account, the others still get it.
         let kept_off = vec![account("claude", Some(2))];
@@ -238,8 +416,11 @@ mod tests {
             server.kept_off = kept_off.clone()
         })?;
         assert_eq!(load(data_dir.path())?[1].kept_off, kept_off);
-        assert!(for_session(&servers, &account("claude", Some(2))).is_empty());
-        assert_eq!(for_session(&servers, &account("claude", Some(3))), given);
+        assert!(for_session(&servers, &account("claude", Some(2)), None).is_empty());
+        assert_eq!(
+            for_session(&servers, &account("claude", Some(3)), None),
+            given
+        );
 
         delete_server(data_dir.path(), &mut servers, "gh")?;
         assert_eq!(load(data_dir.path())?.len(), 2);
@@ -255,7 +436,7 @@ mod tests {
             account: None,
         };
         assert!(gives_agentz(&servers, &claude));
-        assert!(for_session(&servers, &claude).is_empty());
+        assert!(for_session(&servers, &claude, None).is_empty());
 
         let replaced = save_server(
             data_dir.path(),

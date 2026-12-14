@@ -10,7 +10,7 @@ mod fold_replies;
 use std::ops::Range;
 
 use agentz_protocol::thread::Entry;
-use collections::HashSet;
+use collections::{HashMap, HashSet};
 
 use self::fold_replies::Reply;
 use super::is_work;
@@ -37,6 +37,9 @@ pub(super) enum Row {
     /// A skill the agent left in its account's folder during the turn, by its notice in
     /// `made_skills` (design/skills-sharing topic 2 B): a card offering Add to agentZ.
     MadeSkill(usize),
+    /// A server's sign-in card, by its index in `mcp_sign_in_cards`, after the row its
+    /// entry draws in.
+    McpSignIn(usize),
     /// Where the user changed the model or effort mid-turn, before this entry: a divider.
     ModelChange(usize),
     /// "Thinking" at the end of a running turn that has nothing else to show for now.
@@ -102,6 +105,8 @@ pub(super) struct Inputs<'a> {
     pub agent_updates: &'a [usize],
     /// The entries each made-skill notice anchors after, by its index in `made_skills`.
     pub made_skill_marks: &'a [usize],
+    /// The entry each sign-in card in `mcp_sign_in_cards` follows, in card order.
+    pub mcp_sign_ins: &'a [usize],
     /// The user messages sent into a turn while it ran, in order: they don't start a turn.
     pub steers: &'a [usize],
     /// Where the user changed the model or effort while a turn ran, by entry, in order.
@@ -142,6 +147,25 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
     let is_writing = matches!(entries.last(), Some(Entry::AgentMessage(_)));
     if inputs.thinks && !is_live && !(inputs.is_working && is_writing) {
         layout.rows.push(Row::Thinking);
+    }
+    // A sign-in card's row follows the one its entry draws in — grouped or folded, the
+    // card stays a row of its own in view; anchored at the end it sits before the tail.
+    let mut placed: HashMap<usize, usize> = HashMap::default();
+    for (card, entry) in inputs.mcp_sign_ins.iter().enumerate() {
+        let at = if *entry < layout.entry_rows.len() {
+            let anchor = layout.entry_rows[*entry];
+            let placed = placed.entry(anchor).or_insert(0);
+            *placed += 1;
+            anchor + *placed
+        } else {
+            layout.rows.len()
+        };
+        layout.rows.insert(at, Row::McpSignIn(card));
+        for entry_row in &mut layout.entry_rows {
+            if *entry_row >= at {
+                *entry_row += 1;
+            }
+        }
     }
     layout.rows.push(Row::Tail);
     Timeline {

@@ -38,6 +38,8 @@ fn github() -> McpServer {
             env: vec![("GITHUB_TOKEN".into(), "secret".into())],
         },
         kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
     }
 }
 
@@ -48,43 +50,28 @@ fn linear() -> McpServer {
         transport: McpTransport::Remote {
             url: "https://mcp.linear.app/mcp".into(),
             headers: Vec::new(),
+            oauth: None,
         },
         kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
     }
 }
 
+/// Local-only agents get remote servers through agentZ's bridge (design/mcp-auth topic
+/// 9), so only agents that ignore ACP's servers are named.
 #[test]
 fn names_the_agents_that_dont_get_a_server() {
-    let agent = |id: &str, name: &str, http: Option<bool>| McpAgent {
+    let agent = |id: &str, name: &str| McpAgent {
         id: AgentId::new(id),
         name: name.into(),
-        capabilities: http.map(|http| {
-            let mut capabilities = acp::McpCapabilities::default();
-            capabilities.http = http;
-            capabilities
-        }),
     };
-    let agents = [
-        agent("mock", "Mock", Some(false)),
-        agent("claude-acp", "Claude Agent", Some(true)),
-        agent("grok-build", "Grok Build", None),
-    ];
-    assert!(not_given_notes(&github(), &agents).is_empty());
+    let agents = [agent("mock", "Mock"), agent("claude-acp", "Claude Agent")];
+    assert!(not_given_notes(&agents).is_empty());
+    let agents = [agent("mock", "Mock"), agent("cline", "Cline")];
     assert_eq!(
-        not_given_notes(&linear(), &agents),
-        ["Not given to Mock, which takes local servers only."]
-    );
-    let agents = [
-        agent("mock", "Mock", Some(false)),
-        agent("cursor", "Cursor", Some(false)),
-        agent("cline", "Cline", Some(true)),
-    ];
-    assert_eq!(
-        not_given_notes(&linear(), &agents),
-        [
-            "Not given to Mock and Cursor, which take local servers only.",
-            "Not given to Cline, which ignores the MCP servers agentZ gives agents.",
-        ]
+        not_given_notes(&agents),
+        ["Not given to Cline, which ignores the MCP servers agentZ gives agents."]
     );
 }
 
@@ -126,7 +113,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
                 [(
                     AgentId::new("mock"),
                     AgentSettings {
-                        mcp_capabilities: Some(acp::McpCapabilities::default()),
+                        mcp_capabilities: Some(Default::default()),
                         ..AgentSettings::default()
                     },
                 )]
@@ -243,6 +230,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
             transport: McpTransport::Remote {
                 url: "https://mcp.linear.app/mcp".into(),
                 headers: vec![("Authorization".into(), String::new())],
+                oauth: None,
             },
             ..linear()
         },
@@ -347,7 +335,7 @@ fn servers_are_kept_off_accounts_from_their_menu(cx: &mut TestAppContext) {
                 [(
                     mock.clone(),
                     AgentSettings {
-                        mcp_capabilities: Some(acp::McpCapabilities::default()),
+                        mcp_capabilities: Some(Default::default()),
                         ..AgentSettings::default()
                     },
                 )]
@@ -413,8 +401,9 @@ fn servers_are_kept_off_accounts_from_their_menu(cx: &mut TestAppContext) {
         })
     };
 
-    // Linear reaches only Claude's one account, so there's nothing to choose.
-    assert!(cx.debug_bounds("mcp-server-accounts-linear").is_none());
+    // Linear reaches Mock, which takes local servers only, through agentZ's bridge
+    // (design/mcp-auth topic 9), so its accounts are there to choose too.
+    assert!(cx.debug_bounds("mcp-server-accounts-linear").is_some());
 
     // Github's menu has Mock's two accounts and Claude's one, and stays open as they're
     // unchecked and checked again.
@@ -522,3 +511,5 @@ fn shared_servers_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCo
             .all(|request| !matches!(request, Request::DeleteMcpServer(_)))
     );
 }
+
+mod sign_in;

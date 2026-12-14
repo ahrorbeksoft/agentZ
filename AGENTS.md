@@ -276,7 +276,14 @@ From Zed's guidelines, which this code follows:
   `interaction` asks an Antigravity question, and from 1.5.0 a prompt sent while `running`
   runs steers the turn as `agy acp` does. Its
   `mcp-servers` prompt names the MCP servers its session got ("MCP servers: github,
-  linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones. With
+  linear (http)"), and with `MOCK_MCP_HTTP` it announces that it takes HTTP ones.
+  `mcp-show <name>` answers the session's whole `mcpServers` entry for a server as JSON,
+  `mcp-http <name> [tool] [json]` calls a tool on its `http` server of that name over
+  MCP's streamable HTTP (the OAuth sign-in tests' relay at `/mcp/up/`), and
+  `mcp-stdio <name> [tool] [json]` does the same by spawning its `command` server — the
+  `mcp-bridge --server <name>` stdio copy of a routed remote, which POSTs each stdin
+  JSON-RPC line to the session's route (`AGENTZ_MCP_PORT`, `AGENTZ_MCP_TOKEN`) and
+  answers its SSE `data:` payloads or JSON back as lines. With
   `MOCK_MCP_ACP` it takes MCP servers on its ACP connection (MCP-over-ACP), and its `mcp`
   prompts call agentZ's tools there with `mcp/message`; `mcp-cancel <tool> <json>` cancels
   the call as soon as it's sent ("MCP: error -32800").
@@ -407,6 +414,15 @@ From Zed's guidelines, which this code follows:
   account there may only exit through another machine's Agent HTTPS exit, a plain CONNECT
   tunnel with TLS end to end to the vendor (never a reverse proxy, a vendor base URL pointed
   at agentZ, or rotating accounts on a 429).
+- **MCP sign-ins are agentZ's own, one per machine.** agentZ never reads, copies or renews
+  the MCP sign-ins an agent CLI keeps for itself (Claude Code's, Codex's, …). Those agentZ
+  makes (`mcp-sign-ins.json`, Settings › MCP Servers) are kept by the machine's server,
+  renewed only there, and never sent to another machine (the user's word of December 14,
+  2026: each machine signs in by itself), shown, logged, or put in a session's config, a
+  transcript or a tool's output. Agents get only the relay's per-session credential. The
+  relay talks to the user's own MCP servers with the user's own sign-in, not an agent
+  vendor's traffic, so the HTTPS exit's rule against standing in a vendor's TLS doesn't
+  apply, and it never carries vendor traffic.
 - **Threads from older builds may lack `session_id` or `model`.** They fill in the next time the
   thread is opened.
 - **`agentz-server proxy` must not wait for stdin when it exits.** Tokio reads stdin on a
