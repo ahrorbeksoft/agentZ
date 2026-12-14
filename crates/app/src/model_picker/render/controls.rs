@@ -46,6 +46,13 @@ impl ModelPicker {
                 })
         });
         let heading = if has_effort { "Thinking" } else { "Effort" };
+        // Another agent's settings are its defaults, not the composer's: they show dimmed
+        // until one of its models is picked.
+        let is_dimmed = target.is_some_and(|target| {
+            self.targets
+                .get(target)
+                .is_some_and(|target| !target.is_current)
+        });
         let model_name = data
             .and_then(|data| data.current_model_name.clone())
             .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())));
@@ -135,10 +142,14 @@ impl ModelPicker {
             .bg(surface_bg)
             .border_l_1()
             .border_color(border)
-            .child(header)
+            .child(header.when(is_dimmed, |header| header.opacity(0.5)))
             .child(
                 v_flex()
                     .id("model-picker-options-body")
+                    .when(is_dimmed, |body| {
+                        body.debug_selector(|| "model-picker-options-dimmed".into())
+                            .opacity(0.5)
+                    })
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

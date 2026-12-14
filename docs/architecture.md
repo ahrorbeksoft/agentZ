@@ -2143,7 +2143,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`Request::SwitchAgent`) or makes a draft again with it, which opens the picker again on the
   new draft from its first frame (`NewThreadScreen::open_model_menu`, with where the chip was:
   `ui::PopoverMenuHandle::show_on_first_layout` opens it as the new chip is laid out, where
-  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). It reads what it
+  opening it after drawing left one frame without it). Opening another agent's tab changes nothing: only a model clicked there switches the composer, and its default model shows no ✓ or highlight (the picker opens on the composer's own tab, its model highlighted). Its settings column shows dimmed there, the composer's own tile carries an accent ring (a dot there means a thread is working) (Escape closes the picker from any tab). It reads what it
   offers again (`model_picker/reads.rs`): the server starts it once on that account, logged in,
   with no prompt (`Request::OpenLoginSession`, as Settings' agent page does), learns its options
   and stops it; the tab shows the account's last offer until the new one replaces it, with

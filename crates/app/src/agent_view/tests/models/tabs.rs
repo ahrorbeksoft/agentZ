@@ -7,8 +7,9 @@ use crate::model_picker::{model_and_effort, select_choices, session_start_option
 use agentz_protocol::agents::AgentSettings;
 
 /// Opening Codex's tab shows its models and changes nothing: the composer stays on its
-/// agent and model, and Codex's default model is neither checked nor highlighted. Clicking
-/// one of Codex's models is what switches.
+/// agent and model, Codex's default model is neither checked nor highlighted, and its
+/// settings show dimmed. Clicking one of Codex's models is what switches; the composer's own
+/// tab is marked in the rail, and Escape closes the picker from any tab.
 #[gpui::test]
 fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -41,16 +42,32 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(highlighted, 0, "the first row, not Codex's default");
 
+    assert!(
+        cx.debug_bounds("model-picker-options-dimmed").is_some(),
+        "Codex's settings are its defaults, dimmed"
+    );
+    assert!(
+        cx.debug_bounds("picker-target-current-mock-1").is_some(),
+        "the composer's own tile is marked"
+    );
+    assert!(cx.debug_bounds("picker-target-current-codex-1").is_none());
+
+    // Back on the composer's own tab, nothing was picked either.
     click_selector("picker-target-mock-1", cx);
     cx.run_until_parked();
-    assert!(
-        !switched(&requests),
-        "back on the composer's own tab, nothing was picked"
-    );
+    assert!(!switched(&requests), "going back picked nothing");
     assert!(
         cx.debug_bounds("picker-checked").is_some(),
         "the composer's model is checked"
     );
+    assert!(cx.debug_bounds("model-picker-options-dimmed").is_none());
+
+    // Escape closes the picker, from any tab.
+    click_selector("picker-target-codex-1", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("model-picker").is_none());
+    assert!(!switched(&requests));
 }
 
 fn efforts_of(options: &[acp::SessionConfigOption]) -> (Vec<String>, String) {

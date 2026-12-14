@@ -317,6 +317,11 @@ impl ModelPicker {
             target.agent_id.0
         );
         let working = target.working;
+        let is_composers = target.is_current;
+        let current_selector = format!(
+            "picker-target-current-{}-{account_selector}",
+            target.agent_id.0
+        );
 
         let tooltip: SharedString = if working > 0 {
             format!("{} · {}", target.label(), working_tooltip(working)).into()
@@ -359,6 +364,19 @@ impl ModelPicker {
                         .top(sized(4.))
                         .left(sized(4.))
                         .child(render_working_dot(working_selector, cx)),
+                )
+            })
+            // The composer's own agent and account carry a ring, so it's found again after
+            // browsing other tabs; a dot there already means a thread is working.
+            .when(is_composers, |tab| {
+                tab.child(
+                    div()
+                        .debug_selector(move || current_selector)
+                        .absolute()
+                        .inset_0()
+                        .rounded(sized(ROW_RADIUS))
+                        .border_1()
+                        .border_color(colors.text_accent.opacity(0.6)),
                 )
             })
             .tooltip(Tooltip::text(tooltip))
