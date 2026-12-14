@@ -187,11 +187,31 @@ struct Client {
     machine_load: bool,
 }
 
+impl Client {
+    /// A client of the server's own, which never said hello: the internal kind
+    /// `run_catalog_request` and the agents' MCP-over-ACP calls answer through.
+    fn internal(outgoing: mpsc::UnboundedSender<ServerMessage>) -> Self {
+        Self {
+            outgoing,
+            hello: None,
+            subscribed_to_session: false,
+            watches_storage: false,
+            threads: Default::default(),
+            unwatched: Default::default(),
+            catching_up: Default::default(),
+            terminals: Default::default(),
+            machine_load: false,
+        }
+    }
+}
+
 /// An agent started only to log in or out, from its settings.
 struct LoginSession {
     agent_id: AgentId,
     account: Option<AccountId>,
-    owner: ClientId,
+    /// The client that opened it, which closes with it; `None` for a login card's, which
+    /// lives as long as its card whoever answers it.
+    owner: Option<ClientId>,
     thread: AgentThread,
 }
 
@@ -261,6 +281,12 @@ pub(crate) struct Server {
     /// The messages the user queued for each thread.
     queues: queue_requests::Queues,
     tool_results: ToolResults,
+    /// The setup cards catalog tools raised for the user to answer.
+    setup: tools::SetupState,
+    /// Catalog calls the app answers for this server (`tools/app_calls.rs`).
+    app_calls: tools::AppCalls,
+    /// The log of the changes the catalog made (`tools/activity.rs`).
+    activities: tools::Activities,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,

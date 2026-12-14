@@ -11,7 +11,7 @@ pub const AGENTZ_SERVER_NAME: &str = "agentz";
 
 /// The tools of the `agentz` server, by name, with their titles, so clients can name them
 /// without asking the server. The server's tests keep it in step with its definitions.
-pub const AGENTZ_TOOLS: [(&str, &str); 36] = [
+pub const AGENTZ_TOOLS: [(&str, &str); 38] = [
     (
         "orchestrator_capabilities",
         "Get orchestration capabilities",
@@ -60,6 +60,8 @@ pub const AGENTZ_TOOLS: [(&str, &str); 36] = [
     ("agentz_artifact_list", "List artifacts"),
     ("agentz_artifact_read", "Read an artifact"),
     ("agentz_usage", "Read agents' usage"),
+    ("agentz_tool_search", "Search agentZ's tools"),
+    ("agentz_tool_call", "Call an agentZ tool"),
 ];
 
 /// Agents that ignore the MCP servers ACP gives them (design/accounts plan.md): their
@@ -98,6 +100,144 @@ pub enum McpTransport {
     /// always listed, first, and can be switched off and kept off accounts, but not configured
     /// or removed.
     Agentz,
+}
+
+/// The edit an `agentz_mcp_server_save` describes, before the destination merges it over
+/// the server of the name: `None` transport fields keep theirs on an unchanged endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerEdit {
+    pub name: String,
+    /// `None` keeps the switch it has.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    pub transport: McpTransportEdit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpTransportEdit {
+    Local {
+        command: String,
+        #[serde(default)]
+        args: Option<Vec<String>>,
+        #[serde(default)]
+        env: Option<Vec<(String, String)>>,
+    },
+    Remote {
+        url: String,
+        #[serde(default)]
+        headers: Option<Vec<(String, String)>>,
+    },
+}
+
+impl McpServerEdit {
+    /// The edit merged over `previous`: an unchanged endpoint (the same command or URL)
+    /// keeps the args, env and headers the edit leaves out — its stored secrets too —
+    /// while a changed endpoint takes only what the edit gives, and refuses when that
+    /// would silently drop the ones it had. `enabled` and `kept_off` keep what they had
+    /// unless the edit says otherwise.
+    pub fn merged(&self, previous: Option<&McpServer>) -> Result<McpServer, String> {
+        let enabled = self
+            .enabled
+            .or(previous.map(|server| server.enabled))
+            .unwrap_or(true);
+        let kept_off = previous.map_or_else(Vec::new, |server| server.kept_off.clone());
+        let transport = match (&self.transport, previous.map(|server| &server.transport)) {
+            (
+                McpTransportEdit::Local { command, args, env },
+                Some(McpTransport::Local {
+                    command: old,
+                    args: old_args,
+                    env: old_env,
+                }),
+            ) if command == old => McpTransport::Local {
+                command: command.clone(),
+                args: args.clone().unwrap_or_else(|| old_args.clone()),
+                env: env.clone().unwrap_or_else(|| old_env.clone()),
+            },
+            (
+                McpTransportEdit::Remote { url, headers },
+                Some(McpTransport::Remote {
+                    url: old,
+                    headers: old_headers,
+                }),
+            ) if url == old => McpTransport::Remote {
+                url: url.clone(),
+                headers: headers.clone().unwrap_or_else(|| old_headers.clone()),
+            },
+            (edit, previous_transport) => {
+                let holds = previous_transport.is_some_and(|transport| match transport {
+                    McpTransport::Local { args, env, .. } => !args.is_empty() || !env.is_empty(),
+                    McpTransport::Remote { headers, .. } => !headers.is_empty(),
+                    McpTransport::Agentz => false,
+                });
+                let given = match edit {
+                    McpTransportEdit::Local { args, env, .. } => args.is_some() || env.is_some(),
+                    McpTransportEdit::Remote { headers, .. } => headers.is_some(),
+                };
+                if holds && !given {
+                    return Err(
+                        "Changing the endpoint drops the server's stored args, env or \
+                         headers; give them again with the new endpoint, or remove it and \
+                         add it fresh."
+                            .into(),
+                    );
+                }
+                match edit {
+                    McpTransportEdit::Local { command, args, env } => McpTransport::Local {
+                        command: command.clone(),
+                        args: args.clone().unwrap_or_default(),
+                        env: env.clone().unwrap_or_default(),
+                    },
+                    McpTransportEdit::Remote { url, headers } => McpTransport::Remote {
+                        url: url.clone(),
+                        headers: headers.clone().unwrap_or_default(),
+                    },
+                }
+            }
+        };
+        Ok(McpServer {
+            name: self.name.clone(),
+            enabled,
+            transport,
+            kept_off,
+        })
+    }
+}
+
+/// A server as a catalog read may show it: its name and state, env and header *names* —
+/// never command args, env or header values, or more of a remote URL than its host.
+/// The one projection both a machine's `mcp_server_list` and the app's Shared list use.
+pub fn mcp_summary(server: &McpServer) -> serde_json::Value {
+    use serde_json::json;
+    let transport = match &server.transport {
+        McpTransport::Local { command, env, .. } => json!({
+            "kind": "local",
+            "command": command,
+            "env": env.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+        }),
+        McpTransport::Remote { url, headers } => json!({
+            "kind": "remote",
+            "host": endpoint_host(url),
+            "headers": headers.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+        }),
+        McpTransport::Agentz => json!({"kind": "agentz"}),
+    };
+    json!({
+        "name": server.name,
+        "enabled": server.enabled,
+        "keptOff": server.kept_off.len(),
+        "transport": transport,
+    })
+}
+
+/// `url`'s authority without credentials — never its path or query.
+fn endpoint_host(url: &str) -> &str {
+    let after_scheme = url.split("://").nth(1).unwrap_or(url);
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    authority.rsplit('@').next().unwrap_or(authority)
 }
 
 impl McpServer {

@@ -1,0 +1,218 @@
+//! Tests of the cards agentZ's server raises for agents' setup calls
+//! (`design/agent-control-everything`): a change to allow, signing in here and pairing.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use agentz_protocol::network::{NetworkResponse, PairingOffer};
+use agentz_protocol::thread::{SetupAnswer, SetupCard, SetupKind};
+
+use super::*;
+
+fn card(id: u64, machine: &str, kind: SetupKind) -> SetupCard {
+    SetupCard {
+        id,
+        after_entry: 1,
+        machine: machine.into(),
+        because: "Install Codex".into(),
+        raised_at: SystemTime::UNIX_EPOCH,
+        kind,
+        outcome: None,
+    }
+}
+
+fn confirm(id: u64, machine: &str) -> SetupCard {
+    card(
+        id,
+        machine,
+        SetupKind::Confirm {
+            title: "Install Codex?".into(),
+            lines: vec!["Installs Codex 0.40 from the ACP Registry".into()],
+        },
+    )
+}
+
+fn raise(
+    view: &Entity<AgentView>,
+    cards: Vec<SetupCard>,
+    cx: &mut VisualTestContext,
+) -> Entity<AgentThread> {
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Install Codex".into()),
+                Entry::AgentMessage("Installing it.".into()),
+            ],
+            cx,
+        );
+        thread.set_working_for_test(true, cx);
+        thread.update_state_for_test(|state| state.setup_cards = cards, cx);
+    });
+    cx.run_until_parked();
+    thread
+}
+
+type Answers = Rc<RefCell<Vec<(u64, SetupAnswer)>>>;
+
+/// Answers the cards' answers as the server would, a pairing's Allow with its code, and
+/// keeps them in order.
+fn answer_cards(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> Answers {
+    let answers = Answers::default();
+    let kept = answers.clone();
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::AnswerSetupCard { id, answer, .. } => {
+                kept.borrow_mut().push((*id, *answer));
+                Some(if *id == 5 && *answer == SetupAnswer::Allow {
+                    Response::Network(NetworkResponse::Pairing(PairingOffer {
+                        id: 1,
+                        code: "482913".into(),
+                        secret: "secret".into(),
+                        address: "10.0.0.2:7000".into(),
+                        link: "https://agent.1lc.uz/pair#10.0.0.2:7000/secret".into(),
+                        expires_at: 0,
+                    }))
+                } else {
+                    Response::Ok
+                })
+            }
+            _ => None,
+        })
+    });
+    answers
+}
+
+/// A change to allow shows what it changes and what the user said, and Zed's Allow and Deny
+/// keys answer it when no permission request waits; answered, it folds to a line under the
+/// row that raised it.
+#[gpui::test]
+fn a_change_to_allow_answers_on_the_keys(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    let thread = raise(&view, vec![confirm(7, "")], cx);
+    assert!(cx.debug_bounds("setup-card-7").is_some());
+    assert!(cx.debug_bounds("setup-card-because-7").is_some());
+    assert!(
+        cx.debug_bounds("setup-card-machine-7").is_none(),
+        "a card on the thread's own machine doesn't name it"
+    );
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-y"
+    } else {
+        "shift-alt-a"
+    });
+    cx.run_until_parked();
+    assert_eq!(*answers.borrow(), vec![(7, SetupAnswer::Allow)]);
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| state.setup_cards[0].outcome = Some("You allowed it".into()),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("setup-card-7").is_none());
+    assert!(cx.debug_bounds("setup-card-outcome-7").is_some());
+}
+
+/// A card that acts on another machine names it, and Zed's Deny key answers it.
+#[gpui::test]
+fn a_card_names_another_machine(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    raise(&view, vec![confirm(3, "devbox")], cx);
+    assert!(cx.debug_bounds("setup-card-machine-3").is_some());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-alt-z"
+    } else {
+        "shift-alt-x"
+    });
+    cx.run_until_parked();
+    assert_eq!(*answers.borrow(), vec![(3, SetupAnswer::Deny)]);
+}
+
+/// Signing in here asks first, with Not now and Sign In.
+#[gpui::test]
+fn a_login_card_asks_before_signing_in(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    raise(
+        &view,
+        vec![card(
+            4,
+            "",
+            SetupKind::Login {
+                agent_id: AgentId::new("mock"),
+                account: AccountId(1),
+                name: "Mock".into(),
+                account_name: "Work".into(),
+                session: None,
+                error: None,
+            },
+        )],
+        cx,
+    );
+    assert!(cx.debug_bounds("setup-card-4").is_some());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-y"
+    } else {
+        "shift-alt-a"
+    });
+    cx.run_until_parked();
+    assert!(
+        answers.borrow().is_empty(),
+        "Zed's keys answer only a change to allow"
+    );
+}
+
+/// A pairing's code shows only in the app whose Allow came back with it.
+#[gpui::test]
+fn a_pairing_shows_its_code_after_allow(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    let thread = raise(
+        &view,
+        vec![card(
+            5,
+            "",
+            SetupKind::Pairing {
+                browsers: false,
+                started: false,
+                error: None,
+            },
+        )],
+        cx,
+    );
+    assert!(cx.debug_bounds("setup-card-code-5").is_none());
+    let card = view.read_with(cx, |view, _| view.setup_cards[0].clone());
+    card.update(cx, |card, cx| card.answer(SetupAnswer::Allow, cx));
+    cx.run_until_parked();
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.setup_cards[0].kind = SetupKind::Pairing {
+                    browsers: false,
+                    started: true,
+                    error: None,
+                }
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("setup-card-code-5").is_some());
+    assert_eq!(*answers.borrow(), vec![(5, SetupAnswer::Allow)]);
+}

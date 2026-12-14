@@ -223,6 +223,8 @@ pub enum OwnTool {
     ArtifactList,
     ArtifactRead,
     Usage,
+    ToolSearch,
+    ToolCall,
 }
 
 impl OwnTool {
@@ -263,6 +265,8 @@ impl OwnTool {
         Self::ArtifactList,
         Self::ArtifactRead,
         Self::Usage,
+        Self::ToolSearch,
+        Self::ToolCall,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -356,6 +360,11 @@ impl OwnTool {
             Self::ArtifactList => "Listed artifacts".to_string(),
             Self::ArtifactRead => counted("Read an artifact", "Read {} artifacts"),
             Self::Usage => "Read agents' usage".to_string(),
+            Self::ToolSearch => counted(
+                "Searched agentZ's tools",
+                "Searched agentZ's tools {} times",
+            ),
+            Self::ToolCall => counted("Called an agentZ tool", "Called {} agentZ tools"),
         }
     }
 

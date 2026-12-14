@@ -413,6 +413,41 @@ pub enum Request {
         connection: ConnectionId,
         elicitation: u64,
     },
+    /// The user's answer to a card the server raised on the thread
+    /// ([`thread::SetupCard`]). The first answer wins.
+    AnswerSetupCard {
+        thread_id: ThreadId,
+        id: u64,
+        answer: crate::thread::SetupAnswer,
+    },
+    /// A login card's browser callback address the user pasted, which a web client can't
+    /// reach itself: the server replays it against the loopback listener the agent's login
+    /// opened, validating it against that login page's redirect target first. Only the app
+    /// may send it, only while the card's login session waits.
+    CompleteSetupLogin {
+        thread_id: ThreadId,
+        id: u64,
+        address: String,
+    },
+    /// The app's answer to an [`Event::AppCall`]: only the client the call went to may send
+    /// it.
+    AppCallResult {
+        call_id: u64,
+        result: crate::ToolResult,
+    },
+    /// Runs a catalog tool the user already approved on the machine that asked
+    /// ([`crate::setup::AppCall::Remote`]). Only the app may send it; it validates the
+    /// schema and never relays on.
+    RunApprovedTool {
+        from: crate::setup::ToolOrigin,
+        name: String,
+        arguments: serde_json::Value,
+    },
+    /// What agents changed lately, newest last: [`Response::Activity`]. `since` asks only
+    /// for entries after that id.
+    Activity {
+        since: Option<u64>,
+    },
     /// Stops a local server a thread started ([`projects::LocalServer`]): its job, and its
     /// process if it doesn't end in a few seconds.
     StopLocalServer {

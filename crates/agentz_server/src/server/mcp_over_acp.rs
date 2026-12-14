@@ -102,20 +102,7 @@ impl Server {
     ) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let (outgoing, mut messages) = mpsc::unbounded();
-        self.clients.insert(
-            client,
-            Client {
-                outgoing,
-                hello: None,
-                subscribed_to_session: false,
-                watches_storage: false,
-                threads: Default::default(),
-                unwatched: Default::default(),
-                catching_up: Default::default(),
-                terminals: Default::default(),
-                machine_load: false,
-            },
-        );
+        self.clients.insert(client, Client::internal(outgoing));
         let cancellation = responder.cancellation();
         let inputs = self.inputs.clone();
         self.runtime.spawn(async move {

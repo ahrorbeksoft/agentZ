@@ -284,6 +284,26 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    Request::CompleteSetupLogin {
+                        thread_id,
+                        id: card_id,
+                        address,
+                    },
+            } => self.complete_setup_login(client, id, thread_id, card_id, address),
+            Input::Request {
+                client,
+                id,
+                request:
+                    Request::RunApprovedTool {
+                        from,
+                        name,
+                        arguments,
+                    },
+            } => self.run_approved_tool(client, id, from, name, arguments),
+            Input::Request {
+                client,
+                id,
                 request: Request::BrowseDirectories { partial_path },
             } => self.spawn_then(
                 async move {
@@ -315,10 +335,11 @@ impl Server {
                 self.clients.remove(&client);
                 self.network.client_gone(client);
                 self.relays.client_gone(client);
+                self.app_calls_client_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
-                    .retain(|_, login_session| login_session.owner != client);
+                    .retain(|_, login_session| login_session.owner != Some(client));
                 self.sweep_drafts();
             }
             Input::Registry(message) => {
@@ -764,7 +785,7 @@ impl Server {
                     .get(&agent_id)
                     .account(id)
                     .context("there's no such account")?;
-                let login_session_id = self.open_login_session(agent_id, account, client);
+                let login_session_id = self.open_login_session(agent_id, account, Some(client));
                 // Opening the agent's settings checks its login.
                 self.check_login_session_with_command(login_session_id);
                 Ok(Response::LoginSessionOpened(login_session_id))
@@ -910,6 +931,9 @@ impl Server {
             Request::SetTitleGeneration(settings) => self.set_title_generation(settings),
             Request::SetPeers(peers) => {
                 self.client(client)?;
+                // The peers list is the app's relay registry: only it registers, so no
+                // other kind can make itself the relay calls land on.
+                anyhow::ensure!(self.client_is_app(client), "only the app sends its peers");
                 self.relays.set_peers(client, peers);
                 // A project just combined shows how it stands without waiting for the next read.
                 self.refresh_copy_statuses();
@@ -1011,10 +1035,24 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Ok)
             }
+            Request::AnswerSetupCard {
+                thread_id,
+                id,
+                answer,
+            } => self.answer_setup_card(client, thread_id, id, answer),
+            Request::AppCallResult { call_id, result } => {
+                self.finish_app_call(client, call_id, result);
+                Ok(Response::Ok)
+            }
+            Request::Activity { since } => Ok(Response::Activity(self.activities.since(since))),
             Request::ReplacedEntries { .. }
             | Request::Network(_)
             | Request::BrowserFiles(_)
-            | Request::AccountSync(_) => Err(anyhow!("this request is handled before the others")),
+            | Request::AccountSync(_)
+            | Request::CompleteSetupLogin { .. }
+            | Request::RunApprovedTool { .. } => {
+                Err(anyhow!("this request is handled before the others"))
+            }
         }
     }
 

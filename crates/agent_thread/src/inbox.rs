@@ -48,7 +48,12 @@ impl AgentThread {
         }
         match message.kind {
             MessageKind::Connected(Ok((command, connected))) => {
-                self.view.state.command = Some(command);
+                self.command = Some(command.clone());
+                // The tool credential is the server's own: never in what clients see or the
+                // transcript saves.
+                let mut shown = command;
+                shown.env.remove(agentz_protocol::TOOL_TOKEN_VARIABLE);
+                self.view.state.command = Some(shown);
                 // `agy acp` steers on v1: it carries the turn on under the next prompt.
                 self.steers_with_prompts = !connected.wire.is_v2()
                     && antigravity_steers_with_prompt(connected.agent_info.as_ref());

@@ -412,6 +412,9 @@ fn next_generation() -> u64 {
 pub struct AgentThread {
     /// What clients see.
     view: ThreadView,
+    /// The command the agent runs, kept for [`Self::reload`]: `view.state.command` shows a
+    /// copy without the agentZ tool credential, which never leaves the server.
+    command: Option<AgentCommand>,
     /// Answers to the permission requests in `view`, by tool call.
     permission_responders: Vec<(acp::ToolCallId, Responder<acp::RequestPermissionResponse>)>,
     elicitation_responders: Vec<ElicitationResponder>,
@@ -831,6 +834,7 @@ impl AgentThread {
                 },
                 entries: Vec::new(),
             },
+            command: None,
             permission_responders: Vec::new(),
             elicitation_responders: Vec::new(),
             next_elicitation_id: 0,
@@ -955,6 +959,48 @@ impl AgentThread {
         setup: Option<agentz_protocol::workspace::WorkspaceSetup>,
     ) {
         self.view.state.workspace_setup = setup;
+    }
+
+    /// A card the server raised for the user to answer, for clients to see
+    /// ([`agentz_protocol::thread::SetupCard`]).
+    pub fn raise_setup_card(&mut self, card: agentz_protocol::thread::SetupCard) {
+        self.view.state.setup_cards.push(card);
+    }
+
+    /// Moves a card's kind to its next step — a login's session once it started, a sign-in's
+    /// failure — while it's open. False if there's no open card of that id.
+    pub fn update_setup_card(&mut self, id: u64, kind: agentz_protocol::thread::SetupKind) -> bool {
+        match self
+            .view
+            .state
+            .setup_cards
+            .iter_mut()
+            .find(|card| card.id == id)
+        {
+            Some(card) if card.outcome.is_none() => {
+                card.kind = kind;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Folds the card to `outcome` ("You allowed it", "Not answered", …). False if there's no
+    /// open card of that id.
+    pub fn answer_setup_card(&mut self, id: u64, outcome: &str) -> bool {
+        match self
+            .view
+            .state
+            .setup_cards
+            .iter_mut()
+            .find(|card| card.id == id)
+        {
+            Some(card) if card.outcome.is_none() => {
+                card.outcome = Some(outcome.to_string());
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The events since the last call, oldest first.

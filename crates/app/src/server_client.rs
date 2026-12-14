@@ -159,6 +159,14 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
+    /// A catalog tool needs what only the app can do (`design/agent-control-everything`).
+    AppCall {
+        call_id: u64,
+        call: agentz_protocol::setup::AppCall,
+        from: agentz_protocol::setup::ToolOrigin,
+    },
+    /// The server's activity log changed ([`Event::ActivityChanged`]).
+    ActivityChanged,
 }
 
 pub struct ServerClient {
@@ -562,6 +570,13 @@ impl ServerClient {
         self.connection
             .as_ref()
             .map(|connection| connection.welcome().server_version.as_str())
+    }
+
+    /// The hostname of the machine the server runs on, which its setup cards name.
+    pub fn hostname(&self) -> Option<&str> {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.welcome().machine.hostname.as_str())
     }
 
     /// Stops the machine's server. The connection drops, and reconnecting starts the server

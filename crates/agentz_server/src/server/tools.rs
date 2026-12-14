@@ -18,8 +18,11 @@
 //! delete threads or answer permission requests, which stay with the user. Mutations take an optional `clientRequestId`, so a retry returns the
 //! first answer instead of doing the work again.
 
+mod activity;
+mod app_calls;
 mod artifact_tools;
 mod background_wait;
+mod catalog;
 mod commands;
 mod definitions;
 mod delegation;
@@ -29,6 +32,7 @@ mod launch;
 mod pending_requests;
 mod project_tools;
 mod relay;
+mod setup;
 mod task_holds;
 mod tasks;
 mod terminals;
@@ -36,12 +40,15 @@ mod threads;
 mod usage;
 mod workspaces;
 
+pub(super) use activity::Activities;
+pub(super) use app_calls::AppCalls;
 use definitions::definitions;
 use delegation::{Delegated, Delegation};
 pub(super) use fusion::fusion_sidekick_pick;
 use launch::LaunchSpec;
 use relay::RemoteDelegation;
 pub(super) use relay::{REMOTE_TASK_POLL_INTERVAL, Relays};
+pub(super) use setup::SetupState;
 pub(super) use tasks::interrupt_unfinished_tasks;
 
 use std::collections::VecDeque;
@@ -211,20 +218,31 @@ pub(super) const CHAT_RELAYED_TOOLS: [&str; 8] = [
 
 /// A typed failure, with t3code's `OrchestratorMcpFailure` codes.
 #[derive(Debug)]
-struct Failure {
+pub(in crate::server) struct Failure {
     code: &'static str,
     message: String,
+    /// The tool's input schema, with invalid-argument failures so the call can be fixed.
+    schema: Option<Value>,
 }
 
 fn failure(code: &'static str, message: impl Into<String>) -> Failure {
     Failure {
         code,
         message: message.into(),
+        schema: None,
     }
 }
 
 fn invalid(message: impl Into<String>) -> Failure {
     failure("invalid_request", message)
+}
+
+fn invalid_with_schema(message: impl Into<String>, schema: Value) -> Failure {
+    Failure {
+        code: "invalid_request",
+        message: message.into(),
+        schema: Some(schema),
+    }
 }
 
 enum Step {
@@ -258,6 +276,8 @@ impl Server {
         name: String,
         arguments: Value,
     ) {
+        // Whether the caller holds the session's credential, before it resolves to its thread.
+        let authenticated = matches!(&caller, ToolCaller::Session(_));
         let caller = match self.resolve_caller(&caller) {
             Ok(caller) => caller,
             Err(failure) => {
@@ -265,6 +285,9 @@ impl Server {
                 return self.send_tool_result(client, id, tool_result(Err(failure)));
             }
         };
+        if catalog::is_catalog_tool(&name) {
+            return self.call_catalog(client, id, caller, authenticated, &name, &arguments);
+        }
         let outcome = self.run_tool(caller, &name, &arguments, false);
         self.settle_tool_call(client, id, caller, name, arguments, outcome);
     }
@@ -843,10 +866,16 @@ fn tool_result(result: Result<Value, Failure>) -> ToolResult {
             value,
             is_error: false,
         },
-        Err(failure) => ToolResult {
-            value: json!({"code": failure.code, "message": failure.message}),
-            is_error: true,
-        },
+        Err(failure) => {
+            let mut value = json!({"code": failure.code, "message": failure.message});
+            if let Some(schema) = failure.schema {
+                value["inputSchema"] = schema;
+            }
+            ToolResult {
+                value,
+                is_error: true,
+            }
+        }
     }
 }
 
@@ -969,14 +998,22 @@ fn timestamp(time: SystemTime) -> String {
 
 impl Server {
     /// The tools for `tools/list`, the design tool's description ending with the caller's
-    /// project's design defaults.
+    /// project's design defaults. A Claude caller is given the catalog's actions as ordinary
+    /// tools too; every other agent finds them through `agentz_tool_search`.
     pub(super) fn tool_definitions(&self, caller: Option<ToolCaller>) -> Value {
-        let project_id = caller
-            .and_then(|caller| self.resolve_caller(&caller).ok())
-            .and_then(|caller| caller.project_id);
-        definitions(
+        let caller = caller.and_then(|caller| self.resolve_caller(&caller).ok());
+        let project_id = caller.and_then(|caller| caller.project_id);
+        let mut tools = definitions(
             &self.artifacts.design_defaults(project_id),
             self.native_subagents,
-        )
+        );
+        let is_claude = caller
+            .and_then(|caller| caller.thread_id)
+            .and_then(|thread_id| self.projects.thread(thread_id))
+            .is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp"));
+        if is_claude && let Some(list) = tools.as_array_mut() {
+            list.extend(catalog::catalog_definitions());
+        }
+        tools
     }
 }

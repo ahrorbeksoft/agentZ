@@ -35,6 +35,7 @@ use crate::sound::{self, Sound};
 mod account_settings;
 mod account_sync;
 mod accounts;
+mod activity;
 mod agents;
 mod fusion;
 mod general;

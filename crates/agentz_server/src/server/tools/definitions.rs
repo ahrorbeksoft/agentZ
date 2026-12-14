@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{
     MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
-    MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, commands,
+    MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, catalog, commands,
     project_tools, relay, terminals, usage,
 };
 
@@ -419,6 +419,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         tools.extend(project_tools::definitions());
         tools.extend(artifact_tools::definitions(design_defaults));
         tools.extend(usage::definitions());
+        tools.extend(catalog::wrapper_definitions());
         let machine = json!({
             "type": "string",
             "maxLength": 256,
@@ -480,5 +481,17 @@ mod tests {
             })
             .collect();
         assert_eq!(defined, AGENTZ_TOOLS.to_vec());
+    }
+
+    /// The ordinary declared tools plus the catalog wrappers stay inside the tools/list
+    /// bound — the deferred catalog definitions themselves are covered separately and grow.
+    #[test]
+    fn the_declared_tools_fit_the_budget() {
+        let definitions = super::definitions(&Default::default(), true);
+        let bytes = serde_json::to_string(&definitions).expect("JSON").len();
+        assert!(
+            bytes <= crate::server::tools::catalog::DECLARED_LIMIT,
+            "the declared tools take {bytes} bytes"
+        );
     }
 }

@@ -114,6 +114,32 @@ pub struct TitleProviderInfo {
     pub models: Vec<TitleModel>,
 }
 
+/// A partial title-generation change (`SharedCall::SetTitleGeneration`): a field left out
+/// keeps what the destination has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TitleGenerationPatch {
+    pub enabled: Option<bool>,
+    pub provider: Option<TitleProvider>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl TitleGenerationPatch {
+    /// `base` with the fields the patch sets.
+    pub fn applied_to(&self, base: &TitleGeneration) -> TitleGeneration {
+        TitleGeneration {
+            enabled: self.enabled.unwrap_or(base.enabled),
+            provider: self
+                .provider
+                .clone()
+                .unwrap_or_else(|| base.provider.clone()),
+            model: self.model.clone().or_else(|| base.model.clone()),
+            effort: self.effort.clone().or_else(|| base.effort.clone()),
+        }
+    }
+}
+
 /// The machine's setting, with the providers it has, for Settings › Thread titles.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TitleGenerationState {

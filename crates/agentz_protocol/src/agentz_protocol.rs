@@ -36,6 +36,7 @@ pub mod network;
 mod prompts;
 mod request;
 pub mod server_status;
+pub mod setup;
 pub mod skills;
 pub mod spaces;
 pub mod storage;
@@ -56,7 +57,8 @@ pub use messages::{
 pub use prompts::{DirectoryEntry, DirectoryListing, FileEntry, FileListing, PromptPart};
 pub use request::{AgentSettingsChange, Request};
 pub use tool_calls::{
-    PeerCheckout, PeerCheckouts, PeerMachine, Peers, RelayToolCall, ToolCaller, ToolResult,
+    PeerCheckout, PeerCheckouts, PeerMachine, Peers, RelayToolCall, TOOL_TOKEN_VARIABLE,
+    ToolCaller, ToolResult,
 };
 
 /// Threads are named by it throughout the protocol, so clients that don't otherwise use

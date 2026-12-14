@@ -167,6 +167,8 @@ pub enum Response {
     },
     /// [`Request::ThreadMarkdown`]'s answer.
     ThreadMarkdown(String),
+    /// [`Request::Activity`]'s answer: what agents changed, newest last.
+    Activity(Vec<crate::setup::Activity>),
     /// The titles of the threads whose turns are running.
     TurnsRunning(Vec<String>),
     /// [`crate::Request::HandOff`] on a server that can't hand off: updating restarts it,
@@ -267,6 +269,15 @@ pub enum Event {
     Network(crate::network::NetworkStatus),
     /// A tool call for one of the client's other machines, from [`Request::SetPeers`].
     RelayToolCall(RelayToolCall),
+    /// A catalog tool needs what only the app can do: [`crate::setup::AppCall`]. The app
+    /// answers with [`Request::AppCallResult`].
+    AppCall {
+        call_id: u64,
+        call: crate::setup::AppCall,
+        from: crate::setup::ToolOrigin,
+    },
+    /// The activity log gained an entry ([`Request::Activity`]); a page showing it refreshes.
+    ActivityChanged,
     /// What a page this server serves needs from one of the client's other machines, by its
     /// name in [`Request::SetPeers`]: [`Request::ArtifactRelayed`] answers it.
     RelayArtifact {

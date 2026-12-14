@@ -51,6 +51,7 @@ mod registry_store;
 mod save_layout_modal;
 mod server_client;
 mod settings_page;
+mod setup_card;
 mod shared_settings;
 mod sheet_header;
 mod shell;

@@ -21,7 +21,11 @@ async fn network(client: &mut TestClient, request: NetworkRequest) -> NetworkRes
 }
 
 /// Turns the switches on, the listener on 127.0.0.1, and returns its port.
-async fn listen(server: &TestServer, client: &mut TestClient, settings: NetworkSettings) -> u16 {
+pub(super) async fn listen(
+    server: &TestServer,
+    client: &mut TestClient,
+    settings: NetworkSettings,
+) -> u16 {
     server
         .handle
         .on_server(|server| server.network_for_test().listen_on_loopback_for_test())
@@ -46,7 +50,7 @@ async fn create_pairing(client: &mut TestClient) -> PairingOffer {
     }
 }
 
-const THIS_NETWORK: NetworkSettings = NetworkSettings {
+pub(super) const THIS_NETWORK: NetworkSettings = NetworkSettings {
     this_network: true,
     tailscale: false,
     browsers: false,
@@ -61,7 +65,7 @@ const BROWSERS: NetworkSettings = NetworkSettings {
     https_exit: false,
 };
 
-async fn connect_app(
+pub(super) async fn connect_app(
     port: u16,
     fingerprint: Option<&str>,
     hello: NetworkHello,
@@ -78,7 +82,7 @@ async fn connect_app(
     Ok(connected)
 }
 
-fn pair(code: &str) -> NetworkHello {
+pub(super) fn pair(code: &str) -> NetworkHello {
     NetworkHello::Pair {
         code: code.to_string(),
         name: "Studio".into(),

@@ -119,6 +119,7 @@ async fn combined_projects_show_how_their_copy_stands() {
     client
         .ok(Request::SetPeers(Peers {
             this_machine: "mac".into(),
+            is_remote: false,
             machines: vec![PeerMachine {
                 name: "devbox".into(),
                 online: true,

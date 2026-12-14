@@ -120,13 +120,15 @@ impl AgentView {
                     _ => None,
                 };
                 let dividers = self.render_fork_dividers(entry_index, cx);
-                if images.is_none() && dividers.is_empty() {
+                let outcomes = self.render_setup_outcomes(entry_index..entry_index + 1, cx);
+                if images.is_none() && dividers.is_empty() && outcomes.is_empty() {
                     element
                 } else {
                     v_flex()
                         .w_full()
                         .child(element)
                         .children(images.map(|images| div().mx_5().pb_1().child(images)))
+                        .children(outcomes)
                         .children(dividers)
                         .into_any_element()
                 }
@@ -135,12 +137,14 @@ impl AgentView {
             Row::Group(group) => {
                 let element = self.render_group(&group, window, cx);
                 let dividers = self.render_fork_dividers(group.entries.end - 1, cx);
-                if dividers.is_empty() {
+                let outcomes = self.render_setup_outcomes(group.entries.clone(), cx);
+                if dividers.is_empty() && outcomes.is_empty() {
                     element
                 } else {
                     v_flex()
                         .w_full()
                         .child(element)
+                        .children(outcomes)
                         .children(dividers)
                         .into_any_element()
                 }
@@ -244,6 +248,7 @@ impl AgentView {
                 .filter(|card| !card.read(cx).is_for_request())
                 .map(|card| div().px_5().py_1p5().child(card.clone()).into_any_element()),
         );
+        rows.extend(self.render_open_setup_cards());
         // What the agent left running ends the conversation, as in t3code.
         rows.extend(self.render_background_work_line(cx));
         rows
@@ -324,6 +329,7 @@ impl AgentView {
                 .map_or(tail, |index| self.entry_row(index))
         });
         let elsewhere = (!self.blocked_subthreads.is_empty()
+            || self.has_open_setup_card()
             || self.elicitation_cards.iter().any(|card| {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()

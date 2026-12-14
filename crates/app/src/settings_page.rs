@@ -12,6 +12,7 @@ mod account_limits;
 mod account_sync;
 mod accounts_menu;
 mod accounts_tab;
+mod activity;
 mod agent_defaults;
 mod agent_env;
 mod agent_models;
@@ -177,6 +178,8 @@ enum Section {
     Agents,
     Skills,
     McpServers,
+    /// What agents changed through agentZ's tools, on every machine.
+    Activity,
     Machines,
     /// A machine's network access (design/network-access topic 4 B).
     Sharing,
@@ -248,6 +251,7 @@ pub struct SettingsPage {
     storage_page: storage::StoragePage,
     sharing_page: network_access::SharingPage,
     permissions: permissions::PermissionsState,
+    activity: activity::ActivityPage,
     nav_scroll: ScrollHandle,
     /// The open section's rows, a list as Zed's settings pages are: laying out a page whole
     /// made each frame of a scroll slow (taffy measures every row again at each level of
@@ -370,6 +374,7 @@ impl SettingsPage {
             storage_page: storage::StoragePage::default(),
             sharing_page: network_access::SharingPage::default(),
             permissions: permissions::PermissionsState::default(),
+            activity: activity::ActivityPage::default(),
             nav_scroll: ScrollHandle::new(),
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
@@ -484,6 +489,11 @@ impl SettingsPage {
         self.mcp_server_error = None;
         self.storage_page.error = None;
         self.sharing_page.error = None;
+        if section == Section::Activity {
+            self.open_activity(cx);
+        } else {
+            self.close_activity();
+        }
         if section == Section::Permissions {
             self.open_permissions(window, cx);
         }
@@ -578,6 +588,10 @@ impl SettingsPage {
             Section::McpServers => (
                 self.mcp_servers_header(window, cx),
                 self.render_mcp_servers(window, cx),
+            ),
+            Section::Activity => (
+                PageHeader::new("Activity"),
+                self.render_activity(window, cx),
             ),
             Section::Machines => (self.machines_header(cx), self.render_machines(cx)),
             Section::Sharing => (

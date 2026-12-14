@@ -58,6 +58,7 @@ mod rendered_markdown;
 mod reply_footer;
 mod send_button;
 mod sending;
+mod setup_cards;
 mod side_thread;
 mod subagents;
 pub(crate) mod subthreads;
@@ -395,6 +396,8 @@ pub enum AgentViewEvent {
     OpenAgentModels {
         agent_id: AgentId,
     },
+    /// A tool row's link to the setting an agent changed, on the thread's machine.
+    OpenSettingsPlace(agentz_protocol::setup::SettingsPlace),
 }
 
 /// One placeholder in every state, as t3code's composer has (PR #24865); a login the agent needs
@@ -598,6 +601,10 @@ pub struct AgentView {
     login_dialog: Option<(Entity<LoginDialog>, Subscription)>,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
+    /// The server's open setup cards on this thread.
+    setup_cards: Vec<Entity<crate::setup_card::SetupCardView>>,
+    /// The answered cards whose rows were remeasured for their folded line.
+    folded_setup_cards: Vec<u64>,
     /// The header title's menu: Pin, Rename, Regenerate Title, Archive, Delete.
     title_menu: PopoverMenuHandle<ContextMenu>,
     /// The who-answers chip's picker, which ⌥⌘/ opens.
@@ -706,6 +713,7 @@ impl AgentView {
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+                this.sync_setup_cards(cx);
                 this.schedule_find_rescan(cx);
                 cx.notify();
             }),
@@ -886,6 +894,8 @@ impl AgentView {
             login,
             login_dialog: None,
             elicitation_cards: Vec::new(),
+            setup_cards: Vec::new(),
+            folded_setup_cards: Vec::new(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             open_model_picker: Rc::default(),
@@ -938,6 +948,7 @@ impl AgentView {
         this.sync_entries(cx);
         let thread = this.thread.clone();
         sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+        this.sync_setup_cards(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
         this

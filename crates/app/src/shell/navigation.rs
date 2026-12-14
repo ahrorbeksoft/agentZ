@@ -60,6 +60,20 @@ impl Shell {
         }
     }
 
+    /// The setting an agent changed, from its tool row.
+    pub(super) fn open_settings_place(
+        &mut self,
+        machine: MachineId,
+        place: &agentz_protocol::setup::SettingsPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| page.show_place(machine, place, window, cx));
+        }
+    }
+
     /// Cmd-J with focus outside the thread view (the Changes panel, the sidebar): the open
     /// thread's terminal. With focus inside, the thread view handles it first.
     pub(super) fn toggle_terminal_drawer(
@@ -361,6 +375,9 @@ impl Shell {
                 ),
                 AgentViewEvent::OpenAgentModels { agent_id } => {
                     this.open_agent_models(key.machine, agent_id, window, cx)
+                }
+                AgentViewEvent::OpenSettingsPlace(place) => {
+                    this.open_settings_place(key.machine, place, window, cx)
                 }
                 AgentViewEvent::Replaced { thread, draft } => {
                     this.open_thread(*thread, window, cx);

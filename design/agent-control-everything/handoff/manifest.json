@@ -1,0 +1,82 @@
+[
+ {
+  "file": "waiting-C",
+  "w": 560,
+  "h": 540
+ },
+ {
+  "file": "agent-login-A",
+  "w": 560,
+  "h": 470
+ },
+ {
+  "file": "mcp-signin-A",
+  "w": 560,
+  "h": 440
+ },
+ {
+  "file": "confirm-B",
+  "w": 560,
+  "h": 520
+ },
+ {
+  "file": "declined-C",
+  "w": 560,
+  "h": 400
+ },
+ {
+  "file": "elsewhere-A",
+  "w": 560,
+  "h": 460
+ },
+ {
+  "file": "surface-D",
+  "w": 700,
+  "h": 330
+ },
+ {
+  "file": "instructions-A",
+  "w": 760,
+  "h": 250
+ },
+ {
+  "file": "app-side-A",
+  "w": 560,
+  "h": 260
+ },
+ {
+  "file": "policy-A",
+  "w": 860,
+  "h": 18
+ },
+ {
+  "file": "remember-A",
+  "w": 700,
+  "h": 340
+ },
+ {
+  "file": "who-C",
+  "w": 700,
+  "h": 360
+ },
+ {
+  "file": "injection-A",
+  "w": 700,
+  "h": 480
+ },
+ {
+  "file": "log-C",
+  "w": 640,
+  "h": 170
+ },
+ {
+  "file": "cli-A",
+  "w": 760,
+  "h": 90
+ },
+ {
+  "file": "secret-args-A",
+  "w": 700,
+  "h": 400
+ }
+]

@@ -16,6 +16,10 @@ use crate::Request;
 pub struct Peers {
     /// What the app calls this server's machine.
     pub this_machine: String,
+    /// The app runs on another device than this server: changes it makes for the server —
+    /// like the app's own settings — are a remote's, which the user always confirms.
+    #[serde(default)]
+    pub is_remote: bool,
     pub machines: Vec<PeerMachine>,
     /// For each project here that the app combines with projects on other machines, those.
     pub checkouts: Vec<PeerCheckouts>,
@@ -56,10 +60,16 @@ pub struct RelayToolCall {
     pub arguments: serde_json::Value,
 }
 
+/// The environment variable that carries a session's tool credential to its agent's shell, for
+/// `agentz-server call` run there to pass as [`ToolCaller::Session`]. The bridge and
+/// MCP-over-ACP carry the same credential their own way.
+pub const TOOL_TOKEN_VARIABLE: &str = "AGENTZ_TOOL_TOKEN";
+
 /// Who is calling a tool, which decides the project it may manage.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToolCaller {
-    /// The credential the MCP bridge got with its agent's session.
+    /// The credential the agent's session was given: the MCP bridge's `AGENTZ_MCP_TOKEN`, the
+    /// server id of its MCP-over-ACP server, or the shell's [`TOOL_TOKEN_VARIABLE`].
     Session(String),
     /// A thread, as the CLI knows it from `AGENTZ_THREAD_ID`.
     Thread(ThreadId),
