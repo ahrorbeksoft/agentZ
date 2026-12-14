@@ -474,4 +474,16 @@ mod tests {
             .collect();
         assert_eq!(defined, AGENTZ_TOOLS.to_vec());
     }
+
+    /// The ordinary declared tools plus the catalog wrappers stay inside the tools/list
+    /// bound — the deferred catalog definitions themselves are covered separately and grow.
+    #[test]
+    fn the_declared_tools_fit_the_budget() {
+        let definitions = super::definitions(&Default::default(), true);
+        let bytes = serde_json::to_string(&definitions).expect("JSON").len();
+        assert!(
+            bytes <= crate::server::tools::catalog::DECLARED_LIMIT,
+            "the declared tools take {bytes} bytes"
+        );
+    }
 }

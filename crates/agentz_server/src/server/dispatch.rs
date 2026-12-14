@@ -283,6 +283,21 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::UndoActivity(activity_id),
+            } => self.undo_activity(client, id, activity_id),
+            Input::Request {
+                client,
+                id,
+                request:
+                    Request::RunApprovedTool {
+                        from,
+                        name,
+                        arguments,
+                    },
+            } => self.run_approved_tool(client, id, from, name, arguments),
+            Input::Request {
+                client,
+                id,
                 request: Request::BrowseDirectories { partial_path },
             } => self.spawn_then(
                 async move {
@@ -314,6 +329,7 @@ impl Server {
                 self.clients.remove(&client);
                 self.network.client_gone(client);
                 self.relays.client_gone(client);
+                self.app_calls_client_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
@@ -883,6 +899,9 @@ impl Server {
             Request::SetTitleGeneration(settings) => self.set_title_generation(settings),
             Request::SetPeers(peers) => {
                 self.client(client)?;
+                // The peers list is the app's relay registry: only it registers, so no
+                // other kind can make itself the relay calls land on.
+                anyhow::ensure!(self.client_is_app(client), "only the app sends its peers");
                 self.relays.set_peers(client, peers);
                 // A project just combined shows how it stands without waiting for the next read.
                 self.refresh_copy_statuses();
@@ -988,11 +1007,20 @@ impl Server {
                 thread_id,
                 id,
                 answer,
-            } => self.answer_setup_card(thread_id, id, answer),
+            } => self.answer_setup_card(client, thread_id, id, answer),
+            Request::AppCallResult { call_id, result } => {
+                self.finish_app_call(client, call_id, result);
+                Ok(Response::Ok)
+            }
+            Request::Activity { since } => Ok(Response::Activity(self.activities.since(since))),
             Request::ReplacedEntries { .. }
             | Request::Network(_)
             | Request::BrowserFiles(_)
-            | Request::AccountSync(_) => Err(anyhow!("this request is handled before the others")),
+            | Request::AccountSync(_)
+            | Request::UndoActivity(_)
+            | Request::RunApprovedTool { .. } => {
+                Err(anyhow!("this request is handled before the others"))
+            }
         }
     }
 

@@ -23,6 +23,7 @@ use crate::spaces_view::PaneKey;
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
+mod app_calls;
 mod found;
 mod login_pushes;
 pub(crate) mod network_exits;
@@ -486,6 +487,12 @@ impl Machines {
                     ServerClientEvent::RelayToolCall(call) => {
                         this.relay_tool_call(client, call.clone(), cx)
                     }
+                    ServerClientEvent::AppCall {
+                        call_id,
+                        call,
+                        from,
+                    } => this.app_call(client.clone(), *call_id, call.clone(), from.clone(), cx),
+                    ServerClientEvent::ActivityChanged => {}
                     ServerClientEvent::PaneNeedsAttention(pane, status) => {
                         cx.emit(MachinesEvent::PaneNeedsAttention(
                             PaneKey {

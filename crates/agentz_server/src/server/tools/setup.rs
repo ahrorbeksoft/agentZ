@@ -11,20 +11,22 @@ use agentz_protocol::thread::{Entry, SetupAnswer, SetupCard, SetupKind, ThreadVi
 use agentz_protocol::{ConnectionId, Response};
 use collections::HashMap;
 use projects::{ThreadCreator, ThreadId};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::catalog;
 use super::{ClientId, Failure, Server, failure, tool_result};
 
 /// What the action does with its result once it ran.
 pub(in crate::server) type Finish = Box<dyn FnOnce(&mut Server, Result<Value, Failure>) + Send>;
 /// Starts the action with its `Finish`, once the user allowed it.
 pub(in crate::server) type Start = Box<dyn FnOnce(&mut Server, Finish) + Send>;
+/// The call a card answers when it ends, if one still waits: undo cards answer the undo
+/// request as they go up, and the thread hears of the answer through its notice instead.
+pub(in crate::server) type Waiting = Option<(ClientId, u64)>;
 
 /// A card a call waits on, or that outlived its call.
 pub(in crate::server) struct PendingSetup {
     /// The tool call still waiting on the card; taken when its wait is up.
-    pub waiting: Option<(ClientId, u64)>,
+    pub waiting: Waiting,
     /// What the card asks, for the waiting answer and the late wake.
     pub title: String,
     /// The card's kind, which its answers must fit.
@@ -72,17 +74,43 @@ impl Default for SetupState {
 }
 
 impl Server {
-    /// Raises the card an `Asks` action waits on — refused when the user already declined this
-    /// tool on this target and hasn't had a real say since — and holds the call's answer.
+    /// Raises the card an `Asks` action waits on — `title`, `lines` and `target` already
+    /// spelled out by the action — refused when the user already declined this tool on this
+    /// target and hasn't had a real say since. An open card for the same ask isn't raised
+    /// again: the caller waiting on the duplicate hears it's `waiting_for_user` on the card
+    /// already up.
+    #[expect(clippy::too_many_arguments)]
     pub(in crate::server) fn raise_setup_card(
         &mut self,
         thread_id: ThreadId,
         tool: &'static str,
-        arguments: &Map<String, Value>,
+        title: String,
+        lines: Vec<String>,
+        target: String,
         start: Start,
-        waiting: (ClientId, u64),
+        waiting: Waiting,
     ) -> Result<(), Failure> {
-        let target = catalog::card_target(tool, arguments);
+        let duplicate = self.setup.pending.iter().find_map(|(key, pending)| {
+            (key.0 == thread_id
+                && pending.tool == tool
+                && pending.target == target
+                && pending.start.is_some())
+            .then_some(key.1)
+        });
+        if let (Some((client, call)), Some(card_id)) = (waiting, duplicate) {
+            // The ask is already up; a second call waits on it rather than raising another.
+            self.send_tool_result(
+                client,
+                call,
+                tool_result(Ok(json!({
+                    "status": "waiting_for_user",
+                    "threadId": thread_id.0,
+                    "cardId": card_id,
+                    "tool": tool,
+                }))),
+            );
+            return Ok(());
+        }
         if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
             && self.refusal_still_stands(thread_id, refusal)
         {
@@ -91,12 +119,6 @@ impl Server {
                 "The user declined this; ask them first.",
             ));
         }
-        let Some((title, lines)) = catalog::card(tool, arguments) else {
-            return Err(failure(
-                "orchestration_error",
-                format!("{tool} asks for no card."),
-            ));
-        };
         let id = self.setup.next_id;
         self.setup.next_id += 1;
         let thread = self.threads.get(&thread_id);
@@ -124,7 +146,7 @@ impl Server {
         self.setup.pending.insert(
             (thread_id, id),
             PendingSetup {
-                waiting: Some(waiting),
+                waiting,
                 title,
                 kind,
                 tool,
@@ -139,15 +161,20 @@ impl Server {
         Ok(())
     }
 
-    /// The user's answer to a card: the first one wins; a later one, or one that doesn't fit
-    /// the card's kind, is an error. `Allow` runs the action; the declines fold the card and
-    /// refuse a retry until the user's next real message.
+    /// The user's answer to a card — only an app client gives one, the others have no user
+    /// to ask: the first one wins; a later one, or one that doesn't fit the card's kind, is
+    /// an error. `Allow` runs the action; the declines fold the card and refuse a retry
+    /// until the user's next real message.
     pub(in crate::server) fn answer_setup_card(
         &mut self,
+        client: ClientId,
         thread_id: ThreadId,
         card_id: u64,
         answer: SetupAnswer,
     ) -> anyhow::Result<Response> {
+        if !self.client_is_app(client) {
+            anyhow::bail!("only the app answers setup cards");
+        }
         let key = (thread_id, card_id);
         let Some(kind) = self
             .setup

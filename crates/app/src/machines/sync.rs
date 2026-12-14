@@ -392,6 +392,7 @@ impl Machines {
             let machine = client.read(cx).machine();
             let peers = Peers {
                 this_machine: self.label(machine, cx).to_string(),
+                is_remote: machine != MachineId::Local,
                 machines: machines
                     .iter()
                     .filter(|(other, _, _)| *other != machine)

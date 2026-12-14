@@ -281,6 +281,10 @@ pub(crate) struct Server {
     tool_results: ToolResults,
     /// The setup cards catalog tools raised for the user to answer.
     setup: tools::SetupState,
+    /// Catalog calls the app answers for this server (`tools/app_calls.rs`).
+    app_calls: tools::AppCalls,
+    /// The log of the changes the catalog made (`tools/activity.rs`).
+    activities: tools::Activities,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,

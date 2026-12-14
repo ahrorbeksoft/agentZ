@@ -117,6 +117,8 @@ impl Server {
             .log_err()
             .unwrap_or_default();
         let artifacts = ArtifactStore::load(&data_dir);
+        // The log of the catalog's changes (`tools/activity.rs`).
+        let activities = tools::Activities::load(data_dir.join("activity.jsonl"));
         let transcript_saver = transcripts::TranscriptSaver::new(data_dir.clone());
         let attachment_writer = agent_thread::AttachmentWriter::start();
         // A handed-over socket keeps the port open links name; binding it again would fail
@@ -186,6 +188,8 @@ impl Server {
             queues,
             tool_results: ToolResults::default(),
             setup: tools::SetupState::default(),
+            app_calls: tools::AppCalls::default(),
+            activities,
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.snapshot(),

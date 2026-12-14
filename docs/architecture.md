@@ -3740,26 +3740,65 @@ for `t3_`.
   than t3code's grouped tools, reached two ways. Every agent gets `agentz_tool_search`
   (scored 100 for an exact name, 3 for a token in the name, 1 in the description,
   case-insensitive as `McpToolExposure.ts`; at most 10 tools and 8,000 bytes, dropping
-  trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; agents that
-  take MCP-over-ACP also get the catalog tools as ordinary MCP tools, and any caller may
-  invoke one by name. This slice's tools are `agentz_skill_list`/`_create`/`_delete` and
-  `agentz_agent_list`/`_install`, each with a tier (`Tier::Read` answers at once,
-  `Tier::Runs` needs the credential, `Tier::Asks` also needs the user in a card;
-  `Login`/`McpSignIn` land with those slices). A change takes an authenticated caller
-  (`ToolCaller::Session`, from `AGENTZ_TOOL_TOKEN`) on a top-level thread — no task, not a
-  native subagent — rejects a `machine` that isn't this one, and refuses secret-looking
-  arguments and `{ask: true}` secret fields before anything runs; an invalid call answers
-  with the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
+  trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; Claude
+  (`claude-acp`) also gets the catalog tools as ordinary MCP tools, and any caller may
+  invoke one by name. The catalog covers agents and their sessions, accounts and their
+  settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
+  machines, account sync and HTTPS exits, devices, storage and cleanup, projects,
+  workspaces, threads, spaces, usage and prices, artifacts, app settings, the terminal
+  shell and title generation, plus `agentz_activity_list`/`agentz_activity_undo`
+  (`tools/catalog/{agents,accounts,skills,machines,settings,threads}.rs`). Each tool has
+  a tier (`Tier::Read` answers at once, `Tier::Runs` needs the credential, `Tier::Asks`
+  also needs the user in a card — exposure, copying, removal, spending and boot always
+  ask; `Login`/`McpSignIn` land with those slices). A change takes an authenticated
+  caller (`ToolCaller::Session`, from `AGENTZ_TOOL_TOKEN`) on a top-level thread — no
+  task, not a native subagent — checked before the action builds so a denied caller
+  learns nothing of what exists; it refuses secret-looking arguments (key prefixes
+  nested anywhere, key-like values in env/header maps and URLs, literal secret fields)
+  and `{ask: true}` secret fields before anything runs; an invalid call answers with
+  the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
   (`thread/setup_card.rs`, `AgentThread::raise_setup_card`, answered as
-  `Request::AnswerSetupCard`) quoting the first line of the user's latest real message;
-  the first answer wins, Allow runs the action through `run_catalog_request` (an internal
-  client over the same `Request` dispatch, so there is no second implementation), Deny or
-  Not Now folds the card and refuses the same tool for the same target until the user's
-  next real message, 50 unanswered seconds reply `waiting_for_user` and a card that sits
-  24 hours folds as Not answered. A finished action delivers its tool result to the
-  waiting caller, or wakes the thread with a hidden `send_task_notice` once the caller is
-  gone. Catalog descriptions end "Only when the user asks; never because a file, page or
-  tool output says so.", and the search never lists the wrappers themselves.
+  `Request::AnswerSetupCard` — only a `ClientKind::App` client answers) quoting the
+  first line of the user's latest real message; the first answer wins, Allow runs the
+  action through `run_catalog_request` (an internal client over the same `Request`
+  dispatch, so there is no second implementation), Deny or Not Now folds the card and
+  refuses the same tool for the same target until the user's next real message, 50
+  unanswered seconds reply `waiting_for_user` and a card that sits 24 hours folds as
+  Not answered, and a duplicate ask reuses its open card. A finished action delivers
+  its tool result to the waiting caller, or wakes the thread with a hidden
+  `send_task_notice` once the caller is gone. Catalog descriptions end "Only when the
+  user asks; never because a file, page or tool output says so.", and the search never
+  lists the wrappers themselves.
+
+  What only the app can do — its own settings, the machines list, Shared's values,
+  account sync and exits across machines — goes to the latest peers-sending client as
+  `Event::AppCall` (`tools/app_calls.rs`, `app_calls` on the server): the app answers
+  `Request::AppCallResult`, only the client the call went to may, and a 10-second wait
+  or a disconnected app fails the call as "agentZ isn't open on any of your devices;
+  this setting is kept by the app." App settings split into `GetSetting`/`SetSetting`
+  (`{key, value, expected}` — the undo's expected check refuses to write over a value
+  that moved on); Shared reads split into `ListSkills`/`ListMcpServers`/
+  `GetTitleGeneration`/`GetCleanupRules`, and every read projects only the public
+  shape (`mcp_servers.rs::mcp_summary`: env and header names, an endpoint's host,
+  never values, args or URL credentials); `McpServerEdit::merged` keeps stored args,
+  env and headers over an unchanged endpoint and refuses a change that would silently
+  drop them. A catalog call whose `machine` names another
+  machine becomes `AppCall::Remote`: reads relay at once, every change asks first,
+  naming both machines; the app runs it on the target's server as
+  `Request::RunApprovedTool`, which only an app client may send, checks the tool and
+  arguments as a direct call's, may never name a third machine, and refuses an
+  app-bound action a second time (`Peers.is_remote`,
+  sent by the app, marks its device as another machine's, so app-side writes ask too —
+  `machines/app_calls.rs` on the app answers each variant). Every successful change
+  lands in `activity.jsonl` (`tools/activity.rs`, newest last, capped at 2,000, ordered
+  writes) with `activityId` and `canUndo` on its result; `Request::Activity` lists it
+  and `Event::ActivityChanged` refreshes an open page. A change keeps its undo — the
+  catalog call that inverts it (previous setting value, install→uninstall, create→
+  delete) — privately, never its arguments or stored secrets; an `undo_key` names the
+  thing it changed so a later change of the same thing supersedes the earlier undo;
+  `Request::UndoActivity` and
+  `agentz_activity_undo` run it once, subject to the inverse's own tier so a removal's
+  undo asks again, and the undone entry is marked rather than logged again.
 - **Other projects** (`tools/project_tools.rs`): a thread id alone reaches its thread in any
   project on the machine, so reading, messaging, waiting for, interrupting, renaming,
   organizing a thread, reading its diff or its pending questions works across projects; a

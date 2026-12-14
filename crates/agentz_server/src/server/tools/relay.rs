@@ -249,6 +249,11 @@ impl Relays {
         self.latest().map(|(client, _)| client)
     }
 
+    /// What the relaying app last sent ([`Peers::is_remote`] included), when it did.
+    pub(in crate::server) fn latest_peers(&self) -> Option<&Peers> {
+        self.latest().map(|(_, peers)| peers)
+    }
+
     /// Whether the app reaches a machine of this name and it's online.
     pub(in crate::server) fn machine_online(&self, machine: &str) -> bool {
         self.latest().is_some_and(|(_, peers)| {

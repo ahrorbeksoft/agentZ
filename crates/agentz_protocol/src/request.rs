@@ -420,6 +420,28 @@ pub enum Request {
         id: u64,
         answer: crate::thread::SetupAnswer,
     },
+    /// The app's answer to an [`Event::AppCall`]: only the client the call went to may send
+    /// it.
+    AppCallResult {
+        call_id: u64,
+        result: crate::ToolResult,
+    },
+    /// Runs a catalog tool the user already approved on the machine that asked
+    /// ([`crate::setup::AppCall::Remote`]). Only the app may send it; it validates the
+    /// schema and never relays on.
+    RunApprovedTool {
+        from: crate::setup::ToolOrigin,
+        name: String,
+        arguments: serde_json::Value,
+    },
+    /// What agents changed lately, newest last: [`Response::Activity`]. `since` asks only
+    /// for entries after that id.
+    Activity {
+        since: Option<u64>,
+    },
+    /// Takes a logged change back, once: [`crate::setup::Activity`]'s `id`. App clients
+    /// only.
+    UndoActivity(u64),
     /// Stops a local server a thread started ([`projects::LocalServer`]): its job, and its
     /// process if it doesn't end in a few seconds.
     StopLocalServer {

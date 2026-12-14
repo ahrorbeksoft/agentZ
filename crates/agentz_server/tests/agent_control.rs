@@ -379,7 +379,8 @@ async fn the_catalog_runs_through_the_bridge_and_the_cli() {
                 r#"{"name": "no-token", "description": "d", "body": "b"}"#,
             ])
             .env("AGENTZ_SOCKET", socket)
-            .env("AGENTZ_THREAD_ID", thread_id.0.to_string()),
+            .env("AGENTZ_THREAD_ID", thread_id.0.to_string())
+            .env_remove("AGENTZ_TOOL_TOKEN"),
     )
     .await
     .expect("run the CLI");

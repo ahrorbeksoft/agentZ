@@ -30,6 +30,8 @@ impl Server {
         let answers = self.answer_waiting_tool_calls();
         // The setup cards' waits and expiries, before what's changed is sent.
         self.check_setup_cards();
+        // And the app calls' deadlines — a late answer fails its caller here.
+        self.check_app_calls();
         self.send_waiting_prompts();
         self.announce_finished_tasks();
         self.tell_parents_of_questions();
@@ -141,6 +143,9 @@ impl Server {
         if self.artifacts.revision() != self.artifacts_revision_sent {
             self.artifacts_revision_sent = self.artifacts.revision();
             self.broadcast(Event::Artifacts(self.artifacts_snapshot()));
+        }
+        if std::mem::take(&mut self.activities.changed) {
+            self.broadcast(Event::ActivityChanged);
         }
 
         for connection in std::mem::take(&mut self.changed_connections) {

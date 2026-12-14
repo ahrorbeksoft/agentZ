@@ -16,6 +16,10 @@ use crate::Request;
 pub struct Peers {
     /// What the app calls this server's machine.
     pub this_machine: String,
+    /// The app runs on another device than this server: changes it makes for the server —
+    /// like the app's own settings — are a remote's, which the user always confirms.
+    #[serde(default)]
+    pub is_remote: bool,
     pub machines: Vec<PeerMachine>,
     /// For each project here that the app combines with projects on other machines, those.
     pub checkouts: Vec<PeerCheckouts>,

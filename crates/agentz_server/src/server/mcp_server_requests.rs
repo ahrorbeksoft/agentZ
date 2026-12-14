@@ -33,4 +33,13 @@ impl Server {
         }
         Ok(Response::Ok)
     }
+
+    /// `mcp_servers` is private; catalog tests inject servers with marker values.
+    #[cfg(test)]
+    pub(crate) fn set_mcp_servers(
+        &mut self,
+        servers: Vec<agentz_protocol::mcp_servers::McpServer>,
+    ) {
+        self.mcp_servers = servers;
+    }
 }

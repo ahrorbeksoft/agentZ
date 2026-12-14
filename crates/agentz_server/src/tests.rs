@@ -206,6 +206,11 @@ impl TestServer {
     async fn connect(&self) -> TestClient {
         TestClient::connect(&self.handle).await
     }
+
+    /// A client that isn't the app — cards, app calls and undos aren't its.
+    async fn connect_as(&self, kind: ClientKind) -> TestClient {
+        TestClient::connect_as(&self.handle, kind).await
+    }
 }
 
 struct TestClient {
@@ -224,14 +229,26 @@ impl TestClient {
         Self::connect_with_version(server, PROTOCOL_VERSION).await
     }
 
+    async fn connect_as(server: &ServerHandle, kind: ClientKind) -> Self {
+        Self::connect_with_hello(server, PROTOCOL_VERSION, kind).await
+    }
+
     async fn connect_with_version(server: &ServerHandle, protocol_version: u32) -> Self {
+        Self::connect_with_hello(server, protocol_version, ClientKind::App).await
+    }
+
+    async fn connect_with_hello(
+        server: &ServerHandle,
+        protocol_version: u32,
+        client_kind: ClientKind,
+    ) -> Self {
         let (client, server_side) = tokio::io::duplex(1 << 20);
         server.serve(server_side);
         let (mut reader, mut writer) = tokio::io::split(client);
         let hello = ClientHello {
             protocol_version,
             client_version: "0.0.0-test".into(),
-            client_kind: ClientKind::App,
+            client_kind,
             bare: false,
             machine: None,
         };

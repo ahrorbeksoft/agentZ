@@ -18,6 +18,8 @@
 //! delete threads or answer permission requests, which stay with the user. Mutations take an optional `clientRequestId`, so a retry returns the
 //! first answer instead of doing the work again.
 
+mod activity;
+mod app_calls;
 mod artifact_tools;
 mod background_wait;
 mod catalog;
@@ -37,6 +39,8 @@ mod threads;
 mod usage;
 mod workspaces;
 
+pub(super) use activity::Activities;
+pub(super) use app_calls::AppCalls;
 use definitions::definitions;
 use delegation::{Delegated, Delegation};
 use launch::LaunchSpec;

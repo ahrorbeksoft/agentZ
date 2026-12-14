@@ -159,6 +159,14 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
+    /// A catalog tool needs what only the app can do (`design/agent-control-everything`).
+    AppCall {
+        call_id: u64,
+        call: agentz_protocol::setup::AppCall,
+        from: agentz_protocol::setup::ToolOrigin,
+    },
+    /// The server's activity log changed ([`Event::ActivityChanged`]).
+    ActivityChanged,
 }
 
 pub struct ServerClient {

@@ -5,6 +5,10 @@ use agentz_protocol::thread::SetupAnswer;
 
 use super::*;
 
+mod activity;
+mod app_calls;
+mod mappings;
+
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor
 /// (its bridge and socket are never used: the calls here run as the session's own).
 fn catalog_server() -> Option<TestServer> {
@@ -195,7 +199,7 @@ async fn changes_take_the_sessions_credential_and_a_top_level_thread() {
         .call_tool(caller.clone(), "agentz_skill_create", create.clone())
         .await;
     assert!(!created.is_error, "{}", created.value);
-    assert_eq!(created.value["status"], json!("created"));
+    assert_eq!(created.value["created"], json!("the-skill"));
 
     // A delegated task's own credential changes nothing: only top-level threads do.
     let delegated = client
@@ -333,7 +337,7 @@ async fn the_cards_allow_runs_the_change() {
     .await;
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
-    assert_eq!(result.value["status"], json!("deleted"));
+    assert_eq!(result.value["deleted"], json!("the-skill"));
     user.wait_until(|client| {
         client
             .thread(connection)
@@ -452,7 +456,7 @@ async fn a_declined_card_refuses_a_retry_until_the_user_speaks() {
     .await;
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
-    assert_eq!(result.value["status"], json!("deleted"));
+    assert_eq!(result.value["deleted"], json!("the-skill"));
 }
 
 /// A call stops waiting on its card after the wait is up: it gets `waiting_for_user`, and a
@@ -582,7 +586,7 @@ async fn agents_reach_the_catalog_on_their_acp_connection() {
     )
     .await;
     let created: Value = serde_json::from_str(&created).expect("a tool result");
-    assert_eq!(created["status"], json!("created"), "{created}");
+    assert_eq!(created["created"], json!("mock-made"), "{created}");
 
     let listed = prompt_answer(&mut client, connection, "mcp agentz_skill_list").await;
     let listed: Value = serde_json::from_str(&listed).expect("a tool result");

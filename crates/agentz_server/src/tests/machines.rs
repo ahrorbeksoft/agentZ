@@ -35,6 +35,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let there_project_id = app_there.add_project(there.project_dir.path()).await;
     let here_peers = Peers {
         this_machine: "mac".into(),
+        is_remote: false,
         machines: vec![
             PeerMachine {
                 name: "devbox".into(),
@@ -58,6 +59,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     app_there
         .ok(Request::SetPeers(Peers {
             this_machine: "devbox".into(),
+            is_remote: true,
             machines: vec![PeerMachine {
                 name: "mac".into(),
                 online: true,
@@ -406,6 +408,7 @@ async fn agents_set_up_a_project_on_another_machine() {
     // The app knows both machines, and the project is only here.
     let here_peers = move |checkouts: Vec<PeerCheckout>| Peers {
         this_machine: "mac".into(),
+        is_remote: false,
         machines: vec![PeerMachine {
             name: "devbox".into(),
             online: true,
@@ -421,6 +424,7 @@ async fn agents_set_up_a_project_on_another_machine() {
     app_there
         .ok(Request::SetPeers(Peers {
             this_machine: "devbox".into(),
+            is_remote: true,
             machines: vec![PeerMachine {
                 name: "mac".into(),
                 online: true,

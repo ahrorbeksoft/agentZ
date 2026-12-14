@@ -36,6 +36,7 @@ pub mod network;
 mod prompts;
 mod request;
 pub mod server_status;
+pub mod setup;
 pub mod skills;
 pub mod spaces;
 pub mod storage;
