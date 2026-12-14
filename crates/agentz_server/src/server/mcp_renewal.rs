@@ -253,7 +253,7 @@ impl Server {
                     tokens.refresh_token = grant.tokens.refresh_token.clone();
                 }
                 if tokens.scopes.is_empty() {
-                    tokens.scopes = grant.scopes.clone();
+                    tokens.scopes = grant.scopes;
                 }
                 renewed.scopes = tokens.scopes.clone();
                 renewed.tokens = tokens;

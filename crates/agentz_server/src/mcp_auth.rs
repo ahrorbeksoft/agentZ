@@ -138,6 +138,7 @@ pub(crate) enum Note {
 }
 
 /// The machine's MCP sign-ins: kept grants, attempts under way, and what probes learned.
+#[derive(Default)]
 pub(crate) struct SignIns {
     grants: Vec<Grant>,
     /// By server name; one attempt per server, a new Start replacing the old.
@@ -148,18 +149,6 @@ pub(crate) struct SignIns {
     /// Per server name, bumped on every config change so a late result can't apply to a
     /// newer configuration.
     generations: HashMap<String, u64>,
-}
-
-impl Default for SignIns {
-    fn default() -> Self {
-        Self {
-            grants: Vec::new(),
-            pending: HashMap::default(),
-            notes: HashMap::default(),
-            probed_fine: HashMap::default(),
-            generations: HashMap::default(),
-        }
-    }
 }
 
 impl std::fmt::Debug for SignIns {

@@ -463,7 +463,7 @@ impl Server {
                         None => (grant.tokens.access_token.clone(), "access_token"),
                     };
                     let client_id = grant.registration.client_id.clone();
-                    let client_secret = grant.registration.client_secret.clone();
+                    let client_secret = grant.registration.client_secret;
                     self.spawn_then(
                         async move {
                             mcp_auth::revoke_token(

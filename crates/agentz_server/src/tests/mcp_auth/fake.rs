@@ -122,7 +122,6 @@ impl FakeOAuth {
         let release = Arc::new(Notify::new());
         let task = tokio::spawn({
             let state = state.clone();
-            let config = config.clone();
             let release = release.clone();
             async move {
                 loop {
