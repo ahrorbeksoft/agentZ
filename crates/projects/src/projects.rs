@@ -87,6 +87,14 @@ pub struct Project {
     /// machines and other checkouts are matched by. Kept up to date by the server.
     #[serde(default)]
     pub repository: Option<RepositoryIdentity>,
+    /// "Give every agent this project's skills" (design/skills-sharing topic 3 B): the
+    /// skills its checkouts keep are linked into the folders the other installed agents
+    /// read, in the checkout itself.
+    #[serde(default)]
+    pub share_project_skills: bool,
+    /// The project skills the project's threads are told not to use (topic 13 B).
+    #[serde(default)]
+    pub kept_off_skills: Vec<String>,
 }
 
 /// t3code's `RepositoryIdentity`, from a git remote.

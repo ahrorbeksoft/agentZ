@@ -202,6 +202,14 @@ impl AgentView {
                 .agent_updates
                 .get(*mark)
                 .is_some_and(|update| update.entry > edited),
+            // A made-skill notice sits where the turn that made it ended.
+            Row::MadeSkill(mark) => self
+                .thread
+                .read(cx)
+                .state
+                .made_skills
+                .get(*mark)
+                .is_some_and(|made| made.entry > edited),
             Row::ModelChange(entry) => *entry > edited,
             Row::ReplyFooter(reply) => *reply > edited,
             Row::Head | Row::Thinking | Row::Tail => false,

@@ -182,7 +182,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 |---|---|
 | `app` | The `agentz` binary: the window and every view. Modules are listed under each feature below. The bigger views keep their feature modules in a folder beside the root file (`agent_view/`, `settings_page/`, `sidebar/`, `shell/`, `spaces_view/`, `machines/`, `server_client/`). |
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
-| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
+| `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`), the user's instructions (`instructions.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
 | `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` connects over the network, `routes.rs` picks a machine's route, `bonjour.rs` announces and browses `_agentz._tcp`, and `tailscale.rs` runs the `tailscale` CLI. In the web app, `web.rs` reaches one over a browser WebSocket instead, and only `routes.rs`'s types and `web_address.rs` build besides. |
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
@@ -391,7 +391,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `accounts/<agent id>/<account id>/` | server | An agentZ account's home: the agent's login, sessions and own settings files |
 | `accounts/<agent id>/reader/` | server | Where the agent's reader runs, with the settings it runs with |
 | `skills/<name>/` | server | agentZ's skills (Settings › Skills), each linked into every account's skills folder |
-| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
+| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu), and for one added from a repository where it came from and the update a check offered |
+| `skills-check.json` | server | When the skills' repositories were last checked for updates (once a day) |
+| `test-github/<owner>/<repo>/` | server | Test fixtures for Add from GitHub…: the only repositories the test resolver's `file`-only git can fetch |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
 | `usage-history.json` | server | What Stats' scans read of the agents' history: each history file's identity, where to read on from, and its model calls, kept 92 days; derived, so dropped and rebuilt when its version changes |
@@ -400,6 +402,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
+| `instructions.md`, `instructions.json` | server | The user's own instructions for every agent and account (Settings › Instructions): the text and the "each agent's own" switch |
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
@@ -1120,10 +1123,21 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   start Shared, and another whose differ keeps them as its own. Titles and rules are sent with
   their requests. Skills and MCP servers are added beside the machine's own, one request at a
   time (`list_steps`, `Request::AddSkill`, `SaveMcpServer`, `DeleteSkill`, `DeleteMcpServer`):
-  what's new or changed (a skill by its revision) replaces the machine's of its name, what
-  Shared lost goes, and the accounts a server is kept off stay the machine's. What each machine
-  was given is noted (`MachineSharing::{skills_given, mcp_servers_given}`), and on it those rows
-  are tagged Shared, with no Delete, Configure or switch. Agents and Usage stay each machine's.
+  what's new or changed (a skill by its revision) replaces what Shared gave the machine
+  before, what Shared lost goes, and the accounts a server is kept off stay the machine's.
+  What each machine was given is noted (`MachineSharing::{skills_given, mcp_servers_given}`),
+  and on it those rows are tagged Shared, with no Delete, Configure or switch. A machine's own
+  skill of a name Shared has too is asked about once, on Shared's row
+  (`settings_page/skills/conflicts.rs`, `shared_settings::skill_conflicts`; skills-sharing
+  topic 12 B): "Devbox 1 has its own review." with Keep Devbox 1's (it stays the machine's,
+  and Shared's isn't given there) and Use Shared's (Shared's replaces it), the answer kept in
+  `MachineSharing::skill_conflicts` until Shared's is given or taken out
+  (`SharedMachineSettings::remove_skill`). A machine's own skill moves to Shared from its ⋯
+  menu (Move to Shared, `move_skill_to_shared`, topic 11 A): its files are read there
+  (`Request::ReadSkill`, answered with `Response::SkillFiles`), kept as Shared's, and the
+  machine's copy noted as given, so every other machine that uses shared settings gets it.
+  Shared stays in the app (topic 10 was dropped): machines get it while the app is connected,
+  and catch up when it connects. Agents and Usage stay each machine's.
 - **Project settings** (`SettingsPage::{project_header, render_project}`, the user's
   picks in `design/settings-projects/`): the settings sidebar lists each project once, as
   combined by Merged projects (`Machines::project_groups`), by its name; one only on another
@@ -1136,7 +1150,30 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   then a section titled with the chosen copy's machine holds its Folder and Grouping, then its
   Checkouts and Danger. A combined project's Danger is "Remove from <machine>", which removes
   only that copy, after which the page shows the next one (`SettingsPage::project_copies`,
-  `next_copy`); a project with one copy keeps "Remove Project".
+  `next_copy`); a project with one copy keeps "Remove Project". After Repository, the copy's Skills section
+  (`settings_page/project_skills.rs`; skills-sharing topics 3 B and 13 B) lists the skills the
+  checkout keeps (`Request::ProjectSkills`, asked of its machine afresh each time the page
+  shows), by folder, name and the agents that read them — a checkout's `.claude/skills` shows
+  for Codex too once linked, a project's folder naming the agents whose
+  `AgentDescription::project_skills_folders` hold it. The "Give every agent this project's
+  skills" switch (`Project::share_project_skills`, `Request::SetProjectSkills`, off by
+  default) links each of them into the folders the other installed agents read, in the
+  checkout and each worktree and pasture of it, relative links that never replace a name
+  already there (`workspaces/project_skills.rs`): a shared `.claude/skills/deploy` shows for
+  Codex as `.agents/skills/deploy`, and the page then names the agents the links reach.
+  `git`'s own `info/exclude` — shared with the worktrees —
+  keeps the links out of `status`, in a `# agentZ project skills` block each checkout owns
+  by a tag hashed from its path (a pasture clones `.git`, so its copied block is re-keyed to
+  it). A block is trusted only whole — a record that isn't what agentZ writes fails the
+  reconcile before it touches anything — and the reconciles run one after the other in
+  request order on the server since the checkouts write the same file, each awaited before
+  a thread's agent starts. The sync runs again as a workspace is made, and taking the
+  switch off removes only the links the block records, only while they still point where
+  they were made to and sit under plain folders — a link the user made or replaced is left
+  alone. A checkout that is, or sits in, a home agentZ only reads — the user's own or an
+  agent's — is never reconciled. A switch per agentZ
+  skill tells it off in the project's threads (`Project::kept_off_skills`,
+  `Request::SetProjectSkillKeptOff`), which the prompt says (Instructions below).
 - **Settings › Agents** (`settings_page/agents_list.rs`, `settings_page/agent_page.rs`, its tabs
   `settings_page/accounts_tab.rs`, `settings_page/agent_defaults.rs` and
   `settings_page/agent_defaults/fusion.rs`, and `settings_page/agent_env.rs`,
@@ -1275,9 +1312,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a lane opens the account. A legend and a sentence on what a bar is close it.
   The tracks' width is measured each frame (a canvas) so labels know whether they fit.
 - **Settings › Skills** (`settings_page/skills.rs`, `settings_page/skills/form.rs`,
-  `settings_page/skills/changes.rs`, `agentz_server::skills`,
+  `settings_page/skills/changes.rs`, `settings_page/skills/import.rs`,
+  `agentz_server::skills`, `agentz_server::skills::found`,
   `server/skill_requests.rs`; Zed's Skills page and Create a Skill form, accounts topics 17
-  and 18): agentZ's own skills on the machine, folders with a `SKILL.md` in `skills/` in its
+  and 18, skills-sharing topics 1 C, 2 B, 7 A and 13 A): agentZ's own skills on the machine, folders with a `SKILL.md` in `skills/` in its
   data directory, which every agent and account loads in agentZ threads. Each row has the
   skill's name and description, Delete (asking first, `ConfirmRequest::delete_skill`) and
   Open ↗ (its `SKILL.md`, on this Mac only), and a warning line for each agent that keeps a
@@ -1291,13 +1329,62 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   folder and moves it in place, then links each skill on its own into every account's skills
   folder (`skills::sync`): the first of its agent's `AgentDescription::skills_folders` that
   isn't `~/.agents/skills`, which many agents read whatever their home and agentZ never writes
-  into. The agent's own home gets none (its links there are removed), and the sync reruns as skills,
+  into. The agent's own home gets none — agentZ never writes into it — and the sync reruns as skills,
   installs or accounts change. Where an account's agent has a skill of that name in any folder
   it reads (`outside_skills_folders` too), agentZ's is skipped, and the skills are sent with
   the accounts skipping them (`Event::Skills`). Devin reads Claude's `~/.claude/skills`, so
   Claude's accounts are linked first and Devin skips a skill it finds linked there. Only links
   into `skills/` are ever removed. Each row's accounts menu keeps a skill off some accounts
-  (below). With more than one machine, a machine picker with Shared (above) sits in the header.
+  (below), and its ⋯ menu has Move to Shared (Shared, above) and Delete…. Add Skill's third item, Import from Agents…, opens a dialog
+  listing what the server finds in every installed agent's own skills and commands folders
+  and each account's (`Request::FindSkills`, `skills::found`; `skills_folders`,
+  `outside_skills_folders` and `commands_folders` in `AgentDescription`), grouped by folder
+  and account, agentZ's own greyed out and commands tagged Command. The checked skills'
+  folders — only one of a name, which would import to the same `skills/<name>` — are copied
+  in one `Request::AdoptSkill` at a time: a skill by its contents, a command file as a
+  `SKILL.md` with `disable-model-invocation`, and nothing outside the scanned folders or
+  under a linked one is adopted. A skill a turn leaves in its account's skills folder makes
+  a notice under the turn ("<Agent> made the skill <name>", `ThreadState::made_skills`,
+  anchored after the turn's last entry, `agent_view/notices.rs`), with Dismiss
+  (`Request::DismissSkill`) and the same Add to agentZ; adopting removes the notice
+  everywhere it was left. Add Skill's fourth item, Add from GitHub…
+  (`settings_page/skills/github.rs`, `server/repo_skill_requests.rs`,
+  `agentz_server::skills::github`; skills-sharing topics 8 A, 9 A), is a dialog in the shell's
+  overlay layer (`SettingsPageEvent::GitHubDialog`, `OverlayKind::GitHubSkills`): typing a
+  repository — `owner/repo[/folder][@ref]` or its GitHub URL, `…/tree/<branch>/<folder>`
+  included, `spec.rs` refusing anything else — lists its skills on a pause or Enter
+  (`Request::RepoSkills { action: RepoRequest::List }`, debounced), grouped by their folder,
+  what agentZ already has greyed, and Add N Skills sends the checked folders with the commit
+  they were listed at (`RepoRequest::Add`), which the server validates against that same
+  commit before it writes. The Add names the repository string that produced the listing —
+  a typed branch or folder included — and typing again throws every checked pick bound to
+  the previous answer away (stale responses dropped by an epoch). The server fetches once
+  into a temporary bare clone
+  (`git clone --bare --filter=blob:none --no-local`, `GIT_TERMINAL_PROMPT=0`, timeouts, only
+  `https` in production so the machine's own git credential helper — never a credential of
+  agentZ's nor a client-named local path — applies; `file` fixtures under
+  `data_dir/test-github` in tests), every spawn piped and output-bounded
+  (`child_process::wait_with_limited_output`, `kill_on_drop`, stderr drained and never
+  surfaced — a credential helper's chatter could carry a token), lists `SKILL.md` folders
+  with `ls-tree -rz -t` and reads bounded `cat-file` blobs by sha — links, `.git`,
+  `.DS_Store` and oversized folders never become
+  files, a `.claude-plugin/marketplace.json` narrows the listing to its plugins' skills —
+  a plugin's explicit `skills` resolved under its `source`, nothing else it holds —
+  all off the server loop, jobs chained on `repo_skills_tail` (a oneshot, so staged file
+  payloads are dropped with each job) so results apply in request
+  order and are re-checked against the skill's source and commit before they write.
+  An added row tags where it came from (`Skill::source`: repo, folder, ref, commit and its
+  tree sha, kept in `skills.json`).
+  A daily check on the account-sync tick (`skills-check.json`, `check_repo_skills_if_due`)
+  and an opportunistic one on opening Skills or switching its machine (`RepoRequest::Check`,
+  never on a render) compare the folder's tree at the source's ref — a commit alone moving
+  offers nothing — and count how far it moved (`Skill::update`, "Update available · N
+  commits" since the installed commit and an Update button). Update
+  (`RepoRequest::Update`) names the offered commit exactly — a stale or never-offered commit
+  and a client-named revision are refused at the gate — and replaces the skill's files with
+  it through `skills::replace`, edits made since included (the user dropped pinning and
+  edit tracking). Shared's skills keep no source. With more than one machine, a machine picker with Shared (above)
+  sits in the header.
 - **Settings › MCP Servers** (`settings_page/mcp_servers.rs`, its form in
   `settings_page/mcp_servers/form.rs`, `agentz_server::mcp_servers`,
   `server/mcp_server_requests.rs`; Zed's MCP Servers page and form, accounts topic 19):
@@ -1332,6 +1419,34 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   removes a skill's link from the accounts it's kept off, and `start_thread` leaves the
   server out of their sessions (`McpServer::reaches`). Adding, creating or deleting a skill
   forgets its choices.
+- **Settings › Instructions** (`settings_page/instructions.rs`,
+  `agentz_server::server::instructions`; skills-sharing topics 5 C and 6 B): the user's own
+  instructions, which every agent loads in agentZ threads — agentZ's text first, then "Also
+  load each agent's own instructions" for the file the agent reads itself where it does.
+  The multiline editor saves a moment after typing (a machine's as `Request::SetInstructions`,
+  Shared's in the app's settings), the switch at once, and a machine that follows Shared
+  writes Shared's copy too while there's nothing to follow it to. "Where each agent finds
+  them" names the file each installed agent's `instructions_file` gives an account
+  (`AccountSupport::instructions_file`, `.claude/CLAUDE.md` for Claude, `AGENTS.md` for Codex),
+  and a warning row stands for each account whose file isn't the server's to write: the
+  server keeps them in `instructions.md` and `instructions.json`, carries them to every
+  account's file — Claude's by a marked `@` import of the data file, relative to the
+  account's folder since absolute paths carry spaces on every Mac, its own by `~/` at its
+  usual place — every other agent's joined in after the mark — and only to a
+  file it marked (`<!-- agentZ: managed instructions -->`), an unmarked or linked one left
+  alone and warned of; empty instructions remove a file of agentZ's, never the user's
+  (`sync_account_file`). The sync runs as accounts, agents or the settings change and with
+  the skills' (`sync_instructions_changed`, `found::check_directory` gating every path under
+  `accounts/`), and the files themselves are read again on the accounts' sync tick and
+  before an agent starts (`refresh_instruction_files`), so a hand-edited `instructions.md`
+  or agent's own file reaches the next session without a request. A thread's prompt is also told what the files don't cover
+  (`Server::thread_instructions`): after agentZ's tool instructions when the agent has them,
+  "This project's instructions are in CLAUDE.md; read it first." for the one of CLAUDE.md or
+  AGENTS.md its agent doesn't read itself (`AgentDescription::project_instructions`), then
+  "Do not use the <name> skill in this project." per skill the project keeps off — on the
+  first prompt, on a handoff (`give_thread_instructions`), and again on live threads when a
+  project switch or the native-subagents setting changes them
+  (`refresh_thread_instructions`).
 - **Settings › Storage** (`settings_page/storage.rs`, `settings_page/storage/groups.rs`,
   `agentz_server::storage`,
   `server/storage_reads.rs`; `design/storage/`, macOS's Storage settings for the top): what
@@ -1922,7 +2037,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     scrollable agent/account icons using
     agentZ's colored rounded-square tiles for multi-account agents (`AgentIcon`, topic 5 C)
     with a right-edge accent active bar and full agent/account tooltips, and a quiet `⚙` Manage
-    Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`).
+    Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`). On a project draft
+    — not a sent thread, a chat or a workspaces pane — a hairline then a terminal tile for the
+    plain shell and one per installed agent that has a CLI
+    (`agent_view/model_picker_targets.rs::picker_terminals`, `TerminalTab`): its middle column
+    lists the account names, and picking one replaces the draft with a terminal thread on it
+    (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread` with
+    `TerminalCommand::cli_account`, `PickTerminal`), the shell's tile making a plain one.
   - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
     and accent-insensitively across every agent and account at once) over a scrollable list of
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
@@ -3019,7 +3140,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   marked Use for New Threads, else the first one (`AccountChoice::Default`), unless the new
   thread screen's agent picker names one. The agent page without accounts says "Not logged
   in · Add an account to log <agent> in.", and its own session there (which the server
-  refuses) only names the agent; agentZ's skills are taken out of the agent's own home.
+  refuses) only names the agent; agentZ leaves the agent's own home untouched.
   Whether each account is logged in is its last login check (`server/login_checks.rs`): what
   its threads and login sessions found, or, where the agent's sessions open logged out too,
   its own status command (`accounts/login_checks.rs`), run as the agent's settings open and
@@ -3179,7 +3300,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   shares with the agent's own home (linked to them), the switches that keep
   its login in a file rather than a shared keychain entry, the files a new account's folder
   starts with (`AgentDescription::start_home`, at `AddAccount`), the variables that log it in, its
-  login check and its reader, and its key login: a method that reads a key from a variable
+  login check and its reader, its CLI program (`cli`) and the file the user's own instructions
+  go to in each account's home (`instructions_file`) — both shown to the app on its listing's
+  `AccountSupport` — the folders a project checkout's skills are found in and linked into
+  (`project_skills_folders`, its first the link's destination) and the project instructions
+  file it reads by itself (`project_instructions`), and its key login: a method that reads a key from a variable
   (Antigravity's "Gemini API key", `GEMINI_API_KEY`). On an agentZ account that method asks for the key
   (`AgentThread::set_key_method` marks it `LoginInput::ApiKey`), and logging in with it, or
   with another method that the key would override, restarts the agent with the key (or
@@ -4351,7 +4476,14 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   the server's request loop, and keeps reading the PTY until its process is gone: a program
   writing as it ends would otherwise fill the PTY and never end. An ended terminal keeps only
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
-  agent's terminals stay as long as their thread.
+  agent's terminals stay as long as their thread. A terminal thread can run an
+  installed agent's CLI on one of its accounts (`TerminalCommand::cli_account`, from the model
+  picker's terminal tabs, "<Claude Code> on…" for Claude Agent, "<name> on…" for the rest):
+  `terminal_spawn` then runs the description's `cli` program itself
+  — never a shell that would leak the user's variables — with the account's environment and
+  home as `agent_command` gives them (`account_cli_spawn`, the login variables out, and no
+  ACP steering proxy), only for
+  a thread terminal, and a bad agent or account fails rather than falling back to a shell.
 - **App** (`terminal_entity.rs`, `terminal_view.rs` with `terminal_view/input.rs`,
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):

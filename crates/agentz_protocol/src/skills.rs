@@ -32,6 +32,112 @@ pub struct Skill {
     /// The accounts its accounts menu keeps it off, so an account added later loads it.
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
+    /// Where it came from, when Add from GitHub… added it (design/skills-sharing topic 8 A).
+    #[serde(default)]
+    pub source: Option<SkillSource>,
+    /// What a check found at its source, until Update takes it (topic 9 A).
+    #[serde(default)]
+    pub update: Option<SkillUpdate>,
+}
+
+/// Where a skill came from: a folder in a git repository at a commit (topic 8 A). `repo` is
+/// `owner/repo` on GitHub, `path` the folder in it (`""` for its root), `ref_name` the branch
+/// or tag it was taken from, and `tree_sha` the folder's git tree, which a check compares.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillSource {
+    pub repo: String,
+    pub path: String,
+    pub ref_name: String,
+    pub commit: String,
+    pub tree_sha: String,
+}
+
+/// What the skill's source moved to since it was added (topic 9 A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillUpdate {
+    /// The commit the source's ref is at now.
+    pub commit: String,
+    /// How many commits it is ahead of the one added, when the count was taken.
+    pub behind: usize,
+}
+
+/// A skill found in a repository's folder, as Add from GitHub… lists it
+/// ([`RepoRequest::List`]'s answer).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RepoSkill {
+    /// Its folder in the repository (`""` for the root, `skills/pdf` for one inside).
+    pub path: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// The skills a repository holds at a commit, with what they were read at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RepoSkills {
+    /// `owner/repo`, as [`SkillSource::repo`] keeps it.
+    pub repo: String,
+    pub ref_name: String,
+    pub commit: String,
+    pub skills: Vec<RepoSkill>,
+}
+
+/// What [`crate::Request::RepoSkills`] asks, one repository or skill at a time (topics 8 A,
+/// 9 A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RepoRequest {
+    /// The skills the repository holds: [`crate::Response::RepoSkills`].
+    List { repository: String },
+    /// Add the skills at `paths` from the repository at `commit`, which [`RepoRequest::List`]
+    /// answered. `paths` are [`RepoSkill::path`]s.
+    Add {
+        repository: String,
+        commit: String,
+        paths: Vec<String>,
+    },
+    /// Check every skill with a source for what it's moved to: [`crate::Response::Ok`], the
+    /// skills' `update` fields following in [`crate::Event::Skills`].
+    Check,
+    /// Replace the skill `name` with the update `commit` [`Skill::update`] named for it.
+    Update { name: String, commit: String },
+}
+
+/// A skill or command found in a folder an agent reads, offered to become one of agentZ's
+/// (design/skills-sharing topics 1 C, 7 A): [`crate::Request::FindSkills`]'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FoundSkill {
+    /// Its folder's name, or for a command the file's stem.
+    pub name: String,
+    pub description: String,
+    /// Where it was found, resolved: the folder for a skill, the file for a command.
+    /// [`crate::Request::AdoptSkill`] names this path.
+    pub path: PathBuf,
+    /// The agents whose folders hold it (a folder several read lists them all).
+    pub agents: Vec<AgentId>,
+    /// The account that owns it, or `None` when it's in the agents' own folders.
+    pub account: Option<AccountId>,
+    pub kind: FoundKind,
+    /// agentZ already has a skill of this name.
+    pub already_added: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FoundKind {
+    Skill,
+    /// An agent's command file (Claude's `commands/`, Codex's `prompts/`), which imports as a
+    /// skill only you call, as agents fold commands into skills.
+    Command,
+}
+
+/// A skill a project keeps in its own checkout, as the project settings' Skills section lists
+/// it (design/skills-sharing topic 3 B): [`crate::Request::ProjectSkills`]'s answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSkill {
+    /// The skills folder it's in, relative to the checkout (`.claude/skills`).
+    pub folder: PathBuf,
+    pub name: String,
+    pub description: String,
+    /// The installed agents that load it from `folder` by themselves.
+    pub agents: Vec<AgentId>,
 }
 
 /// An account that doesn't load one of agentZ's skills, since its agent has its own skill of

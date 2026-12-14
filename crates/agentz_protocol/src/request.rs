@@ -16,9 +16,10 @@ use crate::agents::{AgentId, AgentSession, AgentSettings, CustomAgentChange, Ico
 use crate::artifacts::{ArtifactId, ArtifactReply, ArtifactRequest, DesignSettings, PageTheme};
 use crate::attachments::AttachmentId;
 use crate::diff::DiffScope;
+use crate::instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageSearch;
-use crate::skills::SkillFile;
+use crate::skills::{RepoRequest, SkillFile};
 use crate::spaces::SpaceRequest;
 use crate::storage::{CleanupRules, StorageCache};
 use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
@@ -687,6 +688,22 @@ pub enum Request {
     },
     /// Deletes one of agentZ's skills, by its name, and its links from every account.
     DeleteSkill(String),
+    /// One of agentZ's skills' files, by its name, for Move to Shared
+    /// (design/skills-sharing topic 11 A): [`Response::SkillFiles`].
+    ReadSkill(String),
+    /// The skills and commands found in the folders the installed agents read
+    /// (design/skills-sharing topic 1 C): [`Response::FoundSkills`].
+    FindSkills,
+    /// Add to agentZ: a skill [`Request::FindSkills`] found becomes one of agentZ's, its
+    /// contents copied. `path` must be a path the last scan returned.
+    AdoptSkill {
+        path: PathBuf,
+    },
+    /// A thread's "made the skill" notice for `path`, dismissed.
+    DismissSkill {
+        thread_id: ThreadId,
+        path: PathBuf,
+    },
     /// Adds one of agentZ's MCP servers, or with `replacing`, changes the one of that name.
     /// Sessions opened from then on get it.
     SaveMcpServer {
@@ -710,6 +727,33 @@ pub enum Request {
         name: String,
         kept_off: Vec<AgentAccount>,
     },
+    /// A repository's skills, or a skill that came from one (design/skills-sharing topics
+    /// 8 A, 9 A): Add from GitHub…'s listing and adds, and the update check and Update on a
+    /// sourced row.
+    RepoSkills {
+        action: RepoRequest,
+    },
+    /// The skills a project keeps in its checkout, each with the agents that load it
+    /// (design/skills-sharing topic 3 B): [`Response::ProjectSkills`]. Asked on the project's
+    /// page and after the Skills switch changes, so the discovery is fresh.
+    ProjectSkills(ProjectId),
+    /// Project settings' "Give every agent this project's skills": `on` links the project's
+    /// skills into the folders the other installed agents read, in every checkout, and off
+    /// removes only the links it made.
+    SetProjectSkills {
+        project_id: ProjectId,
+        on: bool,
+    },
+    /// A switch in project settings' Skills section: `name` stays out of the project's
+    /// threads (its instructions say so) when `off` (topic 13 B).
+    SetProjectSkillKeptOff {
+        project_id: ProjectId,
+        name: String,
+        off: bool,
+    },
+    /// Settings › Instructions (topic 5 C): the text every account loads, and whether each
+    /// agent's own file follows it. [`Event::Instructions`] carries it and the warnings.
+    SetInstructions(instructions::Instructions),
 
     /// Adds a thread on the account for each of the agent's sessions from
     /// [`Request::ListAgentSessions`], in the project its folder belongs to. The agent loads

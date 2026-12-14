@@ -107,6 +107,17 @@ impl Server {
             }
         }
         self.sync_skills(registry_changed);
+        self.sync_instructions_changed(registry_changed);
+        if self.instructions != self.instructions_sent
+            || self.instructions_warnings != self.instructions_warnings_sent
+        {
+            self.instructions_sent = self.instructions.clone();
+            self.instructions_warnings_sent = self.instructions_warnings.clone();
+            self.broadcast(Event::Instructions {
+                settings: self.instructions.clone(),
+                warnings: self.instructions_warnings.clone(),
+            });
+        }
         if self.skills != self.skills_sent {
             self.skills_sent = self.skills.clone();
             self.broadcast(Event::Skills(self.skills.clone()));

@@ -197,6 +197,8 @@ fn project(id: u64, path: &str, custom_name: Option<&str>) -> Project {
     let mut repository = identity();
     repository.root_path = PathBuf::from(path);
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(id),
         path: PathBuf::from(path),
         custom_name: custom_name.map(str::to_string),

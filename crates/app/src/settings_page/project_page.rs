@@ -93,6 +93,7 @@ impl SettingsPage {
         }
         self.section = Section::Project(key);
         self.project_copies = self.copy_keys(key, cx);
+        self.load_project_skills(key, cx);
         cx.notify();
     }
 
@@ -660,6 +661,7 @@ impl SettingsPage {
         )]
         .into_iter()
         .chain(render_repository(&project, cx))
+        .chain([self.render_project_skills(key, &project, cx)])
         .chain([
             wrap_section(render_section(machine_label, copy_rows, cx), |section| {
                 div()

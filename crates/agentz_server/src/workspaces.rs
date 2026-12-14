@@ -20,6 +20,7 @@ mod branches;
 mod checkouts;
 mod commits;
 mod pastures;
+pub(crate) mod project_skills;
 mod sync;
 #[cfg(test)]
 mod tests;

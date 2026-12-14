@@ -156,6 +156,12 @@ impl AgentView {
             .iter()
             .map(|update| update.entry)
             .collect();
+        let made_skill_marks: Vec<usize> = thread
+            .state
+            .made_skills
+            .iter()
+            .map(|made| made.entry)
+            .collect();
         let steers = thread.steered_messages();
         let model_changes = thread.model_change_entries();
         timeline::lay_out(&timeline::Inputs {
@@ -168,6 +174,7 @@ impl AgentView {
             opened_groups: &self.opened_groups,
             turn_ends: &turn_ends,
             agent_updates: &agent_updates,
+            made_skill_marks: &made_skill_marks,
             steers: &steers,
             model_changes: &model_changes,
         })

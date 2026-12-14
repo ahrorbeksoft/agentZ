@@ -12,8 +12,8 @@ use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 pub use agentz_protocol::skills::SKILL_FILE_NAME;
 use agentz_protocol::skills::{
-    FOLDER_TOO_LARGE, MAX_FOLDER_SIZE, Skill, SkillFile, SkippedSkill, format_skill_file,
-    parse_frontmatter, validate_description, validate_name,
+    FOLDER_TOO_LARGE, MAX_FOLDER_SIZE, Skill, SkillFile, SkillSource, SkillUpdate, SkippedSkill,
+    format_skill_file, parse_frontmatter, validate_description, validate_name,
 };
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
@@ -21,19 +21,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_settings::{read_json, write_json};
 
+pub(crate) mod found;
+pub(crate) mod github;
+
 /// Where agentZ keeps its skills.
 pub fn folder(data_dir: &Path) -> PathBuf {
     data_dir.join("skills")
 }
 
 /// What the accounts menu chose for one of the skills (design/accounts decisions.md §20), kept
-/// in `skills.json` in the data directory by the skill's name.
+/// in `skills.json` in the data directory by the skill's name, with where the skill came from
+/// and what a check found there (skills-sharing topics 8 A, 9 A).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SkillChoices {
     pub kept_off: Vec<AgentAccount>,
+    pub source: Option<SkillSource>,
+    pub update: Option<SkillUpdate>,
 }
 
+/// The `skills.json` beside the skills folder.
 fn choices_path(data_dir: &Path) -> PathBuf {
     data_dir.join("skills.json")
 }
@@ -42,17 +49,30 @@ pub fn load_choices(data_dir: &Path) -> Result<BTreeMap<String, SkillChoices>> {
     Ok(read_json(&choices_path(data_dir))?.unwrap_or_default())
 }
 
-/// Keeps the skill named `name` off `kept_off`, or with none, forgets what was chosen for it.
-pub fn set_kept_off(data_dir: &Path, name: &str, kept_off: Vec<AgentAccount>) -> Result<()> {
+/// Changes the choices of the skill named `name`; a choice that ends up empty is forgotten.
+pub(crate) fn change_choices(
+    data_dir: &Path,
+    name: &str,
+    change: impl FnOnce(&mut SkillChoices),
+) -> Result<()> {
     let mut choices = load_choices(data_dir)?;
-    if kept_off.is_empty() {
-        if choices.remove(name).is_none() {
-            return Ok(());
-        }
-    } else {
-        choices.insert(name.to_string(), SkillChoices { kept_off });
+    let existed = choices.contains_key(name);
+    let mut entry = choices.remove(name).unwrap_or_default();
+    change(&mut entry);
+    if entry != SkillChoices::default() {
+        choices.insert(name.to_string(), entry);
+    } else if !existed {
+        // Nothing was there and nothing stays: don't write a file for it.
+        return Ok(());
     }
     write_json(&choices_path(data_dir), &choices)
+}
+
+/// Keeps the skill named `name` off `kept_off`, or with none, forgets what was chosen for it.
+pub fn set_kept_off(data_dir: &Path, name: &str, kept_off: Vec<AgentAccount>) -> Result<()> {
+    change_choices(data_dir, name, |choices| {
+        choices.kept_off = kept_off;
+    })
 }
 
 /// The skills in `folder`, by name, with no account skipping them yet. A folder whose
@@ -81,6 +101,8 @@ pub fn list(folder: &Path) -> Result<Vec<Skill>> {
                 path,
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
+                source: None,
+                update: None,
             }),
             Err(error) => log::warn!("leaving out the skill in {}: {error:#}", path.display()),
         }
@@ -162,19 +184,31 @@ fn write_skill(folder: &Path, name: &str, write: impl FnOnce(&Path) -> Result<()
 }
 
 /// The files of the skill named `name` in `folder`, as [`add`] takes them: a browser keeps
-/// Shared's skills here and gives them to its machines (`browser_file_requests.rs`). A clone's
-/// `.git` and Finder's `.DS_Store` aren't part of the skill, and linked folders aren't
-/// followed, so a link back up can't loop.
+/// Shared's skills here and gives them to its machines (`browser_file_requests.rs`).
 pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
     validate_name(name).map_err(anyhow::Error::msg)?;
-    let root = folder.join(name);
+    read_dir(&folder.join(name))
+}
+
+/// The files of the skill folder `root`, read as [`read`] reads them — for found skills too,
+/// whose folder may carry a name that isn't a skill's. A clone's `.git` and Finder's
+/// `.DS_Store` aren't part of the skill, and no link is followed: a linked file or folder
+/// stays out, so a link back up can't loop nor one out leak a file.
+pub fn read_dir(root: &Path) -> Result<Vec<SkillFile>> {
+    let metadata =
+        std::fs::symlink_metadata(root).with_context(|| format!("reading {}", root.display()))?;
+    anyhow::ensure!(
+        metadata.is_dir() && !metadata.is_symlink(),
+        "{} isn't a plain folder",
+        root.display()
+    );
     let mut files = Vec::new();
     let mut size = 0;
     let mut pending = vec![Vec::<String>::new()];
     while let Some(relative) = pending.pop() {
         let directory = relative
             .iter()
-            .fold(root.clone(), |path, name| path.join(name));
+            .fold(root.to_path_buf(), |path, name| path.join(name));
         let entries = std::fs::read_dir(&directory)
             .with_context(|| format!("reading {}", directory.display()))?;
         for entry in entries {
@@ -185,20 +219,24 @@ pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
             if entry_name == ".git" || entry_name == ".DS_Store" {
                 continue;
             }
+            let kind = entry
+                .file_type()
+                .with_context(|| format!("reading {}", entry.path().display()))?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let mut names = relative.clone();
+            names.push(entry_name);
+            if kind.is_dir() {
+                pending.push(names);
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
             let path = entry.path();
             let metadata =
                 std::fs::metadata(&path).with_context(|| format!("reading {}", path.display()))?;
-            let mut names = relative.clone();
-            names.push(entry_name);
-            if metadata.is_dir() {
-                if !entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
-                    pending.push(names);
-                }
-                continue;
-            }
-            if !metadata.is_file() {
-                continue;
-            }
             size += metadata.len() as usize;
             anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
             let data =
@@ -212,6 +250,83 @@ pub fn read(folder: &Path, name: &str) -> Result<Vec<SkillFile>> {
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// Update: swap the skill `name` in `folder` for `files` — named as their
+/// `SKILL.md` says, which must be `name` — without a moment where it's gone or half written:
+/// the new folder is staged beside it, the old one kept until the new one is in place, and
+/// put back if the swap fails halfway. A linked skill is never replaced.
+pub(crate) fn replace(folder: &Path, name: &str, files: &[SkillFile]) -> Result<()> {
+    let size: usize = files.iter().map(|file| file.data.len() / 4 * 3).sum();
+    anyhow::ensure!(size <= MAX_FOLDER_SIZE, FOLDER_TOO_LARGE);
+    let skill_file = files
+        .iter()
+        .find(|file| file.path == SKILL_FILE_NAME)
+        .context("The folder has no SKILL.md.")?;
+    let content = String::from_utf8(decode(&skill_file.data)?).context("reading SKILL.md")?;
+    let frontmatter = parse_frontmatter(&content)?;
+    validate_description(&frontmatter.description).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(
+        frontmatter.name == name,
+        "The update is for \"{}\", not \"{name}\".",
+        frontmatter.name
+    );
+    let target = folder.join(name);
+    let metadata = std::fs::symlink_metadata(&target)
+        .with_context(|| format!("there's no skill named \"{name}\" to replace"))?;
+    anyhow::ensure!(
+        metadata.is_dir() && !metadata.is_symlink(),
+        "{} is a link, not a folder",
+        target.display()
+    );
+    let staging = folder.join(format!(".replacing-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
+    let staged = (|| {
+        for file in files {
+            let path = inside(&staging, &file.path)?;
+            write_file(&path, &decode(&file.data)?, file.executable)?;
+        }
+        Ok::<_, anyhow::Error>(())
+    })();
+    if let Err(error) = staged {
+        if let Err(clearing) = std::fs::remove_dir_all(&staging) {
+            return Err(error.context(format!(
+                "clearing the staging folder failed too: {clearing:#}"
+            )));
+        }
+        return Err(error);
+    }
+    let old = folder.join(format!(".replaced-{}", uuid::Uuid::new_v4()));
+    if let Err(error) = std::fs::rename(&target, &old) {
+        if let Err(clearing) = std::fs::remove_dir_all(&staging) {
+            return Err(anyhow::Error::from(error)
+                .context(format!("moving {} aside", target.display()))
+                .context(format!(
+                    "clearing the staging folder failed too: {clearing:#}"
+                )));
+        }
+        return Err(error).with_context(|| format!("moving {} aside", target.display()));
+    }
+    if let Err(error) = std::fs::rename(&staging, &target) {
+        let mut error = anyhow::Error::from(error)
+            .context(format!("moving the update to {}", target.display()));
+        if let Err(putting_back) = std::fs::rename(&old, &target) {
+            error = error.context(format!(
+                "putting the old folder back failed too: {putting_back:#}"
+            ));
+        }
+        if let Err(clearing) = std::fs::remove_dir_all(&staging) {
+            error = error.context(format!(
+                "clearing the staging folder failed too: {clearing:#}"
+            ));
+        }
+        return Err(error);
+    }
+    // The swap is done — a stray `.replaced-*` left here is worth a warning, not an error.
+    if let Err(error) = std::fs::remove_dir_all(&old) {
+        log::warn!("clearing {}: {error:#}", old.display());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -345,6 +460,12 @@ fn sync_target(
     skills: &[Skill],
     target: &SkillTarget,
 ) -> Result<Vec<(usize, PathBuf)>> {
+    // Checked again for every sync, cached target or not: a linked ancestor would make
+    // linking and cleanup write anywhere but into the server's data.
+    found::check_directory(
+        folder.parent().context("missing data directory")?,
+        &target.folder,
+    )?;
     let ours = |path: &Path| {
         std::fs::read_link(path)
             .ok()

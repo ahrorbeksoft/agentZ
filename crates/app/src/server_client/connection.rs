@@ -133,6 +133,7 @@ impl ServerClient {
         self.set_agent_settings(session.agent_settings, cx);
         self.set_accounts(session.accounts, cx);
         self.set_skills(session.skills, cx);
+        self.set_instructions(session.instructions, session.instructions_warnings, cx);
         self.set_mcp_servers(session.mcp_servers, cx);
         self.set_spaces(session.spaces, cx);
         self.set_machine_icon_state(session.machine_icon, cx);
@@ -164,6 +165,7 @@ impl ServerClient {
                     | Event::AgentSettings(_)
                     | Event::Accounts(_)
                     | Event::Skills(_)
+                    | Event::Instructions { .. }
                     | Event::McpServers(_)
                     | Event::Spaces(_)
                     | Event::MachineIcon(_)
@@ -184,6 +186,9 @@ impl ServerClient {
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
             Event::Accounts(accounts) => self.set_accounts(accounts, cx),
             Event::Skills(skills) => self.set_skills(skills, cx),
+            Event::Instructions { settings, warnings } => {
+                self.set_instructions(settings, warnings, cx)
+            }
             Event::McpServers(mcp_servers) => self.set_mcp_servers(mcp_servers, cx),
             Event::Spaces(spaces) => self.set_spaces(spaces, cx),
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAccountSection};
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{ArtifactId, Artifacts, PageTheme};
+use agentz_protocol::instructions::Instructions;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::models::ModelPreferences;
@@ -216,6 +217,64 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_skills_for_test(&mut self, skills: Vec<Skill>, cx: &mut Context<Self>) {
         self.set_skills(skills, cx);
+    }
+
+    /// The machine's instructions (Settings › Instructions, design/skills-sharing topic
+    /// 5 C).
+    pub fn instructions(&self) -> &Instructions {
+        &self.instructions
+    }
+
+    /// The accounts whose own instructions file isn't the server's to write, as
+    /// [`Event::Instructions`] last named them.
+    pub fn instructions_warnings(&self) -> &[AgentAccount] {
+        &self.instructions_warnings
+    }
+
+    pub(super) fn set_instructions(
+        &mut self,
+        settings: Instructions,
+        warnings: Vec<AgentAccount>,
+        cx: &mut Context<Self>,
+    ) {
+        if settings != self.instructions || warnings != self.instructions_warnings {
+            self.instructions = settings;
+            self.instructions_warnings = warnings;
+            cx.notify();
+        }
+    }
+
+    /// Changes the machine's instructions. Shown at once; the server's answer follows.
+    pub fn choose_instructions(&mut self, settings: Instructions, cx: &mut Context<Self>) {
+        self.shared_instructions_sent = None;
+        self.send(Request::SetInstructions(settings.clone()), cx);
+        self.instructions = settings;
+        cx.notify();
+    }
+
+    /// Gives a machine that follows Shared its instructions, when they differ.
+    pub(crate) fn follow_shared_instructions(
+        &mut self,
+        settings: &Instructions,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instructions == *settings
+            || self.shared_instructions_sent.as_ref() == Some(settings)
+        {
+            return;
+        }
+        self.choose_instructions(settings.clone(), cx);
+        self.shared_instructions_sent = Some(settings.clone());
+    }
+
+    #[cfg(test)]
+    pub fn set_instructions_for_test(
+        &mut self,
+        settings: Instructions,
+        warnings: Vec<AgentAccount>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_instructions(settings, warnings, cx);
     }
 
     pub fn mcp_servers(&self) -> &[McpServer] {

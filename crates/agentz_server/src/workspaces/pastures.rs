@@ -60,6 +60,12 @@ pub(super) async fn copy_project(repo: &Path, path: &Path) -> Result<()> {
     // The clone has the source's remote-tracking refs, so `git checkout origin/main` could
     // otherwise create a local branch shadowing them (cow).
     git(path, &["config", "--local", "checkout.guess", "false"], &[]).await?;
+    // Its `info/exclude` still names the source's project-skills block: re-key it to the
+    // clone before that reconciles its own links.
+    let (source, destination) = (repo.to_path_buf(), path.to_path_buf());
+    tokio::task::spawn_blocking(move || super::project_skills::retag(&destination, &source))
+        .await
+        .context("re-keying the clone's exclude")??;
     Ok(())
 }
 

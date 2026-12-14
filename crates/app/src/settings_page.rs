@@ -26,6 +26,7 @@ mod custom_agent;
 mod defaults;
 mod general;
 mod header;
+mod instructions;
 mod keep_running;
 mod machine_routes;
 mod machines_page;
@@ -36,6 +37,7 @@ mod network_exit;
 mod notifications;
 mod permissions;
 mod project_page;
+mod project_skills;
 mod restart_updates;
 mod rows;
 mod search;
@@ -92,6 +94,7 @@ use rows::{
     render_section, render_section_with_actions, render_section_with_note,
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
+pub(crate) use skills::ImportSkillsDialog;
 
 const KEY_CONTEXT: &str = "SettingsPage";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
@@ -158,6 +161,10 @@ pub enum SettingsPageEvent {
     OpenThread(ThreadKey),
     /// Show an account's dialog, in the shell's modal layer.
     OpenDialog(Entity<AccountDialog>),
+    /// Show Add Skill's Import from Agents… dialog, in the shell's modal layer.
+    ImportDialog(Entity<skills::ImportSkillsDialog>),
+    /// Show Add Skill's Add from GitHub… dialog, in the shell's overlay layer.
+    GitHubDialog(Entity<skills::AddFromGitHubDialog>),
     /// Show a project's Choose icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.
@@ -177,6 +184,8 @@ enum Section {
     Artifacts,
     Agents,
     Skills,
+    /// Every agent and account's own instructions (design/skills-sharing topic 5 C).
+    Instructions,
     McpServers,
     /// What agents changed through agentZ's tools, on every machine.
     Activity,
@@ -222,6 +231,18 @@ pub struct SettingsPage {
     titles_scope: sharing::MachineScope,
     /// Skills and MCP Servers show Shared rather than `agents_machine`'s.
     lists_shared: bool,
+    /// Settings › Instructions' editor, its text saved a moment after the last change.
+    instructions_input: Entity<TextInput>,
+    /// Saves waiting out their debounce, the scope and text captured as typed.
+    instructions_pending: Vec<instructions::PendingInstructions>,
+    /// Which change scheduled the newest save, so an older keystroke's doesn't fire over it.
+    instructions_rev: usize,
+    /// While the editor's text is being set to the scope's own, so it saves nothing back.
+    instructions_setting: bool,
+    /// The open project copy's skills, as its Skills section lists them.
+    project_skills: Vec<agentz_protocol::skills::ProjectSkill>,
+    /// Which copy `project_skills` is for, `None` while they're being asked for.
+    project_skills_for: Option<ProjectKey>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
     agent_search: Entity<TextInput>,
@@ -261,6 +282,8 @@ pub struct SettingsPage {
     /// from changes to its rows.
     content_scroll_top: ListOffset,
     registry_scroll: UniformListScrollHandle,
+    /// The open project's skills request, kept so it isn't dropped.
+    _project_skills_load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -336,6 +359,8 @@ impl SettingsPage {
         subscriptions.push(cx.on_release(|this: &mut Self, cx| {
             this.unwatch_storage(this.storage_page.watched, cx);
             this.unwatch_network(this.sharing_page.watched, cx);
+            // Keystrokes still inside their debounce are never lost with the page.
+            this.flush_instructions(cx);
         }));
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
@@ -344,6 +369,18 @@ impl SettingsPage {
                 cx.notify();
             }),
         );
+        let instructions_input = cx.new(|cx| {
+            TextInput::new("Instructions for every agent…", cx)
+                .multi_line(instructions::EDITOR_LINES)
+        });
+        subscriptions.push(cx.subscribe(
+            &instructions_input,
+            |this, _, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Changed = event {
+                    this.instructions_changed(cx);
+                }
+            },
+        ));
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -355,6 +392,12 @@ impl SettingsPage {
             agents_machine: Machines::local(cx).read(cx).machine(),
             titles_scope: sharing::MachineScope::Shared,
             lists_shared: true,
+            instructions_input,
+            instructions_pending: Vec::new(),
+            instructions_rev: 0,
+            instructions_setting: false,
+            project_skills: Vec::new(),
+            project_skills_for: None,
             storage_shared: false,
             agent_search,
             search_input,
@@ -376,6 +419,7 @@ impl SettingsPage {
             permissions: permissions::PermissionsState::default(),
             activity: activity::ActivityPage::default(),
             nav_scroll: ScrollHandle::new(),
+            _project_skills_load: None,
             content_list: ListState::new(0, ListAlignment::Top, px(0.)).measure_all(),
             content_scroll_top: ListOffset::default(),
             registry_scroll: UniformListScrollHandle::new(),
@@ -501,14 +545,21 @@ impl SettingsPage {
             self.read_keep_running(cx);
             self.read_terminal_shells(cx);
         }
+        if section == Section::Skills {
+            self.check_repo_skills(cx);
+        }
         self.sync_storage_watch(cx);
         self.sync_network_watch(cx);
         if section == Section::Agents {
             self.registry(cx)
                 .update(cx, |registry, cx| registry.refresh_if_stale(cx));
         }
+        if section == Section::Instructions {
+            self.sync_instructions_input(cx);
+        }
         if let Section::Project(key) = section {
             self.project_copies = self.copy_keys(key, cx);
+            self.load_project_skills(key, cx);
             if let Some((_, project)) = self.shared_copy(key, cx) {
                 // Set before the section's inputs fire their change events, which then write
                 // the same values back.
@@ -584,6 +635,10 @@ impl SettingsPage {
             Section::Skills => (
                 self.skills_header(window, cx),
                 self.render_skills(window, cx),
+            ),
+            Section::Instructions => (
+                self.instructions_header(window, cx),
+                self.render_instructions(window, cx),
             ),
             Section::McpServers => (
                 self.mcp_servers_header(window, cx),

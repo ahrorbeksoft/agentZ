@@ -269,7 +269,10 @@ async fn deleting_a_terminal_thread_ends_everything_it_started() {
     let thread_id = match client
         .ok(Request::CreateTerminalThread {
             project_id,
-            command: TerminalCommand { command: None },
+            command: TerminalCommand {
+                command: None,
+                ..Default::default()
+            },
             workspace: Default::default(),
         })
         .await

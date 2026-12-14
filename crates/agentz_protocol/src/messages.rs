@@ -13,9 +13,10 @@ use crate::agents::{AgentIcon, AgentId, AgentSessions, AgentSettings, RegistrySn
 use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts};
 use crate::attachments::{AttachmentData, AttachmentId};
 use crate::diff::ThreadDiff;
+use crate::instructions::Instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
-use crate::skills::Skill;
+use crate::skills::{FoundSkill, ProjectSkill, Skill};
 use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
@@ -202,6 +203,14 @@ pub enum Response {
     AccountSync(crate::account_sync::AccountSyncResponse),
     /// [`Request::BrowserFiles`]'s answer.
     BrowserFiles(crate::browser_files::BrowserFilesResponse),
+    /// The skills and commands [`Request::FindSkills`] found in the agents' folders.
+    FoundSkills(Vec<FoundSkill>),
+    /// The skills [`Request::ProjectSkills`] found in the project's checkout.
+    ProjectSkills(Vec<ProjectSkill>),
+    /// The skills [`RepoRequest::List`] found in the repository.
+    RepoSkills(crate::skills::RepoSkills),
+    /// The files of the skill [`Request::ReadSkill`] named.
+    SkillFiles(Vec<crate::skills::SkillFile>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -214,6 +223,12 @@ pub struct SessionSnapshot {
     /// agentZ's skills on the machine, by name.
     #[serde(default)]
     pub skills: Vec<Skill>,
+    /// The machine's instructions and the accounts whose own instructions file isn't
+    /// agentZ's to write ([`Event::Instructions`]).
+    #[serde(default)]
+    pub instructions: Instructions,
+    #[serde(default)]
+    pub instructions_warnings: Vec<crate::accounts::AgentAccount>,
     /// agentZ's MCP servers on the machine, in the order they were added.
     #[serde(default)]
     pub mcp_servers: Vec<McpServer>,
@@ -241,6 +256,12 @@ pub enum Event {
     AgentSettings(BTreeMap<AgentId, AgentSettings>),
     Accounts(BTreeMap<AgentId, AgentAccounts>),
     Skills(Vec<Skill>),
+    /// The machine's instructions ([`crate::instructions`]) and the accounts whose own
+    /// instructions file agentZ left alone because it isn't marked as its own.
+    Instructions {
+        settings: Instructions,
+        warnings: Vec<crate::accounts::AgentAccount>,
+    },
     McpServers(Vec<McpServer>),
     Spaces(SpacesSnapshot),
     MachineIcon(MachineIcon),

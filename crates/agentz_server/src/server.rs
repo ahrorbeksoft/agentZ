@@ -23,6 +23,7 @@ mod favicon_reads;
 mod git_requests;
 #[cfg(unix)]
 mod hand_off;
+mod instructions;
 mod key_logins;
 mod limit_waits;
 mod local_server_scans;
@@ -36,9 +37,11 @@ mod model_preferences;
 mod native_subagents;
 mod network_exits;
 mod network_requests;
+mod project_skill_requests;
 mod prompt_requests;
 mod prompt_suggestions;
 mod queue_requests;
+mod repo_skill_requests;
 mod repository_reads;
 mod restart_update;
 pub(crate) mod restarts;
@@ -71,7 +74,7 @@ use std::time::{Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, AttachmentWriter, ThreadMessage, ThreadView};
-use agentz_protocol::accounts::AccountId;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::{AgentId, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
@@ -391,6 +394,15 @@ pub(crate) struct Server {
     prompt_suggestions: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves.
     native_subagents: bool,
+    /// The user's own instructions, which every account loads (design/skills-sharing topic
+    /// 5 C, [`server::instructions`]).
+    instructions: agentz_protocol::instructions::Instructions,
+    /// The accounts whose instructions file isn't agentZ's to write.
+    instructions_warnings: Vec<AgentAccount>,
+    /// Whether the instructions were carried into the accounts' files since the agents or
+    /// accounts last changed, and the accounts' revision then.
+    instructions_synced: bool,
+    instructions_accounts_revision: u64,
     /// Ended tasks whose changes are being read, announced once they're known.
     reading_task_changes: HashSet<ThreadId>,
     /// The questions of each running task its parent was woken to, or given by a wait.
@@ -410,6 +422,8 @@ pub(crate) struct Server {
     agent_settings_revision_sent: u64,
     accounts_revision_sent: u64,
     skills_sent: Vec<Skill>,
+    instructions_sent: agentz_protocol::instructions::Instructions,
+    instructions_warnings_sent: Vec<AgentAccount>,
     mcp_servers_sent: Vec<McpServer>,
     machine_icon_sent: MachineIcon,
     /// Whether clients were last told the Agent HTTPS exit listens.
@@ -426,6 +440,17 @@ pub(crate) struct Server {
     /// ([`Self::thread_changed`]), so a thread whose offers stay as they were doesn't teach
     /// them again over what another session of the account taught since.
     taught_offers: HashMap<ConnectionId, thread_changes::Offers>,
+    /// The skills each thread's account started its running turn with, so its end finds the
+    /// ones the turn made (design/skills-sharing topic 2 B).
+    skill_baselines: HashMap<ThreadId, thread_changes::SkillBaseline>,
+    /// The project-skills reconcile each next one is queued behind, so two never write the
+    /// same `info/exclude` at once ([`Self::sync_checkout_skills`]).
+    project_skills_tail: Option<futures::future::Shared<futures::future::BoxFuture<'static, ()>>>,
+    /// The repository work each RepoSkills request is queued behind
+    /// ([`repo_skill_requests`]), so applies land on the skills in request order.
+    repo_skills_tail: Option<futures::channel::oneshot::Receiver<()>>,
+    /// When the daily repository check last started, beside `skills-check.json`.
+    repo_skills_checked_at: Option<Instant>,
     /// When each draft no client has open is removed, unless something is typed in it (see
     /// [`Self::sweep_drafts`]).
     draft_due: HashMap<ThreadId, Instant>,

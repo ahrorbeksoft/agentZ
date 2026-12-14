@@ -40,9 +40,11 @@ mod agents;
 mod fusion;
 mod general;
 mod header;
+mod instructions;
 mod network_exit;
 mod permissions;
 mod project_page;
+mod project_skills;
 mod search;
 mod server_update;
 mod synced_exits;
@@ -72,32 +74,68 @@ fn agent_page_id(page: &Entity<SettingsPage>, cx: &mut gpui::VisualTestContext) 
     })
 }
 
-/// The settings page under a modal layer like the shell's, which shows its account dialog.
+/// The settings page under a modal layer like the shell's, which shows its account and
+/// import-skills dialogs.
 struct DialogHost {
     page: Entity<SettingsPage>,
     dialog: Option<(Entity<AccountDialog>, Subscription)>,
+    import_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
+    github_dialog: Option<(Entity<skills::AddFromGitHubDialog>, Subscription)>,
     _subscription: Subscription,
 }
 
 impl DialogHost {
     fn new(cx: &mut Context<Self>) -> Self {
         let page = cx.new(SettingsPage::new);
-        let subscription = cx.subscribe(&page, |this, _, event: &SettingsPageEvent, cx| {
-            if let SettingsPageEvent::OpenDialog(dialog) = event {
-                let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
-                    this.dialog = None;
+        let subscription = cx.subscribe(
+            &page,
+            |this, _, event: &SettingsPageEvent, cx| match event {
+                SettingsPageEvent::OpenDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    });
+                    this.dialog = Some((dialog.clone(), dismissed));
                     cx.notify();
-                });
-                this.dialog = Some((dialog.clone(), dismissed));
-                cx.notify();
-            }
-        });
+                }
+                SettingsPageEvent::ImportDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.import_dialog = None;
+                        cx.notify();
+                    });
+                    this.import_dialog = Some((dialog.clone(), dismissed));
+                    cx.notify();
+                }
+                SettingsPageEvent::GitHubDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.github_dialog = None;
+                        cx.notify();
+                    });
+                    this.github_dialog = Some((dialog.clone(), dismissed));
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         Self {
             page,
             dialog: None,
+            import_dialog: None,
+            github_dialog: None,
             _subscription: subscription,
         }
     }
+}
+
+fn modal_layer<V: Render>(dialog: &Entity<V>) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .occlude()
+        .child(dialog.clone())
 }
 
 impl Render for DialogHost {
@@ -106,20 +144,21 @@ impl Render for DialogHost {
             .size_full()
             .relative()
             .child(self.page.clone())
-            .children(self.dialog.as_ref().map(|(dialog, _)| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .occlude()
-                    .child(dialog.clone())
-            }))
+            .children(self.dialog.as_ref().map(|(dialog, _)| modal_layer(dialog)))
+            .children(
+                self.import_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog)),
+            )
+            .children(
+                self.github_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog)),
+            )
     }
 }
 
-fn open_page_with_dialogs(
+pub(super) fn open_page_with_dialogs(
     cx: &mut TestAppContext,
 ) -> (Entity<SettingsPage>, &mut gpui::VisualTestContext) {
     let (host, cx) = cx.add_window_view(|_, cx| DialogHost::new(cx));
@@ -187,6 +226,8 @@ fn login_session(logged_in: bool) -> ThreadView {
 
 fn checkout(id: u64, path: &str) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(id),
         path: path.into(),
         custom_name: None,
@@ -206,6 +247,8 @@ fn checkout(id: u64, path: &str) -> Project {
 
 fn folder(id: u64, path: &str) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         repository: None,
         ..checkout(id, path)
     }

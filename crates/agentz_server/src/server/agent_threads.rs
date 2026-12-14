@@ -22,7 +22,7 @@ use crate::mcp_servers;
 use crate::orchestration_instructions::NATIVE_SUBAGENTS_VARIABLE;
 use crate::transcripts;
 
-use super::native_subagents::give_instructions;
+use super::instructions::give_thread_instructions;
 use super::{Input, Server};
 
 impl Server {
@@ -184,7 +184,17 @@ impl Server {
             let agent_thread = AgentThread::without_agent(self.agent_name(&agent_id), cwd);
             return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
         }
-        let mut command = self.agent_command(&agent_id, account, true);
+        // The folder's shared skills are linked and its excludes rewritten before the
+        // agent starts in it.
+        let skills_ready = self.sync_thread_skills(thread_id);
+        let command = self.agent_command(&agent_id, account, true);
+        let mut command = async move {
+            if let Some(ready) = skills_ready {
+                ready.await;
+            }
+            command.await
+        }
+        .boxed();
         let session_account = AgentAccount {
             agent_id: agent_id.clone(),
             account,
@@ -275,9 +285,8 @@ impl Server {
             &session_account,
         ));
         agent_thread.set_mcp_servers(mcp_servers);
-        if gives_agentz {
-            give_instructions(&mut agent_thread, self.native_subagents);
-        }
+        // The project's directives are told even where agentZ's tools aren't given.
+        give_thread_instructions(self, &mut agent_thread, thread_id, gives_agentz);
         agent_thread.set_turn_hook(self.turn_hook(cwd, thread_id));
         agent_thread.set_attachments(self.attachments_for_thread(thread_id));
         let (queued_messages, steering) = self.queues.state(thread_id);

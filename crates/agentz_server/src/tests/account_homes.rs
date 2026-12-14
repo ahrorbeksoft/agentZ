@@ -645,6 +645,19 @@ async fn skills_are_linked_into_every_account() {
         ]))
         .await;
     client.wait_until(|client| skills(client).len() == 2).await;
+    // Move to Shared reads a skill's files back as they were added.
+    let Response::SkillFiles(files) = client.ok(Request::ReadSkill("release-notes".into())).await
+    else {
+        panic!("expected the skill's files");
+    };
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["SKILL.md", "template.md"]);
+    assert_eq!(files[1].data, encode("# Notes\n"));
+    let error = client
+        .request(Request::ReadSkill("../release-notes".into()))
+        .await
+        .expect_err("not a skill's name");
+    assert!(!error.message.is_empty());
     let listed = skills(&client);
     assert_eq!(listed[0].name, "release-notes");
     assert!(listed[0].skipped.is_empty());

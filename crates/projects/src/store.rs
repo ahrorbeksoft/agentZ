@@ -250,6 +250,8 @@ impl ProjectStore {
             icon: None,
             workspaces: Vec::new(),
             repository: None,
+            share_project_skills: false,
+            kept_off_skills: Vec::new(),
         });
         self.changed();
         id
@@ -290,6 +292,33 @@ impl ProjectStore {
             project.repository = repository;
             self.changed();
         }
+    }
+
+    /// "Give every agent this project's skills" (design/skills-sharing topic 3 B).
+    pub fn set_project_skills(&mut self, id: ProjectId, on: bool) {
+        if let Some(project) = self.projects.iter_mut().find(|project| project.id == id)
+            && project.share_project_skills != on
+        {
+            project.share_project_skills = on;
+            self.changed();
+        }
+    }
+
+    /// `name` is (not) told off in the project's threads (topic 13 B).
+    pub fn set_project_skill_kept_off(&mut self, id: ProjectId, name: &str, off: bool) {
+        let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
+            return;
+        };
+        let kept_off = project.kept_off_skills.contains(&name.to_string());
+        if kept_off == off {
+            return;
+        }
+        if off {
+            project.kept_off_skills.push(name.to_string());
+        } else {
+            project.kept_off_skills.retain(|skill| skill != name);
+        }
+        self.changed();
     }
 
     pub fn remove_project(&mut self, id: ProjectId) {

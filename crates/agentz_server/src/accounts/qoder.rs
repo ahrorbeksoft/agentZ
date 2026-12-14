@@ -36,6 +36,12 @@ pub(super) fn description() -> AgentDescription {
         skills_folders: vec!["skills".into()],
         // Whatever its home.
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into()],
+        commands_folders: vec!["commands".into()],
+        project_skills_folders: vec![".qoder/skills".into()],
+        project_instructions: vec!["AGENTS.md".into()],
+        // QODER_CONFIG_DIR is the account's home itself.
+        instructions_file: Some("AGENTS.md".into()),
+        cli: Some("qodercli".into()),
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         // It has no quota to read but in its terminal UI, and its `status` would renew an

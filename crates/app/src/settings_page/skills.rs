@@ -1,10 +1,14 @@
 //! Settings › Skills: Zed's Skills page for agentZ's own skills on a machine (design/accounts
 //! decisions.md §17, §18), which every agent and account loads. Add Skill offers Add from
 //! Folder… and Zed's Create a Skill. Shared's skills (design/settings-2, topic 2) are kept in
-//! the app's data directory and given to every machine that uses shared settings.
+//! the app's data directory and given to every machine that uses shared settings; a machine's
+//! own skill moves there from its ⋯ menu (design/skills-sharing topic 11 A).
 
 mod changes;
+mod conflicts;
 mod form;
+mod github;
+mod import;
 
 use std::rc::Rc;
 
@@ -25,6 +29,8 @@ use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
 pub(super) use form::SkillForm;
+pub(crate) use github::AddFromGitHubDialog;
+pub(crate) use import::ImportSkillsDialog;
 
 /// What Settings › Skills shows.
 pub(super) enum SkillsPage {
@@ -180,7 +186,8 @@ impl SettingsPage {
                             .size(LabelSize::Small)
                             .color(Color::Muted)
                             .line_clamp(5),
-                    ),
+                    )
+                    .children(self.render_skill_conflicts(index, &skill.name, cx)),
             )
             .child(
                 h_flex()
@@ -285,6 +292,15 @@ impl SettingsPage {
                             .when(is_given, |title| {
                                 title.child(account_tag("Shared", Color::Muted, cx))
                             })
+                            .when_some(skill.source.clone(), |title, source| {
+                                title
+                                    .child(
+                                        Icon::new(IconName::Github)
+                                            .size(IconSize::XSmall)
+                                            .color(Color::Muted),
+                                    )
+                                    .child(account_tag(source.repo, Color::Muted, cx))
+                            })
                             .when(!reasons.is_empty(), |title| {
                                 title.child(
                                     Icon::new(IconName::Warning)
@@ -299,6 +315,26 @@ impl SettingsPage {
                             .color(Color::Muted)
                             .line_clamp(5),
                     )
+                    .when_some(skill.update.clone(), |row, update| {
+                        // "since" is the *installed* commit, never the update's head.
+                        let text = match update.behind {
+                            0 => "Update available".to_string(),
+                            n => format!(
+                                "Update available · {n} commit{} since {}",
+                                if n == 1 { "" } else { "s" },
+                                skill
+                                    .source
+                                    .as_ref()
+                                    .map(|source| short_commit(&source.commit))
+                                    .unwrap_or("?"),
+                            ),
+                        };
+                        row.child(
+                            Label::new(text)
+                                .size(LabelSize::XSmall)
+                                .color(Color::Accent),
+                        )
+                    })
                     .children(reasons.into_iter().map(|reason| {
                         Label::new(reason)
                             .size(LabelSize::XSmall)
@@ -310,19 +346,37 @@ impl SettingsPage {
                     .flex_none()
                     .gap_2()
                     .children(accounts_menu)
+                    .when_some(
+                        skill
+                            .update
+                            .clone()
+                            .filter(|_| !is_given && skill.source.is_some()),
+                        |actions, update| {
+                            let name = skill.name.clone();
+                            let page = cx.weak_entity();
+                            actions.child(
+                                div()
+                                    .debug_selector(move || format!("skill-update-{index}"))
+                                    .child(
+                                        Button::new(("skill-update", index), "Update")
+                                            .style(ButtonStyle::Outlined)
+                                            .label_size(LabelSize::Small)
+                                            .on_click(move |_, _, cx| {
+                                                page.update(cx, |page, cx| {
+                                                    page.update_repo_skill(
+                                                        name.clone(),
+                                                        update.commit.clone(),
+                                                        cx,
+                                                    )
+                                                })
+                                                .log_err();
+                                            }),
+                                    ),
+                            )
+                        },
+                    )
                     .when(!is_given, |actions| {
-                        actions.child(
-                            div()
-                                .debug_selector(move || format!("skill-delete-{index}"))
-                                .child(
-                                    IconButton::new(("skill-delete", index), IconName::Trash)
-                                        .icon_size(IconSize::Small)
-                                        .tooltip(Tooltip::text("Delete Skill"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.confirm_delete_skill(index, cx)
-                                        })),
-                                ),
-                        )
+                        actions.child(self.render_skill_menu(skill, index, cx))
                     })
                     .child(
                         Button::new(("skill-open", index), "Open")
@@ -344,6 +398,50 @@ impl SettingsPage {
                                 crate::machine_files::open_and_log(machine_id, &skill_path, cx)
                             }),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// The ⋯ menu on a machine's own skill (design/skills-sharing topic 11 A): Move to Shared
+    /// and, over a line, Delete….
+    fn render_skill_menu(&self, skill: &Skill, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let page = cx.weak_entity();
+        let name = skill.name.clone();
+        div()
+            .debug_selector(move || format!("skill-menu-{index}"))
+            .child(
+                PopoverMenu::new(format!("skill-menu-{index}"))
+                    .menu(move |window, cx| {
+                        let page = page.clone();
+                        let name = name.clone();
+                        Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                            let moved = name.clone();
+                            menu.item(
+                                ContextMenuEntry::new("Move to Shared")
+                                    .icon(IconName::Layers)
+                                    .icon_color(Color::Muted)
+                                    .handler(on_page(&page, move |page, _, cx| {
+                                        page.move_skill_to_shared(moved.clone(), cx)
+                                    })),
+                            )
+                            .separator()
+                            .item(
+                                ContextMenuEntry::new(format!("Delete {name}…"))
+                                    .icon(IconName::Trash)
+                                    .icon_color(Color::Muted)
+                                    .handler(on_page(&page, move |page, _, cx| {
+                                        page.confirm_delete_skill(index, cx)
+                                    })),
+                            )
+                        }))
+                    })
+                    .trigger_with_tooltip(
+                        IconButton::new(("skill-menu", index), IconName::Ellipsis)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Muted),
+                        Tooltip::text("More"),
+                    )
+                    .anchor(gpui::Anchor::TopRight),
             )
             .into_any_element()
     }
@@ -384,6 +482,8 @@ impl SettingsPage {
 
     fn render_add_skill_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
+        // Import adopts on the machine the page shows: on Shared it wouldn't land anywhere.
+        let on_shared = self.lists_view(SharedSection::Skills, cx) == MachineScope::Shared;
         div()
             .debug_selector(|| "add-skill".into())
             .child(
@@ -391,15 +491,35 @@ impl SettingsPage {
                     .menu(move |window, cx| {
                         let page = page.clone();
                         Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            menu.item(
+                            let menu = menu.item(
                                 ContextMenuEntry::new("Add from Folder…")
                                     .icon(IconName::Folder)
                                     .icon_color(Color::Muted)
                                     .handler(on_page(&page, |page, _, cx| {
                                         page.add_skill_from_folder(cx)
                                     })),
-                            )
-                            .item(
+                            );
+                            let menu = if on_shared {
+                                menu
+                            } else {
+                                menu.item(
+                                    ContextMenuEntry::new("Import from Agents…")
+                                        .icon(IconName::ArrowDown)
+                                        .icon_color(Color::Muted)
+                                        .handler(on_page(&page, |page, window, cx| {
+                                            page.open_import_skills(window, cx)
+                                        })),
+                                )
+                                .item(
+                                    ContextMenuEntry::new("Add from GitHub…")
+                                        .icon(IconName::Github)
+                                        .icon_color(Color::Muted)
+                                        .handler(on_page(&page, |page, window, cx| {
+                                            page.open_github_skills(window, cx)
+                                        })),
+                                )
+                            };
+                            menu.item(
                                 ContextMenuEntry::new("Create a Skill")
                                     .icon(IconName::Plus)
                                     .icon_color(Color::Muted)
@@ -486,6 +606,11 @@ pub(super) fn join_with_and(mut names: Vec<String>) -> String {
     }
 }
 
+/// A commit's first seven characters, as the mock shortens it.
+fn short_commit(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}
+
 pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyElement {
     h_flex()
         .debug_selector(move || selector.into())
@@ -500,6 +625,8 @@ pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyEl
         .into_any_element()
 }
 
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod tests;
 

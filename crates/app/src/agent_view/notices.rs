@@ -1,14 +1,19 @@
 //! The notices in the conversation's tail: archived, snoozed, offline, restoring, not sent,
 //! logins and lost history, and the thread's errors.
 
+use std::path::PathBuf;
+
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::Request;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, LostHistory, SessionRestore,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
 };
+use projects::ThreadId;
 use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
 use crate::controls::{ActionButton, ActionStyle};
@@ -368,6 +373,119 @@ impl AgentView {
                 .into_any_element(),
         )
     }
+    /// A skill the turn left in the account's own folder (design/skills-sharing topic 2 B):
+    /// a card under the turn offering to adopt it into agentZ's skills, or to dismiss it.
+    pub(super) fn render_made_skill(&self, mark: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(made) = self.thread.read(cx).state.made_skills.get(mark).cloned() else {
+            return div().into_any_element();
+        };
+        let skill = made.skill;
+        let agent_name = self.agent_name(cx);
+        let account_name = self.agent_id.as_ref().map(|agent_id| {
+            let accounts = self.client.read(cx).accounts(agent_id);
+            account_entry(&accounts, skill.account).name
+        });
+        let only = match &account_name {
+            Some(name) if skill.account.is_some() => {
+                format!("Only {agent_name} on {name} loads it.")
+            }
+            _ => format!("Only {agent_name} loads it."),
+        };
+        let description = format!("{only} Add it to agentZ's skills for every agent and account.");
+        let path = skill.path.clone();
+        let is_adopting = self.adopting_skills.contains(&path);
+        let thread_id = self.thread_id;
+        let dismiss_path = skill.path.clone();
+        let adopt_path = skill.path.clone();
+        div()
+            .debug_selector(move || format!("made-skill-{mark}"))
+            .px_2()
+            .pb_2()
+            .child(
+                Callout::new()
+                    .severity(Severity::Info)
+                    .icon(IconName::Book)
+                    .title(format!("{agent_name} made the skill {}", skill.name))
+                    .description(description)
+                    .actions_slot(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div().debug_selector(|| "made-skill-dismiss".into()).child(
+                                    Button::new(("made-skill-dismiss", mark), "Dismiss")
+                                        .style(ButtonStyle::Transparent)
+                                        .label_size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                this.dismiss_made_skill(
+                                                    thread_id,
+                                                    dismiss_path.clone(),
+                                                    cx,
+                                                )
+                                            },
+                                        )),
+                                ),
+                            )
+                            .child(
+                                div().debug_selector(|| "made-skill-add".into()).child(
+                                    Button::new(("made-skill-add", mark), "Add to agentZ")
+                                        .style(ButtonStyle::Outlined)
+                                        .label_size(LabelSize::Small)
+                                        .start_icon(
+                                            Icon::new(IconName::Plus).size(IconSize::XSmall),
+                                        )
+                                        .disabled(is_adopting)
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                this.adopt_made_skill(adopt_path.clone(), cx)
+                                            },
+                                        )),
+                                ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The notice's Dismiss: the server drops the notice for this thread only.
+    fn dismiss_made_skill(&mut self, thread_id: ThreadId, path: PathBuf, cx: &mut Context<Self>) {
+        let request = self
+            .client
+            .read(cx)
+            .request(Request::DismissSkill { thread_id, path });
+        cx.spawn(async move |_, _| {
+            request.await.log_err();
+        })
+        .detach();
+    }
+
+    /// The notice's Add to agentZ: the skill becomes one of agentZ's, and the notice goes with
+    /// its adoption. Why it failed shows in the errors' callout.
+    fn adopt_made_skill(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.adopting_skills.insert(path.clone()) {
+            return;
+        }
+        let request = self
+            .client
+            .read(cx)
+            .request(Request::AdoptSkill { path: path.clone() });
+        cx.spawn(async move |this, cx| {
+            let adopted = request.await;
+            this.update(cx, |this, cx| {
+                this.adopting_skills.remove(&path);
+                if let Err(error) = adopted {
+                    this.continue_error =
+                        Some(format!("Couldn't add the skill to agentZ: {error:#}").into());
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// The account the thread logs in, named in its login while the agent has more than one.
     pub(super) fn login_account(&self, cx: &App) -> Option<SharedString> {
         let agent_id = self.agent_id.as_ref()?;

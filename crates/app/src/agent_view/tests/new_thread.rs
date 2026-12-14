@@ -113,6 +113,8 @@ fn a_workspaces_draft_works_in_its_folder(cx: &mut TestAppContext) {
 fn snapshot_with_chat() -> ProjectsSnapshot {
     let mut snapshot = snapshot(Some("Fix the login"));
     snapshot.projects.push(Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(2),
         path: "/tmp/api".into(),
         custom_name: None,
@@ -593,4 +595,93 @@ fn click_selector_for_test(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is shown"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+}
+
+/// The cascade's rail offers a plain terminal and each installed CLI agent's accounts on a
+/// project draft (design/skills-sharing topic 4 A); picking one asks the server for a
+/// terminal thread on the account, which replaces the draft. A sent thread's picker has
+/// neither.
+#[gpui::test]
+fn the_picker_offers_a_terminal_on_the_agents_accounts(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use agentz_protocol::accounts::AccountSupport;
+    use agentz_protocol::agents::{AgentListing, RegistryAgentMetadata, RegistrySnapshot};
+
+    let (view, cx) = open(3, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    cx.update(|_, cx| {
+        let registry = client.read(cx).registry().clone();
+        registry.update(cx, |registry, cx| {
+            registry.set_snapshot(
+                RegistrySnapshot {
+                    agents: vec![AgentListing {
+                        metadata: RegistryAgentMetadata {
+                            id: AgentId::new("mock"),
+                            name: "Mock".into(),
+                            description: "For tests".into(),
+                            version: "1.0.0".into(),
+                            repository: None,
+                            website: None,
+                            license_url: None,
+                            icon: None,
+                        },
+                        supports_current_platform: true,
+                        install_state: InstallState::Installed {
+                            version: "1.0.0".into(),
+                            update_available: false,
+                        },
+                        custom_command: None,
+                        accounts: Some(AccountSupport {
+                            cli: Some("mock".into()),
+                            ..AccountSupport::default()
+                        }),
+                    }],
+                    is_fetching: false,
+                    fetch_error: None,
+                },
+                cx,
+            )
+        });
+    });
+    let created: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, cx| {
+        client.set_accounts_for_test([(AgentId::new("mock"), first_account(None))].into(), cx);
+        let created = created.clone();
+        client.answer_for_test(move |request| {
+            if matches!(request, Request::CreateTerminalThread { .. }) {
+                created.borrow_mut().push(request.clone());
+            }
+            match request {
+                Request::CreateTerminalThread { .. } => Some(Response::ThreadCreated(ThreadId(9))),
+                _ => None,
+            }
+        });
+    });
+
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-terminal-0").is_some());
+    assert!(cx.debug_bounds("picker-terminal-1").is_some());
+    click_on("picker-terminal-1", cx);
+    click_on("picker-terminal-1-0", cx);
+    assert!(created.borrow().iter().any(|request| matches!(
+        request,
+        Request::CreateTerminalThread {
+            project_id: ProjectId(1),
+            command,
+            ..
+        } if command.cli_account == Some(("mock".to_string(), AccountId(1)))
+    )));
+
+    // A sent thread's picker is for the thread's agent only: no terminals.
+    let (sent_view, cx) = open(1, false, cx);
+    let sent_client = sent_view.read_with(cx, |view, _| view.client.clone());
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-terminal-0").is_none());
+    assert!(
+        !sent(&sent_client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::CreateTerminalThread { .. }))
+    );
 }

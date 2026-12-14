@@ -365,7 +365,8 @@ impl Server {
         }
     }
 
-    /// Records a workspace that was just made, and returns its folder.
+    /// Records a workspace that was just made, and returns its folder. Its shared skills
+    /// are reconciled for it.
     pub(super) fn adopt_workspace(
         &mut self,
         project_id: ProjectId,
@@ -373,6 +374,15 @@ impl Server {
     ) -> PathBuf {
         let path = workspace.path.clone();
         self.projects.add_workspace(project_id, workspace);
+        if self
+            .projects
+            .project(project_id)
+            .is_some_and(|project| project.share_project_skills)
+        {
+            // Queued behind earlier reconciles — the completion future is only awaited by
+            // a thread start, so here it's dropped once scheduled.
+            drop(self.sync_checkout_skills(path.clone(), true));
+        }
         path
     }
 

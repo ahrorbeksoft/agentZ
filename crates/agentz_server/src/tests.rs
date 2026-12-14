@@ -47,6 +47,7 @@ use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 
 use crate::{CustomAgent, ServerConfig, ServerHandle};
 
+mod account_cli;
 mod account_homes;
 mod account_sync;
 mod accounts;
@@ -58,7 +59,9 @@ mod browser_files;
 mod catalog;
 mod diffs;
 mod fusion;
+mod github_skills;
 mod https_exit;
+mod instructions;
 mod logins;
 mod machine_load;
 mod machines;
@@ -71,11 +74,13 @@ mod orchestration_instructions;
 #[cfg(target_os = "macos")]
 mod pasture_cleanup;
 mod project_details;
+mod project_skills;
 mod project_tools;
 mod queued_messages;
 mod restarts;
 mod server;
 mod sessions;
+mod skills_found;
 mod spaces;
 mod storage;
 mod subagents;
@@ -451,6 +456,17 @@ fn mock_accounts() -> crate::AgentDescription {
         acp_v2_variables: BTreeMap::new(),
         skills_folders: Vec::new(),
         outside_skills_folders: Vec::new(),
+        commands_folders: Vec::new(),
+        project_skills_folders: vec![".mock/skills".into()],
+        project_instructions: vec!["AGENTS.md".into()],
+        instructions_file: Some(".mock/AGENTS.md".into()),
+        // Its CLI is a script beside the mock agent (design/skills-sharing topic 4 A).
+        cli: Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../agent_thread/test_support/mock_cli.sh")
+                .to_string_lossy()
+                .into_owned(),
+        ),
         login_check: crate::LoginCheck::Session,
         reader: None,
         key_login: Some(crate::KeyLogin {

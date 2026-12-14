@@ -64,6 +64,12 @@ pub(super) fn description() -> AgentDescription {
         acp_v2_variables: BTreeMap::new(),
         skills_folders: vec!["skills".into()],
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into()],
+        commands_folders: vec!["prompts".into()],
+        project_skills_folders: vec![".agents/skills".into()],
+        project_instructions: vec!["AGENTS.md".into()],
+        // CODEX_HOME is the account's home itself.
+        instructions_file: Some("AGENTS.md".into()),
+        cli: Some("codex".into()),
         // The adapter asks Codex for the account before it opens a session.
         login_check: LoginCheck::Session,
         reader: Some(Reader::CodexAppServer),

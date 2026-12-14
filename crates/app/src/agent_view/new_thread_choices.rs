@@ -1,11 +1,11 @@
 //! What changing a new thread's choices does: its agent, checkout, base, machine, project
 //! or account, by making the thread again in its place.
 
-use agentz_protocol::accounts::AccountChoice;
+use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::WorkspaceChoice;
 use gpui::{App, Context};
-use projects::{PlannedWorkspace, ProjectId, Thread};
+use projects::{PlannedWorkspace, ProjectId, TerminalCommand, Thread};
 use util::ResultExt as _;
 
 use crate::machines::{Machines, ProjectKey, ThreadKey};
@@ -269,6 +269,79 @@ impl AgentView {
             let workspace = self.current_workspace_choice(cx);
             self.replace_new_thread(project, agent_id, workspace, AccountChoice::Default, cx);
         }
+    }
+
+    /// A terminal picked in the model picker's rail (design/skills-sharing topic 4 A): the
+    /// draft is replaced by a terminal thread in its checkout — the plain shell for `None`,
+    /// or the agent's CLI on the account for `Some`. The picker's rows only show on a project
+    /// draft, so this always has a project and a machine.
+    pub(super) fn replace_new_thread_terminal(
+        &mut self,
+        cli_account: Option<(AgentId, AccountId)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.replacing.is_some() {
+            return;
+        }
+        let Some(project) = self.current_project(cx) else {
+            return;
+        };
+        let Some(store) = Machines::global(cx).read(cx).projects(project.machine, cx) else {
+            return;
+        };
+        let workspace = self.current_workspace_choice(cx);
+        let command = TerminalCommand {
+            cli_account: cli_account.map(|(agent_id, account)| (agent_id.0.to_string(), account)),
+            ..TerminalCommand::default()
+        };
+        self.replacing = Some("Starting…".into());
+        self.replace_error = None;
+        cx.notify();
+        let created = store.update(cx, |store, cx| {
+            store.create_terminal_thread(project.project, command, workspace, cx)
+        });
+        self._replacing = cx.spawn(async move |this, cx| {
+            // The draft's images are deleted with it, so they're copied first, as a draft
+            // made again does.
+            let created = match created.await {
+                Ok(thread) => {
+                    let Ok(copying) = this.update(cx, |this, cx| {
+                        this.copy_composer_images(project.machine, thread, cx)
+                    }) else {
+                        return;
+                    };
+                    Ok((thread, copying.await))
+                }
+                Err(error) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                this.replacing = None;
+                match created {
+                    Ok((thread, copied)) => {
+                        let draft = this.carried_draft(project.machine, &copied, cx);
+                        cx.emit(AgentViewEvent::Replaced {
+                            thread: ThreadKey {
+                                machine: project.machine,
+                                thread,
+                            },
+                            draft,
+                        });
+                        this.forget_unsent_text(cx);
+                        let store = this.store.clone();
+                        let old = this.thread_id;
+                        cx.defer(move |cx| {
+                            store.update(cx, |store, cx| store.delete_thread(old, cx))
+                        });
+                    }
+                    Err(error) => {
+                        log::error!("couldn't start the terminal thread: {error:#}");
+                        this.replace_error = Some(format!("{error:#}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        });
     }
 
     /// [`Self::replace_new_thread`], with the model and effort picked for the agent's first

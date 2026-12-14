@@ -117,8 +117,15 @@ A prompt agentZ wrapped in its instructions (`<agentz_instructions>…</agentz_i
 then `<user_request>…</user_request>`) runs as the request inside, and is recorded whole, as
 agents replay it. "instructions" replies "Instructions: <marks>", a mark for each prompt so far,
 itself included: "none" for one without them, "own-subagents" or "delegate-only" for the rule
-for subagents they gave. "mcp-instructions" asks agentZ's MCP server on the ACP connection
+for subagents they gave, "project:<file>" for a project instructions file it was told to read,
+and "off:<skill>" for each project skill it was told not to use ("+" joining them).
 (`server/discover`) for its instructions and replies "MCP instructions: <mark>".
+"instructions-file" replies "Instructions file: <text>" with what `.mock/AGENTS.md` in
+MOCK_HOME says, as an agent whose instructions file agentZ writes reads it.
+
+Run with `--cli`, it's the mock's CLI, as `claude` is Claude Agent's: it prints the
+MOCK_HOME it runs with and whether the account's login variable reached it (it never does:
+agentZ strips the login variables), then echoes each line it reads.
 
 A prompt of "form" asks the client to fill in a form (a session elicitation) and replies
 "Form: <action> <content as JSON>". "question" and "questions" ask one question and two, as
@@ -129,7 +136,10 @@ request on an "Approve Plan" tool call showing the plan, with its five choices; 
 Mode" once allowed, which moves it from plan mode to default) and replies "Plan: <option>",
 and "run-tests" asks to run `npm test` with
 Claude Agent's Yes, "Yes, and don't ask again for npm test commands" and No, replying "Ran:
-<option>". A No fails the tool call. "page" has an MCP tool ask the client to open a page
+<option>". A No fails the tool call. "make-skill <name>" writes a SKILL.md for a skill of
+that name in `.mock/skills` in MOCK_HOME, as an agent leaving a skill it made in its skills
+folder does, and replies "Made the skill <name>".
+"page" has an MCP tool ask the client to open a page
 (a URL elicitation tied to its tool call) and replies "Page: <action>". "relogin" has its
 login run out mid-turn: it forgets the login, then opens a login page with `xdg-open` and waits
 on its callback (as "mock-browser-open-login" does), as `agy acp` does.
@@ -481,6 +491,15 @@ if sys.argv[-1] == "--login":
     print("Logged in.", flush=True)
     sys.exit(0)
 
+if sys.argv[-1] == "--cli":
+    # The mock's CLI, as `claude` is Claude Agent's (design/skills-sharing topic 4 A).
+    print("MOCK_HOME: " + os.environ.get("MOCK_HOME", "unset"), flush=True)
+    absent = "MOCK_API_KEY" not in os.environ
+    print("login env absent: " + str(absent).lower(), flush=True)
+    for line in sys.stdin:
+        print("cli heard: " + line.strip(), flush=True)
+    sys.exit(0)
+
 if os.environ.get("MOCK_CHILD_PID_FILE"):
     worker = subprocess.Popen(["sleep", "600"])
     with open(os.environ["MOCK_CHILD_PID_FILE"], "w") as file:
@@ -543,12 +562,19 @@ INSTRUCTIONS = re.compile(
 
 
 def instructions_mark(instructions):
-    """Which rule for subagents agentZ's instructions gave."""
+    """What agentZ's instructions gave, as "instructions" names each part with "+" between
+    them."""
+    marks = []
     if "including when the child uses your agent and model" in instructions:
-        return "delegate-only"
+        marks.append("delegate-only")
     if "split off by yourself" in instructions:
-        return "own-subagents"
-    return "other"
+        marks.append("own-subagents")
+    file = re.search(r"project's instructions are in (\S+); read it first", instructions)
+    if file:
+        marks.append("project:" + file.group(1))
+    for name in re.findall(r"Do not use the (\S+) skill in this project", instructions):
+        marks.append("off:" + name)
+    return "+".join(marks) or "other"
 
 
 def offered_models():
@@ -1742,6 +1768,16 @@ for message in incoming():
             update(params["sessionId"], text_chunk(
                 "agent_message_chunk", "Instructions: " + " ".join(instruction_marks)))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "instructions-file":
+            path = os.path.join(os.environ.get("MOCK_HOME", ""), ".mock", "AGENTS.md")
+            try:
+                with open(path) as file:
+                    contents = file.read().strip()
+            except OSError:
+                contents = "none"
+            update(params["sessionId"], text_chunk(
+                "agent_message_chunk", "Instructions file: " + contents))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text == "mcp-instructions":
             server = next((s for s in mcp_servers if s.get("type") == "acp"), None)
             reply = mcp_message(server, "server/discover", {}) if server else None
@@ -1808,6 +1844,16 @@ for message in incoming():
                 update(params["sessionId"], {"sessionUpdate": "tool_call",
                                              "toolCallId": f"scripted-{message['id']}-{index}",
                                              "status": "completed", **call})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("make-skill "):
+            name = prompt_text[len("make-skill "):]
+            folder = os.path.join(os.environ["MOCK_HOME"], ".mock", "skills", name)
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, "SKILL.md"), "w") as file:
+                file.write("---\nname: " + name + "\ndescription: Made by the mock.\n---\n\n"
+                           + "Do " + name + ".\n")
+            update(params["sessionId"], text_chunk("agent_message_chunk",
+                                                   "Made the skill " + name))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text.startswith("write ") or prompt_text.startswith("delete "):
             parts = prompt_text.split(" ", 2)

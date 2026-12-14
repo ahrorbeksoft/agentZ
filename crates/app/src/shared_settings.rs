@@ -30,14 +30,18 @@ pub enum SharedSection {
     CleanupRules,
     Skills,
     McpServers,
+    /// Settings › Instructions: the machine's instructions text and the "each agent's own"
+    /// switch (design/skills-sharing topic 5 C).
+    Instructions,
 }
 
 impl SharedSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ThreadTitles,
         Self::CleanupRules,
         Self::Skills,
         Self::McpServers,
+        Self::Instructions,
     ];
 
     /// Whether its values replace the machine's: a list's items are added beside its own.
@@ -52,6 +56,8 @@ pub struct SharedMachineSettings {
     /// `None` until the first machine seen gives its own as the start.
     pub title_generation: Option<TitleGeneration>,
     pub cleanup_rules: Option<CleanupRules>,
+    /// Settings › Instructions' text and its "each agent's own" switch.
+    pub instructions: Option<agentz_protocol::instructions::Instructions>,
     /// Their files are in the app's data directory ([`crate::app_settings::AppSettingsStore::shared_skills_folder`]).
     pub skills: Vec<SharedSkill>,
     /// Never agentZ's own server, which each machine lists itself.
@@ -81,6 +87,18 @@ pub struct MachineSharing {
     /// Shared go from it too.
     pub skills_given: BTreeMap<String, u64>,
     pub mcp_servers_given: BTreeSet<String>,
+    /// What was chosen for a skill of its own named as one of Shared's
+    /// (design/skills-sharing topic 12 B), until Shared's is given or taken out.
+    pub skill_conflicts: BTreeMap<String, SkillConflictChoice>,
+}
+
+/// The answer to "Devbox 1 has its own review" on Shared's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillConflictChoice {
+    /// Keep Devbox 1's: it stays the machine's own, and Shared's isn't given there.
+    KeepOwn,
+    /// Use Shared's: Shared's replaces it.
+    UseShared,
 }
 
 impl MachineSharing {
@@ -100,6 +118,7 @@ impl MachineSharing {
         match step {
             ListStep::AddSkill(skill) => {
                 self.skills_given.insert(skill.name.clone(), skill.revision);
+                self.skill_conflicts.remove(&skill.name);
             }
             ListStep::DeleteSkill(name) | ListStep::ForgetSkill(name) => {
                 self.skills_given.remove(name);
@@ -149,15 +168,29 @@ impl SharedMachineSettings {
         self.skills.insert(index, skill);
     }
 
+    /// Takes the skill `name` out of Shared, and what machines chose about their own of its
+    /// name with it: a skill of the name added later asks again.
+    pub fn remove_skill(&mut self, name: &str) {
+        self.skills.retain(|skill| skill.name != name);
+        for sharing in self.machines.values_mut() {
+            sharing.skill_conflicts.remove(name);
+        }
+    }
+
     /// Its "Use shared settings" switch. For a list, either way what it was given is
     /// forgotten: its copies stay as its own, and following again gives it Shared's afresh.
     pub fn set_own(&mut self, machine: MachineId, section: SharedSection, own: bool) {
         let sharing = self.sharing_mut(machine);
         sharing.own.insert(section, own);
         match section {
-            SharedSection::Skills => sharing.skills_given.clear(),
+            SharedSection::Skills => {
+                sharing.skills_given.clear();
+                sharing.skill_conflicts.clear();
+            }
             SharedSection::McpServers => sharing.mcp_servers_given.clear(),
-            SharedSection::ThreadTitles | SharedSection::CleanupRules => {}
+            SharedSection::ThreadTitles
+            | SharedSection::CleanupRules
+            | SharedSection::Instructions => {}
         }
     }
 }
@@ -181,7 +214,8 @@ pub enum ListStep {
 }
 
 /// The steps that give a machine following Shared its skills and MCP servers: what was taken
-/// out of Shared goes, and what's new or changed replaces the machine's of its name.
+/// out of Shared goes, and what's new or changed replaces what Shared gave it before. A skill
+/// of the machine's own that Shared has too waits for [`skill_conflicts`]' answer.
 pub fn list_steps(
     shared: &SharedMachineSettings,
     machine: MachineId,
@@ -203,14 +237,19 @@ pub fn list_steps(
             }
         }
         for skill in &shared.skills {
-            let is_current = sharing.skills_given.get(&skill.name) == Some(&skill.revision);
-            match (has_skill(&skill.name), is_current) {
-                (true, true) => {}
-                (true, false) => {
-                    steps.push(ListStep::DeleteSkill(skill.name.clone()));
-                    steps.push(ListStep::AddSkill(skill.clone()));
+            let given = sharing.skills_given.get(&skill.name);
+            let replaces = match given {
+                Some(revision) => *revision != skill.revision,
+                None => {
+                    sharing.skill_conflicts.get(&skill.name)
+                        == Some(&SkillConflictChoice::UseShared)
                 }
-                (false, _) => steps.push(ListStep::AddSkill(skill.clone())),
+            };
+            if !has_skill(&skill.name) {
+                steps.push(ListStep::AddSkill(skill.clone()));
+            } else if replaces {
+                steps.push(ListStep::DeleteSkill(skill.name.clone()));
+                steps.push(ListStep::AddSkill(skill.clone()));
             }
         }
     }
@@ -247,6 +286,31 @@ pub fn list_steps(
         }
     }
     steps
+}
+
+/// Shared's skills a machine following it has a skill of its own by the name of, with no
+/// answer yet: Shared's page asks once whether to keep the machine's or use Shared's
+/// (design/skills-sharing topic 12 B).
+pub fn skill_conflicts(
+    shared: &SharedMachineSettings,
+    machine: MachineId,
+    skills: &[Skill],
+) -> Vec<String> {
+    if shared.sets_own(machine, SharedSection::Skills) {
+        return Vec::new();
+    }
+    let default = MachineSharing::default();
+    let sharing = shared.sharing(machine).unwrap_or(&default);
+    shared
+        .skills
+        .iter()
+        .filter(|skill| {
+            !sharing.skills_given.contains_key(&skill.name)
+                && !sharing.skill_conflicts.contains_key(&skill.name)
+                && skills.iter().any(|own| own.name == skill.name)
+        })
+        .map(|skill| skill.name.clone())
+        .collect()
 }
 
 /// Where a shared skill's files are.
@@ -462,6 +526,8 @@ mod tests {
             path: format!("/tmp/skills/{name}/SKILL.md").into(),
             skipped: Vec::new(),
             kept_off: Vec::new(),
+            source: None,
+            update: None,
         }
     }
 
@@ -552,6 +618,72 @@ mod tests {
         shared.mcp_servers.clear();
         assert_eq!(list_steps(&shared, devbox, &skills, &servers), []);
         assert!(shared.sets_own(devbox, SharedSection::Skills));
+    }
+
+    /// A machine's own skill of a name Shared has is asked about once (topic 12 B): nothing
+    /// replaces it until the answer, Keep leaves it be, and Use Shared's replaces it, after
+    /// which it's Shared's like any it was given.
+    #[test]
+    fn a_machines_own_skill_of_a_shared_name_waits_for_an_answer() {
+        let devbox = MachineId::Remote(1);
+        let mut shared = SharedMachineSettings {
+            skills: vec![skill("review", 2), skill("notes", 1)],
+            ..SharedMachineSettings::default()
+        };
+        let skills = [listed_skill("review")];
+        assert_eq!(
+            list_steps(&shared, devbox, &skills, &[]),
+            [ListStep::AddSkill(skill("notes", 1))]
+        );
+        assert_eq!(skill_conflicts(&shared, devbox, &skills), ["review"]);
+
+        // Keep: it stays the machine's own, and isn't asked about again.
+        shared
+            .sharing_mut(devbox)
+            .skill_conflicts
+            .insert("review".into(), SkillConflictChoice::KeepOwn);
+        assert!(skill_conflicts(&shared, devbox, &skills).is_empty());
+        assert_eq!(
+            list_steps(&shared, devbox, &skills, &[]),
+            [ListStep::AddSkill(skill("notes", 1))]
+        );
+
+        // Use Shared's: Shared's replaces it, and the answer goes once it's given.
+        shared
+            .sharing_mut(devbox)
+            .skill_conflicts
+            .insert("review".into(), SkillConflictChoice::UseShared);
+        let steps = list_steps(&shared, devbox, &skills, &[]);
+        assert_eq!(
+            steps,
+            [
+                ListStep::DeleteSkill("review".into()),
+                ListStep::AddSkill(skill("review", 2)),
+                ListStep::AddSkill(skill("notes", 1)),
+            ]
+        );
+        for step in &steps {
+            shared.sharing_mut(devbox).record(step);
+        }
+        let sharing = shared.sharing(devbox).cloned().unwrap_or_default();
+        assert!(sharing.skill_conflicts.is_empty());
+        assert_eq!(sharing.skills_given.get("review"), Some(&2));
+
+        // Taken out of Shared, a kept skill's answer goes with it.
+        shared
+            .sharing_mut(MachineId::Remote(2))
+            .skill_conflicts
+            .insert("notes".into(), SkillConflictChoice::KeepOwn);
+        shared.remove_skill("notes");
+        assert!(
+            shared
+                .sharing(MachineId::Remote(2))
+                .is_some_and(|sharing| sharing.skill_conflicts.is_empty())
+        );
+
+        // A machine that sets its own skills is never asked.
+        shared.set_own(devbox, SharedSection::Skills, true);
+        assert!(skill_conflicts(&shared, devbox, &skills).is_empty());
     }
 
     #[test]

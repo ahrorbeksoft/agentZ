@@ -1,5 +1,7 @@
 //! What a thread's agent reports, applied to the projects and its account's settings.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
@@ -9,13 +11,24 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings, RememberedSidekick};
 use agentz_protocol::models::ModelGrammar;
 use agentz_protocol::models::devin::{self, DevinModel};
+use agentz_protocol::skills::{FoundKind, FoundSkill};
+use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::accounts::AccountStore;
+use crate::accounts::{self, AccountStore};
 use crate::agent_settings::AgentSettingsStore;
 use crate::continuations;
+use crate::skills;
 
 use super::{Server, thread_title_from_prompt};
+
+/// The skills an account's folders held when a thread's turn began, so its end can tell the
+/// skills the turn made (design/skills-sharing topic 2 B).
+pub(super) struct SkillBaseline {
+    agent_id: AgentId,
+    account: AccountId,
+    paths: BTreeSet<PathBuf>,
+}
 
 /// The settings the account keeps for itself (the agent's, for the External account),
 /// borrowed.
@@ -206,6 +219,7 @@ impl Server {
                     self.projects.set_thread_working(thread_id, working);
                     if working {
                         self.turn_started(thread_id);
+                        self.skill_baseline(thread_id, agent_id.as_ref(), account);
                     }
                     turn_ended |= !working;
                 }
@@ -381,6 +395,7 @@ impl Server {
             && let ConnectionId::Thread(thread_id) = connection
         {
             self.title_after_first_turn(thread_id);
+            self.made_skills(thread_id);
         }
         #[cfg(unix)]
         if paused && let ConnectionId::Thread(thread_id) = connection {
@@ -428,6 +443,96 @@ impl Server {
                     self.turn_failed(thread_id, agent_id, account);
                 }
                 self.read_account_if_it_can(agent_id, account);
+            }
+        }
+    }
+
+    /// The skills folders of the account's home, none of the agent's outside ones: where a
+    /// skill the agent makes is its account's (topic 2 B).
+    fn account_skill_folders(&self, agent_id: &AgentId, account: AccountId) -> Vec<PathBuf> {
+        let Some(description) = self.account_description(agent_id) else {
+            return Vec::new();
+        };
+        let Ok(home) = accounts::home(&self.data_dir, agent_id, account) else {
+            return Vec::new();
+        };
+        description
+            .skill_folders(self.skills_user_home(), Some(&home))
+            .log_err()
+            .flatten()
+            .map(|(folder, others)| {
+                std::iter::once(folder)
+                    .chain(others)
+                    .filter(|folder| {
+                        folder.starts_with(&home)
+                            && skills::found::check_directory(&home, folder)
+                                .log_err()
+                                .is_some()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Remembers the skills the thread's account already has as its turn starts, so the turn's
+    /// end tells what it made.
+    fn skill_baseline(
+        &mut self,
+        thread_id: ThreadId,
+        agent_id: Option<&AgentId>,
+        account: Option<AccountId>,
+    ) {
+        let (Some(agent_id), Some(account)) = (agent_id, account) else {
+            return;
+        };
+        let folders = self.account_skill_folders(agent_id, account);
+        if folders.is_empty() {
+            return;
+        }
+        let paths = skills::found::account_skills(&folders, &skills::folder(&self.data_dir));
+        self.skill_baselines.insert(
+            thread_id,
+            SkillBaseline {
+                agent_id: agent_id.clone(),
+                account,
+                paths,
+            },
+        );
+    }
+
+    /// Reports the skills the thread's turn left in its account's folders: those its baseline
+    /// didn't have. Another turn running on the account at once learns them too, so it doesn't
+    /// report them again.
+    fn made_skills(&mut self, thread_id: ThreadId) {
+        let Some(baseline) = self.skill_baselines.remove(&thread_id) else {
+            return;
+        };
+        let folders = self.account_skill_folders(&baseline.agent_id, baseline.account);
+        let now = skills::found::account_skills(&folders, &skills::folder(&self.data_dir));
+        let made: Vec<PathBuf> = now.difference(&baseline.paths).cloned().collect();
+        if made.is_empty() {
+            return;
+        }
+        for other in self.skill_baselines.values_mut() {
+            if other.agent_id == baseline.agent_id && other.account == baseline.account {
+                other.paths.extend(made.iter().cloned());
+            }
+        }
+        let already: Vec<String> = self.skills.iter().map(|skill| skill.name.clone()).collect();
+        if let Some(thread) = self.threads.get_mut(&thread_id) {
+            for path in made {
+                let Some((name, description)) = skills::found::skill_at(&path) else {
+                    continue;
+                };
+                thread.made_skill(FoundSkill {
+                    already_added: already.contains(&name),
+                    name,
+                    description,
+                    path,
+                    agents: vec![baseline.agent_id.clone()],
+                    account: Some(baseline.account),
+                    kind: FoundKind::Skill,
+                });
             }
         }
     }

@@ -72,6 +72,31 @@ impl Server {
             .unwrap_or_else(|| agent_id.0.clone())
     }
 
+    /// The account `agent_command` or a CLI terminal on it runs with: its description and
+    /// home (made, with its folders linked, by [`AccountEnvironment::apply`]), the
+    /// environment from the account's settings, its Network exit's route and a synced
+    /// login's token variable.
+    pub(super) fn account_environment(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) -> Result<AccountEnvironment> {
+        let (description, home) = self
+            .runs_on(agent_id, account)
+            .and_then(|account| self.account_home(agent_id, account))?;
+        Ok(AccountEnvironment {
+            description,
+            home,
+            env: self.account_settings(agent_id, account).env,
+            acp_v2: self.acp_v2,
+            // Its Network exit's route, which its logins and usage reads run with too.
+            proxy: self.account_proxy_url(agent_id, account)?,
+            token_variable: self.synced_token_variable(agent_id, account),
+            antigravity: self.is_antigravity(agent_id),
+            claude_agent: agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id),
+        })
+    }
+
     /// The command that starts the agent on an agentZ account, with its description's
     /// variables and the environment from the account's settings. The agent runs in the
     /// account's home, so each account is an agent process of its own. Never on the agent's
@@ -83,29 +108,19 @@ impl Server {
         account: Option<AccountId>,
         when_loaded: bool,
     ) -> CommandFuture {
-        let home = match self
-            .runs_on(agent_id, account)
-            .and_then(|account| self.account_home(agent_id, account))
-        {
-            Ok(home) => home,
+        self.refresh_instruction_files();
+        let environment = match self.account_environment(agent_id, account) {
+            Ok(environment) => environment,
             Err(error) => return futures::future::ready(Err(error)).boxed(),
         };
+        // The ACP steering proxy is the agent's own, not the account's: an account CLI
+        // terminal gets the environment but not the steering.
+        let claude_agent = environment.claude_agent;
         let command = match self.custom_agents.get(agent_id) {
             Some(agent) => futures::future::ready(Ok(agent.command.clone())).boxed(),
             None if when_loaded => self.registry.command_when_loaded(agent_id),
             None => self.registry.command(agent_id),
         };
-        let is_antigravity = self.is_antigravity(agent_id);
-        let is_claude_agent =
-            agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id);
-        let env = self.account_settings(agent_id, account).env;
-        // Its Network exit's route, which its logins and usage reads run with too.
-        let proxy = match self.account_proxy_url(agent_id, account) {
-            Ok(proxy) => proxy,
-            Err(error) => return futures::future::ready(Err(error)).boxed(),
-        };
-        let acp_v2 = self.acp_v2;
-        let token_variable = self.synced_token_variable(agent_id, account);
         let pulled = account.and_then(|account| self.pull_before_start(agent_id, account));
         async move {
             // A synced account starts on the source's latest login, if it answers in time.
@@ -113,33 +128,8 @@ impl Server {
                 tokio::time::timeout(PULL_WAIT, pulled).await.ok();
             }
             let mut command = command.await?;
-            let (description, home) = home;
-            std::fs::create_dir_all(&home)
-                .with_context(|| format!("creating {}", home.display()))?;
-            // Without them the agent still runs, but the tools it runs miss their config.
-            description
-                .link_shared_folders(&home)
-                .context("linking the user's folders into the account's home")
-                .log_err();
-            let key = accounts::stored_key(&home)?;
-            description.apply(&mut command, env, &home, key, acp_v2);
-            if let Some(proxy) = &proxy {
-                command
-                    .env
-                    .extend(crate::exit_route::proxy_variables(proxy));
-            }
-            // A synced Claude account runs on its source's long-lived token: the one login
-            // variable not stripped for it.
-            if let Some(variable) = token_variable
-                && let Some(token) = accounts::synced_token(&home)?
-            {
-                command.env_remove.retain(|removed| *removed != variable);
-                command.env.insert(variable, token);
-            }
-            if is_antigravity {
-                accounts::prepare_antigravity(&mut command, &home);
-            }
-            if is_claude_agent {
+            environment.apply(&mut command)?;
+            if claude_agent {
                 crate::claude_steering::steer_through_proxy(&mut command);
             }
             Ok(command)
@@ -285,5 +275,59 @@ impl Server {
             Ok(command)
         }
         .boxed()
+    }
+}
+
+/// The account environment [`Server::account_environment`] gathers: [`Self::apply`] makes
+/// the home, links the folders the account's tools share, and gives `command` the
+/// description's variables, the account's environment, the key it logs in with, the
+/// Network exit's route and a synced login's token.
+pub(super) struct AccountEnvironment {
+    description: accounts::AgentDescription,
+    home: std::path::PathBuf,
+    env: std::collections::BTreeMap<String, String>,
+    acp_v2: bool,
+    proxy: Option<String>,
+    token_variable: Option<String>,
+    antigravity: bool,
+    claude_agent: bool,
+}
+
+impl AccountEnvironment {
+    /// The CLI a terminal on the account runs, if the agent has one (topic 4 A).
+    pub(super) fn cli(&self) -> Option<&str> {
+        self.description.cli.as_deref()
+    }
+
+    /// The account's home made and `command`'s environment the account's own. Never on the
+    /// agent's own login: [`Server::account_environment`] fails there first.
+    pub(super) fn apply(self, command: &mut agentz_protocol::agents::AgentCommand) -> Result<()> {
+        std::fs::create_dir_all(&self.home)
+            .with_context(|| format!("creating {}", self.home.display()))?;
+        // Without them the agent still runs, but the tools it runs miss their config.
+        self.description
+            .link_shared_folders(&self.home)
+            .context("linking the user's folders into the account's home")
+            .log_err();
+        let key = accounts::stored_key(&self.home)?;
+        self.description
+            .apply(command, self.env, &self.home, key, self.acp_v2);
+        if let Some(proxy) = &self.proxy {
+            command
+                .env
+                .extend(crate::exit_route::proxy_variables(proxy));
+        }
+        // A synced Claude account runs on its source's long-lived token: the one login
+        // variable not stripped for it.
+        if let Some(variable) = self.token_variable
+            && let Some(token) = accounts::synced_token(&self.home)?
+        {
+            command.env_remove.retain(|removed| *removed != variable);
+            command.env.insert(variable, token);
+        }
+        if self.antigravity {
+            accounts::prepare_antigravity(command, &self.home);
+        }
+        Ok(())
     }
 }

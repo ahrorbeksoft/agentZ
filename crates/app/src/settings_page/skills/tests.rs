@@ -8,13 +8,16 @@ use agentz_protocol::Request;
 use agentz_protocol::Response;
 use agentz_protocol::accounts::{AccountSupport, AgentAccount};
 use agentz_protocol::agents::{InstallState, RegistrySnapshot};
-use agentz_protocol::skills::SkippedSkill;
+use agentz_protocol::skills::{
+    FoundKind, FoundSkill, RepoRequest, RepoSkill, RepoSkills, SkillSource, SkillUpdate,
+    SkippedSkill,
+};
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable, TestAppContext};
 
 use super::super::Section;
 use super::super::SettingsPageEvent;
-use super::super::tests::{account, listing};
+use super::super::tests::{account, listing, open_page_with_dialogs};
 use super::*;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::ServerClient;
@@ -223,6 +226,8 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
             path: "/tmp/agentz-test/skills/release-notes/SKILL.md".into(),
             skipped: Vec::new(),
             kept_off: Vec::new(),
+            source: None,
+            update: None,
         },
         Skill {
             name: "review".into(),
@@ -234,6 +239,8 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
                 own: "/tmp/agentz-test/accounts/mock/1/.mock/skills/review".into(),
             }],
             kept_off: Vec::new(),
+            source: None,
+            update: None,
         },
     ];
     client.update(cx, |client, cx| {
@@ -262,8 +269,9 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
         ]
     );
 
-    // Deleting asks first, naming the folder.
-    click("skill-delete-1", cx);
+    // Deleting, from its ⋯ menu, asks first, naming the folder.
+    click("skill-menu-1", cx);
+    click("MENU_ITEM-Delete review…", cx);
     assert!(!sent(&Request::DeleteSkill("review".into())));
     let confirm = confirms.borrow_mut().pop().expect("deleting asks first");
     assert_eq!(confirm.title.as_ref(), "Delete the skill \"review\"?");
@@ -358,6 +366,8 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
                 path: "/root/.agentz/skills/review/SKILL.md".into(),
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
+                source: None,
+                update: None,
             }],
             cx,
         )
@@ -383,4 +393,488 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(shared(cx).skills.is_empty());
     assert!(!folder.exists());
+}
+
+/// Add Skill's Import from Agents…: the dialog lists each skill and command the scan found,
+/// grouped by whose folder it sits in; agentZ's own stay greyed, one of a name can be
+/// checked, and Import copies the checked ones in (design/skills-sharing topic 1 C).
+#[gpui::test]
+fn importing_skills_from_the_agents(cx: &mut TestAppContext) {
+    let mock = AgentId::new("mock");
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let found = vec![
+        FoundSkill {
+            name: "design-board".into(),
+            description: "Run a design round.".into(),
+            path: "/home/alex/.mock/skills/design-board".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        FoundSkill {
+            name: "pdf".into(),
+            description: "Make PDFs.".into(),
+            path: "/tmp/agentz-test/accounts/mock/1/.mock/skills/pdf".into(),
+            agents: vec![mock.clone()],
+            account: Some(AccountId(1)),
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        // The same name in the agent's own folder imports to the same skills/pdf.
+        FoundSkill {
+            name: "pdf".into(),
+            description: "Make PDFs.".into(),
+            path: "/home/alex/.mock/skills/pdf".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: false,
+        },
+        FoundSkill {
+            name: "review".into(),
+            description: "Review a diff.".into(),
+            path: "/home/alex/.mock/skills/review".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Skill,
+            already_added: true,
+        },
+        FoundSkill {
+            name: "ship".into(),
+            description: "Ship the change.".into(),
+            path: "/home/alex/.mock/commands/ship.md".into(),
+            agents: vec![mock.clone()],
+            account: None,
+            kind: FoundKind::Command,
+            already_added: false,
+        },
+    ];
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let registry = client.read(cx).registry().clone();
+        let mut mock_listing = listing(
+            "mock",
+            "Mock",
+            InstallState::Installed {
+                version: "2.0.0".into(),
+                update_available: false,
+            },
+        );
+        mock_listing.accounts = Some(AccountSupport {
+            loads_skills: true,
+            ..AccountSupport::default()
+        });
+        registry.update(cx, |registry, cx| {
+            registry.set_snapshot(
+                RegistrySnapshot {
+                    agents: vec![mock_listing],
+                    is_fetching: false,
+                    fetch_error: None,
+                },
+                cx,
+            )
+        });
+        let requests = requests.clone();
+        let found = found.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::FindSkills => Some(Response::FoundSkills(found.clone())),
+                    Request::AdoptSkill { .. } => Some(Response::Ok),
+                    _ => None,
+                }
+            });
+            client.set_accounts_for_test([(mock.clone(), accounts())].into(), cx);
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("add-skill", cx);
+    click("MENU_ITEM-Import from Agents…", cx);
+    assert!(cx.debug_bounds("import-skills-dialog").is_some());
+    for selector in [
+        "import-skill-design-board",
+        "import-skill-review",
+        "import-skill-ship",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+
+    // The account's pdf starts checked, the agent's own copy of the same name doesn't, and
+    // checking it drops the account's: both would import to skills/pdf.
+    click("import-skill-check-2", cx);
+    // What agentZ already has can't be picked again.
+    click("import-skill-check-3", cx);
+    click("import-skills-import", cx);
+    let adopted: Vec<std::path::PathBuf> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::AdoptSkill { path } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        adopted,
+        vec![
+            found[4].path.clone(), // commands sorts before skills
+            found[0].path.clone(),
+            found[2].path.clone(),
+        ]
+    );
+    assert!(cx.debug_bounds("import-skills-dialog").is_none());
+}
+
+/// Add Skill's Add from GitHub… (design/skills-sharing topic 8 A): Repository lists the
+/// repository's skills on Enter or a pause, what agentZ already has stays greyed, and Add
+/// sends the checked folders at the commit they were listed at.
+#[gpui::test]
+fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let repo_skills = RepoSkills {
+        repo: "anthropics/skills".into(),
+        ref_name: "main".into(),
+        commit: "abc1234def".into(),
+        skills: vec![
+            RepoSkill {
+                path: "skills/pdf".into(),
+                name: "pdf".into(),
+                description: "Make PDFs.".into(),
+            },
+            RepoSkill {
+                path: "skills/deploy".into(),
+                name: "deploy".into(),
+                description: "Ship it.".into(),
+            },
+            RepoSkill {
+                path: "".into(),
+                name: "rooted".into(),
+                description: "At the repository's root.".into(),
+            },
+        ],
+    };
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let requests = requests.clone();
+        let repo_skills = repo_skills.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::RepoSkills {
+                        action: RepoRequest::List { .. },
+                        ..
+                    } => Some(Response::RepoSkills(repo_skills.clone())),
+                    Request::RepoSkills {
+                        action: RepoRequest::Add { .. },
+                        ..
+                    } => Some(Response::Ok),
+                    _ => None,
+                }
+            });
+            client.set_skills_for_test(
+                vec![Skill {
+                    name: "pdf".into(),
+                    description: "Make PDFs.".into(),
+                    path: "/tmp/agentz-test/skills/pdf/SKILL.md".into(),
+                    skipped: Vec::new(),
+                    kept_off: Vec::new(),
+                    source: None,
+                    update: None,
+                }],
+                cx,
+            );
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    // Opening Skills checks the sources in the background.
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::RepoSkills {
+            action: RepoRequest::Check,
+            ..
+        }
+    )));
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("add-skill", cx);
+    click("MENU_ITEM-Add from GitHub…", cx);
+    assert!(cx.debug_bounds("github-skills-dialog").is_some());
+    click("github-repo-field", cx);
+    cx.simulate_input("anthropics/skills");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    cx.run_until_parked();
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::RepoSkills {
+            action: RepoRequest::List { repository },
+        } if repository == "anthropics/skills"
+    )));
+
+    // pdf is agentZ's already; deploy and the root skill come checked.
+    assert!(cx.debug_bounds("github-skill-pdf").is_some());
+    assert!(cx.debug_bounds("github-skill-deploy").is_some());
+    assert!(cx.debug_bounds("github-skill-rooted").is_some());
+    click("github-skill-check-1", cx);
+    click("github-skills-add", cx);
+    let added: Vec<Vec<String>> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::RepoSkills {
+                action: RepoRequest::Add { paths, .. },
+                ..
+            } => Some(paths.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(added, vec![vec!["".to_string()]]);
+    assert!(cx.debug_bounds("github-skills-dialog").is_none());
+}
+
+/// An updated skill's Update (topic 9 A) replaces it with the offered commit, edited or not.
+#[gpui::test]
+fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let requests = requests.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::RepoSkills {
+                        action: RepoRequest::Update { .. },
+                    } => Some(Response::Ok),
+                    _ => None,
+                }
+            });
+            client.set_skills_for_test(
+                vec![Skill {
+                    name: "pdf".into(),
+                    description: "Make PDFs.".into(),
+                    path: "/tmp/agentz-test/skills/pdf/SKILL.md".into(),
+                    skipped: Vec::new(),
+                    kept_off: Vec::new(),
+                    source: Some(SkillSource {
+                        repo: "anthropics/skills".into(),
+                        path: "skills/pdf".into(),
+                        ref_name: "main".into(),
+                        commit: "old-sha-0".into(),
+                        tree_sha: "tree-0".into(),
+                    }),
+                    update: Some(SkillUpdate {
+                        commit: "new-sha-1".into(),
+                        behind: 3,
+                    }),
+                }],
+                cx,
+            );
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    let bounds = cx
+        .debug_bounds("skill-update-0")
+        .expect("the row offers Update");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let updates: Vec<Request> = requests
+        .borrow()
+        .iter()
+        .filter(|request| {
+            matches!(
+                request,
+                Request::RepoSkills {
+                    action: RepoRequest::Update { .. }
+                }
+            )
+        })
+        .cloned()
+        .collect();
+    assert_eq!(
+        updates,
+        [Request::RepoSkills {
+            action: RepoRequest::Update {
+                name: "pdf".into(),
+                commit: "new-sha-1".into(),
+            },
+        }]
+    );
+}
+
+/// What Add names as its repository is the string that produced the listing — a tree
+/// URL's branch and folder included, not the normalized `owner/repo`. Typing again after
+/// a listing throws every choice made on it away at once, before the next answer lands.
+#[gpui::test]
+fn github_skill_add_sends_the_repository_as_typed(cx: &mut TestAppContext) {
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    let repo_skills = RepoSkills {
+        repo: "anthropics/skills".into(),
+        ref_name: "dev".into(),
+        commit: "abc1234def".into(),
+        skills: vec![
+            RepoSkill {
+                path: "skills/pdf".into(),
+                name: "pdf".into(),
+                description: "Make PDFs.".into(),
+            },
+            RepoSkill {
+                path: "skills/deploy".into(),
+                name: "deploy".into(),
+                description: "Ship it.".into(),
+            },
+        ],
+    };
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let requests = requests.clone();
+        let repo_skills = repo_skills.clone();
+        client.update(cx, |client, cx| {
+            client.answer_for_test(move |request| {
+                requests.borrow_mut().push(request.clone());
+                match request {
+                    Request::RepoSkills {
+                        action: RepoRequest::List { .. },
+                        ..
+                    } => Some(Response::RepoSkills(repo_skills.clone())),
+                    Request::RepoSkills {
+                        action: RepoRequest::Add { .. },
+                        ..
+                    } => Some(Response::Ok),
+                    _ => None,
+                }
+            });
+            client.set_skills_for_test(Vec::new(), cx);
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+    });
+    let (page, cx) = open_page_with_dialogs(cx);
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("add-skill", cx);
+    click("MENU_ITEM-Add from GitHub…", cx);
+    click("github-repo-field", cx);
+    let url = "https://github.com/anthropics/skills/tree/dev/skills";
+    cx.simulate_input(url);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("github-skill-pdf").is_some());
+    assert!(cx.debug_bounds("github-skill-deploy").is_some());
+
+    // One more character invalidates the listing at once — rows and their checks die
+    // before the debounce fires again; the answer that was still in flight is ignored.
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("github-skill-pdf").is_none());
+    assert!(cx.debug_bounds("github-skill-deploy").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    cx.run_until_parked();
+    let lists: Vec<String> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::RepoSkills {
+                action: RepoRequest::List { repository },
+                ..
+            } => Some(repository.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(lists.contains(&url.to_string()), "{lists:?}");
+    assert!(lists.contains(&format!("{url}x")), "{lists:?}");
+    // The fresh listing stands again — the stale one never decided.
+    assert!(cx.debug_bounds("github-skill-pdf").is_some());
+
+    click("github-skill-check-0", cx);
+    click("github-skills-add", cx);
+    let added: Vec<(String, Vec<String>)> = requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::RepoSkills {
+                action:
+                    RepoRequest::Add {
+                        repository, paths, ..
+                    },
+                ..
+            } => Some((repository.clone(), paths.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        added,
+        vec![(format!("{url}x"), vec!["skills/deploy".to_string()])]
+    );
+    assert!(cx.debug_bounds("github-skills-dialog").is_none());
 }

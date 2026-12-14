@@ -92,6 +92,8 @@ deleted file mode 100644
     };
     let snapshot = projects::ProjectsSnapshot {
         projects: vec![projects::Project {
+            share_project_skills: false,
+            kept_off_skills: Vec::new(),
             id: projects::ProjectId(1),
             path: "/tmp/demo".into(),
             custom_name: None,

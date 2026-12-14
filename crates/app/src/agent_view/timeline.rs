@@ -34,6 +34,9 @@ pub(super) enum Row {
     TurnEnd(usize),
     /// Where the agent was updated, by its mark in `agent_updates`: a divider.
     AgentUpdate(usize),
+    /// A skill the agent left in its account's folder during the turn, by its notice in
+    /// `made_skills` (design/skills-sharing topic 2 B): a card offering Add to agentZ.
+    MadeSkill(usize),
     /// Where the user changed the model or effort mid-turn, before this entry: a divider.
     ModelChange(usize),
     /// "Thinking" at the end of a running turn that has nothing else to show for now.
@@ -97,6 +100,8 @@ pub(super) struct Inputs<'a> {
     pub turn_ends: &'a [(usize, usize)],
     /// The entries before which the agent was updated, in order.
     pub agent_updates: &'a [usize],
+    /// The entries each made-skill notice anchors after, by its index in `made_skills`.
+    pub made_skill_marks: &'a [usize],
     /// The user messages sent into a turn while it ran, in order: they don't start a turn.
     pub steers: &'a [usize],
     /// Where the user changed the model or effort while a turn ran, by entry, in order.
@@ -374,6 +379,15 @@ impl Layout<'_> {
             .filter(|(_, entry)| span.contains(entry))
         {
             self.rows.push(Row::AgentUpdate(mark));
+        }
+        for (mark, _) in self
+            .inputs
+            .made_skill_marks
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| span.contains(entry))
+        {
+            self.rows.push(Row::MadeSkill(mark));
         }
     }
 

@@ -165,6 +165,9 @@ impl ModelPicker {
         let target_tabs: Vec<AnyElement> = (0..self.targets.len())
             .map(|index| self.render_rail_target(index, cx))
             .collect();
+        let terminal_tabs: Vec<AnyElement> = (0..self.terminals.len())
+            .map(|index| self.render_rail_terminal(index, cx))
+            .collect();
         let colors = cx.theme().colors();
         let fav_count = self.favorites.len();
         let fav_active = !self.search_active(cx) && self.active_tab == PickerTab::Favorites;
@@ -267,7 +270,70 @@ impl ModelPicker {
                     .gap(sized(2.))
                     .children(target_tabs),
             )
+            .when(!terminal_tabs.is_empty(), |rail| {
+                rail.child(div().w(sized(23.)).h_px().my(sized(3.)).bg(colors.border))
+                    .children(terminal_tabs)
+            })
             .children(manage_button)
+            .into_any_element()
+    }
+
+    /// A terminal's rail tile (design/skills-sharing topic 4 A): the shell's icon for the
+    /// plain terminal, the agent's logo for its CLI.
+    fn render_rail_terminal(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let Some(tab) = self.terminals.get(index) else {
+            return div().into_any_element();
+        };
+        let is_active = !self.search_active(cx) && self.active_tab == PickerTab::Terminal(index);
+        let selector = format!("picker-terminal-{index}");
+        // "Claude Code on…" names the account menu it opens; the shell's is its own.
+        let tooltip = match &tab.agent_id {
+            Some(_) => format!("{} on…", tab.name).into(),
+            None => tab.name.clone(),
+        };
+        let icon = match &tab.agent_id {
+            Some(agent_id) => agent_logo_or(agent_id, IconName::Sparkle, Color::Muted, cx)
+                .size(IconSize::Medium)
+                .into_any_element(),
+            None => Icon::new(IconName::Terminal)
+                .size(IconSize::Medium)
+                .color(Color::Muted)
+                .into_any_element(),
+        };
+
+        div()
+            .id(("model-picker-rail-terminal", index))
+            .debug_selector(move || selector)
+            .relative()
+            .size(sized(TILE_SIZE))
+            .flex_none()
+            .rounded(sized(ROW_RADIUS))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(is_active, |tab| tab.bg(colors.element_selected))
+            .when(!is_active, |tab| {
+                tab.hover(|style| style.bg(colors.element_hover))
+            })
+            .when(is_active, |tab| {
+                tab.child(
+                    div()
+                        .absolute()
+                        .right(sized(2.))
+                        .top(sized(6.))
+                        .bottom(sized(6.))
+                        .w(sized(2.5))
+                        .rounded_full()
+                        .bg(colors.text_accent),
+                )
+            })
+            .child(icon)
+            .tooltip(Tooltip::text(tooltip))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_tab(PickerTab::Terminal(index), window, cx)
+            }))
             .into_any_element()
     }
 
@@ -649,6 +715,74 @@ impl ModelPicker {
             .into_any_element()
     }
 
+    /// A terminal's account row in the middle column, or the plain terminal's single row.
+    /// Picking one replaces the draft with a terminal thread (topic 4 A).
+    fn render_terminal_row(
+        &self,
+        tab: usize,
+        index: usize,
+        name: SharedString,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover_bg = cx.theme().colors().element_hover;
+        let selector = format!("picker-terminal-{tab}-{index}");
+        let agent_id = self.terminals.get(tab).and_then(|tab| tab.agent_id.clone());
+        let icon = match &agent_id {
+            Some(agent_id) => {
+                let logo = agent_logo_or(agent_id, IconName::Sparkle, Color::Muted, cx);
+                // The account's color behind its glyph, as a multi-account target's tile.
+                let color = self
+                    .terminals
+                    .get(tab)
+                    .and_then(|tab| tab.accounts.get(index))
+                    .and_then(|account| account.color.as_deref())
+                    .and_then(|color| account_color(color, cx));
+                AgentIcon::new(logo, color)
+                    .size(IconSize::Medium)
+                    .into_any_element()
+            }
+            None => Icon::new(IconName::Terminal)
+                .size(IconSize::Medium)
+                .color(Color::Muted)
+                .into_any_element(),
+        };
+        let tooltip: SharedString = match &agent_id {
+            Some(_) => format!("{} on {name}", self.terminals[tab].name).into(),
+            None => "Your shell in the project's folder".into(),
+        };
+
+        let row = h_flex()
+            .id(("model-picker-terminal-account", index))
+            .group("picker-row")
+            .h(sized(ROW_HEIGHT))
+            .px(sized(ROW_PADDING))
+            .gap(sized(8.))
+            .rounded(sized(ROW_RADIUS))
+            .cursor_pointer()
+            .when(is_selected, |row| row.bg(hover_bg))
+            .when(!is_selected, |row| {
+                row.hover(move |style| style.bg(hover_bg))
+            })
+            .child(icon)
+            .child(
+                div()
+                    .min_w_0()
+                    .child(Label::new(name).size(LabelSize::Small).truncate()),
+            )
+            .tooltip(Tooltip::text(tooltip))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selected_index = index;
+                this.choose_terminal(tab, window, cx)
+            }));
+
+        div()
+            .relative()
+            .debug_selector(move || selector)
+            .child(row)
+            .into_any_element()
+    }
+
     fn render_middle_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let search_active = self.search_active(cx);
         let mut list_rows = Vec::new();
@@ -751,6 +885,34 @@ impl ModelPicker {
                                 cx,
                             ));
                         }
+                    }
+                }
+                PickerTab::Terminal(tab) => {
+                    let selected = self.selected_index;
+                    match self.terminals.get(tab) {
+                        Some(tab_data) if tab_data.agent_id.is_none() => {
+                            list_rows.push(self.render_terminal_row(
+                                tab,
+                                0,
+                                "Terminal".into(),
+                                selected == 0,
+                                cx,
+                            ));
+                        }
+                        Some(tab_data) => {
+                            list_selector = Some(format!("picker-terminal-accounts-{tab}"));
+                            let last = tab_data.accounts.len().saturating_sub(1);
+                            for (index, account) in tab_data.accounts.iter().enumerate() {
+                                list_rows.push(self.render_terminal_row(
+                                    tab,
+                                    index,
+                                    account.name.clone(),
+                                    index == selected.min(last),
+                                    cx,
+                                ));
+                            }
+                        }
+                        None => {}
                     }
                 }
             }

@@ -47,6 +47,8 @@ use std::time::{Duration, SystemTime};
 
 fn project(id: u64, path: &str, workspaces: &[&str]) -> Project {
     Project {
+        share_project_skills: false,
+        kept_off_skills: Vec::new(),
         id: ProjectId(id),
         path: PathBuf::from(path),
         custom_name: None,

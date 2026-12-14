@@ -304,6 +304,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::RepoSkills { action },
+            } => self.repo_skill_request(client, id, action),
+            Input::Request {
+                client,
+                id,
                 request: Request::BrowseDirectories { partial_path },
             } => self.spawn_then(
                 async move {
@@ -401,6 +406,8 @@ impl Server {
                     agent_settings: self.agent_settings.all().clone(),
                     accounts: self.accounts.all().clone(),
                     skills: self.skills.clone(),
+                    instructions: self.instructions.clone(),
+                    instructions_warnings: self.instructions_warnings.clone(),
                     mcp_servers: self.mcp_servers.clone(),
                     spaces: self.spaces.snapshot(),
                     machine_icon: self.machine_icon.clone(),
@@ -863,7 +870,21 @@ impl Server {
             request @ (Request::AddSkill(_)
             | Request::CreateSkill { .. }
             | Request::DeleteSkill(_)
-            | Request::SetSkillKeptOff { .. }) => self.skill_request(request),
+            | Request::ReadSkill(_)
+            | Request::SetSkillKeptOff { .. }
+            | Request::FindSkills
+            | Request::AdoptSkill { .. }
+            | Request::DismissSkill { .. }) => self.skill_request(request),
+            request @ (Request::ProjectSkills(_)
+            | Request::SetProjectSkills { .. }
+            | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
+            Request::RepoSkills { .. } => {
+                Err(anyhow!("repository requests are handled separately"))
+            }
+            Request::SetInstructions(settings) => {
+                self.set_instructions(settings)?;
+                Ok(Response::Ok)
+            }
             request @ (Request::SaveMcpServer { .. }
             | Request::DeleteMcpServer(_)
             | Request::SetMcpServerEnabled { .. }

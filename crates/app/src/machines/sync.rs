@@ -167,6 +167,31 @@ impl Machines {
                 }
                 Some(true) => {}
             }
+
+            let instructions = client.read(cx).instructions().clone();
+            match shared.decision(machine, SharedSection::Instructions) {
+                None => {
+                    let own = match &shared.instructions {
+                        None => {
+                            shared.instructions = Some(instructions);
+                            false
+                        }
+                        Some(start) => *start != instructions,
+                    };
+                    shared
+                        .sharing_mut(machine)
+                        .own
+                        .insert(SharedSection::Instructions, own);
+                }
+                Some(false) => {
+                    if let Some(instructions) = &shared.instructions {
+                        client.update(cx, |client, cx| {
+                            client.follow_shared_instructions(instructions, cx)
+                        });
+                    }
+                }
+                Some(true) => {}
+            }
         }
         if shared != before {
             // Storing it runs this again, which gives the machines just decided theirs.

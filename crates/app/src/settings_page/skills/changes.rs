@@ -1,8 +1,9 @@
 //! Adding a skill from a folder and deleting skills, on a machine or from Shared, after
-//! asking, with why it failed when it does. Apart from the list that offers them.
+//! asking, and moving a machine's skill to Shared, with why it failed when it does. Apart
+//! from the list that offers them.
 
-use agentz_protocol::Request;
 use agentz_protocol::skills::SkillFile;
+use agentz_protocol::{Request, Response};
 use anyhow::Result;
 #[cfg(not(target_family = "wasm"))]
 use gpui::AppContext as _;
@@ -133,15 +134,62 @@ impl SettingsPage {
             let deleted = deleted.await;
             match deleted {
                 Ok(()) => store.update(cx, |store, cx| {
+                    store.update(|settings| settings.shared.remove_skill(&name), cx)
+                }),
+                Err(error) => {
+                    this.update(cx, |this, cx| {
+                        this.skill_error =
+                            Some(format!("Couldn't delete the skill: {error:#}").into());
+                        cx.notify();
+                    })
+                    .log_err();
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Move to Shared (design/skills-sharing topic 11 A): the skill's files, read from the
+    /// machine the page shows, become one of Shared's skills, and the machine's copy the one
+    /// Shared gave it, so every other machine that uses shared settings gets it and this one
+    /// keeps it as it is.
+    pub(super) fn move_skill_to_shared(&mut self, name: String, cx: &mut Context<Self>) {
+        let client = self.agents_client(cx);
+        let machine = client.read(cx).machine();
+        let store = self.app_settings.clone();
+        let read = client.read(cx).request(Request::ReadSkill(name));
+        self.skill_error = None;
+        cx.spawn(async move |this, cx| {
+            let files = match read.await {
+                Ok(Response::SkillFiles(files)) => Ok(files),
+                Ok(response) => Err(anyhow::anyhow!("unexpected response: {response:?}")),
+                Err(error) => Err(error),
+            };
+            let added = match files {
+                Ok(files) => cx.update(|cx| skill_files::add(files, cx)).await,
+                Err(error) => Err(error),
+            };
+            match added {
+                Ok(skill) => store.update(cx, |store, cx| {
                     store.update(
-                        |settings| settings.shared.skills.retain(|skill| skill.name != name),
+                        |settings| {
+                            let shared = &mut settings.shared;
+                            if !shared.sets_own(machine, SharedSection::Skills) {
+                                shared
+                                    .sharing_mut(machine)
+                                    .skills_given
+                                    .insert(skill.name.clone(), skill.revision);
+                            }
+                            shared.put_skill(skill);
+                        },
                         cx,
                     )
                 }),
                 Err(error) => {
                     this.update(cx, |this, cx| {
                         this.skill_error =
-                            Some(format!("Couldn't delete the skill: {error:#}").into());
+                            Some(format!("Couldn't move the skill to Shared: {error:#}").into());
                         cx.notify();
                     })
                     .log_err();

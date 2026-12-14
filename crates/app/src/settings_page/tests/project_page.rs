@@ -99,6 +99,8 @@ fn a_combined_project_is_one_row_whose_page_picks_the_copy(cx: &mut TestAppConte
 fn removing_a_copy_leaves_the_others_and_shows_the_next(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    // Tall enough for Danger, below the project's Skills section, to be on screen.
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(2000.)));
     let on_devbox = ProjectKey {
         machine: MachineId::Remote(1),
         project: ProjectId(1),

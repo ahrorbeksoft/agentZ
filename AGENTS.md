@@ -51,7 +51,11 @@ installed: `{"mock": {"name": "Mock", "command": {"path": "/usr/bin/python3", "a
 ["…/mock_agent.py"], "env": {}}}}`. agentZ runs an agent only on accounts it keeps, so give
 it accounts, `"accounts": {"home_variables": {"MOCK_HOME": ""}, "login_variables":
 ["MOCK_API_KEY"]}` (and `"skills_folders": [".mock/skills"]` there for agentZ's skills to be
-linked into them), then add one in Settings › Agents › Mock, or write it to
+linked into them; `"outside_skills_folders"` names folders outside its home the agent also
+reads — scanned for Import from Agents, but agentZ never links into them, like
+`~/.agents/skills`; and `"commands_folders": [".mock/commands"]` for the commands Import
+from Agents offers), then add one in Settings ›
+Agents › Mock, or write it to
 `agents/accounts.json` (`{"mock": {"accounts": [{"id": 1}], "last_id": 1}}`).
 
 ## Build, run, test
@@ -206,7 +210,9 @@ From Zed's guidelines, which this code follows:
   turns (see its docstring), and `network-error` fails its first turn as a lost connection
   does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
   command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
-  and answers only with the next prompt; `hang` does so sending nothing at all). `relogin` has its login
+  and answers only with the next prompt; `hang` does so sending nothing at all). `make-skill <name>`
+  writes a `SKILL.md` for a skill of that name in `.mock/skills` in `MOCK_HOME`, as an agent
+  leaving a skill it made there does, and replies "Made the skill <name>". `relogin` has its login
   run out mid-turn and opens a login page with `xdg-open`, as `agy acp` does. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open
@@ -238,7 +244,13 @@ From Zed's guidelines, which this code follows:
   searches until it's stopped).
   A prompt agentZ wrapped in its instructions runs as the request inside, and
   `instructions` names, for each prompt so far, whether it brought them and which rule for
-  subagents they gave (`mcp-instructions` asks the MCP server on its ACP connection).
+  subagents they gave, the `project:<file>` a project instructions file was told and each
+  `off:<skill>` a project kept off (`mcp-instructions` asks the MCP server on its ACP
+  connection). `instructions-file` replies with what `.mock/AGENTS.md` in MOCK_HOME says, as
+  an agent whose instructions file agentZ writes reads it. Run with `--cli`, it's the mock's
+  CLI, as `claude` is Claude Agent's: it prints the MOCK_HOME it runs with and whether the
+  account's login variable reached it (it never does: agentZ strips the login variables),
+  then echoes each line.
   It answers ACP's `auth/status` and reports logins with `auth/status_update`.
   With `MOCK_LOGIN_FILE` in its env it needs a login, and
   offers every kind: plain, terminal, browser (a page to open), API key and gateway; with

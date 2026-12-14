@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, PopoverMenu, Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
 
+use super::Section;
 use super::SettingsPage;
 use super::render_row;
 use super::skills::join_with_and;
@@ -94,7 +95,11 @@ impl SettingsPage {
             || match section {
                 SharedSection::Skills => !shared.skills.is_empty(),
                 SharedSection::McpServers => !shared.mcp_servers.is_empty(),
-                SharedSection::ThreadTitles | SharedSection::CleanupRules => false,
+                // Instructions offer Shared as titles do: only where another machine
+                // follows it, never a surprise flip to it on this Mac's first edit.
+                SharedSection::ThreadTitles
+                | SharedSection::CleanupRules
+                | SharedSection::Instructions => false,
             }
     }
 
@@ -117,6 +122,9 @@ impl SettingsPage {
         }
         self.skill_error = None;
         self.mcp_server_error = None;
+        if self.section == Section::Skills {
+            self.check_repo_skills(cx);
+        }
         cx.notify();
     }
 
@@ -228,6 +236,7 @@ impl SettingsPage {
             SharedSection::CleanupRules => "use-shared-cleanup",
             SharedSection::Skills => "use-shared-skills",
             SharedSection::McpServers => "use-shared-mcp-servers",
+            SharedSection::Instructions => "use-shared-instructions",
         };
         let page = cx.weak_entity();
         render_row(
@@ -397,6 +406,10 @@ fn overrides(
         SharedSection::CleanupRules => {
             let default = CleanupRules::default();
             client.storage().cleanup.rules != *shared.cleanup_rules.as_ref().unwrap_or(&default)
+        }
+        SharedSection::Instructions => {
+            let default = agentz_protocol::instructions::Instructions::default();
+            client.instructions() != shared.instructions.as_ref().unwrap_or(&default)
         }
         SharedSection::Skills | SharedSection::McpServers => true,
     }
