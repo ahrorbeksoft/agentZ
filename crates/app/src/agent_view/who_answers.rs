@@ -12,7 +12,9 @@ use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
-use crate::model_picker::{ModelPicker, ModelPickerInput, model_and_effort, session_start_options};
+use crate::model_picker::{
+    ModelPicker, ModelPickerInput, model_and_effort, session_start_options_with_overrides,
+};
 
 use super::agent_picker::PickerFor;
 use super::composer::{ComposerStyle, control_label};
@@ -78,20 +80,24 @@ impl AgentView {
             PickerFor::NewThread
         };
         let next_agent = self.next_agent(cx);
-        // Until the session's options come in, the account's from its last session show, so
-        // the chip never waits on the agent starting.
+        // Until the session's options come in — or while a mid-turn switch waits for the
+        // running turn to end — the account's options with any explicit pending picks show,
+        // so the chip reflects the picked model immediately.
         let start_options;
         let options = match self.shown_agent(cx) {
-            Some((agent_id, account)) if self.thread.read(cx).config_options().is_empty() => {
-                start_options = session_start_options(
+            Some((agent_id, account))
+                if next_agent.is_some() || self.thread.read(cx).config_options().is_empty() =>
+            {
+                let pending = self.pending_choices_for(&agent_id, account, cx);
+                start_options = session_start_options_with_overrides(
                     &self.client.read(cx).account_settings(&agent_id, account),
+                    &pending,
                 );
                 &start_options
             }
             _ => self.thread.read(cx).config_options(),
         };
         let (model, effort) = model_and_effort(options);
-        let model = model.filter(|_| next_agent.is_none());
         let grammar = self
             .shown_agent(cx)
             .map(|(agent_id, _)| {
@@ -99,13 +105,13 @@ impl AgentView {
             })
             .unwrap_or_default();
         let label = match (&next_agent, model) {
-            (Some((_, name)), _) => ModelChipLabel {
+            (_, Some(model)) => model_chip_label(model, effort, options, grammar),
+            (Some((_, name)), None) => ModelChipLabel {
                 model_name: name.clone(),
                 fast: false,
                 rest: None,
                 fusion: false,
             },
-            (None, Some(model)) => model_chip_label(model, effort, options, grammar),
             (None, None) => ModelChipLabel {
                 model_name: self.agent_name(cx),
                 fast: false,
@@ -113,7 +119,8 @@ impl AgentView {
                 fusion: false,
             },
         };
-        let disabled = picker == PickerFor::NewThread && self.replacing.is_some();
+        let open = self.model_menu.is_open_or_opening();
+        let disabled = picker == PickerFor::NewThread && self.replacing.is_some() && !open;
         let chip = self.render_who_answers_chip(label, disabled, cx);
         let thread = self.thread.clone();
         let client = self.client.clone();
@@ -136,6 +143,12 @@ impl AgentView {
                         let thread = thread.clone();
                         let client = client.clone();
                         let open_picker = view.upgrade()?.read(cx).open_model_picker.clone();
+                        let restore = view
+                            .upgrade()?
+                            .read(cx)
+                            .pending_picker_restore
+                            .borrow_mut()
+                            .take();
                         let view_for_pick = view.clone();
                         let pick_model =
                             Rc::new(move |target, choices, _: &mut Window, cx: &mut App| {
@@ -176,6 +189,7 @@ impl AgentView {
                                     pick_model,
                                     pick_terminal,
                                     manage_models,
+                                    restore,
                                 },
                                 window,
                                 cx,
@@ -213,7 +227,7 @@ impl AgentView {
         // The button draws no background of its own: its hover, a smaller rounding than the
         // chip's, showed around the chip's corners. The chip itself takes the hover, and keeps
         // it while its menu is open.
-        let open = self.model_menu.is_deployed();
+        let open = self.model_menu.is_open_or_opening();
         ButtonLike::new("who-answers-trigger")
             .style(ButtonStyle::Transparent)
             .size(ButtonSize::None)

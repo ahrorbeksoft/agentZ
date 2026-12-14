@@ -331,6 +331,17 @@ pub(crate) fn picker_models(
 /// doesn't exist yet: what it last offered, with its last picks and Settings' defaults over
 /// them.
 pub(crate) fn session_start_options(settings: &AgentSettings) -> Vec<acp::SessionConfigOption> {
+    session_start_options_with_overrides(settings, &[])
+}
+
+/// [`session_start_options`], with explicit pending picks (e.g. a model just chosen for a
+/// draft, agent switch, or mid-turn `next_agent`) layered on top before per-model efforts
+/// resolve, so the chip and picker reflect the picked model immediately while the session
+/// starts.
+pub(crate) fn session_start_options_with_overrides(
+    settings: &AgentSettings,
+    overrides: &[(String, String)],
+) -> Vec<acp::SessionConfigOption> {
     let mut options = settings.known_config_options.clone();
     let apply_picks = |options: &mut Vec<acp::SessionConfigOption>| {
         for option in options {
@@ -340,6 +351,16 @@ pub(crate) fn session_start_options(settings: &AgentSettings) -> Vec<acp::Sessio
             ] {
                 if let Some(value) = choices.get(option.id.0.as_ref()) {
                     set_config_value(option, value);
+                }
+            }
+            for (config_id, value) in overrides {
+                if option.id.0.as_ref() == config_id {
+                    set_config_value(
+                        option,
+                        &acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
+                            value.clone(),
+                        )),
+                    );
                 }
             }
         }
@@ -423,6 +444,23 @@ pub(crate) type PickModel = Rc<dyn Fn(PickerTarget, ModelChoices, &mut Window, &
 pub(crate) type PickTerminal = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 pub(crate) type ManageModels = Rc<dyn Fn(AgentId, &mut Window, &mut App) + 'static>;
 
+/// Which tab was open before a draft replacement rebuilt the picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RestoredTab {
+    Favorites,
+    Target(AgentId, Option<AccountId>),
+}
+
+/// The picker's view state carried across a draft replacement, so picking a model while
+/// searching or on Favorites keeps the filter, tab, highlight and scroll intact.
+#[derive(Clone, Debug)]
+pub(crate) struct PickerSnapshot {
+    pub search: String,
+    pub tab: RestoredTab,
+    pub selected_index: Option<usize>,
+    pub models_scroll: gpui::Point<Pixels>,
+}
+
 /// What the picker needs from the composer: who can answer, and what picking or managing one
 /// does there.
 pub(crate) struct ModelPickerInput {
@@ -432,6 +470,8 @@ pub(crate) struct ModelPickerInput {
     /// elsewhere, and then no tile shows.
     pub pick_terminal: Option<PickTerminal>,
     pub manage_models: ManageModels,
+    /// Restored view state when the picker reopens across a draft replacement.
+    pub restore: Option<PickerSnapshot>,
 }
 
 /// Which tab in the left rail is active.
@@ -469,7 +509,7 @@ pub struct ModelPicker {
     pub(super) search: Entity<TextInput>,
     clearing_search: bool,
     pub(super) active_tab: PickerTab,
-    pub(super) selected_index: usize,
+    pub(super) selected_index: Option<usize>,
     pub(super) open_flyout: Option<FlyoutKey>,
     /// Painted bounds of the open side flyout, so clicks inside it don't dismiss the picker.
     pub(super) flyout_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -500,16 +540,31 @@ impl ModelPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextInput::new("Search models…", cx));
-        search.update(cx, |search, cx| search.set_menu_open(true, cx));
+        search.update(cx, |search, cx| {
+            search.set_menu_open(true, cx);
+            if let Some(restore) = &input.restore
+                && !restore.search.is_empty()
+            {
+                search.set_text(restore.search.clone(), cx);
+            }
+        });
+        let initial_query = search_folding::fold_search_text(search.read(cx).text().trim());
         let subscriptions = vec![
-            cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
-                this.search_changed(cx);
-                if this.clearing_search {
+            cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| {
+                if !matches!(event, TextInputEvent::Changed) {
+                    return;
+                }
+                if !this.search_changed(cx) || this.clearing_search {
                     return;
                 }
                 this.open_flyout = None;
-                this.selected_index = 0;
-                this.models_scroll.scroll_to_item(0);
+                if this.search_active(cx) {
+                    this.selected_index = (!this.search_matches.is_empty()).then_some(0);
+                    this.models_scroll.scroll_to_item(0);
+                } else {
+                    this.selected_index = this.first_highlight_for_tab();
+                    this.scroll_selected_into_view(cx);
+                }
                 cx.notify();
             }),
             // The thread notifies for every streamed chunk and the client for every change on
@@ -536,7 +591,7 @@ impl ModelPicker {
             targets: input.targets,
             data: Vec::new(),
             favorites: Vec::new(),
-            search_query: String::new(),
+            search_query: initial_query,
             search_matches: Vec::new(),
             thread_revision: 0,
             client_revision: 0,
@@ -546,7 +601,7 @@ impl ModelPicker {
             search,
             clearing_search: false,
             active_tab: PickerTab::Favorites,
-            selected_index: 0,
+            selected_index: None,
             open_flyout: None,
             flyout_bounds: Rc::default(),
             row_bounds: Rc::default(),
@@ -557,16 +612,57 @@ impl ModelPicker {
             _subscriptions: subscriptions,
         };
         this.rebuild(cx);
-        // Open directly on the current thread's agent/account tab with search focused, and
-        // the list scrolled to the model in use.
-        if let Some(target) = this.default_target_index() {
+        if let Some(restore) = input.restore {
+            this.active_tab = match restore.tab {
+                RestoredTab::Favorites => PickerTab::Favorites,
+                RestoredTab::Target(agent_id, account) => this
+                    .targets
+                    .iter()
+                    .position(|target| target.agent_id == agent_id && target.account == account)
+                    .or_else(|| this.default_target_index())
+                    .map_or(PickerTab::Favorites, PickerTab::Target),
+            };
+            let count = this.list_len(cx);
+            this.selected_index = if this.search_active(cx) {
+                restore
+                    .selected_index
+                    .filter(|_| count > 0)
+                    .map(|index| index.min(count - 1))
+                    .or_else(|| (count > 0).then_some(0))
+            } else {
+                this.first_highlight_for_tab()
+            };
+            this.models_scroll.set_offset(restore.models_scroll);
+            this.scroll_tab_into_view();
+        } else if let Some(target) = this.default_target_index() {
+            // Open directly on the current thread's agent/account tab with search focused, and
+            // the list scrolled to the model in use.
             this.active_tab = PickerTab::Target(target);
-            this.selected_index = this.first_highlight(target);
+            this.selected_index = this.first_highlight_for_tab();
             this.scroll_selected_into_view(cx);
             this.scroll_tab_into_view();
         }
         window.focus(&this.search.focus_handle(cx), cx);
         this
+    }
+
+    /// Captures the picker's search, tab, highlight and scroll so a draft replacement
+    /// reopens in the exact same state.
+    pub(crate) fn snapshot(&self, cx: &App) -> PickerSnapshot {
+        let tab = match self.active_tab {
+            PickerTab::Favorites => RestoredTab::Favorites,
+            PickerTab::Target(index) => self
+                .targets
+                .get(index)
+                .map(|target| RestoredTab::Target(target.agent_id.clone(), target.account))
+                .unwrap_or(RestoredTab::Favorites),
+        };
+        PickerSnapshot {
+            search: self.search.read(cx).text().to_string(),
+            tab,
+            selected_index: self.selected_index,
+            models_scroll: self.models_scroll.offset(),
+        }
     }
 
     pub(super) fn default_target_index(&self) -> Option<usize> {
@@ -607,11 +703,9 @@ impl ModelPicker {
         self.open_flyout = None;
         self.clear_search(cx);
         self.active_tab = tab;
-        self.selected_index = match tab {
-            PickerTab::Favorites => 0,
-            PickerTab::Target(target) => self.first_highlight(target),
-        };
+        self.selected_index = self.first_highlight_for_tab();
         self.scroll_selected_into_view(cx);
+        self.options_scroll.scroll_to_item(0);
         self.scroll_tab_into_view();
         if let PickerTab::Target(target) = tab {
             self.read_offers(target, cx);
@@ -620,23 +714,37 @@ impl ModelPicker {
         cx.notify();
     }
 
-    /// The row a tab highlights as it opens: the composer's model on its own agent's tab,
-    /// and the first row on another's, whose default model isn't the composer's and so is
-    /// neither checked nor highlighted.
-    pub(super) fn first_highlight(&self, target: usize) -> usize {
+    /// The row the open tab highlights on its own: the composer's active model when it is in
+    /// the list, and `None` on another agent's tab or when Favorites doesn't contain it.
+    pub(super) fn first_highlight_for_tab(&self) -> Option<usize> {
+        match self.active_tab {
+            PickerTab::Target(target) => self.first_highlight(target),
+            PickerTab::Favorites => self.favorites.iter().position(|favorite| {
+                self.targets
+                    .get(favorite.target)
+                    .is_some_and(|target| target.is_current)
+                    && self.target_data(favorite.target).current_model.as_ref()
+                        == Some(&favorite.value)
+            }),
+        }
+    }
+
+    /// The row an agent tab highlights as it opens: the composer's model on its own agent's
+    /// tab, and `None` on another's, whose default model isn't selected.
+    pub(super) fn first_highlight(&self, target: usize) -> Option<usize> {
         if self
             .targets
             .get(target)
             .is_some_and(|target| target.is_current)
         {
-            self.target_data(target).current_model_index.unwrap_or(0)
+            self.target_data(target).current_model_index
         } else {
-            0
+            None
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn highlighted_row(&self) -> usize {
+    pub(crate) fn highlighted_row(&self) -> Option<usize> {
         self.selected_index
     }
 
@@ -684,48 +792,66 @@ impl ModelPicker {
     fn move_selection(&mut self, down: bool, cx: &mut Context<Self>) {
         let count = self.list_len(cx);
         if count == 0 {
+            self.selected_index = None;
             return;
         }
-        let current = self.selected_index.min(count - 1);
-        self.selected_index = if down {
-            (current + 1) % count
-        } else {
-            current.checked_sub(1).unwrap_or(count - 1)
-        };
+        self.selected_index = Some(match self.selected_index {
+            Some(current) => {
+                let current = current.min(count - 1);
+                if down {
+                    (current + 1) % count
+                } else {
+                    current.checked_sub(1).unwrap_or(count - 1)
+                }
+            }
+            None => {
+                if down {
+                    0
+                } else {
+                    count - 1
+                }
+            }
+        });
         self.scroll_selected_into_view(cx);
         cx.notify();
     }
 
-    fn scroll_selected_into_view(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn scroll_selected_into_view(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected_index else {
+            self.models_scroll.scroll_to_item(0);
+            return;
+        };
         if self.search_active(cx) {
-            self.models_scroll.scroll_to_item(self.selected_index);
+            self.models_scroll.scroll_to_item(selected);
             return;
         }
         match self.active_tab {
-            PickerTab::Favorites => self.models_scroll.scroll_to_item(self.selected_index),
+            PickerTab::Favorites => self.models_scroll.scroll_to_item(selected),
             PickerTab::Target(target) => {
-                let child =
-                    data::models_child_index(&self.target_data(target).models, self.selected_index);
+                let child = data::models_child_index(&self.target_data(target).models, selected);
                 self.models_scroll.scroll_to_item(child);
             }
         }
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected_index else {
+            return;
+        };
         let chosen = if self.search_active(cx) {
             self.search_matches
-                .get(self.selected_index)
+                .get(selected)
                 .map(|entry| (entry.target, entry.model.value.clone()))
         } else {
             match self.active_tab {
                 PickerTab::Favorites => self
                     .favorites
-                    .get(self.selected_index)
+                    .get(selected)
                     .map(|favorite| (favorite.target, favorite.value.clone())),
                 PickerTab::Target(target) => self
                     .target_data(target)
                     .models
-                    .get(self.selected_index)
+                    .get(selected)
                     .map(|model| (target, model.value.clone())),
             }
         };
@@ -742,10 +868,8 @@ impl ModelPicker {
         }
         if self.search_active(cx) {
             self.clear_search(cx);
-            self.selected_index = match self.active_tab {
-                PickerTab::Favorites => 0,
-                PickerTab::Target(target) => self.first_highlight(target),
-            };
+            self.selected_index = self.first_highlight_for_tab();
+            self.scroll_selected_into_view(cx);
             cx.notify();
             return;
         }
@@ -861,15 +985,24 @@ impl ModelPicker {
     /// agent alone, and a pick is only a pick, never a different list.
     pub(crate) fn set_targets(&mut self, targets: Vec<PickerTarget>, cx: &mut Context<Self>) {
         let mut changed = false;
+        let has_incoming = !targets.is_empty();
         for target in &mut self.targets {
-            let Some(new) = targets
+            if let Some(new) = targets
                 .iter()
                 .find(|new| new.agent_id == target.agent_id && new.account == target.account)
-            else {
-                continue;
-            };
-            if new != target {
-                *target = new.clone();
+            {
+                if new != target {
+                    *target = new.clone();
+                    changed = true;
+                }
+            } else if has_incoming
+                && (target.is_current || target.has_session || !target.pending_choices.is_empty())
+            {
+                // Mid-switch, `targets` holds only the new agent; clear the previous agent's
+                // session flags so it never reads the new agent's live options.
+                target.is_current = false;
+                target.has_session = false;
+                target.pending_choices.clear();
                 changed = true;
             }
         }

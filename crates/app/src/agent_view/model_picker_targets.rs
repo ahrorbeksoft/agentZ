@@ -29,6 +29,34 @@ impl AgentView {
         Some((agent_id, thread.and_then(|thread| thread.account)))
     }
 
+    /// Explicit config choices just picked for `(agent_id, account)` while its session is
+    /// still starting or waiting for a running turn to end.
+    pub(super) fn pending_choices_for(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        cx: &App,
+    ) -> ModelChoices {
+        if let Some(next) = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .and_then(|thread| thread.next_agent.as_ref())
+            && next.agent_id == agent_id.0.as_ref()
+            && next.account == account
+            && !next.config_options.is_empty()
+        {
+            return next.config_options.clone();
+        }
+        if let Some((pending_agent, pending_account, choices)) = &self.pending_model_choices
+            && pending_agent == agent_id
+            && *pending_account == account
+        {
+            return choices.clone();
+        }
+        Vec::new()
+    }
+
     /// The agents and accounts the cascade's first menu lists. An agent with two or more
     /// accounts has one row for each; another has one row, on this thread's account when it's
     /// answering and otherwise on its account for new threads.
@@ -101,6 +129,7 @@ impl AgentView {
                         && session.as_ref() == Some(&(agent_id.clone(), account)),
                     multi_account,
                     is_new_thread_account: account == accounts.new_thread_account(),
+                    pending_choices: self.pending_choices_for(&agent_id, account, cx),
                 });
             }
         }

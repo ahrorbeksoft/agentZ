@@ -67,6 +67,12 @@ impl AgentView {
             return;
         }
         self.continue_error = None;
+        let pending_account = match account {
+            AccountChoice::Account(id) => Some(id),
+            AccountChoice::Default => None,
+        };
+        self.pending_model_choices = (!config_options.is_empty())
+            .then(|| (agent_id.clone(), pending_account, config_options.clone()));
         let agent_name = self
             .registry
             .read(cx)
@@ -82,14 +88,23 @@ impl AgentView {
             this.update(cx, |this, cx| {
                 this.switching_agent = None;
                 if let Err(error) = result {
+                    this.pending_model_choices = None;
                     log::error!("couldn't switch the thread's agent: {error:#}");
                     this.continue_error =
                         Some(format!("Couldn't switch to {agent_name}: {error:#}").into());
                 }
+                this.sync_open_model_picker(cx);
                 cx.notify();
             })
             .log_err();
         }));
+        // Deferred: `switch_agent_with_options` can be called from the open `ModelPicker`'s
+        // own click handler, which is already updating that entity.
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            view.update(cx, |this, cx| this.sync_open_model_picker(cx))
+                .log_err();
+        });
         cx.notify();
     }
 

@@ -47,15 +47,18 @@ impl ModelPicker {
         });
         let heading = if has_effort { "Thinking" } else { "Effort" };
         // Another agent's settings are its defaults, not the composer's: they show dimmed
-        // until one of its models is picked.
+        // without naming a selected model in the header until one of its models is picked.
         let is_dimmed = target.is_some_and(|target| {
             self.targets
                 .get(target)
                 .is_some_and(|target| !target.is_current)
         });
-        let model_name = data
-            .and_then(|data| data.current_model_name.clone())
-            .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())));
+        let model_name = (!is_dimmed)
+            .then(|| {
+                data.and_then(|data| data.current_model_name.clone())
+                    .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())))
+            })
+            .flatten();
 
         let header = h_flex()
             .h(sized(HEADER_HEIGHT))
@@ -79,12 +82,15 @@ impl ModelPicker {
                     )
                     .when_some(model_name, |row, name| {
                         row.child(
-                            div().min_w_0().child(
-                                Label::new(name)
-                                    .size(secondary_size())
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            ),
+                            div()
+                                .min_w_0()
+                                .debug_selector(|| "model-picker-header-model".into())
+                                .child(
+                                    Label::new(name)
+                                        .size(secondary_size())
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                ),
                         )
                     }),
             );
@@ -180,11 +186,12 @@ impl ModelPicker {
 
         let rows = levels.iter().enumerate().map(|(index, (value, name, _))| {
             let is_active = value == current;
+            let row_id = SharedString::from(format!("picker-effort-{target}-{}", value.0));
             let value = value.clone();
             let id = setting_id.clone();
             let choice_selector = format!("picker-setting-choice-{index}");
             h_flex()
-                .id(("picker-effort-choice", index))
+                .id(row_id)
                 .debug_selector(move || choice_selector)
                 .h(sized(ROW_HEIGHT))
                 .px(sized(ROW_PADDING))

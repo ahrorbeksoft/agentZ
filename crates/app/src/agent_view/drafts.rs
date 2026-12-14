@@ -150,9 +150,11 @@ impl AgentView {
             }
             self.is_inspector_open = screen.is_inspector_open;
             self.is_inspector_floating = screen.is_inspector_floating;
+            self.pending_model_choices = screen.pending_model_choices;
             if let Some(menu) = screen.open_model_menu {
                 // Opened as the chip is first laid out, not after: deferred to the next
                 // frame, the picker vanished for the frame between.
+                *self.pending_picker_restore.borrow_mut() = menu.restore;
                 self.model_menu.show_on_first_layout(menu.trigger_bounds);
             }
             cx.notify();
@@ -288,14 +290,23 @@ pub(super) struct NewThreadScreen {
     pub(super) is_inspector_floating: bool,
     /// The model picker stays open across the pick that made the draft again.
     pub(super) open_model_menu: Option<OpenModelMenu>,
+    /// The model and effort just picked for the replacement draft, shown until its session
+    /// reports live options.
+    pub(super) pending_model_choices: Option<(
+        agentz_protocol::agents::AgentId,
+        Option<agentz_protocol::accounts::AccountId>,
+        projects::ConfigValueChoices,
+    )>,
 }
 
 /// The model picker, open on the draft a pick made again.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct OpenModelMenu {
     /// Where its chip was: the new view's chip is in the same place, but has no bounds until
     /// it's drawn, and the picker is drawn in that first frame too.
     pub(super) trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The picker's search text, active tab, highlight and scroll from before replacement.
+    pub(super) restore: Option<crate::model_picker::PickerSnapshot>,
 }
 
 #[cfg(test)]

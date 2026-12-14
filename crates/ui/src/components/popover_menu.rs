@@ -117,6 +117,12 @@ impl<M: ManagedView> PopoverMenuHandle<M> {
             .is_some_and(|state| state.menu.borrow().as_ref().is_some())
     }
 
+    /// Whether the menu is open now or scheduled to open on its next layout
+    /// ([`Self::show_on_first_layout`]), so triggers stay highlighted across view swaps.
+    pub fn is_open_or_opening(&self) -> bool {
+        self.is_deployed() || self.show_on_layout.get().is_some()
+    }
+
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.state.borrow().as_ref().is_some_and(|state| {
             state

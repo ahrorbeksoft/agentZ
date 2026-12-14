@@ -28,6 +28,8 @@ pub(crate) struct PickerTarget {
     pub multi_account: bool,
     /// Whether a favorite saved without an account resolves here (the account new threads use).
     pub is_new_thread_account: bool,
+    /// Choices just picked for this target while its session starts or waits on a turn.
+    pub pending_choices: ModelChoices,
 }
 
 impl PickerTarget {
@@ -259,7 +261,9 @@ impl TargetData {
         } else {
             start_options = account_settings
                 .as_ref()
-                .map(session_start_options)
+                .map(|settings| {
+                    session_start_options_with_overrides(settings, &target.pending_choices)
+                })
                 .unwrap_or_default();
             &start_options
         };
@@ -273,7 +277,7 @@ impl TargetData {
         let mut favorite_models = Vec::new();
         let mut sidekick = None;
         let mut devin_name = None;
-        let models = select
+        let mut models = select
             .map(|select| {
                 if grammar == ModelGrammar::Devin {
                     let folded = devin::fold(
@@ -288,10 +292,19 @@ impl TargetData {
                     devin_name = folded.current_model_name;
                     folded.models
                 } else {
-                    picker_models(&select.options, &preferences, Some(&select.current_value))
+                    picker_models(
+                        &select.options,
+                        &preferences,
+                        target.is_current.then_some(&select.current_value),
+                    )
                 }
             })
             .unwrap_or_default();
+        // Hidden models stay listed only while they are the composer's active model, never on
+        // another agent's tab where they aren't in use.
+        if !target.is_current {
+            models.retain(|model| !model.is_hidden);
+        }
         let current_model = select.map(|select| select.current_value.clone());
         let current_model_name = devin_name.or_else(|| model.and_then(current_choice_name));
         let current_model_index = current_model
@@ -463,12 +476,13 @@ impl ModelPicker {
             .iter()
             .map(|target| TargetData::read(target, &self.thread, &self.client, cx))
             .collect();
-        // The open tab's model changed (a pick landed): the highlight moves to it with the ✓.
-        if let Some(target) = open_target
+        // The open tab's model changed (a pick landed): the highlight moves to it with the ✓,
+        // unless search is active (whose `selected_index` indexes `search_matches`).
+        if !self.search_active(cx)
+            && let Some(target) = open_target
             && self.target_data(target).current_model != current_before
-            && let Some(index) = self.target_data(target).current_model_index
         {
-            self.selected_index = index;
+            self.selected_index = self.target_data(target).current_model_index;
         }
         let favorites = &AppSettingsStore::global(cx)
             .read(cx)
@@ -478,6 +492,11 @@ impl ModelPicker {
         self.favorites =
             resolve_favorite_entries(&self.targets, favorites, |target| data.get(target));
         self.search_matches = self.search_all_models();
+        let count = self.list_len(cx);
+        self.selected_index = self
+            .selected_index
+            .filter(|_| count > 0)
+            .map(|index| index.min(count - 1));
         cx.notify();
     }
 
@@ -542,11 +561,14 @@ impl ModelPicker {
     }
 
     /// The search's text changed: its matches are found again only when the query did.
-    pub(super) fn search_changed(&mut self, cx: &App) {
+    pub(super) fn search_changed(&mut self, cx: &App) -> bool {
         let query = search_folding::fold_search_text(self.search.read(cx).text().trim());
         if query != self.search_query {
             self.search_query = query;
             self.search_matches = self.search_all_models();
+            true
+        } else {
+            false
         }
     }
 

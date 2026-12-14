@@ -175,9 +175,10 @@ impl AgentThread {
         }
     }
 
-    /// Sends the first setting the session doesn't have yet, in the agent's order — the
-    /// model ahead of the rest only when a launch's required effort rides on it, since its
-    /// effort choices arrive with it. A required effort is matched against what the effort
+    /// Sends the first setting the session doesn't have yet, in the agent's order — always
+    /// sending the model ahead of the rest, since changing a model resets its efforts/speed
+    /// and lets the session's first report show the chosen model immediately rather than
+    /// flashing the agent's default. A required effort is matched against what the effort
     /// select now offers, by value or name, whatever id the launch guessed. False when
     /// there's none left: the ones the session doesn't offer are skipped.
     fn send_next_choice(&mut self) -> bool {
@@ -200,8 +201,7 @@ impl AgentThread {
             applies(option, value).then(|| (option.id.clone(), value.clone()))
         };
         let is_model = |option: &acp::SessionConfigOption| {
-            required_effort.is_some()
-                && option.category.as_ref() == Some(&acp::SessionConfigOptionCategory::Model)
+            option.category.as_ref() == Some(&acp::SessionConfigOptionCategory::Model)
         };
         let next = current
             .iter()

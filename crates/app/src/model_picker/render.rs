@@ -421,7 +421,8 @@ impl ModelPicker {
                                 .tooltip(Tooltip::text("Clear search"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.clear_search(cx);
-                                    this.selected_index = 0;
+                                    this.selected_index = this.first_highlight_for_tab();
+                                    this.scroll_selected_into_view(cx);
                                     window.focus(&this.search.focus_handle(cx), cx);
                                     cx.notify();
                                 })),
@@ -449,8 +450,10 @@ impl ModelPicker {
             && self.target_data(target_index).current_model.as_ref() == Some(&model);
         let selector = format!("picker-favorite-{index}");
 
+        let row_id =
+            SharedString::from(format!("model-picker-favorite-{target_index}-{}", model.0));
         let row = h_flex()
-            .id(("model-picker-favorite", index))
+            .id(row_id)
             .group("picker-row")
             .h(sized(ROW_HEIGHT))
             .px(sized(ROW_PADDING))
@@ -482,7 +485,7 @@ impl ModelPicker {
             )
             .child(div().flex_1())
             .when(favorite.takes_images == Some(false), |row| {
-                row.child(no_image_mark(index, &model))
+                row.child(no_image_mark(target_index, &model))
             })
             .child(self.star_button(target_index, model.clone(), true, false, cx))
             .when(index < 9, |row| {
@@ -495,8 +498,9 @@ impl ModelPicker {
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
-                this.selected_index = index;
-                this.choose_model(target_index, model.clone(), window, cx)
+                this.selected_index = Some(index);
+                this.choose_model(target_index, model.clone(), window, cx);
+                cx.notify();
             }));
 
         div()
@@ -542,8 +546,9 @@ impl ModelPicker {
         let star = self.star_button(target, value.clone(), is_favorite, is_favorite, cx);
         let selector = format!("picker-model-{target}-{}", value.0);
 
+        let row_id = SharedString::from(format!("model-picker-model-{target}-{}", value.0));
         let row = h_flex()
-            .id(("model-picker-model", index))
+            .id(row_id)
             .group("picker-row")
             .h(sized(ROW_HEIGHT))
             .px(sized(ROW_PADDING))
@@ -597,14 +602,15 @@ impl ModelPicker {
             )
             .child(div().flex_1())
             .when(model.takes_images == Some(false), |row| {
-                row.child(no_image_mark(index, &value))
+                row.child(no_image_mark(target, &value))
             })
             .child(star)
             .tooltip(Tooltip::text(tooltip_name))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
-                this.selected_index = index;
-                this.choose_model(target, value.clone(), window, cx)
+                this.selected_index = Some(index);
+                this.choose_model(target, value.clone(), window, cx);
+                cx.notify();
             }));
 
         div()
@@ -649,8 +655,9 @@ impl ModelPicker {
         };
         let selector = format!("picker-model-{target_index}-{}", value.0);
 
+        let row_id = SharedString::from(format!("model-picker-search-{target_index}-{}", value.0));
         let row = h_flex()
-            .id(("model-picker-search-match", index))
+            .id(row_id)
             .group("picker-row")
             .h(sized(ROW_HEIGHT))
             .px(sized(ROW_PADDING))
@@ -686,7 +693,7 @@ impl ModelPicker {
             )
             .child(div().flex_1())
             .when(model.takes_images == Some(false), |row| {
-                row.child(no_image_mark(index, &value))
+                row.child(no_image_mark(target_index, &value))
             })
             .child(
                 Label::new(target.row_label())
@@ -701,8 +708,9 @@ impl ModelPicker {
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
-                this.selected_index = index;
-                this.choose_model(target_index, value.clone(), window, cx)
+                this.selected_index = Some(index);
+                this.choose_model(target_index, value.clone(), window, cx);
+                cx.notify();
             }));
 
         div()
@@ -733,12 +741,14 @@ impl ModelPicker {
                         .into_any_element(),
                 );
             } else {
-                let selected = self.selected_index.min(matches.len() - 1);
+                let selected = self
+                    .selected_index
+                    .map(|index| index.min(matches.len() - 1));
                 for (index, entry) in matches.iter().enumerate() {
                     list_rows.push(self.render_search_match_row(
                         index,
                         entry,
-                        index == selected,
+                        selected == Some(index),
                         cx,
                     ));
                 }
@@ -760,12 +770,14 @@ impl ModelPicker {
                                 .into_any_element(),
                         );
                     } else {
-                        let selected = self.selected_index.min(favorites.len() - 1);
+                        let selected = self
+                            .selected_index
+                            .map(|index| index.min(favorites.len() - 1));
                         for (index, favorite) in favorites.iter().enumerate() {
                             list_rows.push(self.render_favorite_row(
                                 index,
                                 favorite,
-                                index == selected,
+                                selected == Some(index),
                                 cx,
                             ));
                         }
@@ -793,7 +805,7 @@ impl ModelPicker {
                             .current_model
                             .as_ref()
                             .filter(|_| self.targets[target].is_current);
-                        let selected = self.selected_index.min(models.len() - 1);
+                        let selected = self.selected_index.map(|index| index.min(models.len() - 1));
                         let mut heading: Option<Option<SharedString>> = None;
                         for (index, model) in models.iter().enumerate() {
                             if model.group.is_some() && heading.as_ref() != Some(&model.group) {
@@ -814,7 +826,7 @@ impl ModelPicker {
                                 index,
                                 model,
                                 is_current,
-                                index == selected,
+                                selected == Some(index),
                                 cx,
                             ));
                         }
@@ -847,9 +859,10 @@ impl ModelPicker {
 }
 
 /// The muted crossed-out image every row of a no-images model carries, in all three lists.
-fn no_image_mark(index: usize, value: &acp::SessionConfigValueId) -> impl IntoElement {
+fn no_image_mark(target: usize, value: &acp::SessionConfigValueId) -> impl IntoElement {
+    let id = SharedString::from(format!("picker-no-images-{target}-{}", value.0));
     div()
-        .id(("picker-no-images", index))
+        .id(id)
         .debug_selector({
             let value = value.clone();
             move || format!("picker-no-images-{}", value.0)

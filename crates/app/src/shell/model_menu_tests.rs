@@ -54,11 +54,15 @@ fn picking_a_model_in_a_draft_keeps_the_picker_drawn(cx: &mut TestAppContext) {
         let created = created.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
-            // The launch's draft is 9; the one a pick makes in its place, 10.
+            // The launch's draft is 9; the replacements a pick makes, 10 and 11.
             client.answer_for_test(move |request| match request {
                 agentz_protocol::Request::CreateThread { .. } => {
                     created.set(created.get() + 1);
-                    let thread = if created.get() == 1 { 9 } else { 10 };
+                    let thread = match created.get() {
+                        1 => 9,
+                        2 => 10,
+                        _ => 11,
+                    };
                     Some(agentz_protocol::Response::ThreadCreated(ThreadId(thread)))
                 }
                 _ => None,
@@ -100,6 +104,7 @@ fn picking_a_model_in_a_draft_keeps_the_picker_drawn(cx: &mut TestAppContext) {
     });
     let mut snapshot = demo_snapshot(&[], &[]);
     snapshot.threads.push(demo_thread(10, 2, 0, true));
+    snapshot.threads.push(demo_thread(11, 2, 0, true));
     // The drafts are on the account that knows the models.
     for thread in &mut snapshot.threads {
         thread.account = Some(AccountId(1));
@@ -141,9 +146,30 @@ fn picking_a_model_in_a_draft_keeps_the_picker_drawn(cx: &mut TestAppContext) {
         cx.debug_bounds("model-picker").is_some(),
         "the picker is open"
     );
-    let notes = notes.borrow();
     assert!(
-        drawn_in_every_frame_since_it_opened(&notes),
-        "a frame without the picker: {notes:?}"
+        cx.debug_bounds("picker-checked").is_some(),
+        "the picked model is checked immediately before the session starts"
     );
+    {
+        let notes = notes.borrow();
+        assert!(
+            drawn_in_every_frame_since_it_opened(&notes),
+            "a frame without the picker: {notes:?}"
+        );
+    }
+
+    // Search text survives picking a model that replaces the draft.
+    cx.simulate_input("opus");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("picker-model-0-sonnet").is_none());
+    let opus = cx
+        .debug_bounds("picker-model-0-opus")
+        .expect("search narrowed to Opus");
+    cx.simulate_click(opus.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("picker-model-0-sonnet").is_none(),
+        "search filter is preserved across draft replacement"
+    );
+    assert!(cx.debug_bounds("picker-model-0-opus").is_some());
 }

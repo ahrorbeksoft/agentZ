@@ -621,6 +621,16 @@ pub struct AgentView {
     /// agent or account picked in it.
     open_model_picker:
         Rc<RefCell<Option<(agent_picker::PickerFor, gpui::WeakEntity<ModelPicker>)>>>,
+    /// Search, tab and scroll carried over from the draft this view replaced, consumed on the
+    /// picker's first layout.
+    pending_picker_restore: Rc<RefCell<Option<crate::model_picker::PickerSnapshot>>>,
+    /// Choices just picked while a draft replacement or agent switch is still starting its
+    /// session, so the chip and picker show the picked model immediately.
+    pending_model_choices: Option<(
+        AgentId,
+        Option<agentz_protocol::accounts::AccountId>,
+        projects::ConfigValueChoices,
+    )>,
     /// The header's title, while it's renamed in place.
     rename_input: Entity<TextInput>,
     renaming: bool,
@@ -719,6 +729,15 @@ impl AgentView {
             cx.observe(&thread, |this, thread, cx| {
                 if thread.read(cx).is_working() {
                     this.limit_notice_dismissed = false;
+                }
+                if !thread.read(cx).config_options().is_empty()
+                    && this
+                        .pending_model_choices
+                        .as_ref()
+                        .is_some_and(|(agent_id, _, _)| this.agent_id.as_ref() == Some(agent_id))
+                {
+                    this.pending_model_choices = None;
+                    this.sync_open_model_picker(cx);
                 }
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
@@ -912,6 +931,8 @@ impl AgentView {
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             open_model_picker: Rc::default(),
+            pending_picker_restore: Rc::default(),
+            pending_model_choices: None,
             rename_input,
             renaming: false,
             rename_start: None,

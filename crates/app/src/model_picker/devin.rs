@@ -217,14 +217,36 @@ pub(crate) fn fold(
         }
     }
 
-    // The user's order within a section, the sections by the agent's first appearance.
-    preferences.sort(&mut fold.models, |model| model.value.0.as_ref());
+    // The user's order within a section, the sections by the agent's first appearance. A
+    // fusion lead keeps the best rank of any of its pairings so changing its sidekick
+    // never jumps it in the list.
+    let order_rank: HashMap<&str, usize> = preferences
+        .order
+        .iter()
+        .enumerate()
+        .map(|(index, model)| (model.as_str(), index))
+        .collect();
+    let members = &fold.members;
     fold.models.sort_by_key(|model| {
-        model
+        let section = model
             .group
             .as_ref()
             .and_then(|group| group_ranks.get(group).copied())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let rank = match parse(&model.value.0) {
+            DevinModel::Fusion { lead, .. } => members
+                .get(lead)
+                .into_iter()
+                .flatten()
+                .filter_map(|member| order_rank.get(member.as_str()).copied())
+                .min()
+                .unwrap_or(usize::MAX),
+            DevinModel::Plain { .. } => order_rank
+                .get(model.value.0.as_ref())
+                .copied()
+                .unwrap_or(usize::MAX),
+        };
+        (section, rank)
     });
 
     // The current model's header name is its row's ("Claude Opus 5.5 + SWE-2 High"), and a

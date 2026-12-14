@@ -359,6 +359,12 @@ impl AgentView {
             .thread(self.thread_id)
             .filter(|thread| thread.in_workspaces())
             .and_then(|thread| thread.starting_folder().cloned());
+        let pending_account = match account {
+            AccountChoice::Account(id) => Some(id),
+            AccountChoice::Default => None,
+        };
+        let pending_model_choices = (!config_options.is_empty())
+            .then(|| (agent_id.clone(), pending_account, config_options.clone()));
         self.replacing = Some("Starting…".into());
         self.replace_error = None;
         cx.notify();
@@ -400,15 +406,24 @@ impl AgentView {
                         let mut draft = this.carried_draft(project.machine, &copied, cx);
                         // A Workspaces draft keeps its folder, so its repository too.
                         let same_project = this.current_project(cx) == Some(project);
+                        let open_model_menu = this.model_menu.is_deployed().then(|| {
+                            let restore = this
+                                .open_model_picker
+                                .borrow()
+                                .as_ref()
+                                .and_then(|(_, menu)| menu.upgrade())
+                                .map(|menu| menu.read(cx).snapshot(cx));
+                            super::drafts::OpenModelMenu {
+                                trigger_bounds: this.model_menu.trigger_bounds(),
+                                restore,
+                            }
+                        });
                         draft.screen = Some(super::drafts::NewThreadScreen {
                             git: this.draft_git.clone().filter(|_| same_project),
                             is_inspector_open: this.is_inspector_open,
                             is_inspector_floating: this.is_inspector_floating,
-                            open_model_menu: this.model_menu.is_deployed().then(|| {
-                                super::drafts::OpenModelMenu {
-                                    trigger_bounds: this.model_menu.trigger_bounds(),
-                                }
-                            }),
+                            open_model_menu,
+                            pending_model_choices,
                         });
                         cx.emit(AgentViewEvent::Replaced {
                             thread: ThreadKey {

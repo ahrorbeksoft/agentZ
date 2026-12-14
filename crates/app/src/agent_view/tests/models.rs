@@ -811,6 +811,7 @@ fn multi_account_target_row_label_omits_agent_prefix() {
         has_session: true,
         multi_account: false,
         is_new_thread_account: true,
+        pending_choices: Vec::new(),
     };
     assert_eq!(single.row_label(), "Claude Agent");
     assert_eq!(single.label(), "Claude Agent");
@@ -826,6 +827,7 @@ fn multi_account_target_row_label_omits_agent_prefix() {
         has_session: false,
         multi_account: true,
         is_new_thread_account: false,
+        pending_choices: Vec::new(),
     };
     assert_eq!(multi.row_label(), "alex.work@gmail.com");
     assert_eq!(multi.label(), "Devin · alex.work@gmail.com");

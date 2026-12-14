@@ -3,8 +3,12 @@
 
 use super::*;
 
-use crate::model_picker::{model_and_effort, select_choices, session_start_options};
+use crate::model_picker::{
+    devin, model_and_effort, select_choices, session_start_options,
+    session_start_options_with_overrides,
+};
 use agentz_protocol::agents::AgentSettings;
+use agentz_protocol::models::ModelPreferences;
 
 /// Opening Codex's tab shows its models and changes nothing: the composer stays on its
 /// agent and model, Codex's default model is neither checked nor highlighted, and its
@@ -32,6 +36,10 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
         cx.debug_bounds("picker-checked").is_none(),
         "Codex's default model isn't checked"
     );
+    assert!(
+        cx.debug_bounds("model-picker-header-model").is_none(),
+        "another agent's tab names no selected model in the right header"
+    );
     let highlighted = view.update(cx, |view, cx| {
         let open = view.open_model_picker.borrow();
         open.as_ref()
@@ -40,7 +48,31 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
             .read(cx)
             .highlighted_row()
     });
-    assert_eq!(highlighted, 0, "the first row, not Codex's default");
+    assert_eq!(
+        highlighted, None,
+        "no row highlighted on another agent's tab"
+    );
+
+    // Pressing Enter while nothing is highlighted picks nothing.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(
+        !switched(&requests),
+        "Enter with no highlight switches nothing"
+    );
+
+    // Arrow down starts highlighting at row 0.
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let after_down = view.update(cx, |view, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("the picker")
+            .read(cx)
+            .highlighted_row()
+    });
+    assert_eq!(after_down, Some(0));
 
     assert!(
         cx.debug_bounds("model-picker-options-dimmed").is_some(),
@@ -59,6 +91,10 @@ fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("picker-checked").is_some(),
         "the composer's model is checked"
+    );
+    assert!(
+        cx.debug_bounds("model-picker-header-model").is_some(),
+        "the composer's own tab names its model in the right header"
     );
     assert!(cx.debug_bounds("model-picker-options-dimmed").is_none());
 
@@ -133,5 +169,157 @@ fn a_tab_offers_the_efforts_of_the_model_it_starts_on() {
     assert_eq!(
         efforts_of(&session_start_options(&settings)).0,
         ["medium", "high", "max"]
+    );
+}
+
+/// Pending picks (just clicked for a starting draft or agent switch) override even Settings
+/// defaults and resolve the picked model's own efforts immediately.
+#[test]
+fn pending_model_override_shows_picked_model_and_its_efforts() {
+    let mut settings = AgentSettings {
+        known_config_options: fusion::devin_options("swe-2-high"),
+        ..AgentSettings::default()
+    };
+    settings.default_config_options.insert(
+        "model".into(),
+        acp::SessionConfigOptionValue::value_id("swe-2-high"),
+    );
+    settings.model_efforts.insert(
+        "gemini-4-neon-high".into(),
+        efforts(&["low", "medium", "high", "xhigh"]),
+    );
+    let options = session_start_options_with_overrides(
+        &settings,
+        &[("model".into(), "gemini-4-neon-high".into())],
+    );
+    let (model, _) = model_and_effort(&options);
+    let acp::SessionConfigKind::Select(select) = &model.expect("model").kind else {
+        panic!("select");
+    };
+    assert_eq!(select.current_value.0.as_ref(), "gemini-4-neon-high");
+    assert_eq!(
+        efforts_of(&options),
+        (
+            vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
+            "high".into()
+        )
+    );
+}
+
+/// Changing a Devin fusion lead's sidekick keeps the lead in its user-ordered position rather
+/// than jumping it to the end of the Fusion section.
+#[test]
+fn devin_fusion_lead_order_is_stable_across_sidekick_changes() {
+    let options = fusion::devin_options("fusion-claude-sonnet-5-5-high-sidekick-swe-2-high");
+    let (model, _) = model_and_effort(&options);
+    let acp::SessionConfigKind::Select(select) = &model.expect("model").kind else {
+        panic!("select");
+    };
+    let preferences = ModelPreferences {
+        // User put Sonnet's default pairing ahead of Opus's.
+        order: vec![
+            "fusion-claude-sonnet-5-5-high-sidekick-swe-2-medium".into(),
+            "fusion-claude-opus-5-5-medium-sidekick-swe-2-medium".into(),
+        ],
+        ..ModelPreferences::default()
+    };
+    // Now Sonnet runs with a different sidekick (`swe-2-high`), whose exact pairing id isn't
+    // in `preferences.order`: it still sorts ahead of Opus.
+    let folded = devin::fold(
+        &select.options,
+        &preferences,
+        Some(&select.current_value),
+        None,
+        None,
+    );
+    let fusion_leads: Vec<&str> = folded
+        .models
+        .iter()
+        .filter(|model| model.group.as_deref() == Some("Fusion"))
+        .map(|model| model.name.as_ref())
+        .collect();
+    assert_eq!(fusion_leads, ["Claude Sonnet 5.5", "Claude Opus 5.5"]);
+}
+
+/// Switching agents mid-flight shrinks `model_picker_targets` to the new agent only; the
+/// picker clears `is_current` and `has_session` on the previous agent so both never claim to
+/// be current and the old agent never reads the new agent's live options.
+#[gpui::test]
+fn mid_switch_set_targets_clears_previous_current_agent(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+
+    click_on("who-answers", cx);
+    assert!(cx.debug_bounds("picker-target-current-mock-1").is_some());
+    assert!(cx.debug_bounds("picker-target-current-codex-1").is_none());
+
+    // Simulate the mid-switch state where `model_picker_targets` sends only Codex.
+    view.update(cx, |view, cx| {
+        let picker = view
+            .open_model_picker
+            .borrow()
+            .as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("open picker");
+        let codex_only = vec![crate::model_picker::PickerTarget {
+            agent_id: AgentId::new("codex"),
+            account: Some(AccountId(1)),
+            agent_name: "Codex".into(),
+            account_name: None,
+            color: None,
+            working: 0,
+            is_current: true,
+            has_session: true,
+            multi_account: false,
+            is_new_thread_account: true,
+            pending_choices: Vec::new(),
+        }];
+        picker.update(cx, |picker, cx| picker.set_targets(codex_only, cx));
+    });
+    cx.run_until_parked();
+
+    assert!(
+        cx.debug_bounds("picker-target-current-mock-1").is_none(),
+        "old agent loses its current ring"
+    );
+    assert!(
+        cx.debug_bounds("picker-target-current-codex-1").is_some(),
+        "new agent has the current ring"
+    );
+    // Keep client alive through the test.
+    let _ = client;
+}
+
+/// Hidden models don't show on another agent's tab even if they were that agent's last model.
+#[gpui::test]
+fn non_current_tab_omits_hidden_last_model(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("sonnet", false), cx);
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.model_preferences.insert(
+                        AgentId::new("codex"),
+                        ModelPreferences {
+                            hidden: ["gpt".to_string()].into(),
+                            ..ModelPreferences::default()
+                        },
+                    );
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+
+    click_on("who-answers", cx);
+    click_selector("picker-target-codex-1", cx);
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("picker-model-1-gpt").is_none(),
+        "Codex's hidden default isn't shown while Mock is active"
     );
 }
