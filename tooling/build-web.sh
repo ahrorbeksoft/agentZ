@@ -105,11 +105,55 @@ fi
 # Cloudflare serves static files of up to 25 MiB, and the module is larger, so it's stored gzipped
 # and the page unpacks it as it downloads; that's also what a browser would have fetched.
 gzip -9 -n "$out/agentz_bg.wasm"
-cp site/web/index.html "$out/index.html"
+# Content-hash the JS and WASM so browsers and the service worker can cache them forever and
+# still pick up every new deploy immediately via index.html.
+hash=$(python3 -I -c '
+import hashlib, sys
+h = hashlib.sha256()
+for path in sys.argv[1:]:
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+print(h.hexdigest()[:12])
+' "$out/agentz.js" "$out/agentz_bg.wasm.gz")
+js_file="agentz.$hash.js"
+wasm_file="agentz_bg.$hash.wasm.gz"
+mv "$out/agentz.js" "$out/$js_file"
+mv "$out/agentz_bg.wasm.gz" "$out/$wasm_file"
+python3 -I -c '
+import sys
+src, dst, h, js, wasm = sys.argv[1:]
+text = open(src).read()
+text = text.replace("__BUILD_HASH__", h).replace("__AGENTZ_JS__", js).replace("__AGENTZ_WASM__", wasm)
+open(dst, "w").write(text)
+' site/web/index.html "$out/index.html" "$hash" "$js_file" "$wasm_file"
+python3 -I -c '
+import sys
+src, dst, h, js, wasm = sys.argv[1:]
+text = open(src).read()
+text = text.replace("__BUILD_HASH__", h).replace("__AGENTZ_JS__", js).replace("__AGENTZ_WASM__", wasm)
+open(dst, "w").write(text)
+' site/web/sw.js "$out/sw.js" "$hash" "$js_file" "$wasm_file"
+cat > "$out/_headers" <<'EOF'
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+/agentz.*.js
+  Cache-Control: public, max-age=31536000, immutable
+/agentz_bg.*.wasm.gz
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+EOF
 cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
 # The fallback font the app loads the first time a glyph is missing (`web_fonts.rs`).
 cp -R site/web/fonts "$out/fonts"
 # agentZ's OAuth client metadata document (design/mcp-auth topic 7).
 cp -R site/web/oauth "$out/oauth"
-echo "Built $out ($(du -sh "$out" | cut -f1))"
+echo "Built $out ($hash, $(du -sh "$out" | cut -f1))"

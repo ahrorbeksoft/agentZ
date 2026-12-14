@@ -7,18 +7,15 @@ use agentz_protocol::network::{
     TAILSCALE_DNS_ADMIN_URL as DNS_ADMIN_URL, TAILSCALE_INSTALL_URL as INSTALL_URL,
 };
 use agentz_protocol::network::{TailscaleState, TailscaleStatus};
-use gpui::{AnyElement, App};
-use ui::prelude::*;
+use gpui::{AnyElement, App, ClipboardItem};
+use ui::{Tooltip, prelude::*};
 
 /// The Tailscale row's description, and the line under it.
 pub(super) fn tailscale_lines(status: &TailscaleStatus, cx: &App) -> (String, AnyElement) {
     match status.state {
         TailscaleState::Running => {
-            let name = status
-                .dns_name
-                .clone()
-                .or_else(|| status.address.clone())
-                .unwrap_or_else(|| "the tailnet".into());
+            let copy_address = status.dns_name.clone().or_else(|| status.address.clone());
+            let name = copy_address.clone().unwrap_or_else(|| "the tailnet".into());
             let signed_in = match &status.login {
                 Some(login) => format!("Signed in as {login} · {name}"),
                 None => name,
@@ -38,6 +35,13 @@ pub(super) fn tailscale_lines(status: &TailscaleStatus, cx: &App) -> (String, An
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 )
+                .when_some(copy_address, |row, address| {
+                    row.child(copy_button(
+                        "sharing-copy-tailscale-address",
+                        address,
+                        "Copy Tailscale Address",
+                    ))
+                })
                 .into_any_element();
             (String::new(), line)
         }
@@ -74,6 +78,7 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
         );
     }
     if let Some(url) = &status.serve_url {
+        let host = url.trim_start_matches("https://").to_string();
         return Some(
             h_flex()
                 .debug_selector(|| "sharing-serve-url".into())
@@ -88,6 +93,11 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 )
+                .child(copy_button(
+                    "sharing-copy-serve-url",
+                    host,
+                    "Copy Tailscale Address",
+                ))
                 .into_any_element(),
         );
     }
@@ -140,6 +150,21 @@ pub(super) fn trust_description(status: &TailscaleStatus) -> String {
             "Devices signed in to Tailscale as this machine's user connect without a code.".into()
         }
     }
+}
+
+fn copy_button(id: &'static str, text: String, tooltip: &'static str) -> AnyElement {
+    div()
+        .debug_selector(move || id.to_string())
+        .child(
+            IconButton::new(id, IconName::Copy)
+                .icon_size(IconSize::XSmall)
+                .icon_color(Color::Muted)
+                .tooltip(Tooltip::text(tooltip))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                }),
+        )
+        .into_any_element()
 }
 
 fn link(id: &'static str, label: &'static str, url: &'static str) -> AnyElement {

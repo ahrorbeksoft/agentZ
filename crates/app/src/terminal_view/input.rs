@@ -92,11 +92,29 @@ impl TerminalView {
     }
 
     pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.terminal
+                .update(cx, |terminal, cx| terminal.paste(text, cx));
             return;
-        };
-        self.terminal
-            .update(cx, |terminal, cx| terminal.paste(text, cx));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let read = cx.read_from_clipboard_async();
+            cx.spawn(async move |this, cx| {
+                let Ok(Some(item)) = read.await else {
+                    return;
+                };
+                let Some(text) = item.text() else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    this.terminal
+                        .update(cx, |terminal, cx| terminal.paste(text, cx));
+                })
+                .ok();
+            })
+            .detach();
+        }
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {

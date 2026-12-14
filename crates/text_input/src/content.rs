@@ -595,4 +595,108 @@ impl TextInput {
             .map_or(self.content.len(), |index| offset + index + 1);
         start..end
     }
+
+    /// Previous word boundary for Option-Left / Ctrl-Left and Option-Backspace / Ctrl-Backspace.
+    /// Chips jump as a single word; masked inputs jump straight to the start so word lengths
+    /// aren't revealed.
+    pub(super) fn previous_word_boundary(&self, offset: usize) -> usize {
+        if self.masked || offset == 0 {
+            return 0;
+        }
+        let mut cursor = offset;
+        // Skip spaces/tabs first, stopping at a newline if we already skipped any whitespace.
+        while cursor > 0 {
+            if let Some(chip) = self.chips.iter().find(|chip| chip.range.end == cursor) {
+                return chip.range.start;
+            }
+            let Some(ch) = self.content[..cursor].chars().next_back() else {
+                break;
+            };
+            if ch == '\n' {
+                return if cursor == offset {
+                    cursor - ch.len_utf8()
+                } else {
+                    cursor
+                };
+            }
+            if CharKind::of(ch) != CharKind::Whitespace {
+                break;
+            }
+            cursor -= ch.len_utf8();
+        }
+        if cursor == 0 {
+            return 0;
+        }
+        if let Some(chip) = self.chips.iter().find(|chip| chip.range.end == cursor) {
+            return chip.range.start;
+        }
+        let Some(first) = self.content[..cursor].chars().next_back() else {
+            return cursor;
+        };
+        let kind = CharKind::of(first);
+        while cursor > 0 {
+            if self.chips.iter().any(|chip| chip.range.end == cursor) {
+                break;
+            }
+            let Some(ch) = self.content[..cursor].chars().next_back() else {
+                break;
+            };
+            if ch == '\n' || CharKind::of(ch) != kind {
+                break;
+            }
+            cursor -= ch.len_utf8();
+        }
+        cursor
+    }
+
+    /// Next word boundary for Option-Right / Ctrl-Right and Option-Delete / Ctrl-Delete.
+    pub(super) fn next_word_boundary(&self, offset: usize) -> usize {
+        let len = self.content.len();
+        if self.masked || offset >= len {
+            return len;
+        }
+        let mut cursor = offset;
+        while cursor < len {
+            if let Some(chip) = self.chips.iter().find(|chip| chip.range.start == cursor) {
+                return chip.range.end;
+            }
+            let Some(ch) = self.content[cursor..].chars().next() else {
+                break;
+            };
+            if ch == '\n' {
+                return if cursor == offset {
+                    cursor + ch.len_utf8()
+                } else {
+                    cursor
+                };
+            }
+            if CharKind::of(ch) != CharKind::Whitespace {
+                break;
+            }
+            cursor += ch.len_utf8();
+        }
+        if cursor >= len {
+            return len;
+        }
+        if let Some(chip) = self.chips.iter().find(|chip| chip.range.start == cursor) {
+            return chip.range.end;
+        }
+        let Some(first) = self.content[cursor..].chars().next() else {
+            return cursor;
+        };
+        let kind = CharKind::of(first);
+        while cursor < len {
+            if self.chips.iter().any(|chip| chip.range.start == cursor) {
+                break;
+            }
+            let Some(ch) = self.content[cursor..].chars().next() else {
+                break;
+            };
+            if ch == '\n' || CharKind::of(ch) != kind {
+                break;
+            }
+            cursor += ch.len_utf8();
+        }
+        cursor
+    }
 }

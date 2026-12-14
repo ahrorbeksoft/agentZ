@@ -2,7 +2,10 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point};
+use gpui::{
+    Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window,
+    point,
+};
 
 use crate::{TextInput, TextInputEvent};
 
@@ -43,6 +46,14 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.marked_range = None;
+    }
+
+    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.handles_paste {
+            cx.emit(TextInputEvent::Paste { item, plain: false });
+        } else if let Some(text) = item.text() {
+            self.insert(&text, cx);
+        }
     }
 
     fn replace_text_in_range(

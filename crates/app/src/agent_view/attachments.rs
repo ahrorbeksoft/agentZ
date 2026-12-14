@@ -101,6 +101,19 @@ impl AgentView {
     pub(super) fn paste_raw(&mut self, _: &PasteRaw, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(item) = cx.read_from_clipboard() {
             self.paste_into_composer(&item, true, cx);
+            return;
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let read = cx.read_from_clipboard_async();
+            cx.spawn(async move |this, cx| {
+                let Ok(Some(item)) = read.await else {
+                    return;
+                };
+                this.update(cx, |this, cx| this.paste_into_composer(&item, true, cx))
+                    .ok();
+            })
+            .detach();
         }
     }
 

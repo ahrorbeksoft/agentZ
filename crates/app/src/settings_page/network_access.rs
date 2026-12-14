@@ -201,10 +201,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // A browser's code where browsers come in and apps don't (This network off), and
-        // always from a browser, which pairs other browsers.
-        let browsers = status.settings.browsers
-            && (cfg!(target_family = "wasm") || !status.settings.this_network);
+        // Whenever Browsers is on, pair with the browser-reachable Tailscale HTTPS name — even
+        // while This network is on too — so the agent.1lc.uz link and QR code actually work.
+        let browsers = status.settings.browsers;
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -287,12 +286,22 @@ impl SettingsPage {
         };
         let link = offer.link.clone();
         let offer_id = offer.id;
+        let browser_reachable = crate::pairing::check_browser_address(&offer.address).is_ok();
+        let helper = if browser_reachable {
+            "Enter the address and code at agent.1lc.uz, or scan to pair a phone. Works once, for \
+             10 minutes."
+        } else {
+            "Enter the address and code in agentZ on another device. Turn on Browsers above to \
+             pair a browser at agent.1lc.uz. Works once, for 10 minutes."
+        };
         h_flex()
             .debug_selector(|| "sharing-offer".into())
             .px_4()
             .py_3()
             .gap_4()
-            .child(render_qr_code(&offer.link))
+            .when(browser_reachable, |row| {
+                row.child(render_qr_code(&offer.link))
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -308,40 +317,53 @@ impl SettingsPage {
                             )
                             .child(copy("sharing-copy-code", offer.code.clone(), "Copy Code")),
                     )
+                    .when(browser_reachable, |column| {
+                        column.child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Label::new(offer.link.clone())
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted)
+                                            .buffer_font(cx)
+                                            .truncate(),
+                                    ),
+                                )
+                                .child(copy("sharing-copy-link", offer.link.clone(), "Copy Link"))
+                                .child(
+                                    div().debug_selector(|| "sharing-open-link".into()).child(
+                                        IconButton::new(
+                                            "sharing-open-link",
+                                            IconName::ArrowUpRight,
+                                        )
+                                        .icon_size(IconSize::Small)
+                                        .icon_color(Color::Muted)
+                                        .tooltip(Tooltip::text("Open Link"))
+                                        .on_click(move |_, _, cx| cx.open_url(&link)),
+                                    ),
+                                ),
+                        )
+                    })
+                    .child(
+                        Label::new(helper)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
                     .child(
                         h_flex()
                             .gap_1()
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    Label::new(offer.link.clone())
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .buffer_font(cx)
-                                        .truncate(),
-                                ),
+                                Label::new(offer.address.clone())
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted)
+                                    .buffer_font(cx),
                             )
-                            .child(copy("sharing-copy-link", offer.link.clone(), "Copy Link"))
-                            .child(
-                                IconButton::new("sharing-open-link", IconName::ArrowUpRight)
-                                    .icon_size(IconSize::Small)
-                                    .icon_color(Color::Muted)
-                                    .tooltip(Tooltip::text("Open Link"))
-                                    .on_click(move |_, _, cx| cx.open_url(&link)),
-                            ),
-                    )
-                    .child(
-                        Label::new(
-                            "Enter the address and code at agent.1lc.uz, or scan to pair a \
-                             phone. Works once, for 10 minutes.",
-                        )
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(offer.address.clone())
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .buffer_font(cx),
+                            .child(copy(
+                                "sharing-copy-address",
+                                offer.address.clone(),
+                                "Copy Address",
+                            )),
                     ),
             )
             .child(

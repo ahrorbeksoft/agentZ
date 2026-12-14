@@ -663,6 +663,8 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
         Ok(theme) => {
             let theme =
                 crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
+            #[cfg(target_family = "wasm")]
+            save_web_loading_theme(&theme, is_dark);
             let (theme, picture_changed) = window_background::apply(theme, settings, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
@@ -674,6 +676,38 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
             }
         }
         Err(error) => log::error!("{error:#}"),
+    }
+}
+
+/// Persists the resolved theme colors to `localStorage` so `index.html` paints the loading
+/// screen in the user's selected theme before the WebAssembly module finishes starting.
+#[cfg(target_family = "wasm")]
+fn save_web_loading_theme(theme: &theme::Theme, is_dark: bool) {
+    let hex = |color: gpui::Hsla| {
+        let rgba = color.to_rgb();
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            (rgba.r * 255.).round().clamp(0., 255.) as u8,
+            (rgba.g * 255.).round().clamp(0., 255.) as u8,
+            (rgba.b * 255.).round().clamp(0., 255.) as u8,
+        )
+    };
+    let colors = theme.colors();
+    let bg = hex(colors.background);
+    let payload = serde_json::json!({
+        "bg": bg,
+        "fg": hex(colors.text),
+        "muted": hex(colors.text_muted),
+        "accent": hex(colors.text_accent),
+        "appearance": if is_dark { "dark" } else { "light" },
+    });
+    if let Ok(text) = serde_json::to_string(&payload) {
+        crate::web_storage::set("agentZ:web-theme", &text).log_err();
+    }
+    if let Some(document) = web_sys::window().and_then(|window| window.document())
+        && let Ok(Some(meta)) = document.query_selector("meta[name=\"theme-color\"]")
+    {
+        meta.set_attribute("content", &bg).ok();
     }
 }
 

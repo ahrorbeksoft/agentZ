@@ -10,9 +10,12 @@ use gpui::{
 use unicode_segmentation::GraphemeCursor;
 
 use crate::{
-    Backspace, CURSOR_BLINK_INTERVAL, ChipId, Copy, Cut, Delete, Down, End, Home, Left, Newline,
-    Paste, PasteRaw, Right, SelectAll, SelectDown, SelectLeft, SelectMode, SelectRight, SelectUp,
-    ShowCharacterPalette, TextInput, TextInputEvent, Up,
+    Backspace, CURSOR_BLINK_INTERVAL, ChipId, Copy, Cut, Delete, DeleteToBeginningOfLine,
+    DeleteToEndOfLine, DeleteToNextWordEnd, DeleteToPreviousWordStart, Down, End, Home, Left,
+    MoveToBeginning, MoveToEnd, Newline, Paste, PasteRaw, Right, SelectAll, SelectDown, SelectLeft,
+    SelectMode, SelectRight, SelectToBeginning, SelectToBeginningOfLine, SelectToEnd,
+    SelectToEndOfLine, SelectUp, SelectWordLeft, SelectWordRight, ShowCharacterPalette, TextInput,
+    TextInputEvent, Up, WordLeft, WordRight,
 };
 
 impl TextInput {
@@ -30,6 +33,42 @@ impl TextInput {
         } else {
             self.move_to(self.selected_range.end, cx)
         }
+    }
+
+    pub(super) fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.selected_range.is_empty() {
+            self.previous_word_boundary(self.cursor_offset())
+        } else {
+            self.previous_word_boundary(self.selected_range.start)
+        };
+        self.move_to(target, cx);
+    }
+
+    pub(super) fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.selected_range.is_empty() {
+            self.next_word_boundary(self.cursor_offset())
+        } else {
+            self.next_word_boundary(self.selected_range.end)
+        };
+        self.move_to(target, cx);
+    }
+
+    pub(super) fn select_word_left(
+        &mut self,
+        _: &SelectWordLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.previous_word_boundary(self.cursor_offset()), cx);
+    }
+
+    pub(super) fn select_word_right(
+        &mut self,
+        _: &SelectWordRight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.next_word_boundary(self.cursor_offset()), cx);
     }
 
     pub(super) fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
@@ -109,6 +148,57 @@ impl TextInput {
         self.move_to(offset, cx);
     }
 
+    pub(super) fn select_to_beginning_of_line(
+        &mut self,
+        _: &SelectToBeginningOfLine,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.row_bounds().map_or(0, |row| row.start);
+        self.select_to(offset, cx);
+    }
+
+    pub(super) fn select_to_end_of_line(
+        &mut self,
+        _: &SelectToEndOfLine,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.row_bounds().map_or(self.content.len(), |row| row.end);
+        self.select_to(offset, cx);
+    }
+
+    pub(super) fn move_to_beginning(
+        &mut self,
+        _: &MoveToBeginning,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.move_to(0, cx);
+    }
+
+    pub(super) fn move_to_end(&mut self, _: &MoveToEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), cx);
+    }
+
+    pub(super) fn select_to_beginning(
+        &mut self,
+        _: &SelectToBeginning,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(0, cx);
+    }
+
+    pub(super) fn select_to_end(
+        &mut self,
+        _: &SelectToEnd,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.content.len(), cx);
+    }
+
     /// The cursor's row as content offsets, with several lines. A wrapped row ends before the
     /// space it wrapped at.
     fn row_bounds(&self) -> Option<Range<usize>> {
@@ -156,6 +246,78 @@ impl TextInput {
             self.select_to(next, cx)
         }
         self.replace_text_in_range(None, "", window, cx)
+    }
+
+    pub(super) fn delete_to_previous_word_start(
+        &mut self,
+        _: &DeleteToPreviousWordStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let previous = self.previous_word_boundary(self.cursor_offset());
+            if self.cursor_offset() == previous {
+                window.play_system_bell();
+                return;
+            }
+            self.record_undo(None);
+            self.select_to(previous, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    pub(super) fn delete_to_next_word_end(
+        &mut self,
+        _: &DeleteToNextWordEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let next = self.next_word_boundary(self.cursor_offset());
+            if self.cursor_offset() == next {
+                window.play_system_bell();
+                return;
+            }
+            self.record_undo(None);
+            self.select_to(next, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    pub(super) fn delete_to_beginning_of_line(
+        &mut self,
+        _: &DeleteToBeginningOfLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let start = self.row_bounds().map_or(0, |row| row.start);
+            if self.cursor_offset() == start {
+                window.play_system_bell();
+                return;
+            }
+            self.record_undo(None);
+            self.select_to(start, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    pub(super) fn delete_to_end_of_line(
+        &mut self,
+        _: &DeleteToEndOfLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let end = self.row_bounds().map_or(self.content.len(), |row| row.end);
+            if self.cursor_offset() == end {
+                window.play_system_bell();
+                return;
+            }
+            self.record_undo(None);
+            self.select_to(end, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
     }
 
     pub(super) fn on_mouse_down(
@@ -336,13 +498,34 @@ impl TextInput {
     }
 
     fn paste_clipboard(&mut self, plain: bool, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else {
+        if let Some(item) = cx.read_from_clipboard() {
+            if self.handles_paste {
+                cx.emit(TextInputEvent::Paste { item, plain });
+            } else if let Some(text) = item.text() {
+                self.insert(&text, cx);
+            }
             return;
-        };
-        if self.handles_paste {
-            cx.emit(TextInputEvent::Paste { item, plain });
-        } else if let Some(text) = item.text() {
-            self.insert(&text, cx);
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            // Invoked from a menu action on the web (keyboard Cmd/Ctrl-V goes through the
+            // browser's DOM `paste` event into `EntityInputHandler::paste`).
+            let read = cx.read_from_clipboard_async();
+            cx.spawn(async move |this, cx| {
+                let Ok(Some(item)) = read.await else {
+                    return;
+                };
+                if let Err(error) = this.update(cx, |this, cx| {
+                    if this.handles_paste {
+                        cx.emit(TextInputEvent::Paste { item, plain });
+                    } else if let Some(text) = item.text() {
+                        this.insert(&text, cx);
+                    }
+                }) {
+                    log::debug!("clipboard read returned after input closed: {error:#}");
+                }
+            })
+            .detach();
         }
     }
 

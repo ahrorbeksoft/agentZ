@@ -73,17 +73,31 @@ actions!(
     [
         Backspace,
         Delete,
+        DeleteToPreviousWordStart,
+        DeleteToNextWordEnd,
+        DeleteToBeginningOfLine,
+        DeleteToEndOfLine,
         Left,
         Right,
+        WordLeft,
+        WordRight,
         Up,
         Down,
         SelectLeft,
         SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
         SelectUp,
         SelectDown,
         SelectAll,
         Home,
         End,
+        SelectToBeginningOfLine,
+        SelectToEndOfLine,
+        MoveToBeginning,
+        MoveToEnd,
+        SelectToBeginning,
+        SelectToEnd,
         Newline,
         ShowCharacterPalette,
         Paste,
@@ -133,19 +147,19 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, Some(KEY_CONTEXT)),
         KeyBinding::new("home", Home, Some(KEY_CONTEXT)),
         KeyBinding::new("end", End, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-home", SelectToBeginningOfLine, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-end", SelectToEndOfLine, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("a"), SelectAll, Some(KEY_CONTEXT)),
+        // On the web, `read_from_clipboard()` isn't synchronous: paste arrives through
+        // the browser's DOM `paste` event into `EntityInputHandler::paste`, which binding
+        // `secondary-v` here would suppress via `prevent_default()`.
+        #[cfg(not(target_family = "wasm"))]
         KeyBinding::new(secondary!("v"), Paste, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("c"), Copy, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("x"), Cut, Some(KEY_CONTEXT)),
         // Zed's: Cmd-Z and Cmd-Shift-Z on macOS, Ctrl-Z, Ctrl-Shift-Z and Ctrl-Y elsewhere.
         KeyBinding::new(secondary!("z"), Undo, Some(KEY_CONTEXT)),
         KeyBinding::new(secondary!("shift-z"), Redo, Some(KEY_CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-y", Redo, Some(KEY_CONTEXT)),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-left", Home, Some(KEY_CONTEXT)),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-right", End, Some(KEY_CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some(KEY_CONTEXT)),
         // Zed's message editor: Shift-Enter for a new line, as Enter sends.
@@ -155,6 +169,49 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-up", SelectUp, multi_line),
         KeyBinding::new("shift-down", SelectDown, multi_line),
     ]);
+    // Checked at runtime so a Mac browser gets macOS word/line keys too.
+    if cx.platform_info().is_mac() {
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-right", End, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-shift-left", SelectToBeginningOfLine, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-shift-right", SelectToEndOfLine, Some(KEY_CONTEXT)),
+            KeyBinding::new("alt-left", WordLeft, Some(KEY_CONTEXT)),
+            KeyBinding::new("alt-right", WordRight, Some(KEY_CONTEXT)),
+            KeyBinding::new("alt-shift-left", SelectWordLeft, Some(KEY_CONTEXT)),
+            KeyBinding::new("alt-shift-right", SelectWordRight, Some(KEY_CONTEXT)),
+            KeyBinding::new(
+                "alt-backspace",
+                DeleteToPreviousWordStart,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("alt-delete", DeleteToNextWordEnd, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-backspace", DeleteToBeginningOfLine, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-k", DeleteToEndOfLine, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-up", MoveToBeginning, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-down", MoveToEnd, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-shift-up", SelectToBeginning, Some(KEY_CONTEXT)),
+            KeyBinding::new("cmd-shift-down", SelectToEnd, Some(KEY_CONTEXT)),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-y", Redo, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-left", WordLeft, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-right", WordRight, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-right", SelectWordRight, Some(KEY_CONTEXT)),
+            KeyBinding::new(
+                "ctrl-backspace",
+                DeleteToPreviousWordStart,
+                Some(KEY_CONTEXT),
+            ),
+            KeyBinding::new("ctrl-delete", DeleteToNextWordEnd, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-home", MoveToBeginning, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-end", MoveToEnd, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-home", SelectToBeginning, Some(KEY_CONTEXT)),
+            KeyBinding::new("ctrl-shift-end", SelectToEnd, Some(KEY_CONTEXT)),
+        ]);
+    }
 }
 
 pub enum TextInputEvent {
@@ -365,17 +422,31 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_to_previous_word_start))
+            .on_action(cx.listener(Self::delete_to_next_word_end))
+            .on_action(cx.listener(Self::delete_to_beginning_of_line))
+            .on_action(cx.listener(Self::delete_to_end_of_line))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_to_beginning_of_line))
+            .on_action(cx.listener(Self::select_to_end_of_line))
+            .on_action(cx.listener(Self::move_to_beginning))
+            .on_action(cx.listener(Self::move_to_end))
+            .on_action(cx.listener(Self::select_to_beginning))
+            .on_action(cx.listener(Self::select_to_end))
             .on_action(cx.listener(Self::newline))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::paste))

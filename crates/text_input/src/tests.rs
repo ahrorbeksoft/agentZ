@@ -686,3 +686,40 @@ fn chip_runs_use_the_code_font() {
     assert_eq!(runs[1].font.family, code.family);
     assert_eq!(runs[0].font.family, base.font.family);
 }
+
+#[gpui::test]
+fn word_and_line_navigation_deletion_and_input_handler_paste(cx: &mut TestAppContext) {
+    let (input, cx) = input(false, cx);
+    // InputHandler::paste (used by gpui_web's DOM paste event) inserts plain text cleanly.
+    input.update_in(cx, |input, window, cx| {
+        gpui::EntityInputHandler::paste(
+            input,
+            ClipboardItem::new_string("hello world foo".into()),
+            window,
+            cx,
+        );
+    });
+    assert_eq!(text(&input, cx), "hello world foo");
+
+    // Word jump back and forward, and delete previous word.
+    cx.dispatch_action(WordLeft);
+    cx.dispatch_action(DeleteToPreviousWordStart);
+    assert_eq!(text(&input, cx), "hello foo");
+
+    // Select to beginning of line and replace.
+    cx.dispatch_action(End);
+    cx.dispatch_action(SelectToBeginningOfLine);
+    cx.simulate_input("replaced");
+    assert_eq!(text(&input, cx), "replaced");
+
+    // Delete to beginning of line and undo.
+    cx.dispatch_action(DeleteToBeginningOfLine);
+    assert_eq!(text(&input, cx), "");
+    cx.dispatch_action(Undo);
+    assert_eq!(text(&input, cx), "replaced");
+
+    // Delete to next word end from start.
+    cx.dispatch_action(Home);
+    cx.dispatch_action(DeleteToNextWordEnd);
+    assert_eq!(text(&input, cx), "");
+}

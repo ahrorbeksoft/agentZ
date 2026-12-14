@@ -8,59 +8,205 @@
     <!-- Installed as an app, its window gets the keys a tab leaves to the browser (⌘N, ⌘T, ⌘W). -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#282c33" />
+    <script>
+      // Apply the user's saved theme colors synchronously before first paint so the loading
+      // screen matches their chosen theme with no flash.
+      (function () {
+        const root = document.documentElement;
+        try {
+          const saved = JSON.parse(localStorage.getItem("agentZ:web-theme") || "null");
+          if (saved && saved.bg) {
+            root.style.setProperty("--bg", saved.bg);
+            if (saved.fg) root.style.setProperty("--fg", saved.fg);
+            if (saved.muted) root.style.setProperty("--muted", saved.muted);
+            if (saved.accent) root.style.setProperty("--accent", saved.accent);
+            if (saved.appearance === "light" || saved.appearance === "dark") {
+              root.style.colorScheme = saved.appearance;
+            }
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute("content", saved.bg);
+            return;
+          }
+        } catch (_) {}
+        if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+          root.style.setProperty("--bg", "#fafafa");
+          root.style.setProperty("--fg", "#242529");
+          root.style.setProperty("--muted", "#5c5f6a");
+          root.style.setProperty("--accent", "#5c78e2");
+          root.style.colorScheme = "light";
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", "#fafafa");
+        }
+      })();
+    </script>
     <style>
+      :root {
+        --bg: #282c33;
+        --fg: #dce0e5;
+        --muted: #8b93a1;
+        --accent: #74ade8;
+        color-scheme: dark;
+      }
+
       html,
       body {
         margin: 0;
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #282c33;
-        color: #dce0e5;
+        background: var(--bg);
+        color: var(--fg);
         font:
-          14px system-ui,
+          14px/1.4 system-ui,
+          -apple-system,
           sans-serif;
       }
 
-      #status {
+      #loader {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-content: center;
-        margin: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
         padding: 1rem;
         text-align: center;
         pointer-events: none;
       }
 
+      #loader-mark {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        opacity: 0.92;
+      }
+
+      #loader-track {
+        width: 144px;
+        height: 3px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: color-mix(in srgb, var(--fg) 14%, transparent);
+      }
+
+      #loader-bar {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+        animation: agentz-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      #status {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      #loader.error #loader-track {
+        display: none;
+      }
+
+      #loader.error #status {
+        color: var(--fg);
+      }
+
+      @keyframes agentz-slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(350%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #loader-bar {
+          width: 100%;
+          opacity: 0.6;
+          animation: none;
+        }
+      }
+
       /* The app's canvas covers the page once it starts, and GPUI's web platform adds a
          message of its own when the browser has no graphics for it. */
-      body:has(> canvas) #status,
-      body:has(> p:not(#status)) #status {
+      body:has(> canvas) #loader,
+      body:has(> p) #loader {
         display: none;
       }
     </style>
   </head>
   <body>
-    <p id="status" role="status">Starting agentZ…</p>
+    <div id="loader" role="status" aria-live="polite">
+      <img id="loader-mark" src="/icon.svg" alt="" width="44" height="44" />
+      <div id="loader-track" aria-hidden="true"><div id="loader-bar"></div></div>
+      <p id="status">Loading agentZ…</p>
+    </div>
     <noscript>agentZ needs JavaScript to load its WebAssembly module.</noscript>
     <script type="module">
-      import start from "/agentz.js";
+      import start from "/__AGENTZ_JS__";
 
+      const loader = document.querySelector("#loader");
       const status = document.querySelector("#status");
-      // The module is stored gzipped (tooling/build-web.sh): Cloudflare serves files of up to
-      // 25 MiB, and it's larger. It's unpacked as it downloads and compiled as it arrives.
-      async function module() {
-        const response = await fetch("/agentz_bg.wasm.gz");
-        if (!response.ok) {
-          throw new Error(`agentz_bg.wasm.gz: ${response.status}`);
-        }
-        return new Response(response.body.pipeThrough(new DecompressionStream("gzip")), {
-          headers: { "Content-Type": "application/wasm" },
-        });
+      const BUILD_HASH = "__BUILD_HASH__";
+      const WASM_CACHE = `agentz-wasm-${BUILD_HASH}`;
+      const WASM_CACHE_KEY = `/agentz_bg.${BUILD_HASH}.wasm`;
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
-      start({ module_or_path: module() }).catch((error) => {
+
+      async function pruneOldWasmCaches() {
+        if (!("caches" in window)) return;
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((key) => key.startsWith("agentz-wasm-") && key !== WASM_CACHE)
+            .map((key) => caches.delete(key)),
+        );
+      }
+
+      // The module is stored gzipped (tooling/build-web.sh): Cloudflare serves files of up to
+      // 25 MiB, and it's larger. First load unpacks and compiles it as it downloads while
+      // caching the unpacked application/wasm Response in Cache Storage so refreshes skip
+      // both the download and decompression.
+      async function moduleResponse() {
+        if ("caches" in window) {
+          try {
+            const cache = await caches.open(WASM_CACHE);
+            const cached = await cache.match(WASM_CACHE_KEY);
+            if (cached) {
+              status.textContent = "Starting agentZ…";
+              pruneOldWasmCaches().catch(() => {});
+              return cached;
+            }
+          } catch (_) {}
+        }
+
+        const response = await fetch("/__AGENTZ_WASM__");
+        if (!response.ok) {
+          throw new Error(`__AGENTZ_WASM__: ${response.status}`);
+        }
+        status.textContent = "Starting agentZ…";
+        const unpacked = response.body.pipeThrough(new DecompressionStream("gzip"));
+        const headers = { "Content-Type": "application/wasm" };
+
+        if ("caches" in window) {
+          const [forCompile, forCache] = unpacked.tee();
+          caches
+            .open(WASM_CACHE)
+            .then((cache) => cache.put(WASM_CACHE_KEY, new Response(forCache, { headers })))
+            .then(() => pruneOldWasmCaches())
+            .catch(() => {});
+          return new Response(forCompile, { headers });
+        }
+        return new Response(unpacked, { headers });
+      }
+
+      start({ module_or_path: moduleResponse() }).catch((error) => {
         console.error(error);
+        loader.classList.add("error");
         status.textContent = "agentZ couldn't start in this browser.";
       });
     </script>

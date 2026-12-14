@@ -42,12 +42,16 @@ fn status(this_network: bool, port: Option<u16>) -> NetworkStatus {
 }
 
 fn offer() -> PairingOffer {
+    offer_at("192.168.1.40:7400")
+}
+
+fn offer_at(address: &str) -> PairingOffer {
     PairingOffer {
         id: 3,
         code: "482913".into(),
         secret: "secret".into(),
-        address: "192.168.1.40:7400".into(),
-        link: "https://agent.1lc.uz/pair#192.168.1.40:7400/secret".into(),
+        address: address.into(),
+        link: format!("https://agent.1lc.uz/pair#{address}/secret"),
         expires_at: 0,
     }
 }
@@ -78,8 +82,13 @@ fn sharing_client(
             };
             requests.borrow_mut().push(request.clone());
             match request {
-                NetworkRequest::CreatePairing { .. } => {
-                    Some(Response::Network(NetworkResponse::Pairing(offer())))
+                NetworkRequest::CreatePairing { browsers } => {
+                    let offer = if *browsers {
+                        offer_at("devbox1.tail4c2e.ts.net")
+                    } else {
+                        offer()
+                    };
+                    Some(Response::Network(NetworkResponse::Pairing(offer)))
                 }
                 NetworkRequest::WaitForPairing(_) => paired
                     .clone()
@@ -163,7 +172,8 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
 
-    // Pair a Device shows the code, the link and its QR code until a device uses it.
+    // With Browsers off, Pair a Device shows the local code and address without a broken
+    // agent.1lc.uz link or QR code.
     click("sharing-pair", cx);
     assert!(
         requests
@@ -176,8 +186,24 @@ fn sharing_sets_the_switches_pairs_a_device_and_revokes(cx: &mut TestAppContext)
             .contains(&NetworkRequest::WaitForPairing(3))
     );
     assert!(cx.debug_bounds("sharing-offer").is_some());
+    assert!(cx.debug_bounds("sharing-qr").is_none());
+    assert!(cx.debug_bounds("sharing-open-link").is_none());
+
+    // Turning Browsers on while This network stays on requests a browser-reachable offer,
+    // which shows the agent.1lc.uz link and QR code.
+    let mut both = status(true, Some(7400));
+    both.settings.browsers = true;
+    client.update(cx, |client, cx| client.set_network_for_test(both, cx));
+    cx.run_until_parked();
+    click("sharing-pair", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&NetworkRequest::CreatePairing { browsers: true })
+    );
     let qr = cx.debug_bounds("sharing-qr").expect("the QR code");
     assert_eq!(qr.size.width, QR_SIZE);
+    assert!(cx.debug_bounds("sharing-open-link").is_some());
 
     click("sharing-revoke-0", cx);
     assert_eq!(
@@ -343,6 +369,16 @@ fn sharing_shows_tailscale_and_trusts_its_account(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("sharing-serve-url").is_some());
     assert!(cx.debug_bounds("sharing-serve-needs-https").is_none());
+    click("sharing-copy-serve-url", cx);
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("devbox1.tail4c2e.ts.net".into())
+    );
+    click("sharing-copy-tailscale-address", cx);
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("devbox1.tail4c2e.ts.net".into())
+    );
 
     click("sharing-tailscale", cx);
     assert_eq!(
