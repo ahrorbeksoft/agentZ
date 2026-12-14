@@ -165,6 +165,7 @@ impl Server {
 
     /// An archived thread's workspace goes at once with Right away.
     pub(super) fn thread_archived(&mut self) {
+        self.delete_secrets_of_gone_threads();
         if self.storage.cleanup.rules.archived == ArchivedCleanup::RightAway {
             self.clean_up_workspaces();
         }

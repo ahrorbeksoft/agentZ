@@ -8,7 +8,12 @@ session/load), calls its first tool, and replies "MCP: <tool result>"; "mcp <too
 <json arguments>" calls that tool instead. With MOCK_MCP_ACP set, it announces that it takes
 MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those it's given with
 `mcp/message` requests instead; "mcp-cancel <tool> <json arguments>" then cancels the call
-(`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer. A prompt of "background" ends its turn at
+(`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer.
+"secret <json arguments>" calls agentZ's `request_secret` that way, reporting the call as Claude
+Agent does (titled `mcp__agentz__request_secret`, the arguments as `rawInput`), and replies
+"Secret: <status>"; once saved, with each file's length and SHA-256 ("Secret: saved, 7
+characters, sha256 …", by field with `fields`), never the value. "secret-cancel <json>" cancels
+the call as soon as it's sent, as "mcp-cancel" does. A prompt of "background" ends its turn at
 once, then goes on streaming a "." every half second for six seconds, as Claude Agent's
 background tasks report after the turn, and ends that with a usage update with its cost, as
 Claude Agent ends each result. "background-task [seconds]" runs a command in the background
@@ -1440,6 +1445,42 @@ def call_mcp_tool(name=None, arguments=None, cancel=False):
         process.wait()
 
 
+secret_calls = 0
+
+
+def ask_for_secret(session_id, arguments, cancel):
+    """Calls `request_secret` as Claude Agent reports an MCP call, and says what came back: the
+    status, and for each saved file its length and SHA-256, never the value."""
+    import hashlib
+    global secret_calls
+    secret_calls += 1
+    call_id = f"secret-{secret_calls}"
+    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
+                        "title": "mcp__agentz__request_secret", "kind": "other",
+                        "status": "in_progress", "rawInput": json.loads(arguments)})
+    answer = call_mcp_tool("request_secret", json.loads(arguments), cancel=cancel)
+    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                        "status": "completed",
+                        "content": [{"type": "content",
+                                     "content": {"type": "text", "text": answer}}]})
+    try:
+        result = json.loads(answer)
+    except ValueError:
+        return "Secret: " + answer
+
+    def described(path):
+        with open(path, "rb") as file:
+            value = file.read()
+        return f"{len(value.decode())} characters, sha256 {hashlib.sha256(value).hexdigest()}"
+
+    if "file" in result:
+        return f"Secret: {result['status']}, {described(result['file'])}"
+    if "files" in result:
+        return f"Secret: {result['status']}, " + "; ".join(
+            f"{name} {described(path)}" for name, path in sorted(result["files"].items()))
+    return f"Secret: {result.get('status')}"
+
+
 for message in incoming():
     method = message.get("method")
     if (method == "session/new" and os.environ.get("MOCK_SESSION_LOGS_IN") and not logged_in()
@@ -1754,6 +1795,12 @@ for message in incoming():
                      for server in mcp_servers]
             update(params["sessionId"], text_chunk("agent_message_chunk",
                                                    "MCP servers: " + (", ".join(names) or "none")))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith(("secret ", "secret-cancel ")):
+            command, arguments = prompt_text.split(" ", 1)
+            update(params["sessionId"], text_chunk("agent_message_chunk",
+                                                   ask_for_secret(params["sessionId"], arguments,
+                                                                  command == "secret-cancel")))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text in ("mcp", "mcp-cancel") or prompt_text.startswith(("mcp ", "mcp-cancel ")):
             parts = prompt_text.split(" ", 2)

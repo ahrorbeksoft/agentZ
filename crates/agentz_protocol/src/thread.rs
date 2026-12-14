@@ -9,6 +9,7 @@ mod login;
 mod markdown;
 mod message_text;
 mod model_switch;
+mod secret_request;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
 pub use elicitation::{
@@ -32,6 +33,11 @@ pub use login::{
 pub use markdown::thread_markdown;
 pub use message_text::{trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
+pub use secret_request::{
+    SECRET_ANSWER_FAILED, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,
+    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue,
+    is_web_address, secret_answer_error,
+};
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -158,6 +164,10 @@ pub struct ThreadState {
     pub auth_status: Option<AuthStatus>,
     /// Requests for input from the agent, oldest first.
     pub elicitations: Vec<Elicitation>,
+    /// Secrets the agent asked for with `request_secret`, oldest first: the pending ones show
+    /// as cards, the rest as their tool calls' outcomes. None holds a value.
+    #[serde(default)]
+    pub secret_requests: Vec<SecretRequest>,
     /// The agent's notices that haven't been dismissed, oldest first.
     #[serde(default)]
     pub notices: Vec<SessionNotice>,
@@ -597,6 +607,20 @@ impl ThreadView {
             .elicitations
             .iter()
             .any(|elicitation| !elicitation.opened)
+            || self.has_pending_secret_request()
+    }
+
+    /// Whether a secret card waits for the user, which counts as awaiting input
+    /// (design/secrets topic 13 A).
+    pub fn has_pending_secret_request(&self) -> bool {
+        self.state
+            .secret_requests
+            .iter()
+            .any(SecretRequest::is_pending)
+    }
+
+    pub fn secret_requests(&self) -> &[SecretRequest] {
+        &self.state.secret_requests
     }
 
     pub fn auth_status(&self) -> Option<&AuthStatus> {

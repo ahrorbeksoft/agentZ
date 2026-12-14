@@ -688,6 +688,18 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
+            Request::AnswerSecretRequest {
+                connection,
+                request,
+                answer,
+            } => self.answer_secret_request(connection, request, answer),
+            Request::DeleteSecretFiles {
+                connection,
+                request,
+            } => {
+                self.delete_secret_files(connection, request);
+                Ok(Response::Ok)
+            }
             Request::DismissElicitation {
                 connection,
                 elicitation,

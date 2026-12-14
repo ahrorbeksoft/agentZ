@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use agentz_protocol::thread::{
     AgentUpdate, ConnectionStatus, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem,
-    ReplacedPart, SessionDefaults, TurnTime, replaced_message_count,
+    ReplacedPart, SecretRequest, SessionDefaults, TurnTime, replaced_message_count,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,8 @@ pub struct Transcript {
     pub edits: Vec<ReplacedPart>,
     /// The instructions the agent has in its session ([`AgentThread::set_instructions`]).
     pub instructions: Option<DeliveredInstructions>,
+    /// The secrets asked for (`request_secret`), with their outcomes and files, never values.
+    pub secret_requests: Vec<SecretRequest>,
 }
 
 /// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
@@ -57,6 +59,7 @@ pub struct TranscriptRef<'a> {
     pub usage: Option<ContextUsage>,
     pub edits: &'a [ReplacedPart],
     pub instructions: Option<&'a DeliveredInstructions>,
+    pub secret_requests: &'a [SecretRequest],
 }
 
 impl From<TranscriptRef<'_>> for Transcript {
@@ -76,6 +79,7 @@ impl From<TranscriptRef<'_>> for Transcript {
             usage: transcript.usage,
             edits: transcript.edits.to_vec(),
             instructions: transcript.instructions.cloned(),
+            secret_requests: transcript.secret_requests.to_vec(),
         }
     }
 }
@@ -203,6 +207,10 @@ impl AgentThread {
             }));
         self.view.state.edits = self.replaced.iter().map(|part| part.mark).collect();
         self.instructions_delivered = current_instructions.or(transcript.instructions);
+        let current_secrets = std::mem::take(&mut self.view.state.secret_requests);
+        self.view.state.secret_requests =
+            crate::secret_requests::restored(transcript.secret_requests);
+        self.view.state.secret_requests.extend(current_secrets);
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -229,6 +237,8 @@ impl AgentThread {
         self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
         self.replaced = transcript.edits;
         self.instructions_delivered = transcript.instructions;
+        self.view.state.secret_requests =
+            crate::secret_requests::restored(transcript.secret_requests);
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -256,6 +266,7 @@ impl AgentThread {
             usage: self.view.state.usage,
             edits: &self.replaced,
             instructions: self.instructions_delivered.as_ref(),
+            secret_requests: &self.view.state.secret_requests,
         })
     }
 

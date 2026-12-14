@@ -1,0 +1,394 @@
+//! `request_secret` (design/secrets): the mock agent asks for secrets over its ACP connection,
+//! as Claude Agent would through agentZ's MCP server, and the test answers its cards as the
+//! user would from the app. Every value is searched for where it must never be.
+
+use agentz_protocol::thread::{
+    SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SecretAnswer, SecretRequest, SecretStatus,
+    SecretValue,
+};
+
+use super::*;
+
+const VALUE: &str = "cf-token-0123456789abcdef";
+
+async fn start() -> Option<(TestServer, TestClient, ConnectionId)> {
+    let mut command = mock_agent()?;
+    command.env.insert("MOCK_MCP_ACP".into(), "1".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        // Never run: the agent takes the tools on its ACP connection.
+        executable: PathBuf::from("/bin/false"),
+        socket: data_dir.path().join("server.sock"),
+    };
+    let server = TestServer::start_with_control(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        Some(control),
+    )?;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    Some((server, client, connection))
+}
+
+async fn prompt(client: &mut TestClient, connection: ConnectionId, text: &str) {
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text(text),
+        })
+        .await;
+}
+
+/// Waits for the agent's answer to the last prompt, which is `text`.
+async fn answer_to(client: &mut TestClient, connection: ConnectionId, text: &str) -> String {
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && matches!(
+                    thread.entries(),
+                    [.., Entry::UserMessage(sent), _, Entry::AgentMessage(_)] if sent == text
+                )
+        })
+        .await;
+    match client.thread(connection).entries() {
+        [.., Entry::AgentMessage(answer)] => answer.to_string(),
+        entries => panic!("no answer: {entries:?}"),
+    }
+}
+
+/// Sends the prompt and waits for its card.
+async fn ask(client: &mut TestClient, connection: ConnectionId, text: &str) -> SecretRequest {
+    let asked = client.thread(connection).secret_requests().len();
+    prompt(client, connection, text).await;
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .secret_requests()
+                .get(asked)
+                .is_some_and(|request| request.is_pending() && request.tool_call_id.is_some())
+        })
+        .await;
+    client.thread(connection).secret_requests()[asked].clone()
+}
+
+fn save(connection: ConnectionId, request: u64, values: &[(&str, &str)]) -> Request {
+    Request::AnswerSecretRequest {
+        connection,
+        request,
+        answer: SecretAnswer::Save {
+            values: values
+                .iter()
+                .map(|(name, value)| (name.to_string(), SecretValue::new(value.to_string())))
+                .collect(),
+        },
+    }
+}
+
+fn status(client: &TestClient, connection: ConnectionId, request: u64) -> SecretStatus {
+    client
+        .thread(connection)
+        .secret_requests()
+        .iter()
+        .find(|asked| asked.id == request)
+        .map(|asked| asked.status.clone())
+        .expect("the request")
+}
+
+/// Every file the server keeps but the secrets' own, for the value.
+fn files_holding(dir: &Path, value: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.ends_with("secrets/files") {
+            continue;
+        }
+        if path.is_dir() {
+            found.extend(files_holding(&path, value));
+        } else if std::fs::read(&path)
+            .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains(value))
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_secret_reaches_only_its_file() {
+    let Some((server, mut client, connection)) = start().await else {
+        return;
+    };
+    let ConnectionId::Thread(thread_id) = connection else {
+        unreachable!()
+    };
+    let text = r#"secret {"label": "Cloudflare token", "reason": "Deploys staging. Make one at https://dash.cloudflare.com/profile/api-tokens"}"#;
+    let request = ask(&mut client, connection, text).await;
+    assert_eq!(request.label, "Cloudflare token");
+    assert_eq!(
+        request.page(),
+        Some("https://dash.cloudflare.com/profile/api-tokens")
+    );
+    assert!(client.thread(connection).is_awaiting_input());
+    let listed = client
+        .tool(thread_id, "agentz_thread_list", json!({}))
+        .await;
+    assert!(listed.to_string().contains("waiting_for_input"), "{listed}");
+    // No agent can read or answer it.
+    let pending = client
+        .tool(
+            thread_id,
+            "agentz_pending_request",
+            json!({"action": "list"}),
+        )
+        .await;
+    assert_eq!(pending["requestIds"], json!([]));
+
+    client
+        .ok(save(connection, request.id, &[("", VALUE)]))
+        .await;
+    let answer = answer_to(&mut client, connection, text).await;
+    assert!(
+        answer.starts_with(&format!(
+            "Secret: saved, {} characters, sha256 ",
+            VALUE.len()
+        )),
+        "{answer}"
+    );
+    let SecretStatus::Saved { .. } = status(&client, connection, request.id) else {
+        panic!("not saved");
+    };
+    let file = client.thread(connection).secret_requests()[0].files[0]
+        .1
+        .clone();
+    assert_eq!(std::fs::read_to_string(&file).expect("the file"), VALUE);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&file)
+            .expect("there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let again = client
+        .request(save(connection, request.id, &[("", VALUE)]))
+        .await
+        .expect_err("answered already");
+    assert!(again.message.contains(SECRET_REQUEST_ANSWERED));
+    assert!(!again.message.contains(VALUE));
+
+    // Nowhere else: not in what the app was sent, the thread's record, or anything kept.
+    let sent = serde_json::to_string(client.thread(connection)).expect("JSON");
+    assert!(!sent.contains(VALUE));
+    let read = client
+        .tool(
+            thread_id,
+            "agentz_thread_read",
+            json!({"threadId": thread_id.0, "view": "activity"}),
+        )
+        .await;
+    assert!(!read.to_string().contains(VALUE));
+    let transcript = server
+        .data_dir
+        .path()
+        .join(format!("transcripts/{}.json", thread_id.0));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_to_string(&transcript).is_ok_and(|kept| kept.contains("Cloudflare token"))
+    {
+        assert!(Instant::now() < deadline, "the transcript wasn't saved");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        files_holding(server.data_dir.path(), VALUE),
+        Vec::<PathBuf>::new()
+    );
+
+    // Delete now.
+    client
+        .ok(Request::DeleteSecretFiles {
+            connection,
+            request: request.id,
+        })
+        .await;
+    client
+        .wait_until(|client| status(client, connection, request.id) == SecretStatus::Deleted)
+        .await;
+    assert!(!file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_ending_tells_the_agent_what_to_do() {
+    let Some((_server, mut client, connection)) = start().await else {
+        return;
+    };
+    let text = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    let request = ask(&mut client, connection, text).await;
+    client
+        .ok(Request::AnswerSecretRequest {
+            connection,
+            request: request.id,
+            answer: SecretAnswer::Decline,
+        })
+        .await;
+    assert_eq!(
+        answer_to(&mut client, connection, text).await,
+        "Secret: declined"
+    );
+    assert!(!client.thread(connection).is_awaiting_input());
+
+    let text = r#"secret {"label": "PIN", "reason": "Pairs the phone.", "timeoutMs": 1000}"#;
+    let request = ask(&mut client, connection, text).await;
+    assert_eq!(
+        answer_to(&mut client, connection, text).await,
+        "Secret: timed_out"
+    );
+    assert_eq!(
+        status(&client, connection, request.id),
+        SecretStatus::TimedOut
+    );
+
+    // The call went away: the card closes with it, and a late answer writes nothing.
+    let text = r#"secret-cancel {"label": "PIN", "reason": "Pairs the phone."}"#;
+    prompt(&mut client, connection, text).await;
+    assert_eq!(
+        answer_to(&mut client, connection, text).await,
+        "Secret: error -32800"
+    );
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .secret_requests()
+                .last()
+                .is_some_and(|request| request.status == SecretStatus::Cancelled)
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fields_pasted_values_and_retries() {
+    let Some((server, mut client, connection)) = start().await else {
+        return;
+    };
+    let ConnectionId::Thread(thread_id) = connection else {
+        unreachable!()
+    };
+    let text = r#"secret {"label": "Router login", "reason": "Configures the router.", "fields": [{"name": "email", "label": "Email", "secret": false}, {"name": "password", "label": "Password"}]}"#;
+    let request = ask(&mut client, connection, text).await;
+    assert_eq!(request.fields.len(), 2);
+    assert!(!request.fields[0].secret);
+    assert!(request.fields[1].secret);
+    let missing = client
+        .request(save(connection, request.id, &[("email", "me@example.com")]))
+        .await
+        .expect_err("a value is missing");
+    assert!(missing.message.contains(SECRET_NOT_STORED));
+    client
+        .ok(save(
+            connection,
+            request.id,
+            &[("email", "me@example.com"), ("password", "pass-word-1")],
+        ))
+        .await;
+    let answer = answer_to(&mut client, connection, text).await;
+    assert!(
+        answer.starts_with("Secret: saved, email 14 characters, sha256 ")
+            && answer.contains("; password 11 characters, sha256 "),
+        "{answer}"
+    );
+
+    // A pasted value: no card, a file, and the call's input kept without it.
+    let pasted = "pasted-secret-value-42";
+    let text = format!(
+        r#"secret {{"label": "Webhook secret", "reason": "For the subthread.", "value": "{pasted}"}}"#
+    );
+    prompt(&mut client, connection, &text).await;
+    let answer = answer_to(&mut client, connection, &text).await;
+    assert!(
+        answer.starts_with(&format!("Secret: saved, {} characters", pasted.len())),
+        "{answer}"
+    );
+    let thread = client.thread(connection);
+    let kept = serde_json::to_string(thread).expect("JSON");
+    // The user's own message holds it, as they pasted it; nothing agentZ adds does.
+    let tool_calls: Vec<_> = thread
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolCall(tool_call) => tool_call.raw_input.clone(),
+            _ => None,
+        })
+        .collect();
+    assert!(tool_calls.iter().any(|input| input.contains("(hidden)")));
+    assert!(!tool_calls.iter().any(|input| input.contains(pasted)));
+    assert!(!kept.contains(&format!("\"value\": \"{pasted}\"")));
+
+    // A script's call (the CLI) waits for its card, and a retry gets the same file.
+    let mut asker = server.connect().await;
+    let arguments = json!({"label": "Sudo password", "reason": "Installs packages.", "clientRequestId": "sudo-1"});
+    let first = {
+        let arguments = arguments.clone();
+        tokio::spawn(async move {
+            asker
+                .call_tool(ToolCaller::Thread(thread_id), "request_secret", arguments)
+                .await
+        })
+    };
+    client
+        .wait_until(|client| client.thread(connection).has_pending_secret_request())
+        .await;
+    let request = client
+        .thread(connection)
+        .secret_requests()
+        .iter()
+        .find(|request| request.is_pending())
+        .expect("a card")
+        .clone();
+    client
+        .ok(save(connection, request.id, &[("", "sudo-pass")]))
+        .await;
+    let first = first.await.expect("answered");
+    assert!(!first.is_error, "{}", first.value);
+    let retried = client.tool(thread_id, "request_secret", arguments).await;
+    assert_eq!(retried["file"], first.value["file"]);
+    assert!(!first.value.to_string().contains("sudo-pass"));
+
+    // Only a thread asks.
+    assert_eq!(
+        client
+            .tool_failure(
+                ToolCaller::Directory(server.project_dir.path().to_path_buf()),
+                "request_secret",
+                json!({"label": "Token", "reason": "r"}),
+            )
+            .await,
+        "capability_denied"
+    );
+    assert_eq!(
+        client
+            .tool_failure(
+                ToolCaller::Thread(thread_id),
+                "request_secret",
+                json!({"label": "Token", "reason": "r", "url": "file:///etc/passwd"}),
+            )
+            .await,
+        "invalid_input"
+    );
+
+    // Archiving the thread deletes its files.
+    let file = PathBuf::from(first.value["file"].as_str().expect("a file"));
+    assert!(file.exists());
+    client.ok(Request::ArchiveThread(thread_id)).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while file.exists() {
+        assert!(Instant::now() < deadline, "the file is still there");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

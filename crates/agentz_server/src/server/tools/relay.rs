@@ -742,6 +742,7 @@ impl Server {
             thread_id: None,
             relayed: false,
             named_project: false,
+            from_cli: false,
         };
         Some(
             self.relay_target(caller, &runs_on.machine, true)

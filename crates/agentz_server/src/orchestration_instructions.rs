@@ -72,6 +72,11 @@ to `delegate_task` and the thread tools; thread ids are per machine.
 - To wait for a background command you started (tests, a build, a timer) and go on once it \
 ends, call `agentz_background_wait` with its id before you end your turn. Don't mark dev \
 servers or work you leave running.
+- A login, token, PIN, pairing code or sudo password only the user can give: call \
+`request_secret`, not a chat ask or a handoff. Not for access you have. Read the file it returns \
+only inside the command that uses it; never print, copy or move it. Sudo: if `sudo -n <cmd>` \
+needs a password, run `sudo -S -p '' <cmd> < \"$file\"` with the file it returns; the password \
+takes stdin, so give other input as a file argument.
 - agentZ tools may load late. Try the name once before you call it absent."
     )
 }
@@ -102,7 +107,8 @@ with a version per publish; agentz_artifact_list and agentz_artifact_read find t
 any machine, a design with the user's picks and comments. To wait for a background command or \
 monitor you started (tests, a build, a timer) and go on once it ends, call \
 agentz_background_wait with its task id before ending your turn, so this thread shows Waiting \
-until it ends; don't mark dev servers or work you leave running."
+until it ends; don't mark dev servers or work you leave running. request_secret asks the user \
+for a secret in a private card and returns a file only your commands read."
     )
 }
 

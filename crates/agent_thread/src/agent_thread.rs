@@ -24,6 +24,7 @@ mod own_work;
 mod permissions;
 mod process;
 mod prompt_answers;
+mod secret_requests;
 mod session_listing;
 mod sessions;
 mod steering;
@@ -39,6 +40,7 @@ pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
+pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
 };

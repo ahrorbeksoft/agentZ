@@ -408,6 +408,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
 | `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), and a design's picks (`picks/<version>.json`) |
+| `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
@@ -3715,7 +3716,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
-  player color), Working, Completed. Agent control's tools report
+  player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, Completed. Agent control's tools report
   `waiting_for_input`.
 - "Displayed" is Zed's `agent_status_visible`: window active, settings closed, thread open.
 - **Sounds** (`sound.rs`, played with `NSSound`): t3code's completion sound as a thread finishes,
@@ -3799,7 +3800,8 @@ for `t3_`.
   the command's process group killed once `timeoutMs` (60 seconds) is up; what it leaves running
   in the background holds the call up for only 200 ms more; `agentz_background_wait`
   (`tools/background_wait.rs`), which marks the thread's own background commands awaited
-  (Background tasks); `agentz_project_add`
+  (Background tasks); `request_secret` (`tools/secret_requests.rs`, Secret requests);
+  `agentz_project_add`
   (`tools/project_tools.rs`), the app's Add Project, which looks the repository up before
   answering, and `agentz_project_list`, the machine's projects (id, name, path, repository,
   `isCaller`, and `machines`, the other machines where the app combines a checkout with it).
@@ -3858,6 +3860,58 @@ for `t3_`.
   stand-in until the task ends again. A stand-in counts toward its parent's subthread limit
   but is never queued: its machine started it already. Any thread may delegate there as it may here. It works only while the app is open:
   without the app, the stand-in waits until the app relays again.
+
+### Secret requests
+
+`design/secrets` (decided), after t3code's `request_secret` (`SecretRequestCard.tsx`,
+`SecretRequests.ts`, `OrchestratorMcpService.requestSecret`). An agent asks the user for a
+login, token, PIN or sudo password in a private card on its thread, and gets back only the path
+of an owner-only file holding it, to read inside the command that needs it
+(`CLOUDFLARE_API_TOKEN="$(cat "$file")" wrangler deploy`, `sudo -S -p '' … < "$file"`).
+
+- **The rule**: the value goes once, from the card's field to the thread's server, which writes
+  it to a file and forgets it. It's never in the thread's state or events, the transcript,
+  `server.log`, a handoff, an export, an error, a tool result or the agent's prompt. It travels
+  in a `SecretValue` (`agentz_protocol/src/thread/secret_request.rs`), whose `Debug` prints
+  `(hidden)` and which zeroizes on drop. Answering fails only with the known `SECRET_*`
+  messages, and the app shows nothing else (`secret_answer_error`).
+- **The tool** (`agentz_server/src/server/tools/secret_requests.rs`, also in `CHAT_TOOLS`):
+  `label`, `reason`, `url` (http or https only), `placeholder`, `fields` (1 to 8, each masked
+  unless `secret: false`), `value`, `timeoutMs` (10 minutes, at most 60) and
+  `clientRequestId`; its description is t3code's, and `prompt_instructions` and
+  `mcp_instructions` say when to call it, and `delegate_task`'s `task` says no secrets go in
+  it. It adds a `SecretRequest` to the thread's state (`ThreadState::secret_requests`,
+  `AgentThread::add_secret_request`, tied to the agent's tool call by its title), and waits as
+  `request_secret (wait)`, retried after every change like `agentz_thread_wait`. It returns
+  `{"status": "saved", "file" | "files", "deletedAt", "note"}`, or `declined`, `cancelled` or
+  `timed_out` with t3code's note for each (topic 14 A). The card closes as `cancelled` when the
+  turn ends (stopped, or ended by a message; a CLI caller's thread needs no turn), when the
+  call goes away (the agent cancelled it, its bridge died: `drop_waiting_call`), and before a
+  handoff to a newer server, whose calls don't cross over; an answer is taken only while a
+  call can still hand over the file. A retry with the same `clientRequestId` waits on the same
+  card or gets the same file. With `value` (a secret the user pasted), no card: the file at
+  once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
+  or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request`
+  and the parent's question notices list forms only.
+- **Kept** (topic 8 A): the request, its outcome, when, and the files' paths, in the thread's
+  state and transcript (`Transcript::secret_requests`; a restored card that was waiting comes
+  back `Cancelled`, and one whose files are gone `Deleted`). The tool call's input keeps every
+  argument but `value`, shown as `(hidden)` (`agent_thread/src/secret_requests.rs`
+  `hide_secret_values`, applied wherever a raw input is kept). The agent's own session files
+  keep what it sent, which agentZ can't change.
+- **Files** (`agentz_server/src/secret_files.rs`): `secrets/files/<32 hex>` (`0600`, created
+  exclusively and renamed into place) in `0700` folders, one a value, and
+  `secrets/index.json`. Deleted after 24 hours by a sweep at the server's start and every hour
+  (which also deletes files the index doesn't know), when the thread or its parent is archived
+  or deleted, or on the row's Delete now (`Request::DeleteSecretFiles`); the request is then
+  `Deleted`. Only on the thread's machine: the card answers over that machine's connection
+  (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
+  remembered for next time (topic 11 A).
+- **Waiting**: a pending card is Awaiting Input, with its notification, sound and Waiting list
+  row (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control.
+- **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
+  and `secret-cancel <json>` prompts over MCP-over-ACP, and searches the data folder, the
+  thread's state and `agentz_thread_read` for the value.
 
 ### Subthreads
 
