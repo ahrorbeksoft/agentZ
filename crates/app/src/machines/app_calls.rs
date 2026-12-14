@@ -117,8 +117,7 @@ impl Machines {
                 on,
             } => {
                 let result = (|| {
-                    agentz_client::ssh::validate_target(&ssh_target)
-                        .context("the SSH target isn't valid")?;
+                    validate_ssh_target(&ssh_target).context("the SSH target isn't valid")?;
                     if AppSettingsStore::global(cx)
                         .read(cx)
                         .settings()
@@ -160,8 +159,7 @@ impl Machines {
             } => {
                 let result = (|| {
                     if let Some(target) = &ssh_target {
-                        agentz_client::ssh::validate_target(target)
-                            .context("the SSH target isn't valid")?;
+                        validate_ssh_target(target).context("the SSH target isn't valid")?;
                     }
                     let id = self.profile_id_named(&machine, cx)?;
                     AppSettingsStore::global(cx).update(cx, |store, cx| {
@@ -886,4 +884,16 @@ mod tests {
         assert!(!ok.is_error);
         assert_eq!(ok.value["set"], json!("theme_mode"));
     }
+}
+
+/// An SSH target an agent named for a machine. The web app reaches machines only over the
+/// network, so it takes none.
+#[cfg(not(target_family = "wasm"))]
+fn validate_ssh_target(target: &str) -> anyhow::Result<()> {
+    agentz_client::ssh::validate_target(target)
+}
+
+#[cfg(target_family = "wasm")]
+fn validate_ssh_target(_target: &str) -> anyhow::Result<()> {
+    anyhow::bail!("the web app can't reach machines over SSH; add it from the desktop app")
 }

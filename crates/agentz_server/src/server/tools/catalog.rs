@@ -57,9 +57,11 @@ const RESULT_LIMIT: usize = 8_000;
 /// Search answers at most this many tools (t3code's McpToolExposure).
 const SEARCH_LIMIT: usize = 10;
 /// All declared definitions together stay under this, so the ACP caller's `tools/list`
-/// answers in one bound.
+/// answers in one bound. Set just above the tools declared when the catalog came, and raised
+/// for `request_secret` (design/secrets), which agents call directly and so isn't behind the
+/// search.
 #[cfg(test)]
-pub(crate) const DECLARED_LIMIT: usize = 68_000;
+pub(crate) const DECLARED_LIMIT: usize = 70_000;
 
 /// The tools whose `machine` argument names the thing they act on, not the machine the
 /// action goes to.

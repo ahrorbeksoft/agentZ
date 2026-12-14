@@ -16,7 +16,7 @@ use super::{
 };
 
 /// `task_send`'s arguments that switch the task's agent, account or model first.
-const SWITCH_KEYS: [&str; 5] = ["agentId", "account", "model", "sidekick", "effort"];
+const SWITCH_KEYS: [&str; 4] = ["agentId", "account", "model", "effort"];
 
 impl Server {
     /// More work for a task the caller delegated, as a message from it: queued behind a
