@@ -561,7 +561,7 @@ impl ModelPicker {
         // the list scrolled to the model in use.
         if let Some(target) = this.default_target_index() {
             this.active_tab = PickerTab::Target(target);
-            this.selected_index = this.target_data(target).current_model_index.unwrap_or(0);
+            this.selected_index = this.first_highlight(target);
             this.scroll_selected_into_view(cx);
             this.scroll_tab_into_view();
         }
@@ -609,7 +609,7 @@ impl ModelPicker {
         self.active_tab = tab;
         self.selected_index = match tab {
             PickerTab::Favorites => 0,
-            PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
+            PickerTab::Target(target) => self.first_highlight(target),
         };
         self.scroll_selected_into_view(cx);
         self.scroll_tab_into_view();
@@ -618,24 +618,26 @@ impl ModelPicker {
         }
         window.focus(&self.search.focus_handle(cx), cx);
         cx.notify();
-        // Opening another agent's tab picks it for the composer, on the model its tab
-        // checks, as picking that model would.
-        if let PickerTab::Target(target) = tab
-            && self
-                .targets
-                .get(target)
-                .is_some_and(|target| !target.is_current)
+    }
+
+    /// The row a tab highlights as it opens: the composer's model on its own agent's tab,
+    /// and the first row on another's, whose default model isn't the composer's and so is
+    /// neither checked nor highlighted.
+    pub(super) fn first_highlight(&self, target: usize) -> usize {
+        if self
+            .targets
+            .get(target)
+            .is_some_and(|target| target.is_current)
         {
-            let data = self.target_data(target);
-            let choices = data
-                .model_option
-                .as_ref()
-                .zip(data.current_model.as_ref())
-                .map(|(option, model)| (option.0.to_string(), model.0.to_string()))
-                .into_iter()
-                .collect();
-            self.pick(target, choices, window, cx);
+            self.target_data(target).current_model_index.unwrap_or(0)
+        } else {
+            0
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn highlighted_row(&self) -> usize {
+        self.selected_index
     }
 
     /// Keeps the open agent tab's tile in the rail's view.
@@ -742,9 +744,7 @@ impl ModelPicker {
             self.clear_search(cx);
             self.selected_index = match self.active_tab {
                 PickerTab::Favorites => 0,
-                PickerTab::Target(target) => {
-                    self.target_data(target).current_model_index.unwrap_or(0)
-                }
+                PickerTab::Target(target) => self.first_highlight(target),
             };
             cx.notify();
             return;

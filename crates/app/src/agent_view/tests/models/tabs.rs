@@ -1,4 +1,4 @@
-//! Tests of the picker's agent tabs: opening another agent's tab picks it for the composer,
+//! Tests of the picker's agent tabs: opening another agent's tab only shows its models,
 //! and a tab whose agent hasn't started offers the efforts of the model it starts on.
 
 use super::*;
@@ -6,33 +6,51 @@ use super::*;
 use crate::model_picker::{model_and_effort, select_choices, session_start_options};
 use agentz_protocol::agents::AgentSettings;
 
-/// Opening Codex's tab moves the composer to Codex on the model its tab checks, without a
-/// model being clicked; reopening the current agent's tab picks nothing.
+/// Opening Codex's tab shows its models and changes nothing: the composer stays on its
+/// agent and model, and Codex's default model is neither checked nor highlighted. Clicking
+/// one of Codex's models is what switches.
 #[gpui::test]
-fn opening_another_agents_tab_picks_it(cx: &mut TestAppContext) {
+fn opening_another_agents_tab_picks_nothing(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let client = install_picker_agents(&view, cx);
     offer_models(&view, mock_models("sonnet", false), cx);
     let requests = record_switch_requests(&client, cx);
-
-    click_on("who-answers", cx);
-    click_selector("picker-target-mock-1", cx);
-    assert!(
-        !requests
+    let switched = |requests: &Rc<RefCell<Vec<Request>>>| {
+        requests
             .borrow()
             .iter()
-            .any(|request| matches!(request, Request::SwitchAgent { .. })),
-        "the current agent's tab is only a tab"
-    );
+            .any(|request| matches!(request, Request::SwitchAgent { .. }))
+    };
 
+    click_on("who-answers", cx);
     click_selector("picker-target-codex-1", cx);
+    cx.run_until_parked();
     assert!(cx.debug_bounds("model-picker").is_some());
-    assert!(requests.borrow().iter().any(|request| matches!(
-        request,
-        Request::SwitchAgent { agent_id, config_options, .. }
-            if agent_id == &AgentId::new("codex")
-                && config_options.iter().any(|(id, value)| id == "model" && value == "gpt-5")
-    )));
+    assert!(!switched(&requests), "a tab is only a tab");
+    assert!(
+        cx.debug_bounds("picker-checked").is_none(),
+        "Codex's default model isn't checked"
+    );
+    let highlighted = view.update(cx, |view, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .expect("the picker")
+            .read(cx)
+            .highlighted_row()
+    });
+    assert_eq!(highlighted, 0, "the first row, not Codex's default");
+
+    click_selector("picker-target-mock-1", cx);
+    cx.run_until_parked();
+    assert!(
+        !switched(&requests),
+        "back on the composer's own tab, nothing was picked"
+    );
+    assert!(
+        cx.debug_bounds("picker-checked").is_some(),
+        "the composer's model is checked"
+    );
 }
 
 fn efforts_of(options: &[acp::SessionConfigOption]) -> (Vec<String>, String) {

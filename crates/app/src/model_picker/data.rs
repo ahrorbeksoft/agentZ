@@ -446,10 +446,16 @@ impl ModelPicker {
         REBUILDS.with(|rebuilds| rebuilds.set(rebuilds.get() + 1));
         self.thread_revision = self.thread.read(cx).config_revision();
         self.client_revision = self.client.read(cx).settings_revision();
+        // Only the composer's own agent's tab has a model in use to follow.
         let open_target = match self.active_tab {
             PickerTab::Target(target) => Some(target),
             PickerTab::Favorites => None,
-        };
+        }
+        .filter(|target| {
+            self.targets
+                .get(*target)
+                .is_some_and(|target| target.is_current)
+        });
         let current_before =
             open_target.and_then(|target| self.target_data(target).current_model.clone());
         self.data = self
@@ -457,8 +463,7 @@ impl ModelPicker {
             .iter()
             .map(|target| TargetData::read(target, &self.thread, &self.client, cx))
             .collect();
-        // The open tab's model changed (a pick landed, or opening the tab picked it): the
-        // highlight moves to it with the ✓.
+        // The open tab's model changed (a pick landed): the highlight moves to it with the ✓.
         if let Some(target) = open_target
             && self.target_data(target).current_model != current_before
             && let Some(index) = self.target_data(target).current_model_index

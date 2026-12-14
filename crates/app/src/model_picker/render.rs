@@ -562,7 +562,13 @@ impl ModelPicker {
                                 .truncate(),
                         )
                     })
-                    .when(is_current, |row| row.child(accent_check()))
+                    .when(is_current, |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "picker-checked".into())
+                                .child(accent_check()),
+                        )
+                    })
                     .when(model.is_hidden, |row| {
                         row.child(
                             Chip::new("Hidden")
@@ -764,7 +770,11 @@ impl ModelPicker {
                         );
                     } else {
                         list_selector = Some(format!("picker-models-{target}"));
-                        let current = data.current_model.as_ref();
+                        // Another agent's default model isn't the composer's: no ✓ there.
+                        let current = data
+                            .current_model
+                            .as_ref()
+                            .filter(|_| self.targets[target].is_current);
                         let selected = self.selected_index.min(models.len() - 1);
                         let mut heading: Option<Option<SharedString>> = None;
                         for (index, model) in models.iter().enumerate() {
