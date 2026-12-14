@@ -1,9 +1,11 @@
 //! Settings › Skills: Zed's Skills page for agentZ's own skills on a machine (design/accounts
 //! decisions.md §17, §18), which every agent and account loads. Add Skill offers Add from
 //! Folder… and Zed's Create a Skill. Shared's skills (design/settings-2, topic 2) are kept in
-//! the app's data directory and given to every machine that uses shared settings.
+//! the app's data directory and given to every machine that uses shared settings; a machine's
+//! own skill moves there from its ⋯ menu (design/skills-sharing topic 11 A).
 
 mod changes;
+mod conflicts;
 mod form;
 mod github;
 mod import;
@@ -27,7 +29,7 @@ use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
 pub(super) use form::SkillForm;
-pub(crate) use github::{AddFromGitHubDialog, ReplaceEditedSkillDialog};
+pub(crate) use github::AddFromGitHubDialog;
 pub(crate) use import::ImportSkillsDialog;
 
 /// What Settings › Skills shows.
@@ -184,7 +186,8 @@ impl SettingsPage {
                             .size(LabelSize::Small)
                             .color(Color::Muted)
                             .line_clamp(5),
-                    ),
+                    )
+                    .children(self.render_skill_conflicts(index, &skill.name, cx)),
             )
             .child(
                 h_flex()
@@ -297,13 +300,6 @@ impl SettingsPage {
                                             .color(Color::Muted),
                                     )
                                     .child(account_tag(source.repo, Color::Muted, cx))
-                                    .when(source.pinned, |title| {
-                                        title.child(account_tag(
-                                            format!("Pinned to {}", short_commit(&source.commit)),
-                                            Color::Muted,
-                                            cx,
-                                        ))
-                                    })
                             })
                             .when(!reasons.is_empty(), |title| {
                                 title.child(
@@ -314,14 +310,10 @@ impl SettingsPage {
                             }),
                     )
                     .child(
-                        Label::new(if skill.edited {
-                            format!("{} (edited locally)", skill.description)
-                        } else {
-                            skill.description.clone()
-                        })
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .line_clamp(5),
+                        Label::new(skill.description.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .line_clamp(5),
                     )
                     .when_some(skill.update.clone(), |row, update| {
                         // "since" is the *installed* commit, never the update's head.
@@ -347,16 +339,7 @@ impl SettingsPage {
                         Label::new(reason)
                             .size(LabelSize::XSmall)
                             .color(Color::Warning)
-                    }))
-                    .children(
-                        self.not_loaded_reasons(skill, cx)
-                            .into_iter()
-                            .map(|reason| {
-                                Label::new(reason)
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Warning)
-                            }),
-                    ),
+                    })),
             )
             .child(
                 h_flex()
@@ -393,22 +376,7 @@ impl SettingsPage {
                         },
                     )
                     .when(!is_given, |actions| {
-                        if skill.source.is_some() {
-                            actions.child(self.render_skill_menu(skill, index, cx))
-                        } else {
-                            actions.child(
-                                div()
-                                    .debug_selector(move || format!("skill-delete-{index}"))
-                                    .child(
-                                        IconButton::new(("skill-delete", index), IconName::Trash)
-                                            .icon_size(IconSize::Small)
-                                            .tooltip(Tooltip::text("Delete Skill"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.confirm_delete_skill(index, cx)
-                                            })),
-                                    ),
-                            )
-                        }
+                        actions.child(self.render_skill_menu(skill, index, cx))
                     })
                     .child(
                         Button::new(("skill-open", index), "Open")
@@ -434,49 +402,47 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// The ⋯ menu on a skill from a repository: Pin to This Version / Unpin and, over a line,
-    /// Delete…. Move to Shared lands here too.
+    /// The ⋯ menu on a machine's own skill (design/skills-sharing topic 11 A): Move to Shared
+    /// and, over a line, Delete….
     fn render_skill_menu(&self, skill: &Skill, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
-        let menu_skill = skill.clone();
-        PopoverMenu::new(format!("skill-menu-{index}"))
-            .menu(move |window, cx| {
-                let page = page.clone();
-                let skill = menu_skill.clone();
-                Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                    let pinned = skill.source.as_ref().is_some_and(|source| source.pinned);
-                    let (label, icon) = if pinned {
-                        ("Unpin", IconName::Unpin)
-                    } else {
-                        ("Pin to This Version", IconName::Pin)
-                    };
-                    let name = skill.name.clone();
-                    menu.item(
-                        ContextMenuEntry::new(label)
-                            .icon(icon)
-                            .icon_color(Color::Muted)
-                            .handler(on_page(&page, move |page, _, cx| {
-                                page.pin_repo_skill(name.clone(), !pinned, cx)
-                            })),
+        let name = skill.name.clone();
+        div()
+            .debug_selector(move || format!("skill-menu-{index}"))
+            .child(
+                PopoverMenu::new(format!("skill-menu-{index}"))
+                    .menu(move |window, cx| {
+                        let page = page.clone();
+                        let name = name.clone();
+                        Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                            let moved = name.clone();
+                            menu.item(
+                                ContextMenuEntry::new("Move to Shared")
+                                    .icon(IconName::Layers)
+                                    .icon_color(Color::Muted)
+                                    .handler(on_page(&page, move |page, _, cx| {
+                                        page.move_skill_to_shared(moved.clone(), cx)
+                                    })),
+                            )
+                            .separator()
+                            .item(
+                                ContextMenuEntry::new(format!("Delete {name}…"))
+                                    .icon(IconName::Trash)
+                                    .icon_color(Color::Muted)
+                                    .handler(on_page(&page, move |page, _, cx| {
+                                        page.confirm_delete_skill(index, cx)
+                                    })),
+                            )
+                        }))
+                    })
+                    .trigger_with_tooltip(
+                        IconButton::new(("skill-menu", index), IconName::Ellipsis)
+                            .icon_size(IconSize::Small)
+                            .icon_color(Color::Muted),
+                        Tooltip::text("More"),
                     )
-                    .separator()
-                    .item(
-                        ContextMenuEntry::new(format!("Delete {}…", skill.name))
-                            .icon(IconName::Trash)
-                            .icon_color(Color::Muted)
-                            .handler(on_page(&page, move |page, _, cx| {
-                                page.confirm_delete_skill(index, cx)
-                            })),
-                    )
-                }))
-            })
-            .trigger_with_tooltip(
-                IconButton::new(("skill-menu", index), IconName::Ellipsis)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted),
-                Tooltip::text("More"),
+                    .anchor(gpui::Anchor::TopRight),
             )
-            .anchor(gpui::Anchor::TopRight)
             .into_any_element()
     }
 
@@ -510,33 +476,6 @@ impl SettingsPage {
                     &client.read(cx).accounts(agent_id),
                     &skipping,
                 )
-            })
-            .collect()
-    }
-
-    /// The accounts whose agent didn't list the skill among its session commands, though it's
-    /// linked for them (design/skills-sharing topic 13 A): a line each, as the skip reasons.
-    fn not_loaded_reasons(&self, skill: &Skill, cx: &App) -> Vec<String> {
-        let client = self.agents_client(cx);
-        let registry = self.registry(cx);
-        skill
-            .not_loaded
-            .iter()
-            .map(|missing| {
-                let agent_name = registry
-                    .read(cx)
-                    .agent(&missing.account.agent_id)
-                    .map(|agent| agent.name().to_string())
-                    .unwrap_or_else(|| missing.account.agent_id.0.to_string());
-                let accounts = client.read(cx).accounts(&missing.account.agent_id);
-                let version = missing.version.as_str();
-                match missing.account.account {
-                    Some(account) => format!(
-                        "{agent_name} {version} on {} doesn't load agentZ's skills.",
-                        account_entry(&accounts, Some(account)).name
-                    ),
-                    None => format!("{agent_name} {version} doesn't load agentZ's skills."),
-                }
             })
             .collect()
     }
@@ -686,6 +625,8 @@ pub(super) fn render_error(error: SharedString, selector: &'static str) -> AnyEl
         .into_any_element()
 }
 
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod tests;
 

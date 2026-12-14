@@ -148,9 +148,6 @@ pub enum AgentThreadEvent {
         session: String,
         end: projects::TaskEnd,
     },
-    /// The session's commands changed (ACP's `available_commands_update`; an empty list is a
-    /// real update, which says the session lists none).
-    CommandsUpdated,
 }
 
 /// Work the owner does around every turn, such as taking checkpoints. The turn waits for it:

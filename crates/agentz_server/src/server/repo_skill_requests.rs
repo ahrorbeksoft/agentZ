@@ -2,12 +2,8 @@
 //! 8 A, 9 A). Every request's repository work runs off the server loop, one after another
 //! through `repo_skills_tail` since a repository is fetched into a folder; what it staged —
 //! files to add, check findings, an update's new files — is applied back on the loop, where
-//! the skill's source, pin and files are re-checked, so a stale answer never writes over a
-//! skill that moved while git ran. Pin and "Keep My Changes" touch no repository and are
-//! answered at once.
-//!
-//! `shared` asks Shared's own skills folder and `shared/skills.json`; its UI wiring is a
-//! later slice, so today every request comes in with `false`.
+//! the skill's source and offered update are re-checked, so a stale answer never writes over
+//! a skill that moved while git ran.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -15,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agentz_protocol::Response;
 use agentz_protocol::skills::{
-    RepoRequest, RepoSkill, RepoSkills, SkillEditChoice, SkillFile, SkillSource, SkillUpdate,
+    RepoRequest, RepoSkill, RepoSkills, SkillFile, SkillSource, SkillUpdate,
 };
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use util::ResultExt as _;
 
 use super::{ClientId, Server};
@@ -41,15 +37,13 @@ enum Staged {
         sources: BTreeMap<String, SkillSource>,
         updates: Vec<(String, Option<SkillUpdate>)>,
     },
-    /// `Update`: the skill's new files, its source moved to them, and what the request asked
-    /// about an edited skill.
+    /// `Update`: the skill's new files, and its source moved to them.
     Updated {
         name: String,
         /// The source as the work was queued: applied only where it still is, whole.
         original: SkillSource,
         /// The commit the files were read at — the one the row offered, verified.
         commit: String,
-        edits: SkillEditChoice,
         files: Vec<SkillFile>,
         source: SkillSource,
     },
@@ -81,36 +75,15 @@ fn now_secs() -> u64 {
 
 impl Server {
     /// `Request::RepoSkills`. Git runs off the loop; the answer goes once it's applied.
-    pub(super) fn repo_skill_request(
-        &mut self,
-        client: ClientId,
-        id: u64,
-        shared: bool,
-        action: RepoRequest,
-    ) {
-        // An Update may only land the commit the row offers — whatever its edit choice.
-        if let RepoRequest::Update { name, commit, .. } = &action
-            && let Err(error) = self.offered_update(shared, name, commit)
+    pub(super) fn repo_skill_request(&mut self, client: ClientId, id: u64, action: RepoRequest) {
+        // An Update may only land the commit the row offers.
+        if let RepoRequest::Update { name, commit } = &action
+            && let Err(error) = self.offered_update(name, commit)
         {
             self.respond(client, id, Err(error));
             return;
         }
-        // These touch no repository and are answered without queueing.
-        let done = match &action {
-            RepoRequest::Pin { name, pinned } => Some(self.pin_repo_skill(shared, name, *pinned)),
-            RepoRequest::Update {
-                name,
-                edits: SkillEditChoice::Keep,
-                ..
-            } => Some(self.keep_repo_skill_edits(shared, name)),
-            _ => None,
-        };
-        if let Some(result) = done {
-            self.respond(client, id, result);
-            return;
-        }
         self.queue_repo_work(
-            shared,
             action,
             Some(Box::new(
                 move |server: &mut Server, result: Result<Response>| {
@@ -122,20 +95,19 @@ impl Server {
 
     /// The update `commit` claims to be: the exact commit the skill's row offers — an
     /// Update naming anything else is refused, so a client can never pick its own revision.
-    fn offered_update(&self, shared: bool, name: &str, commit: &str) -> Result<()> {
+    fn offered_update(&self, name: &str, commit: &str) -> Result<()> {
         anyhow::ensure!(
             commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "That isn't a commit the repository offered."
         );
-        let choices = skills::load_choices_in(&self.data_dir, shared)?;
+        let choices = skills::load_choices(&self.data_dir)?;
         let choices = choices
             .get(name)
             .with_context(|| format!("\"{name}\" isn't a skill."))?;
-        let source = choices
-            .source
-            .as_ref()
-            .with_context(|| format!("\"{name}\" didn't come from a repository."))?;
-        anyhow::ensure!(!source.pinned, "\"{name}\" is pinned to its commit.");
+        anyhow::ensure!(
+            choices.source.is_some(),
+            "\"{name}\" didn't come from a repository."
+        );
         let update = choices
             .update
             .as_ref()
@@ -151,16 +123,15 @@ impl Server {
     /// `respond` with how it applied on the loop (`None` for the daily check).
     fn queue_repo_work(
         &mut self,
-        shared: bool,
         action: RepoRequest,
         respond: Option<Box<dyn FnOnce(&mut Server, Result<Response>) + Send + 'static>>,
     ) {
         // The sources as the work sees them — `Check`'s findings and `Update` itself are
         // guarded against them changing while git runs.
         let snapshot = match &action {
-            RepoRequest::Check => self.sourced_skills(shared),
+            RepoRequest::Check => self.sourced_skills(),
             RepoRequest::Update { name, .. } => self
-                .sourced_skills(shared)
+                .sourced_skills()
                 .into_iter()
                 .filter(|(skill, _)| skill == name)
                 .collect(),
@@ -185,7 +156,7 @@ impl Server {
         self.spawn_then(job, move |server, staged| {
             let result = staged
                 .map_err(anyhow::Error::msg)
-                .and_then(|staged| server.apply_staged(shared, staged));
+                .and_then(|staged| server.apply_staged(staged));
             if let Some(respond) = respond {
                 respond(server, result);
             } else if let Err(error) = result {
@@ -194,9 +165,9 @@ impl Server {
         });
     }
 
-    /// The skills with a source in the scope, by name.
-    fn sourced_skills(&self, shared: bool) -> BTreeMap<String, SkillSource> {
-        skills::load_choices_in(&self.data_dir, shared)
+    /// The skills with a source, by name.
+    fn sourced_skills(&self) -> BTreeMap<String, SkillSource> {
+        skills::load_choices(&self.data_dir)
             .log_err()
             .unwrap_or_default()
             .into_iter()
@@ -204,13 +175,11 @@ impl Server {
             .collect()
     }
 
-    /// The daily check (topic 9 A): on the account-sync tick, when the scope holds a skill
-    /// with a source that isn't pinned, at most once a day — when it last ran is persisted
+    /// The daily check (topic 9 A): on the account-sync tick, when there's a skill with a
+    /// source, at most once a day — when it last ran is persisted
     /// so a restarted server doesn't check again.
     pub(crate) fn check_repo_skills_if_due(&mut self) {
-        // Shared's skills get their repositories' wiring in a later slice.
-        let shared = false;
-        if self.sourced_skills(shared).is_empty() {
+        if self.sourced_skills().is_empty() {
             return;
         }
         let checked: Option<CheckedAt> = read_json(&checked_at_path(&self.data_dir))
@@ -235,56 +204,22 @@ impl Server {
         ) {
             log::error!("noting the skills check: {error:#}");
         }
-        self.queue_repo_work(shared, RepoRequest::Check, None);
-    }
-
-    /// Pin to This Version / Unpin: checks skip a pinned skill, and a pending update goes
-    /// with the pin.
-    fn pin_repo_skill(&mut self, shared: bool, name: &str, pinned: bool) -> Result<Response> {
-        let mut had_source = false;
-        skills::change_choices(&self.data_dir, shared, name, |choices| {
-            if let Some(source) = &mut choices.source {
-                had_source = true;
-                source.pinned = pinned;
-                if pinned {
-                    choices.update = None;
-                }
-            }
-        })?;
-        anyhow::ensure!(had_source, "\"{name}\" didn't come from a repository.");
-        if !shared {
-            self.list_skills();
-        }
-        Ok(Response::Ok)
-    }
-
-    /// Keep My Changes: the skill keeps its files and stops following its source.
-    fn keep_repo_skill_edits(&mut self, shared: bool, name: &str) -> Result<Response> {
-        let mut had_source = false;
-        skills::change_choices(&self.data_dir, shared, name, |choices| {
-            had_source = choices.source.take().is_some();
-            choices.update = None;
-        })?;
-        anyhow::ensure!(had_source, "\"{name}\" didn't come from a repository.");
-        if !shared {
-            self.list_skills();
-        }
-        Ok(Response::Ok)
+        self.queue_repo_work(RepoRequest::Check, None);
     }
 
     /// What staged work becomes, on the server loop: files written, choices changed, the
     /// skills read again — guarded against the skill having changed while git ran.
-    fn apply_staged(&mut self, shared: bool, staged: Staged) -> Result<Response> {
+    fn apply_staged(&mut self, staged: Staged) -> Result<Response> {
         match staged {
             Staged::Listed(list) => Ok(Response::RepoSkills(list)),
             Staged::Adds(adds) => {
-                let folder = skills::root(&self.data_dir, shared);
+                let folder = skills::folder(&self.data_dir);
                 skills::found::check_directory(&self.data_dir, &folder)?;
                 let mut failed = Vec::new();
                 for add in adds {
                     match skills::add(&folder, &add.files) {
                         Ok(name) => {
-                            skills::change_choices(&self.data_dir, shared, &name, |choices| {
+                            skills::change_choices(&self.data_dir, &name, |choices| {
                                 choices.kept_off = Vec::new();
                                 choices.update = None;
                                 choices.source = Some(add.source);
@@ -293,9 +228,7 @@ impl Server {
                         Err(error) => failed.push(format!("{error:#}")),
                     }
                 }
-                if !shared {
-                    self.list_skills();
-                }
+                self.list_skills();
                 for error in &failed {
                     log::error!("adding a skill from the repository: {error}");
                 }
@@ -305,7 +238,7 @@ impl Server {
             Staged::Checked { sources, updates } => {
                 for (name, update) in updates {
                     let expected = sources.get(&name).cloned();
-                    let result = skills::change_choices(&self.data_dir, shared, &name, |choices| {
+                    let result = skills::change_choices(&self.data_dir, &name, |choices| {
                         // Stale guard: only where the source is still what was checked.
                         if choices.source.is_some() && choices.source == expected {
                             choices.update = update.clone();
@@ -315,25 +248,21 @@ impl Server {
                         log::error!("noting {name}'s update: {error:#}");
                     }
                 }
-                if !shared {
-                    self.list_skills();
-                }
+                self.list_skills();
                 Ok(Response::Ok)
             }
             Staged::Updated {
                 name,
                 original,
                 commit,
-                edits,
                 files,
                 source,
             } => {
-                let choices = skills::load_choices_in(&self.data_dir, shared)?;
+                let choices = skills::load_choices(&self.data_dir)?;
                 let current = choices
                     .get(&name)
                     .and_then(|choices| choices.source.clone())
                     .with_context(|| format!("\"{name}\" didn't come from a repository."))?;
-                anyhow::ensure!(!current.pinned, "\"{name}\" is pinned to its commit.");
                 anyhow::ensure!(
                     current == original,
                     "\"{name}\" changed while the update was fetched."
@@ -347,21 +276,14 @@ impl Server {
                         .is_some_and(|update| update.commit == commit),
                     "\"{name}\"'s update is at another commit now."
                 );
-                let folder = skills::root(&self.data_dir, shared);
+                let folder = skills::folder(&self.data_dir);
                 skills::found::check_directory(&self.data_dir, &folder)?;
-                if edits == SkillEditChoice::Ask
-                    && skills::is_edited(&folder, &name, &current.files_hash)
-                {
-                    return Ok(Response::ConfirmSkillReplace(commit));
-                }
                 skills::replace(&folder, &name, &files)?;
-                skills::change_choices(&self.data_dir, shared, &name, |choices| {
+                skills::change_choices(&self.data_dir, &name, |choices| {
                     choices.source = Some(source);
                     choices.update = None;
                 })?;
-                if !shared {
-                    self.list_skills();
-                }
+                self.list_skills();
                 Ok(Response::Ok)
             }
         }
@@ -428,7 +350,6 @@ async fn stage(
                     bail!("There's no skill at \"{picked}\" in that commit.");
                 };
                 let (tree_sha, files) = fetch.read_files(&commit, dir).await?;
-                let files_hash = skills::files_hash(&files)?;
                 adds.push(StagedAdd {
                     files,
                     source: SkillSource {
@@ -437,8 +358,6 @@ async fn stage(
                         ref_name: ref_name.clone(),
                         commit: commit.clone(),
                         tree_sha,
-                        files_hash,
-                        pinned: false,
                     },
                 });
             }
@@ -449,9 +368,6 @@ async fn stage(
             // One fetch per repository, however many skills came from it.
             let mut fetches: BTreeMap<String, github::Fetch> = BTreeMap::new();
             for (name, source) in &snapshot {
-                if source.pinned {
-                    continue;
-                }
                 let result = async {
                     let spec =
                         github::RepoSpec::for_source(&source.repo, &source.ref_name, &source.path)?;
@@ -471,40 +387,28 @@ async fn stage(
                 updates,
             })
         }
-        RepoRequest::Update {
-            name,
-            commit,
-            edits,
-        } if edits != SkillEditChoice::Keep => {
+        RepoRequest::Update { name, commit } => {
             let source = snapshot
                 .get(&name)
                 .cloned()
                 .with_context(|| format!("\"{name}\" didn't come from a repository."))?;
-            anyhow::ensure!(!source.pinned, "\"{name}\" is pinned to its commit.");
             let spec = github::RepoSpec::for_source(&source.repo, &source.ref_name, &source.path)?;
             let fetch = github::fetch(data_dir, &spec).await?;
             // `commit` is the exact sha the offer named — verified to be a commit the
             // repository holds, never a revision resolved into one.
             fetch.verify_commit(&commit).await?;
             let (tree_sha, files) = fetch.read_files(&commit, &source.path).await?;
-            let files_hash = skills::files_hash(&files)?;
             Ok(Staged::Updated {
                 name,
                 original: source.clone(),
                 commit: commit.clone(),
-                edits,
                 files,
                 source: SkillSource {
                     commit,
                     tree_sha,
-                    files_hash,
                     ..source
                 },
             })
-        }
-        // Pin and Keep never reach the work: they're answered when the request comes in.
-        RepoRequest::Pin { .. } | RepoRequest::Update { .. } => {
-            Err(anyhow!("handled without fetching"))
         }
     }
 }

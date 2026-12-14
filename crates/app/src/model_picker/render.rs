@@ -743,7 +743,7 @@ impl ModelPicker {
             .child(
                 div()
                     .min_w_0()
-                    .child(Label::new(name.clone()).size(LabelSize::Small).truncate()),
+                    .child(Label::new(name).size(LabelSize::Small).truncate()),
             )
             .tooltip(Tooltip::text(tooltip))
             .on_click(cx.listener(move |this, _, window, cx| {

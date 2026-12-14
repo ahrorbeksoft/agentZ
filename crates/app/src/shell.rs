@@ -159,8 +159,6 @@ enum OverlayKind {
     ProjectIconFile,
     /// Add Skill's Add from GitHub…, from Settings › Skills.
     GitHubSkills,
-    /// Replace or keep an edited skill's update, from Settings › Skills.
-    ReplaceSkill,
     /// Custom… in a snooze menu, which asks for how long.
     CustomSnooze,
     /// The title bar's Update, listing what it reaches.

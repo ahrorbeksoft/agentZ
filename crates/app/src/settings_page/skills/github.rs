@@ -1,9 +1,8 @@
 //! Add Skill's Add from GitHub… (design/skills-sharing topic 8 A): a dialog that lists a
 //! repository's skills, checked, on the machine the page shows, and adds the picks, keeping
-//! where each came from for updates (topic 9 A). The "Replace or keep?" question an edited
-//! skill's Update asks is the second dialog here.
+//! where each came from for updates (topic 9 A), and the row's Update.
 
-use agentz_protocol::skills::{RepoRequest, RepoSkills, SkillEditChoice};
+use agentz_protocol::skills::{RepoRequest, RepoSkills};
 use agentz_protocol::{Request, Response};
 use collections::{BTreeMap, HashSet};
 use gpui::{
@@ -133,7 +132,6 @@ impl AddFromGitHubDialog {
         self.loading = true;
         self.error = None;
         let request = self.client.read(cx).request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::List {
                 repository: repository.clone(),
             },
@@ -214,7 +212,6 @@ impl AddFromGitHubDialog {
             .map(|skill| skill.path.clone())
             .collect();
         let request = self.client.read(cx).request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Add {
                 repository: self.listed_from.clone(),
                 commit: found.commit.clone(),
@@ -440,120 +437,6 @@ impl Render for AddFromGitHubDialog {
     }
 }
 
-/// The question an edited skill's Update asks (topic 9 A): the skill changed since it was
-/// added — Replace it with the source's, Keep My Changes (which stops it following), or do
-/// nothing. Both answers send `RepoRequest::Update`, with the edit choice.
-pub struct ReplaceEditedSkillDialog {
-    client: Entity<ServerClient>,
-    name: String,
-    commit: String,
-    focus_handle: FocusHandle,
-}
-
-impl EventEmitter<DismissEvent> for ReplaceEditedSkillDialog {}
-
-impl Focusable for ReplaceEditedSkillDialog {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl ReplaceEditedSkillDialog {
-    pub fn new(
-        client: Entity<ServerClient>,
-        name: String,
-        commit: String,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self {
-            client,
-            name,
-            commit,
-            focus_handle: cx.focus_handle(),
-        }
-    }
-
-    fn answer(&self, edits: SkillEditChoice, cx: &mut Context<Self>) {
-        let request = self.client.read(cx).request(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: self.name.clone(),
-                commit: self.commit.clone(),
-                edits,
-            },
-        });
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            if let Err(error) = result {
-                log::error!("updating the skill: {error:#}");
-            }
-            this.update(cx, |_, cx| cx.emit(DismissEvent)).log_err();
-        })
-        .detach();
-    }
-}
-
-impl Render for ReplaceEditedSkillDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        dialog_frame(cx)
-            .debug_selector(|| "replace-skill-dialog".into())
-            .key_context(ACCOUNT_DIALOG_KEY_CONTEXT)
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .w(px(480.))
-            .px_4()
-            .pt_4()
-            .pb_3p5()
-            .child(dialog_title(format!("Update the skill \"{}\"?", self.name)))
-            .child(
-                Label::new(
-                    "You changed it since it was added. Replacing it loses your changes; \
-                     keeping them stops it following the repository.",
-                )
-                .size(LabelSize::Small)
-                .color(Color::Muted),
-            )
-            .child(
-                h_flex()
-                    .mt_3()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        div()
-                            .debug_selector(|| "replace-skill-cancel".into())
-                            .child(
-                                Button::new("replace-skill-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                            ),
-                    )
-                    .child(
-                        div().debug_selector(|| "replace-skill-keep".into()).child(
-                            Button::new("replace-skill-keep", "Keep My Changes")
-                                .style(ButtonStyle::Subtle)
-                                .label_size(LabelSize::Small)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.answer(SkillEditChoice::Keep, cx)
-                                })),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "replace-skill-replace".into())
-                            .child(
-                                Button::new("replace-skill-replace", "Replace")
-                                    .style(ButtonStyle::Filled)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.answer(SkillEditChoice::Replace, cx)
-                                    })),
-                            ),
-                    ),
-            )
-    }
-}
-
 impl SettingsPage {
     /// Add from GitHub… opens the dialog over the page, on the machine the list shows —
     /// cursor straight into the repository field.
@@ -566,59 +449,22 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The edited skill's Update answer asks Replace or Keep My Changes, over the page.
-    /// `client` is the one the Update ran on — never re-read, the machine view may have
-    /// moved while the server thought.
-    fn open_replace_skill(
-        &mut self,
-        client: Entity<ServerClient>,
-        name: String,
-        commit: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let dialog = cx.new(|cx| ReplaceEditedSkillDialog::new(client, name, commit, cx));
-        window.focus(&dialog.focus_handle(cx), cx);
-        cx.emit(SettingsPageEvent::ReplaceSkillDialog(dialog));
-        cx.notify();
-    }
-
-    /// Update: takes the update the row shows. A skill changed since it was added asks
-    /// first — the server answers `ConfirmSkillReplace` — then Replace or Keep goes as the
-    /// choice it was asked for, on the same client the question ran on.
+    /// Update: replaces the skill with the update the row shows.
     pub(super) fn update_repo_skill(
         &mut self,
         name: String,
         commit: String,
         cx: &mut Context<Self>,
     ) {
-        let client = self.agents_client(cx);
-        let request = client.read(cx).request(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: name.clone(),
-                commit,
-                edits: SkillEditChoice::Ask,
-            },
-        });
+        let request = self
+            .agents_client(cx)
+            .read(cx)
+            .request(Request::RepoSkills {
+                action: RepoRequest::Update { name, commit },
+            });
         let page = cx.weak_entity();
-        cx.spawn(async move |_, cx| match request.await {
-            Ok(Response::ConfirmSkillReplace(commit)) => {
-                page.update_in(cx, |page, window, cx| {
-                    page.open_replace_skill(client.clone(), name, commit, window, cx)
-                })
-                .log_err();
-            }
-            Ok(Response::Ok) => {}
-            Ok(response) => {
-                log::error!("unexpected answer to RepoSkills::Update: {response:?}");
-                page.update(cx, |page, cx| {
-                    page.skill_error = Some("Couldn't update the skill: unexpected answer.".into());
-                    cx.notify();
-                })
-                .log_err();
-            }
-            Err(error) => {
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = request.await {
                 page.update(cx, |page, cx| {
                     page.skill_error = Some(format!("Couldn't update the skill: {error:#}").into());
                     cx.notify();
@@ -629,34 +475,13 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Pin/Unpin the skill on the repository's version, from its ⋯ menu.
-    pub(super) fn pin_repo_skill(&mut self, name: String, pinned: bool, cx: &mut Context<Self>) {
-        let client = self.agents_client(cx);
-        let request = client.read(cx).request(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Pin { name, pinned },
-        });
-        let page = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = request.await {
-                page.update(cx, |page, cx| {
-                    page.skill_error = Some(format!("Couldn't pin the skill: {error:#}").into());
-                    cx.notify();
-                })
-                .log_err();
-            }
-        })
-        .detach();
-    }
-
     /// Checks for updates from the skills' sources when the page opens, the section or the
     /// machine changes — the server's daily `account_sync_tick` does the rest — never on a
-    /// render. Machine scope only: Shared's wiring lands with its server side.
+    /// render. A machine's skills only: Shared's keep no source.
     pub(in crate::settings_page) fn check_repo_skills(&self, cx: &App) {
         if self.lists_view(SharedSection::Skills, cx) != MachineScope::Shared {
             self.agents_client(cx).read(cx).send(
                 Request::RepoSkills {
-                    shared: false,
                     action: RepoRequest::Check,
                 },
                 cx,

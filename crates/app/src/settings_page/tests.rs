@@ -78,8 +78,7 @@ struct DialogHost {
     page: Entity<SettingsPage>,
     dialog: Option<(Entity<AccountDialog>, Subscription)>,
     import_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
-    github_dialog: Option<(Entity<AddFromGitHubDialog>, Subscription)>,
-    replace_dialog: Option<(Entity<ReplaceEditedSkillDialog>, Subscription)>,
+    github_dialog: Option<(Entity<skills::AddFromGitHubDialog>, Subscription)>,
     _subscription: Subscription,
 }
 
@@ -113,14 +112,6 @@ impl DialogHost {
                     this.github_dialog = Some((dialog.clone(), dismissed));
                     cx.notify();
                 }
-                SettingsPageEvent::ReplaceSkillDialog(dialog) => {
-                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
-                        this.replace_dialog = None;
-                        cx.notify();
-                    });
-                    this.replace_dialog = Some((dialog.clone(), dismissed));
-                    cx.notify();
-                }
                 _ => {}
             },
         );
@@ -129,7 +120,6 @@ impl DialogHost {
             dialog: None,
             import_dialog: None,
             github_dialog: None,
-            replace_dialog: None,
             _subscription: subscription,
         }
     }
@@ -160,11 +150,6 @@ impl Render for DialogHost {
             )
             .children(
                 self.github_dialog
-                    .as_ref()
-                    .map(|(dialog, _)| modal_layer(dialog)),
-            )
-            .children(
-                self.replace_dialog
                     .as_ref()
                     .map(|(dialog, _)| modal_layer(dialog)),
             )

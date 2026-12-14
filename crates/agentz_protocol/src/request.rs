@@ -653,6 +653,9 @@ pub enum Request {
     },
     /// Deletes one of agentZ's skills, by its name, and its links from every account.
     DeleteSkill(String),
+    /// One of agentZ's skills' files, by its name, for Move to Shared
+    /// (design/skills-sharing topic 11 A): [`Response::SkillFiles`].
+    ReadSkill(String),
     /// The skills and commands found in the folders the installed agents read
     /// (design/skills-sharing topic 1 C): [`Response::FoundSkills`].
     FindSkills,
@@ -690,10 +693,9 @@ pub enum Request {
         kept_off: Vec<AgentAccount>,
     },
     /// A repository's skills, or a skill that came from one (design/skills-sharing topics
-    /// 8 A, 9 A): Add from GitHub…'s listing and adds, and the update check, Update and pin
-    /// on a sourced row. `shared` asks Shared's skills; machine rows ask `false`.
+    /// 8 A, 9 A): Add from GitHub…'s listing and adds, and the update check and Update on a
+    /// sourced row.
     RepoSkills {
-        shared: bool,
         action: RepoRequest,
     },
     /// The skills a project keeps in its checkout, each with the agents that load it

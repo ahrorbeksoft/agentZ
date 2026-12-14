@@ -376,7 +376,7 @@ impl SettingsPage {
             .unwrap_or_else(|| warning.agent_id.0.clone());
         let account_name = client
             .agent_accounts(&warning.agent_id)
-            .map(|accounts| account_entry(accounts, warning.account).name.clone());
+            .map(|accounts| account_entry(accounts, warning.account).name);
         let whom = match account_name {
             Some(name) => format!("{agent_name} on {name}"),
             None => agent_name.to_string(),
@@ -395,7 +395,7 @@ impl SettingsPage {
             "Left as it is",
             description,
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(move || selector)
                 .child(
                     Icon::new(IconName::Warning)
                         .size(IconSize::Small)
@@ -417,7 +417,7 @@ fn render_instructions_file_row(
 ) -> AnyElement {
     let selector = format!("instructions-file-{}", agent_id.0);
     div()
-        .debug_selector(move || selector.clone())
+        .debug_selector(move || selector)
         .px_4()
         .py_2p5()
         .child(

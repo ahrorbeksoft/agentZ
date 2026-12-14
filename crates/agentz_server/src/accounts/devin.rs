@@ -69,7 +69,6 @@ pub(super) fn description() -> AgentDescription {
         skills_folders: vec![".config/devin/skills".into()],
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into(), ".claude/skills".into()],
         commands_folders: Vec::new(),
-        lists_skills_as_commands: false,
         // Every folder it reads in a project; a shared project's skills go into the first.
         project_skills_folders: vec![
             ".devin/skills".into(),

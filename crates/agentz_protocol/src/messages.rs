@@ -207,9 +207,8 @@ pub enum Response {
     ProjectSkills(Vec<ProjectSkill>),
     /// The skills [`RepoRequest::List`] found in the repository.
     RepoSkills(crate::skills::RepoSkills),
-    /// [`RepoRequest::Update`] asked with [`SkillEditChoice::Ask`], and the skill was edited
-    /// since it was added: replace its files at the commit named, or keep them.
-    ConfirmSkillReplace(String),
+    /// The files of the skill [`Request::ReadSkill`] named.
+    SkillFiles(Vec<crate::skills::SkillFile>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

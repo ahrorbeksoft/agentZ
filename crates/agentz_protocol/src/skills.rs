@@ -32,26 +32,17 @@ pub struct Skill {
     /// The accounts its accounts menu keeps it off, so an account added later loads it.
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
-    /// The accounts whose agent didn't list it among its commands, though it's linked for
-    /// them: it doesn't really load it (agents that list skills as commands).
-    #[serde(default)]
-    pub not_loaded: Vec<MissingSkill>,
     /// Where it came from, when Add from GitHub… added it (design/skills-sharing topic 8 A).
     #[serde(default)]
     pub source: Option<SkillSource>,
     /// What a check found at its source, until Update takes it (topic 9 A).
     #[serde(default)]
     pub update: Option<SkillUpdate>,
-    /// Its files differ from what was added, by hand or by files a read can't carry
-    /// (a link): replacing it then asks first.
-    #[serde(default)]
-    pub edited: bool,
 }
 
 /// Where a skill came from: a folder in a git repository at a commit (topic 8 A). `repo` is
 /// `owner/repo` on GitHub, `path` the folder in it (`""` for its root), `ref_name` the branch
-/// or tag it was taken from, `tree_sha` the folder's git tree, and `files_hash` what its
-/// files hashed to as added (`server::skills::files_hash`).
+/// or tag it was taken from, and `tree_sha` the folder's git tree, which a check compares.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SkillSource {
     pub repo: String,
@@ -59,10 +50,6 @@ pub struct SkillSource {
     pub ref_name: String,
     pub commit: String,
     pub tree_sha: String,
-    pub files_hash: String,
-    /// Pinned to `commit`: checks skip it until unpinned.
-    #[serde(default)]
-    pub pinned: bool,
 }
 
 /// What the skill's source moved to since it was added (topic 9 A).
@@ -94,17 +81,6 @@ pub struct RepoSkills {
     pub skills: Vec<RepoSkill>,
 }
 
-/// What an Update does with a skill edited since it was added (topic 9 A).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SkillEditChoice {
-    /// Ask first: answered with [`crate::Response::ConfirmSkillReplace`].
-    Ask,
-    /// Replace it with the source's files.
-    Replace,
-    /// Keep the edits and stop it following the source.
-    Keep,
-}
-
 /// What [`crate::Request::RepoSkills`] asks, one repository or skill at a time (topics 8 A,
 /// 9 A).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,24 +97,8 @@ pub enum RepoRequest {
     /// Check every skill with a source for what it's moved to: [`crate::Response::Ok`], the
     /// skills' `update` fields following in [`crate::Event::Skills`].
     Check,
-    /// Take the update `commit` [`Skill::update`] named for the skill `name`. With `edits`
-    /// [`SkillEditChoice::Ask`] and the skill changed since it was added, answered with
-    /// [`crate::Response::ConfirmSkillReplace`] instead.
-    Update {
-        name: String,
-        commit: String,
-        edits: SkillEditChoice,
-    },
-    /// Pin the skill `name` to its commit, or unpin it.
-    Pin { name: String, pinned: bool },
-}
-
-/// An account whose agent's session commands left out a skill agentZ linked for it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MissingSkill {
-    pub account: AgentAccount,
-    /// The agent's version as `agentInfo` names it, which the row shows.
-    pub version: String,
+    /// Replace the skill `name` with the update `commit` [`Skill::update`] named for it.
+    Update { name: String, commit: String },
 }
 
 /// A skill or command found in a folder an agent reads, offered to become one of agentZ's

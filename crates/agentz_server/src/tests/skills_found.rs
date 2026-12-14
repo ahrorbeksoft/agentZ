@@ -12,14 +12,13 @@ use agentz_protocol::{ConnectionId, Event, Request, Response};
 use super::{TestClient, TestServer, agent_text, mock_accounts, mock_agent, prompt_and_wait};
 
 /// The mock's description with its own skills folder in a home of its own, the shared one,
-/// its commands folder, and the skills-as-commands listing.
+/// and its commands folder.
 fn mock_with_skills(normal_home: &Path) -> crate::AgentDescription {
     crate::AgentDescription {
         normal_home: normal_home.to_string_lossy().into_owned(),
         skills_folders: vec![".mock/skills".into()],
         outside_skills_folders: vec![".agents/skills".into()],
         commands_folders: vec![".mock/commands".into()],
-        lists_skills_as_commands: true,
         ..mock_accounts()
     }
 }
@@ -123,7 +122,7 @@ async fn found_skills_are_the_agents_own() {
     );
     let design_board = by_name("design-board");
     assert_eq!(design_board.description, "Run a design round.");
-    assert_eq!(design_board.agents, [mock.clone()]);
+    assert_eq!(design_board.agents, std::slice::from_ref(&mock));
     assert_eq!(design_board.account, None);
     assert_eq!(design_board.kind, FoundKind::Skill);
     assert!(!design_board.already_added);
@@ -349,84 +348,6 @@ async fn a_turns_new_skill_is_offered_in_the_thread() {
     client.ok(Request::AdoptSkill { path }).await;
     client
         .wait_until(|client| skills(&client).iter().any(|skill| skill.name == "pdf"))
-        .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_linked_skill_the_agent_doesnt_list_warns_until_it_does() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    command.env.insert("MOCK_LISTS_SKILLS".into(), "1".into());
-    let normal_home = tempfile::tempdir().expect("temp dir");
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let Some(server) = TestServer::start_with_description(
-        data_dir,
-        tempfile::tempdir().expect("temp dir"),
-        command,
-        mock_with_skills(normal_home.path()),
-    ) else {
-        return;
-    };
-    let mock = AgentId::new("mock");
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    client
-        .ok(Request::CreateSkill {
-            name: "tidy".into(),
-            description: "Tidy the code.".into(),
-            body: "Tidy it.".into(),
-        })
-        .await;
-    let skills_folder = server.data_dir.path().join("skills");
-    let account_skills = server.data_dir.path().join("accounts/mock/1/.mock/skills");
-    client
-        .wait_until(|_| {
-            std::fs::read_link(account_skills.join("tidy")).ok() == Some(skills_folder.join("tidy"))
-        })
-        .await;
-    // The agent's session doesn't list it, as if its version no longer reads the folder.
-    let omit = server
-        .data_dir
-        .path()
-        .join("accounts/mock/1/.mock/skills-omit");
-    std::fs::write(&omit, "tidy").expect("write the omit file");
-    let thread_id = client.create_thread(&server).await;
-    let connection = ConnectionId::Thread(thread_id);
-    client.subscribe_thread(connection).await;
-    client.wait_until_ready(thread_id).await;
-    client
-        .wait_until(|client| {
-            skills(client).iter().any(|skill| {
-                skill.name == "tidy"
-                    && skill
-                        .not_loaded
-                        .iter()
-                        .any(|missing| missing.account.account == Some(AccountId(1)))
-            })
-        })
-        .await;
-    let missing = &skills(&client)
-        .into_iter()
-        .find(|skill| skill.name == "tidy")
-        .expect("tidy")
-        .not_loaded[0];
-    assert_eq!(missing.account.agent_id, mock);
-    assert_eq!(missing.version, "1.2.3");
-
-    // The next session listing it again clears the warning.
-    std::fs::remove_file(&omit).expect("remove the omit file");
-    let thread_id = client.create_thread(&server).await;
-    client
-        .subscribe_thread(ConnectionId::Thread(thread_id))
-        .await;
-    client.wait_until_ready(thread_id).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .all(|skill| skill.not_loaded.is_empty())
-        })
         .await;
 }
 

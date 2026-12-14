@@ -195,7 +195,7 @@ impl Server {
                 .as_deref()
                 .map(AgentId::new)
                 .and_then(|agent_id| self.account_description(&agent_id))
-                .map(|description| description.project_instructions.clone())
+                .map(|description| description.project_instructions)
                 .unwrap_or_default();
             // A project instructions file the agent doesn't read is told to it.
             for file in ["CLAUDE.md", "AGENTS.md"] {

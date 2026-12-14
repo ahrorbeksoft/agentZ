@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::AgentThreadEvent;
 use agentz_protocol::ConnectionId;
-use agentz_protocol::accounts::{AccountId, AgentAccount};
+use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentId, AgentSettings};
-use agentz_protocol::skills::{FoundKind, FoundSkill, MissingSkill};
+use agentz_protocol::skills::{FoundKind, FoundSkill};
 use projects::ThreadId;
 use util::ResultExt as _;
 
@@ -204,7 +204,6 @@ impl Server {
         let mut logged_in_here = false;
         let mut reported_login = None;
         let mut turn_ended = false;
-        let mut commands_updated = false;
         let mut subagent_events = Vec::new();
 
         for event in events {
@@ -285,9 +284,6 @@ impl Server {
                     }
                 }
                 (ConnectionId::Thread(_), AgentThreadEvent::Paused) => paused = true,
-                // The session's commands say which skills it really loads (topic 13 A). Its
-                // login session's do too.
-                (_, AgentThreadEvent::CommandsUpdated) => commands_updated = true,
                 (
                     ConnectionId::Thread(_),
                     AgentThreadEvent::HandoffSent | AgentThreadEvent::HandoffDropped,
@@ -322,9 +318,6 @@ impl Server {
         }
         if let Some((thread_id, false)) = waiting {
             self.projects.set_thread_waiting(thread_id, false);
-        }
-        if commands_updated && let (Some(agent_id), Some(account)) = (&agent_id, account) {
-            self.account_skills_not_loaded(connection, agent_id, account);
         }
         if turn_ended
             && !runs_in_parent
@@ -469,89 +462,6 @@ impl Server {
                     account: Some(baseline.account),
                     kind: FoundKind::Skill,
                 });
-            }
-        }
-    }
-
-    /// Recomputes which of agentZ's skills the connection's account's agent left out of the
-    /// commands it lists, for agents that list their skills as commands (topic 13 A). A skill
-    /// really linked for the account but absent from them isn't loaded — until the agent's
-    /// next list names it again.
-    fn account_skills_not_loaded(
-        &mut self,
-        connection: ConnectionId,
-        agent_id: &AgentId,
-        account: AccountId,
-    ) {
-        let Some(description) = self.account_description(agent_id) else {
-            return;
-        };
-        if !description.lists_skills_as_commands {
-            return;
-        }
-        let (commands, version) = match connection {
-            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
-            ConnectionId::LoginSession(id) => {
-                self.login_sessions.get(&id).map(|session| &session.thread)
-            }
-        }
-        .map(|thread| {
-            (
-                thread
-                    .state
-                    .available_commands
-                    .iter()
-                    .map(|command| command.name.clone())
-                    .collect::<BTreeSet<String>>(),
-                thread
-                    .agent_info()
-                    .map(|info| info.version.clone())
-                    .unwrap_or_default(),
-            )
-        })
-        .unwrap_or_default();
-        let missing_account = AgentAccount {
-            agent_id: agent_id.clone(),
-            account: Some(account),
-        };
-        let loaded = if self.agent_installed(agent_id) {
-            let skills_folder = skills::folder(&self.data_dir);
-            self.skill_targets()
-                .iter()
-                .filter(|target| target.agent_id == *agent_id && target.account == Some(account))
-                .flat_map(|target| std::iter::once(&target.folder).chain(&target.other_folders))
-                .flat_map(|folder| {
-                    self.skills
-                        .iter()
-                        .filter(|skill| {
-                            !skill.kept_off.contains(&missing_account)
-                                && std::fs::read_link(folder.join(&skill.name))
-                                    .ok()
-                                    .is_some_and(|to| to.parent() == Some(skills_folder.as_path()))
-                        })
-                        .map(|skill| skill.name.clone())
-                        .collect::<Vec<_>>()
-                })
-                .collect::<BTreeSet<String>>()
-        } else {
-            BTreeSet::new()
-        };
-        for skill in &mut self.skills {
-            let index = skill
-                .not_loaded
-                .iter()
-                .position(|missing| missing.account == missing_account);
-            let missing = loaded.contains(&skill.name) && !commands.contains(&skill.name);
-            match (index, missing) {
-                (Some(index), true) => skill.not_loaded[index].version = version.clone(),
-                (Some(index), false) => {
-                    skill.not_loaded.remove(index);
-                }
-                (None, true) => skill.not_loaded.push(MissingSkill {
-                    account: missing_account.clone(),
-                    version: version.clone(),
-                }),
-                (None, false) => {}
             }
         }
     }

@@ -27,7 +27,7 @@ December 14, 2026 against `main` at `faba3065`.
 - **Account sync's pull** (`agentz_protocol::network::NetworkHello::SyncedLogin`,
   `agentz_client::network::pull_synced_login`, `server/account_sync/`): a target's server
   connects to the source's network listener, TLS pinned to the source's key, with a token the
-  source keeps per target. The model for a server pulling Shared (topic 10 B).
+  source keeps per target. It was the model for topic 10 B's pull, since dropped.
 - **agentZ's instructions** (`orchestration_instructions.rs`): `prompt_instructions` and
   `mcp_instructions`, sent with a thread's prompts. The model for topics 3 D, 5 D and 6 B.
 - **Project settings** (`settings_page/project_page.rs`): Project, Repository, the copy's
@@ -195,39 +195,36 @@ step checks it by reading Claude Code's code, never by prompting it). Codex's
   commit shows `update`, updating replaces files, an edited skill asks (`keep_changes`), a
   pinned one never shows an update.
 
-## Topic 10 B: Shared on This Mac's server
+## Topic 10: dropped
 
-- **Move Shared** from `AppSettings::shared` and the app's `shared-skills/` to a home server
-  (This Mac's): `shared/settings.json` and `shared/skills/` in its data directory. The app
-  reads and edits it with requests to that server (`Request::{SharedSettings, SetShared…}`,
-  `Event::Shared`); a browser already keeps its Shared on its first machine
-  (`browser_file_requests.rs`), which this generalizes. Existing users' Shared is moved by
-  the app on first connect (data, not a migration of format).
-- **Pull.** `NetworkHello::SharedSettings { token, have: BTreeMap<String, u64> }` answered with
-  `NetworkWelcome::Shared { changes }` (skills by revision, with files), the token per machine
-  kept in `shared/machines.json` (0600) and handed to each machine by the app
-  (`Request::SetSharedSource { machine, address, key, token }`, as account sync's
-  `agentz-sync-source.json`). Each following server pulls on start, every 15 minutes, before
-  a thread starts if its last pull is older than that, and applies `list_steps` itself
-  (moved from the app to `agentz_server::shared`).
-- **Tests:** two in-process servers as account sync's tests run them
-  (`tests/account_sync.rs`): a skill added on the home server reaches the other with no app
-  connected; a revoked token is refused; a machine with its own skill of the name follows
-  topic 12's pick.
+The user dropped topic 10 on December 14, 2026, after the picks: Shared stays in the app,
+pushed to every machine that uses shared settings as soon as a skill is added or changed, and
+caught up when the app connects to a machine. No server-side Shared store, no pulls between
+servers, no per-machine tokens for it. Add from GitHub… and its updates (topics 8 and 9) are
+for a machine's skills; Shared's skills keep no source.
+
+## Changes since the picks
+
+The user trimmed the round on December 14, 2026, as overkill: topic 10 is dropped (above);
+topic 13 A is dropped (no check that agents load agentZ's skills); topic 12 B has no Compare
+(only Keep <machine>'s and Use Shared's); and topic 9 A has no Pin to This Version and no
+Keep My Changes — no pinning, no tracking of local edits, Update just replaces. Where the
+sections below say otherwise, this wins.
 
 ## Topics 11 A and 12 B: Move to Shared, and conflicts
 
 - **Move to Shared**: `Request::ReadSkill(name)` (the files, as `skills::read`) on the
   machine, then Shared's add, then the machine's skill is recorded as given
   (`skills_given`), so `list_steps` sees nothing to do there.
-- **Conflicts**: `list_steps` returns `ListStep::Conflict { name }` where the machine's own
-  skill of the name isn't one it was given and its files hash differs; the app shows the row
-  on Shared's page; Keep records `MachineSharing::kept_own`, Use Shared's proceeds. Unit tests
-  in `shared_settings` tests; an app test (`settings_page/skills/tests.rs`) for the row.
+- **Conflicts**: `list_steps` leaves alone a machine's own skill of a name Shared has that it
+  wasn't given; `skill_conflicts` names them, and Shared's row asks "Devbox 1 has its own
+  review." with Keep Devbox 1's and Use Shared's, recorded in
+  `MachineSharing::skill_conflicts` (Use Shared's then replaces it). No Compare. Unit tests in
+  `shared_settings` tests; an app test (`settings_page/skills/shared_tests.rs`).
 
 ## Topic 13 A and B
 
-- **A**: after `available_commands_update`, compare skill names agentZ linked for the account
+- **A** (dropped by the user, above): after `available_commands_update`, compare skill names agentZ linked for the account
   with the commands the agent listed, for agents whose description says it lists skills there
   (`lists_skills_as_commands`, Claude Agent's); a missing one sets `SkippedSkill`-like
   `not_loaded` with the agent's version. The mock gets `MOCK_LISTS_SKILLS` to add the skills
@@ -242,7 +239,7 @@ step checks it by reading Claude Code's code, never by prompting it). Codex's
 3. Topic 3 B and 4 A.
 4. Topic 5, then 6.
 5. Topics 8 and 9.
-6. Topic 10 B (the biggest: Shared moves), then 11 and 12.
+6. Topics 11 and 12 (topic 10 dropped, above).
 
 Each step updates `docs/architecture.md`'s Settings › Skills and Shared sections, and
 AGENTS.md's mock agent notes for the new prompts and variables.

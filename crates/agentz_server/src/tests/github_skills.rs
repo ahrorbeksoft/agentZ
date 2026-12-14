@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agentz_protocol::skills::{RepoRequest, RepoSkills, Skill, SkillEditChoice};
+use agentz_protocol::skills::{RepoRequest, RepoSkills, Skill};
 use agentz_protocol::{Event, Request, Response};
 
 use super::{TestClient, TestServer};
@@ -62,7 +62,6 @@ fn skill_md(name: &str, description: &str) -> String {
 async fn list(client: &mut TestClient, repository: &str) -> RepoSkills {
     match client
         .ok(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::List {
                 repository: repository.into(),
             },
@@ -78,7 +77,6 @@ async fn list(client: &mut TestClient, repository: &str) -> RepoSkills {
 async fn add(client: &mut TestClient, repository: &RepoSkills, paths: &[&str]) {
     client
         .ok(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Add {
                 repository: repository.repo.clone(),
                 commit: repository.commit.clone(),
@@ -117,7 +115,6 @@ async fn skill(client: &mut TestClient, name: &str) -> Skill {
 async fn check(client: &mut TestClient) {
     client
         .ok(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Check,
         })
         .await;
@@ -126,7 +123,7 @@ async fn check(client: &mut TestClient) {
 /// The update the scope recorded for the skill — read after the request's answer, which
 /// lands once the check's finding is applied.
 fn update_offer(data_dir: &Path, name: &str) -> Option<agentz_protocol::skills::SkillUpdate> {
-    crate::skills::load_choices_in(data_dir, false)
+    crate::skills::load_choices(data_dir)
         .ok()
         .and_then(|choices| choices.get(name).and_then(|choices| choices.update.clone()))
 }
@@ -237,7 +234,6 @@ async fn github_skills_reject_what_isnt_a_repository() {
     ] {
         let error = client
             .request(Request::RepoSkills {
-                shared: false,
                 action: RepoRequest::List {
                     repository: repository.into(),
                 },
@@ -285,16 +281,12 @@ async fn a_github_skill_adds_checked_and_knows_where_from() {
     assert_eq!(source.ref_name, "main");
     assert_eq!(source.commit, sha);
     assert!(!source.tree_sha.is_empty());
-    assert!(!source.files_hash.is_empty());
-    assert!(!source.pinned);
-    assert!(!pdf.edited);
     assert!(pdf.update.is_none());
 
     // A folder the listing didn't offer can't be picked, and a listing's commit that moved
     // can't be taken.
     let error = client
         .request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Add {
                 repository: listed.repo.clone(),
                 commit: listed.commit.clone(),
@@ -306,7 +298,6 @@ async fn a_github_skill_adds_checked_and_knows_where_from() {
     assert!(error.message.contains("no skill"), "{}", error.message);
     let error = client
         .request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Add {
                 repository: listed.repo.clone(),
                 commit: "0".repeat(40),
@@ -319,7 +310,7 @@ async fn a_github_skill_adds_checked_and_knows_where_from() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
+async fn a_github_skill_updates_through_check_and_update() {
     let data_dir = tempfile::tempdir().expect("temp dir");
     let (repo, _sha) = two_skill_repo(data_dir.path()).await;
     let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
@@ -362,11 +353,9 @@ async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
     // An untouched skill just takes it.
     client
         .ok(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Update {
                 name: "pdf".into(),
                 commit: update.commit.clone(),
-                edits: SkillEditChoice::Ask,
             },
         })
         .await;
@@ -385,7 +374,7 @@ async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
             .contains("and images")
     );
 
-    // One the hand changed asks first: Replace writes the repository's over it.
+    // One the hand changed is replaced all the same: Update takes the repository's files.
     std::fs::write(
         server.data_dir.path().join("skills/pdf/SKILL.md"),
         "---\nname: pdf\ndescription: Mine.\n---\nMy version.\n",
@@ -397,33 +386,14 @@ async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
         .wait_until(|client| {
             skills(client)
                 .iter()
-                .any(|skill| skill.name == "pdf" && skill.update.is_some() && skill.edited)
+                .any(|skill| skill.name == "pdf" && skill.update.is_some())
         })
         .await;
-    let response = client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: "pdf".into(),
-                commit: moved_again.clone(),
-                edits: SkillEditChoice::Ask,
-            },
-        })
-        .await;
-    assert_eq!(response, Response::ConfirmSkillReplace(moved_again.clone()));
-    // Asking wrote nothing: the hand's text and the offer both stay.
-    assert!(
-        std::fs::read_to_string(server.data_dir.path().join("skills/pdf/SKILL.md"))
-            .expect("the skill's file")
-            .contains("My version")
-    );
     client
         .ok(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Update {
                 name: "pdf".into(),
                 commit: moved_again.clone(),
-                edits: SkillEditChoice::Replace,
             },
         })
         .await;
@@ -432,7 +402,6 @@ async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
             skills(client).iter().any(|skill| {
                 skill.name == "pdf"
                     && skill.update.is_none()
-                    && !skill.edited
                     && skill
                         .source
                         .as_ref()
@@ -445,148 +414,10 @@ async fn a_github_skill_updates_through_check_ask_replace_and_keep() {
             .expect("the skill's file")
             .contains("Make PDFs")
     );
-
-    // Keep My Changes stops it following the repository — no files written, no more offers.
-    std::fs::write(
-        server.data_dir.path().join("skills/pdf/SKILL.md"),
-        "---\nname: pdf\ndescription: Mine.\n---\nMy version.\n",
-    )
-    .expect("edit the skill");
-    commit(
-        &repo,
-        &[("skills/pdf/SKILL.md", &skill_md("pdf", "Third look."))],
-    )
-    .await;
-    check(&mut client).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.update.is_some())
-        })
-        .await;
-    // Keep My Changes names the offered commit exactly — a client can't hide a revision.
-    let kept = update_offer(server.data_dir.path(), "pdf")
-        .expect("the check's offer")
-        .commit;
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: "pdf".into(),
-                commit: kept,
-                edits: SkillEditChoice::Keep,
-            },
-        })
-        .await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.source.is_none())
-        })
-        .await;
-    commit(
-        &repo,
-        &[("skills/pdf/SKILL.md", &skill_md("pdf", "Fourth look."))],
-    )
-    .await;
-    check(&mut client).await;
-    assert!(update_offer(server.data_dir.path(), "pdf").is_none());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_pinned_github_skill_is_left_alone() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let (repo, _sha) = two_skill_repo(data_dir.path()).await;
-    let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
-    else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let listed = list(&mut client, "anthropics/skills").await;
-    add(&mut client, &listed, &["skills/pdf"]).await;
-    skill(&mut client, "pdf").await;
-
-    // Pinning drops the update it already offered, and a check then skips it.
-    commit(
-        &repo,
-        &[(
-            "skills/pdf/SKILL.md",
-            &skill_md("pdf", "Make PDFs and images."),
-        )],
-    )
-    .await;
-    check(&mut client).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.update.is_some())
-        })
-        .await;
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Pin {
-                name: "pdf".into(),
-                pinned: true,
-            },
-        })
-        .await;
-    client
-        .wait_until(|client| {
-            skills(client).iter().any(|skill| {
-                skill.name == "pdf"
-                    && skill.update.is_none()
-                    && skill.source.as_ref().is_some_and(|s| s.pinned)
-            })
-        })
-        .await;
-    commit(
-        &repo,
-        &[("skills/pdf/SKILL.md", &skill_md("pdf", "Newer still."))],
-    )
-    .await;
-    check(&mut client).await;
-    assert!(update_offer(server.data_dir.path(), "pdf").is_none());
-
-    // Updating it is refused while pinned; unpinning has the next check offer again.
-    let error = client
-        .request(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: "pdf".into(),
-                commit: "0".repeat(40),
-                edits: SkillEditChoice::Ask,
-            },
-        })
-        .await
-        .expect_err("a pinned skill isn't updated");
-    assert!(error.message.contains("pinned"), "{}", error.message);
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Pin {
-                name: "pdf".into(),
-                pinned: false,
-            },
-        })
-        .await;
-    check(&mut client).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.update.is_some())
-        })
-        .await;
 }
 
 /// A skill folder that's a link in the repository is never listed, and a link inside a
-/// skill's folder never becomes a file — and one dropped into agentZ's copy counts as an
-/// edit, since a read can't carry it, so an update asks first.
+/// skill's folder never becomes a file.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_github_skill_never_takes_a_link() {
@@ -621,25 +452,10 @@ async fn a_github_skill_never_takes_a_link() {
     add(&mut client, &listed, &["skills/pdf"]).await;
     let skill_folder = server.data_dir.path().join("skills/pdf");
     assert!(!skill_folder.join("leak.txt").exists());
-    let pdf = skill(&mut client, "pdf").await;
-    assert!(!pdf.edited);
-
-    // A link dropped into agentZ's copy counts as an edit: a read can't carry it, so an
-    // update would ask first.
-    std::os::unix::fs::symlink("/etc/hosts", skill_folder.join("leak.txt")).expect("a link");
-    check(&mut client).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.edited)
-        })
-        .await;
 }
 
 /// An Update names exactly the commit the row offers — anything else is refused before a
-/// byte of git runs: a 40-hex guess, a stale commit after pinning, and any Update at all
-/// after Keep My Changes detached the source.
+/// byte of git runs: a 40-hex guess with nothing offered, and a commit other than the offer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_github_update_names_the_offered_commit_or_fails() {
     let data_dir = tempfile::tempdir().expect("temp dir");
@@ -657,19 +473,17 @@ async fn a_github_update_names_the_offered_commit_or_fails() {
     // Nothing offered yet: a 40-hex commit still fails — there's no offer to name.
     let error = client
         .request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Update {
                 name: "pdf".into(),
                 commit: listed.commit.clone(),
-                edits: SkillEditChoice::Ask,
             },
         })
         .await
         .expect_err("no update offered yet");
     assert!(error.message.contains("no update"), "{}", error.message);
 
-    // Offer, then pin: the stale offer's commit is refused with the pinned reason.
-    let moved = commit(
+    // Offered one commit, an Update naming another is refused.
+    commit(
         &repo,
         &[(
             "skills/pdf/SKILL.md",
@@ -685,83 +499,17 @@ async fn a_github_update_names_the_offered_commit_or_fails() {
                 .any(|skill| skill.name == "pdf" && skill.update.is_some())
         })
         .await;
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Pin {
-                name: "pdf".into(),
-                pinned: true,
-            },
-        })
-        .await;
     let error = client
         .request(Request::RepoSkills {
-            shared: false,
             action: RepoRequest::Update {
                 name: "pdf".into(),
-                commit: moved.clone(),
-                edits: SkillEditChoice::Ask,
+                commit: listed.commit.clone(),
             },
         })
         .await
-        .expect_err("the offer went stale with the pin");
-    assert!(error.message.contains("pinned"), "{}", error.message);
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Pin {
-                name: "pdf".into(),
-                pinned: false,
-            },
-        })
-        .await;
-    // The pin dropped the offer — the next check makes it again.
-    check(&mut client).await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.update.is_some())
-        })
-        .await;
-
-    // Keep detaches the source — after it, no Update names anything at all.
-    let kept = update_offer(server.data_dir.path(), "pdf")
-        .expect("an offer")
-        .commit;
-    client
-        .ok(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: "pdf".into(),
-                commit: kept,
-                edits: SkillEditChoice::Keep,
-            },
-        })
-        .await;
-    client
-        .wait_until(|client| {
-            skills(client)
-                .iter()
-                .any(|skill| skill.name == "pdf" && skill.source.is_none())
-        })
-        .await;
-    let error = client
-        .request(Request::RepoSkills {
-            shared: false,
-            action: RepoRequest::Update {
-                name: "pdf".into(),
-                commit: moved,
-                edits: SkillEditChoice::Ask,
-            },
-        })
-        .await
-        .expect_err("a detached skill takes no update");
-    // Refused at the gate — the skill's empty choices may already be gone, so it reads
-    // "isn't a skill" or "didn't come from a repository"; both mean no git ever ran.
+        .expect_err("not the offered commit");
     assert!(
-        error.message.contains("isn't a skill")
-            || error.message.contains("didn't come from a repository"),
+        error.message.contains("another commit"),
         "{}",
         error.message
     );

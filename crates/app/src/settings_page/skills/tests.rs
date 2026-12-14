@@ -9,8 +9,8 @@ use agentz_protocol::Response;
 use agentz_protocol::accounts::{AccountSupport, AgentAccount};
 use agentz_protocol::agents::{InstallState, RegistrySnapshot};
 use agentz_protocol::skills::{
-    FoundKind, FoundSkill, RepoRequest, RepoSkill, RepoSkills, SkillEditChoice, SkillSource,
-    SkillUpdate, SkippedSkill,
+    FoundKind, FoundSkill, RepoRequest, RepoSkill, RepoSkills, SkillSource, SkillUpdate,
+    SkippedSkill,
 };
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable, TestAppContext};
@@ -226,10 +226,8 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
             path: "/tmp/agentz-test/skills/release-notes/SKILL.md".into(),
             skipped: Vec::new(),
             kept_off: Vec::new(),
-            not_loaded: Vec::new(),
             source: None,
             update: None,
-            edited: false,
         },
         Skill {
             name: "review".into(),
@@ -241,10 +239,8 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
                 own: "/tmp/agentz-test/accounts/mock/1/.mock/skills/review".into(),
             }],
             kept_off: Vec::new(),
-            not_loaded: Vec::new(),
             source: None,
             update: None,
-            edited: false,
         },
     ];
     client.update(cx, |client, cx| {
@@ -273,8 +269,9 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
         ]
     );
 
-    // Deleting asks first, naming the folder.
-    click("skill-delete-1", cx);
+    // Deleting, from its ⋯ menu, asks first, naming the folder.
+    click("skill-menu-1", cx);
+    click("MENU_ITEM-Delete review…", cx);
     assert!(!sent(&Request::DeleteSkill("review".into())));
     let confirm = confirms.borrow_mut().pop().expect("deleting asks first");
     assert_eq!(confirm.title.as_ref(), "Delete the skill \"review\"?");
@@ -369,10 +366,8 @@ fn shared_skills_are_kept_by_the_app_and_marked_on_a_machine(cx: &mut TestAppCon
                 path: "/root/.agentz/skills/review/SKILL.md".into(),
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
-                not_loaded: Vec::new(),
                 source: None,
                 update: None,
-                edited: false,
             }],
             cx,
         )
@@ -612,10 +607,8 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
                     path: "/tmp/agentz-test/skills/pdf/SKILL.md".into(),
                     skipped: Vec::new(),
                     kept_off: Vec::new(),
-                    not_loaded: Vec::new(),
                     source: None,
                     update: None,
-                    edited: false,
                 }],
                 cx,
             );
@@ -654,7 +647,6 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     assert!(requests.borrow().iter().any(|request| matches!(
         request,
         Request::RepoSkills {
-            shared: false,
             action: RepoRequest::List { repository },
         } if repository == "anthropics/skills"
     )));
@@ -680,10 +672,9 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("github-skills-dialog").is_none());
 }
 
-/// An updated skill's Update (topic 9 A): one the hand touched asks Replace or Keep My
-/// Changes before it writes, and Cancel changes nothing.
+/// An updated skill's Update (topic 9 A) replaces it with the offered commit, edited or not.
 #[gpui::test]
-fn github_skill_update_asks_before_replacing(cx: &mut TestAppContext) {
+fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     cx.update(|cx| {
         crate::init_for_test(cx);
@@ -700,16 +691,7 @@ fn github_skill_update_asks_before_replacing(cx: &mut TestAppContext) {
                 requests.borrow_mut().push(request.clone());
                 match request {
                     Request::RepoSkills {
-                        action:
-                            RepoRequest::Update {
-                                edits: SkillEditChoice::Ask,
-                                ..
-                            },
-                        ..
-                    } => Some(Response::ConfirmSkillReplace("new-sha-1".into())),
-                    Request::RepoSkills {
                         action: RepoRequest::Update { .. },
-                        ..
                     } => Some(Response::Ok),
                     _ => None,
                 }
@@ -721,21 +703,17 @@ fn github_skill_update_asks_before_replacing(cx: &mut TestAppContext) {
                     path: "/tmp/agentz-test/skills/pdf/SKILL.md".into(),
                     skipped: Vec::new(),
                     kept_off: Vec::new(),
-                    not_loaded: Vec::new(),
                     source: Some(SkillSource {
                         repo: "anthropics/skills".into(),
                         path: "skills/pdf".into(),
                         ref_name: "main".into(),
                         commit: "old-sha-0".into(),
                         tree_sha: "tree-0".into(),
-                        files_hash: "hash-0".into(),
-                        pinned: false,
                     }),
                     update: Some(SkillUpdate {
                         commit: "new-sha-1".into(),
                         behind: 3,
                     }),
-                    edited: true,
                 }],
                 cx,
             );
@@ -747,58 +725,32 @@ fn github_skill_update_asks_before_replacing(cx: &mut TestAppContext) {
         page.select(Section::Skills, window, cx)
     });
     cx.run_until_parked();
-    let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-    };
-    let updates = |requests: &Rc<RefCell<Vec<Request>>>| -> Vec<(String, SkillEditChoice)> {
-        requests
-            .borrow()
-            .iter()
-            .filter_map(|request| match request {
+    let bounds = cx
+        .debug_bounds("skill-update-0")
+        .expect("the row offers Update");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let updates: Vec<Request> = requests
+        .borrow()
+        .iter()
+        .filter(|request| {
+            matches!(
+                request,
                 Request::RepoSkills {
-                    action: RepoRequest::Update { name, edits, .. },
-                    ..
-                } => Some((name.clone(), edits.clone())),
-                _ => None,
-            })
-            .collect()
-    };
-
-    click("skill-update-0", cx);
+                    action: RepoRequest::Update { .. }
+                }
+            )
+        })
+        .cloned()
+        .collect();
     assert_eq!(
-        updates(&requests),
-        [("pdf".to_string(), SkillEditChoice::Ask)]
-    );
-    assert!(cx.debug_bounds("replace-skill-dialog").is_some());
-    click("replace-skill-cancel", cx);
-    assert!(cx.debug_bounds("replace-skill-dialog").is_none());
-
-    click("skill-update-0", cx);
-    click("replace-skill-keep", cx);
-    assert_eq!(
-        updates(&requests),
-        [
-            ("pdf".to_string(), SkillEditChoice::Ask),
-            ("pdf".to_string(), SkillEditChoice::Ask),
-            ("pdf".to_string(), SkillEditChoice::Keep),
-        ]
-    );
-
-    click("skill-update-0", cx);
-    click("replace-skill-replace", cx);
-    assert_eq!(
-        updates(&requests),
-        [
-            ("pdf".to_string(), SkillEditChoice::Ask),
-            ("pdf".to_string(), SkillEditChoice::Ask),
-            ("pdf".to_string(), SkillEditChoice::Keep),
-            ("pdf".to_string(), SkillEditChoice::Ask),
-            ("pdf".to_string(), SkillEditChoice::Replace),
-        ]
+        updates,
+        [Request::RepoSkills {
+            action: RepoRequest::Update {
+                name: "pdf".into(),
+                commit: "new-sha-1".into(),
+            },
+        }]
     );
 }
 

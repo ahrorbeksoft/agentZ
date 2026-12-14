@@ -155,13 +155,6 @@ impl Shell {
                             window,
                             cx,
                         ),
-                        SettingsPageEvent::ReplaceSkillDialog(dialog) => this
-                            .open_settings_overlay(
-                                OverlayKind::ReplaceSkill,
-                                dialog.clone(),
-                                window,
-                                cx,
-                            ),
                         SettingsPageEvent::ChooseIcon(picker) => this.open_settings_overlay(
                             OverlayKind::ProjectIcon,
                             picker.clone(),

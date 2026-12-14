@@ -35,7 +35,6 @@ pub(super) fn description() -> AgentDescription {
         // Whatever its home.
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into()],
         commands_folders: vec!["commands".into()],
-        lists_skills_as_commands: false,
         project_skills_folders: vec![".qoder/skills".into()],
         project_instructions: vec!["AGENTS.md".into()],
         // QODER_CONFIG_DIR is the account's home itself.

@@ -111,7 +111,6 @@ pub(super) fn description() -> AgentDescription {
         outside_skills_folders: Vec::new(),
         commands_folders: vec!["commands".into()],
         // Its sessions list the skills they load among their commands.
-        lists_skills_as_commands: true,
         project_skills_folders: vec![".claude/skills".into()],
         // Its CLAUDE.md, else AGENTS.md, in a project.
         project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],

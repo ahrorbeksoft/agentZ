@@ -64,7 +64,6 @@ pub(super) fn description() -> AgentDescription {
         skills_folders: vec!["skills".into()],
         outside_skills_folders: vec![SHARED_SKILLS_FOLDER.into()],
         commands_folders: vec!["prompts".into()],
-        lists_skills_as_commands: false,
         project_skills_folders: vec![".agents/skills".into()],
         project_instructions: vec!["AGENTS.md".into()],
         // CODEX_HOME is the account's home itself.

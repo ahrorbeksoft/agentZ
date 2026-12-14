@@ -10,8 +10,8 @@ use agentz_protocol::thread::{
 use anyhow::Context as _;
 use base64::Engine as _;
 
+use crate::AgentThread;
 use crate::instructions::without_instructions;
-use crate::{AgentThread, AgentThreadEvent};
 
 impl AgentThread {
     /// Keeps an image the agent sent, for a message to link to.
@@ -178,7 +178,6 @@ impl AgentThread {
             }
             acp::SessionUpdate::AvailableCommandsUpdate(update) => {
                 self.view.state.available_commands = update.available_commands;
-                self.emit(AgentThreadEvent::CommandsUpdated);
             }
             acp::SessionUpdate::SessionInfoUpdate(update) => {
                 if let agent_client_protocol::schema::MaybeUndefined::Value(title) = update.title {

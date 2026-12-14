@@ -64,10 +64,6 @@ pub struct AgentDescription {
     /// Find Skills offers to import as skills (design/skills-sharing topic 7 A): Claude's
     /// and Qoder's `commands`, Codex's `prompts`.
     pub commands_folders: Vec<String>,
-    /// Whether the agent lists the skills it loads among its session commands (ACP's
-    /// `available_commands_update`), as Claude Agent does, so agentZ can tell which of its
-    /// skills it doesn't really load.
-    pub lists_skills_as_commands: bool,
     /// The folders it reads skills from in a project checkout, relative to it
     /// (design/skills-sharing topic 3 B). The first is where a shared project's skills are
     /// linked into; a skill already in a folder it reads is never linked for it.
@@ -580,7 +576,6 @@ mod tests {
             skills_folders: Vec::new(),
             outside_skills_folders: Vec::new(),
             commands_folders: Vec::new(),
-            lists_skills_as_commands: false,
             project_skills_folders: Vec::new(),
             project_instructions: Vec::new(),
             instructions_file: None,

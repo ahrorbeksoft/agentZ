@@ -391,7 +391,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `accounts/<agent id>/<account id>/` | server | An agentZ account's home: the agent's login, sessions and own settings files |
 | `accounts/<agent id>/reader/` | server | Where the agent's reader runs, with the settings it runs with |
 | `skills/<name>/` | server | agentZ's skills (Settings › Skills), each linked into every account's skills folder |
-| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu), and for one added from a repository where it came from, whether it's pinned, and the update a check offered |
+| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu), and for one added from a repository where it came from and the update a check offered |
 | `skills-check.json` | server | When the skills' repositories were last checked for updates (once a day) |
 | `test-github/<owner>/<repo>/` | server | Test fixtures for Add from GitHub…: the only repositories the test resolver's `file`-only git can fetch |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
@@ -1123,10 +1123,21 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   start Shared, and another whose differ keeps them as its own. Titles and rules are sent with
   their requests. Skills and MCP servers are added beside the machine's own, one request at a
   time (`list_steps`, `Request::AddSkill`, `SaveMcpServer`, `DeleteSkill`, `DeleteMcpServer`):
-  what's new or changed (a skill by its revision) replaces the machine's of its name, what
-  Shared lost goes, and the accounts a server is kept off stay the machine's. What each machine
-  was given is noted (`MachineSharing::{skills_given, mcp_servers_given}`), and on it those rows
-  are tagged Shared, with no Delete, Configure or switch. Agents and Usage stay each machine's.
+  what's new or changed (a skill by its revision) replaces what Shared gave the machine
+  before, what Shared lost goes, and the accounts a server is kept off stay the machine's.
+  What each machine was given is noted (`MachineSharing::{skills_given, mcp_servers_given}`),
+  and on it those rows are tagged Shared, with no Delete, Configure or switch. A machine's own
+  skill of a name Shared has too is asked about once, on Shared's row
+  (`settings_page/skills/conflicts.rs`, `shared_settings::skill_conflicts`; skills-sharing
+  topic 12 B): "Devbox 1 has its own review." with Keep Devbox 1's (it stays the machine's,
+  and Shared's isn't given there) and Use Shared's (Shared's replaces it), the answer kept in
+  `MachineSharing::skill_conflicts` until Shared's is given or taken out
+  (`SharedMachineSettings::remove_skill`). A machine's own skill moves to Shared from its ⋯
+  menu (Move to Shared, `move_skill_to_shared`, topic 11 A): its files are read there
+  (`Request::ReadSkill`, answered with `Response::SkillFiles`), kept as Shared's, and the
+  machine's copy noted as given, so every other machine that uses shared settings gets it.
+  Shared stays in the app (topic 10 was dropped): machines get it while the app is connected,
+  and catch up when it connects. Agents and Usage stay each machine's.
 - **Project settings** (`SettingsPage::{project_header, render_project}`, the user's
   picks in `design/settings-projects/`): the settings sidebar lists each project once, as
   combined by Merged projects (`Machines::project_groups`), by its name; one only on another
@@ -1313,11 +1324,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the accounts skipping them (`Event::Skills`). Devin reads Claude's `~/.claude/skills`, so
   Claude's accounts are linked first and Devin skips a skill it finds linked there. Only links
   into `skills/` are ever removed. Each row's accounts menu keeps a skill off some accounts
-  (below), and under it a line warns for each account whose agent lists its skills as
-  commands (`AgentDescription::lists_skills_as_commands`, Claude's among them) but left this
-  one out of a session's commands though it's linked for it — it doesn't really load it until
-  a session's commands name it again (`Skill::not_loaded`, from the agent's `CommandsUpdated`
-  and its `agentInfo` version). Add Skill's third item, Import from Agents…, opens a dialog
+  (below), and its ⋯ menu has Move to Shared (Shared, above) and Delete…. Add Skill's third item, Import from Agents…, opens a dialog
   listing what the server finds in every installed agent's own skills and commands folders
   and each account's (`Request::FindSkills`, `skills::found`; `skills_folders`,
   `outside_skills_folders` and `commands_folders` in `AgentDescription`), grouped by folder
@@ -1354,22 +1361,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a plugin's explicit `skills` resolved under its `source`, nothing else it holds —
   all off the server loop, jobs chained on `repo_skills_tail` (a oneshot, so staged file
   payloads are dropped with each job) so results apply in request
-  order and are re-checked against the skill's source, pin and commit before they write.
-  An added row tags where it came from (`Skill::source`: repo, folder, ref, commit, its
-  tree sha and a `files_hash` of what was added, kept in `skills.json`) with a ⋯ menu —
-  Pin to This Version / Unpin (`RepoRequest::Pin`) and Delete… — where Move to Shared goes.
+  order and are re-checked against the skill's source and commit before they write.
+  An added row tags where it came from (`Skill::source`: repo, folder, ref, commit and its
+  tree sha, kept in `skills.json`).
   A daily check on the account-sync tick (`skills-check.json`, `check_repo_skills_if_due`)
   and an opportunistic one on opening Skills or switching its machine (`RepoRequest::Check`,
   never on a render) compare the folder's tree at the source's ref — a commit alone moving
   offers nothing — and count how far it moved (`Skill::update`, "Update available · N
-  commits" since the installed commit and an Update button; pinned skills are skipped). Update
-  (`RepoRequest::Update`) names the offered commit exactly — a pinned skill, a stale or
-  never-offered commit, and a client-named revision are refused at the gate — and writes
-  the staged swap through `skills::replace`; a skill whose
-  files differ from what was added — edited by hand, or holding a file a read can't carry
-  (`Skill::edited`) — is never overwritten: the server answers `ConfirmSkillReplace` and the
-  dialog asks Replace or Keep My Changes (`OverlayKind::ReplaceSkill`), Keep detaching the
-  source with no writes. With more than one machine, a machine picker with Shared (above)
+  commits" since the installed commit and an Update button). Update
+  (`RepoRequest::Update`) names the offered commit exactly — a stale or never-offered commit
+  and a client-named revision are refused at the gate — and replaces the skill's files with
+  it through `skills::replace`, edits made since included (the user dropped pinning and
+  edit tracking). Shared's skills keep no source. With more than one machine, a machine picker with Shared (above)
   sits in the header.
 - **Settings › MCP Servers** (`settings_page/mcp_servers.rs`, its form in
   `settings_page/mcp_servers/form.rs`, `agentz_server::mcp_servers`,

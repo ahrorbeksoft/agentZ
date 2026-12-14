@@ -283,8 +283,8 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::RepoSkills { shared, action },
-            } => self.repo_skill_request(client, id, shared, action),
+                request: Request::RepoSkills { action },
+            } => self.repo_skill_request(client, id, action),
             Input::Request {
                 client,
                 id,
@@ -822,6 +822,7 @@ impl Server {
             request @ (Request::AddSkill(_)
             | Request::CreateSkill { .. }
             | Request::DeleteSkill(_)
+            | Request::ReadSkill(_)
             | Request::SetSkillKeptOff { .. }
             | Request::FindSkills
             | Request::AdoptSkill { .. }

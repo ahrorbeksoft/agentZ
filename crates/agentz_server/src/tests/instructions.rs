@@ -213,7 +213,7 @@ async fn answer(client: &mut TestClient, thread_id: ThreadId) -> String {
             Entry::AgentMessage(text) => Some(text.to_string()),
             _ => None,
         })
-        .last()
+        .next_back()
         .unwrap_or_default()
 }
 
@@ -276,7 +276,7 @@ async fn hand_edited_instructions_reach_the_next_session() {
                 Entry::AgentMessage(text) => Some(text.to_string()),
                 _ => None,
             })
-            .last()
+            .next_back()
             .unwrap_or_default(),
         "Instructions file: <!-- agentZ: managed instructions -->\nEdited by hand.\n\nPrefer typos."
     );

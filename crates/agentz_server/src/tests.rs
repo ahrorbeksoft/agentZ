@@ -437,7 +437,6 @@ fn mock_accounts() -> crate::AgentDescription {
         skills_folders: Vec::new(),
         outside_skills_folders: Vec::new(),
         commands_folders: Vec::new(),
-        lists_skills_as_commands: false,
         project_skills_folders: vec![".mock/skills".into()],
         project_instructions: vec!["AGENTS.md".into()],
         instructions_file: Some(".mock/AGENTS.md".into()),

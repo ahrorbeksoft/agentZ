@@ -36,7 +36,7 @@ impl Server {
                 skills::delete(&folder, &name)?;
                 // Its source goes with it: a skill of the name added again doesn't follow
                 // the old one's repository.
-                skills::change_choices(&self.data_dir, false, &name, |choices| {
+                skills::change_choices(&self.data_dir, &name, |choices| {
                     choices.source = None;
                     choices.update = None;
                 })?;
@@ -50,6 +50,9 @@ impl Server {
                 skills::set_kept_off(&self.data_dir, &name, kept_off)?;
                 self.list_skills();
                 return Ok(Response::Ok);
+            }
+            Request::ReadSkill(name) => {
+                return Ok(Response::SkillFiles(skills::read(&folder, &name)?));
             }
             Request::FindSkills => return Ok(Response::FoundSkills(self.find_skills())),
             Request::AdoptSkill { path } => self.adopt_skill(&folder, &path)?,
@@ -198,7 +201,13 @@ impl Server {
             );
         }
         let name = match found.kind {
-            FoundKind::Skill => skills::add(folder, &skills::read_dir(path)?)?,
+            FoundKind::Skill => {
+                // A top-level link of an agent's own is copied from where it really lives;
+                // `read_dir` then follows nothing inside it.
+                let real = std::fs::canonicalize(path)
+                    .with_context(|| format!("resolving {}", path.display()))?;
+                skills::add(folder, &skills::read_dir(&real)?)?
+            }
             FoundKind::Command => {
                 let metadata = std::fs::symlink_metadata(path)
                     .with_context(|| format!("checking {}", path.display()))?;
@@ -243,9 +252,6 @@ impl Server {
                 skill.kept_off = choices.kept_off;
                 skill.source = choices.source;
                 skill.update = choices.update;
-            }
-            if let Some(source) = &skill.source {
-                skill.edited = skills::is_edited(&folder, &skill.name, &source.files_hash);
             }
         }
         listed

@@ -48,7 +48,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let store = self.machines.read(cx).projects(key.machine, cx);
         let share = project.share_project_skills;
-        let share_switch = store.clone().map(|store| {
+        let share_switch = store.map(|store| {
             Switch::new("share-project-skills", share.into()).on_click(cx.listener(
                 move |this, state, _, cx| {
                     store.update(cx, |store, cx| {
@@ -148,7 +148,7 @@ impl SettingsPage {
                 let store = store.clone();
                 rows.push(render_row(
                     name.clone(),
-                    skill.description.clone(),
+                    skill.description,
                     div()
                         .debug_selector({
                             let name = name.clone();

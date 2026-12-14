@@ -53,9 +53,8 @@ it accounts, `"accounts": {"home_variables": {"MOCK_HOME": ""}, "login_variables
 ["MOCK_API_KEY"]}` (and `"skills_folders": [".mock/skills"]` there for agentZ's skills to be
 linked into them; `"outside_skills_folders"` names folders outside its home the agent also
 reads — scanned for Import from Agents, but agentZ never links into them, like
-`~/.agents/skills`; and `"commands_folders": [".mock/commands"]` with
-`"lists_skills_as_commands": true` an agent that lists its skills among its session
-commands, for Import from Agents and the not-loaded check), then add one in Settings ›
+`~/.agents/skills`; and `"commands_folders": [".mock/commands"]` for the commands Import
+from Agents offers), then add one in Settings ›
 Agents › Mock, or write it to
 `agents/accounts.json` (`{"mock": {"accounts": [{"id": 1}], "last_id": 1}}`).
 
@@ -213,11 +212,7 @@ From Zed's guidelines, which this code follows:
   command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
   and answers only with the next prompt; `hang` does so sending nothing at all). `make-skill <name>`
   writes a `SKILL.md` for a skill of that name in `.mock/skills` in `MOCK_HOME`, as an agent
-  leaving a skill it made there does, and replies "Made the skill <name>"; with
-  `MOCK_LISTS_SKILLS` each session's available commands name what `.mock/skills` holds, as
-  Claude Agent lists the skills it loads, minus `MOCK_LISTS_SKILLS_OMIT` (comma-separated)
-  and a `.mock/skills-omit` file (whitespace-separated, read each `session/new`), for the
-  not-loaded warning. `relogin` has its login
+  leaving a skill it made there does, and replies "Made the skill <name>". `relogin` has its login
   run out mid-turn and opens a login page with `xdg-open`, as `agy acp` does. `question` and
   `questions` ask as Claude Agent's AskUserQuestion does, `plan` asks to approve a plan (and
   leaves plan mode once approved), `run-tests` asks to run a command, and `page` asks to open

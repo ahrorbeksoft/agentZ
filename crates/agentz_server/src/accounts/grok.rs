@@ -78,7 +78,6 @@ pub(super) fn description() -> AgentDescription {
             ".cursor/skills".into(),
         ],
         commands_folders: Vec::new(),
-        lists_skills_as_commands: false,
         // Its own folder, and Claude's it reads as it reads it in a home.
         project_skills_folders: vec![".grok/skills".into(), ".claude/skills".into()],
         // Both, in a project.
