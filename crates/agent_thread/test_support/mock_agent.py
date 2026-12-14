@@ -128,10 +128,6 @@ and "off:<skill>" for each project skill it was told not to use ("+" joining the
 "instructions-file" replies "Instructions file: <text>" with what `.mock/AGENTS.md` in
 MOCK_HOME says, as an agent whose instructions file agentZ writes reads it.
 
-Run with `--cli`, it's the mock's CLI, as `claude` is Claude Agent's: it prints the
-MOCK_HOME it runs with and whether the account's login variable reached it (it never does:
-agentZ strips the login variables), then echoes each line it reads.
-
 A prompt of "form" asks the client to fill in a form (a session elicitation) and replies
 "Form: <action> <content as JSON>". "question" and "questions" ask one question and two, as
 Claude Agent's AskUserQuestion does for JetBrains AIR (an "Asking for your input" tool call,
@@ -496,15 +492,6 @@ if sys.argv[-1] == "--login":
     sys.stdin.readline()
     open(LOGIN_FILE, "w").close()
     print("Logged in.", flush=True)
-    sys.exit(0)
-
-if sys.argv[-1] == "--cli":
-    # The mock's CLI, as `claude` is Claude Agent's (design/skills-sharing topic 4 A).
-    print("MOCK_HOME: " + os.environ.get("MOCK_HOME", "unset"), flush=True)
-    absent = "MOCK_API_KEY" not in os.environ
-    print("login env absent: " + str(absent).lower(), flush=True)
-    for line in sys.stdin:
-        print("cli heard: " + line.strip(), flush=True)
     sys.exit(0)
 
 if os.environ.get("MOCK_CHILD_PID_FILE"):

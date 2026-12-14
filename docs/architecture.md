@@ -1445,7 +1445,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     its end, and once on a 401, single-flight per server. Other headers pass through.
     `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route.
   - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
-    needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in.
+    needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in;
+    one still unanswered from an earlier turn moves down to the new turn rather than showing
+    twice. It's a neutral box with an amber ⚠ and a Filled 22 px Authenticate
+    (`design/thread-callouts`, 3 D).
     `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
     (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
     call waits on a card (Not now, Sign In), returns "added and signed in", or after Not now or
@@ -2082,12 +2085,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     agentZ's colored rounded-square tiles for multi-account agents (`AgentIcon`, topic 5 C)
     with a right-edge accent active bar and full agent/account tooltips, and a quiet `⚙` Manage
     Models button pinned at the bottom (`AgentViewEvent::OpenAgentModels`). On a project draft
-    — not a sent thread, a chat or a workspaces pane — a hairline then a terminal tile for the
-    plain shell and one per installed agent that has a CLI
-    (`agent_view/model_picker_targets.rs::picker_terminals`, `TerminalTab`): its middle column
-    lists the account names, and picking one replaces the draft with a terminal thread on it
-    (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread` with
-    `TerminalCommand::cli_account`, `PickTerminal`), the shell's tile making a plain one.
+    — not a sent thread, a chat or a workspaces pane — a hairline then one Terminal tile
+    (`agent_view/model_picker_targets.rs::picker_offers_terminal`, `PickTerminal`): a click
+    replaces the draft with a terminal thread, the user's shell
+    (`new_thread_choices::replace_new_thread_terminal` → `Request::CreateTerminalThread`). It
+    offered one per agent with a CLI, on its accounts, until the user removed them.
   - Middle column: `36 px` `Search models…` bar over a 1 px hairline (typing searches fuzzily
     and accent-insensitively across every agent and account at once) over a scrollable list of
     `28 px` model rows with `16 px` icons (`model_picker::{followed_preferences,
@@ -2526,9 +2528,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
   `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
-  couldn't start, its turn failed, a switch or attachment didn't work) is a red callout over
-  the composer with Copy, which copies the whole text, and Dismiss, which hides it for this
-  view until the error changes. An error carrying a JSON payload with `error.message`
+  couldn't start, its turn failed, a switch or attachment didn't work) is the composer card's
+  top section (`design/thread-callouts`, 1 C): Zed's error callout drawn edge to edge inside
+  the card's outline, red-tinted, with a rule under it, its buttons on the title's line as
+  Zed's are (Filled, 22 px, 12 px labels; 2 A) before Copy, which copies the whole text, and
+  Dismiss, which hides it for this view until the error changes. An error carrying a JSON payload with `error.message`
   (Anthropic's, OpenAI's, Google's APIs) shows that message with its HTTP status, from the
   payload's `code` or the words before it: "Overloaded · 529" for "API Error: 529 {…}" and its
   stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
@@ -4593,14 +4597,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   the server's request loop, and keeps reading the PTY until its process is gone: a program
   writing as it ends would otherwise fill the PTY and never end. An ended terminal keeps only
   its screen: its event loop, PTY and the loop's poller go as its process ends, because an
-  agent's terminals stay as long as their thread. A terminal thread can run an
-  installed agent's CLI on one of its accounts (`TerminalCommand::cli_account`, from the model
-  picker's terminal tabs, "<Claude Code> on…" for Claude Agent, "<name> on…" for the rest):
-  `terminal_spawn` then runs the description's `cli` program itself
-  — never a shell that would leak the user's variables — with the account's environment and
-  home as `agent_command` gives them (`account_cli_spawn`, the login variables out, and no
-  ACP steering proxy), only for
-  a thread terminal, and a bad agent or account fails rather than falling back to a shell.
+  agent's terminals stay as long as their thread.
 - **App** (`terminal_entity.rs`, `terminal_view.rs` with `terminal_view/input.rs`,
   `terminal_view/mouse.rs` and `terminal_view/find.rs`, `terminal_element.rs` with
   `terminal_element/`, `terminal_mouse.rs`):

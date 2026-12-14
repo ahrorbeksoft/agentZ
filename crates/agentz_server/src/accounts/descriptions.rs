@@ -75,9 +75,6 @@ pub struct AgentDescription {
     /// Where the account's file for the user's own instructions goes in its home, relative
     /// to it (topic 5 C). `None` where the agent has no documented one.
     pub instructions_file: Option<String>,
-    /// The CLI it is run from in a terminal on an account of it (topic 4 A). `None` where
-    /// it can't be, and nothing offers a terminal on its accounts then.
-    pub cli: Option<String>,
     pub login_check: LoginCheck,
     /// How agentZ reads the account's identity and limits, if it can.
     pub reader: Option<Reader>,
@@ -184,7 +181,6 @@ impl AgentDescription {
             login_sync: self.login_sync.support(),
             makes_long_lived_login: self.login_sync.token_login(false).is_some(),
             model_grammar: self.model_grammar,
-            cli: self.cli.clone(),
             instructions_file: self.instructions_file.clone(),
         }
     }
@@ -584,7 +580,6 @@ mod tests {
             project_skills_folders: Vec::new(),
             project_instructions: Vec::new(),
             instructions_file: None,
-            cli: None,
             login_check: LoginCheck::Session,
             reader: None,
             key_login: Some(KeyLogin {

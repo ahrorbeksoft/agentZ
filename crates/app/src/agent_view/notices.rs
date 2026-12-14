@@ -23,6 +23,7 @@ use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
 use crate::snooze;
 
+use super::composer::COMPOSER_RADIUS;
 use super::{AgentView, AgentViewEvent};
 
 mod error_text;
@@ -588,7 +589,12 @@ impl AgentView {
         )
     }
 
-    pub(super) fn render_errors(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_errors(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let line_height = window.line_height();
         // The limit notice says it instead, even once closed.
         let at_limit = self.limit_reached(crate::clock::now(), cx).is_some();
         let thread = self.thread.read(cx);
@@ -635,18 +641,45 @@ impl AgentView {
         if self.dismissed_errors.contains(&key) {
             return None;
         }
-        let callout = Callout::new()
-            .severity(Severity::Error)
-            .icon(IconName::XCircle)
-            .title(title)
-            .actions_slot(
+        // On the title's line before copy and ×, as Zed's thread errors put Retry and
+        // Authenticate: Filled, 22 px, with 12 px labels (`design/thread-callouts`, 2 A).
+        let actions = h_flex()
+            .gap_0p5()
+            .when_some(verification_link, |actions, url| {
+                actions
+                    .child(
+                        div()
+                            .debug_selector(|| "verify-google-account".into())
+                            .child(
+                                Button::new("verify-google-account", "Verify Google account")
+                                    .style(ButtonStyle::Filled)
+                                    .label_size(LabelSize::Small)
+                                    .end_icon(
+                                        Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall),
+                                    )
+                                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                            ),
+                    )
+                    .when(can_retry, |actions| {
+                        actions.child(
+                            Button::new("verify-retry-message", "Retry")
+                                .style(ButtonStyle::Filled)
+                                .label_size(LabelSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.thread
+                                        .update(cx, |thread, cx| thread.retry_message(cx));
+                                })),
+                        )
+                    })
+            })
+            .child(
                 div().debug_selector(|| "copy-error".into()).child(
                     CopyButton::new("copy-error", error_text)
                         .icon_size(IconSize::Small)
                         .tooltip_label("Copy Error Message"),
                 ),
             )
-            .dismiss_action(
+            .child(
                 div().debug_selector(|| "dismiss-error".into()).child(
                     IconButton::new("dismiss-error", IconName::Close)
                         .icon_size(IconSize::Small)
@@ -661,58 +694,60 @@ impl AgentView {
                         }),
                 ),
             );
-        let callout = match description {
-            Some(description) => {
-                let expanded = self.expanded_error.as_ref() == Some(&key);
-                let text = self.render_error_text(description, key, expanded, cx);
-                let content = if let Some(url) = verification_link {
+        let description = description.map(|description| {
+            let expanded = self.expanded_error.as_ref() == Some(&key);
+            self.render_error_text(description, key, expanded, cx)
+        });
+        // The composer card's top section (`design/thread-callouts`, 1 C): Zed's error
+        // callout drawn here rather than with `Callout`, whose square tint would stick out
+        // of the card's rounded corners; × removes it and the composer is plain again.
+        let colors = cx.theme().colors();
+        Some(
+            h_flex()
+                .debug_selector(|| "composer-error".into())
+                .w_full()
+                .min_w_0()
+                .p_2()
+                .gap_2()
+                .items_start()
+                .rounded_t(COMPOSER_RADIUS - px(1.))
+                .border_b_1()
+                .border_color(colors.border)
+                .bg(cx.theme().status().error.opacity(0.08))
+                .child(
+                    h_flex().h(line_height).child(
+                        Icon::new(IconName::XCircle)
+                            .size(IconSize::Small)
+                            .color(Color::Error),
+                    ),
+                )
+                .child(
                     v_flex()
-                        .gap_1p5()
-                        .child(text)
+                        .min_w_0()
+                        .w_full()
                         .child(
                             h_flex()
-                                .gap_1p5()
+                                .min_h(line_height)
+                                .w_full()
+                                .gap_1()
+                                .justify_between()
+                                .flex_wrap()
                                 .child(
                                     div()
-                                        .debug_selector(|| "verify-google-account".into())
-                                        .child(
-                                            Button::new(
-                                                "verify-google-account",
-                                                "Verify Google account",
-                                            )
-                                            .style(ButtonStyle::Outlined)
-                                            .size(ButtonSize::Compact)
-                                            .end_icon(
-                                                Icon::new(IconName::ArrowUpRight)
-                                                    .size(IconSize::XSmall),
-                                            )
-                                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                                        ),
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(Label::new(title).size(LabelSize::Small)),
                                 )
-                                .when(can_retry, |row| {
-                                    row.child(
-                                        Button::new("verify-retry-message", "Retry")
-                                            .style(ButtonStyle::Subtle)
-                                            .size(ButtonSize::Compact)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.thread.update(cx, |thread, cx| {
-                                                    thread.retry_message(cx)
-                                                });
-                                            })),
-                                    )
-                                }),
+                                .child(actions),
                         )
-                        .into_any_element()
-                } else {
-                    text
-                };
-                callout
-                    .scrollable_description(false)
-                    .description_slot(content)
-            }
-            None => callout,
-        };
-        Some(div().px_2().pb_2().child(callout).into_any_element())
+                        .children(
+                            description.map(|description| {
+                                div().w_full().text_ui_sm(cx).child(description)
+                            }),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// An error's text, as t3code's error banner shows it: a JSON error by its message

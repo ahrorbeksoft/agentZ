@@ -133,7 +133,6 @@ pub(super) fn description() -> AgentDescription {
         project_skills_folders: vec![".agents/skills".into()],
         project_instructions: vec!["AGENTS.md".into(), "GEMINI.md".into()],
         instructions_file: Some(".gemini/AGENTS.md".into()),
-        cli: Some("agy".into()),
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         // Nothing over ACP gives the quota: the Antigravity CLI's `usage` does.

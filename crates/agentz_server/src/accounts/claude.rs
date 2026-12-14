@@ -117,7 +117,6 @@ pub(super) fn description() -> AgentDescription {
         project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
         // CLAUDE_CONFIG_DIR is the account's home itself.
         instructions_file: Some("CLAUDE.md".into()),
-        cli: Some("claude".into()),
         // Its sessions open while it's logged out. `loggedIn` is also true on an API key or
         // another cloud's credentials.
         login_check: LoginCheck::Command(StatusCommand {

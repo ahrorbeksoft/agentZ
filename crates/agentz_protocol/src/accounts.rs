@@ -344,10 +344,6 @@ pub struct AccountSupport {
     /// How its model values read ([`crate::models::ModelGrammar`]): Devin's folds the
     /// `fusion-` pairings into leads and sidekicks.
     pub model_grammar: crate::models::ModelGrammar,
-    /// The CLI a terminal on one of its accounts runs, if it has one
-    /// (design/skills-sharing topic 4 A).
-    #[serde(default)]
-    pub cli: Option<String>,
     /// Where the account's file for the user's own instructions goes in its home,
     /// relative to it, as Settings › Instructions shows it (topic 5 C).
     #[serde(default)]

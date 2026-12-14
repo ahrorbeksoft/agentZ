@@ -38,8 +38,7 @@ use crate::thread_entity::AgentThread;
 #[cfg(test)]
 pub(crate) use data::rebuilds_for_test;
 pub(crate) use data::{
-    FavoriteEntry, ModeChoiceValue, PickerTarget, TargetData, TerminalAccount, TerminalTab,
-    resolve_favorite_entries,
+    FavoriteEntry, ModeChoiceValue, PickerTarget, TargetData, resolve_favorite_entries,
 };
 #[cfg(test)]
 pub(crate) use render::renders_for_test;
@@ -420,20 +419,17 @@ fn set_config_value(option: &mut acp::SessionConfigOption, value: &acp::SessionC
 pub(crate) type ModelChoices = projects::ConfigValueChoices;
 
 pub(crate) type PickModel = Rc<dyn Fn(PickerTarget, ModelChoices, &mut Window, &mut App) + 'static>;
-/// What a terminal pick does: `None` is the plain terminal, `Some` the agent's CLI on the
-/// account (design/skills-sharing topic 4 A).
-pub(crate) type PickTerminal =
-    Rc<dyn Fn(Option<(AgentId, AccountId)>, &mut Window, &mut App) + 'static>;
+/// What the rail's Terminal tile does: replaces the draft with a terminal thread.
+pub(crate) type PickTerminal = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 pub(crate) type ManageModels = Rc<dyn Fn(AgentId, &mut Window, &mut App) + 'static>;
 
 /// What the picker needs from the composer: who can answer, and what picking or managing one
 /// does there.
 pub(crate) struct ModelPickerInput {
     pub targets: Vec<PickerTarget>,
-    /// The terminals the rail offers after the agents, where a draft can become a terminal
-    /// thread; empty elsewhere, and then `pick_terminal` is never called.
-    pub terminals: Vec<TerminalTab>,
     pub pick_model: PickModel,
+    /// The rail's Terminal tile, where a draft can become a terminal thread; `None`
+    /// elsewhere, and then no tile shows.
     pub pick_terminal: Option<PickTerminal>,
     pub manage_models: ManageModels,
 }
@@ -443,8 +439,6 @@ pub(crate) struct ModelPickerInput {
 pub(super) enum PickerTab {
     Favorites,
     Target(usize),
-    /// A terminal tab, by index in `terminals`.
-    Terminal(usize),
 }
 
 /// Which right-column option row's side flyout is currently open.
@@ -459,9 +453,6 @@ pub struct ModelPicker {
     pub(super) thread: Entity<AgentThread>,
     pub(super) client: Entity<ServerClient>,
     pub(super) targets: Vec<PickerTarget>,
-    /// The terminal tabs at the rail's foot: the plain terminal and the CLI agents'
-    /// accounts.
-    pub(super) terminals: Vec<TerminalTab>,
     /// Each target's models, effort, mode and settings, by index in `targets`.
     data: Vec<data::TargetData>,
     /// The global favorites resolved against `data`.
@@ -543,7 +534,6 @@ impl ModelPicker {
             thread,
             client,
             targets: input.targets,
-            terminals: input.terminals,
             data: Vec::new(),
             favorites: Vec::new(),
             search_query: String::new(),
@@ -595,8 +585,6 @@ impl ModelPicker {
         match self.active_tab {
             PickerTab::Target(target) => Some(target),
             PickerTab::Favorites => self.default_target_index(),
-            // A terminal tab has no model settings to show.
-            PickerTab::Terminal(_) => None,
         }
     }
 
@@ -620,7 +608,7 @@ impl ModelPicker {
         self.clear_search(cx);
         self.active_tab = tab;
         self.selected_index = match tab {
-            PickerTab::Favorites | PickerTab::Terminal(_) => 0,
+            PickerTab::Favorites => 0,
             PickerTab::Target(target) => self.target_data(target).current_model_index.unwrap_or(0),
         };
         self.scroll_selected_into_view(cx);
@@ -650,15 +638,10 @@ impl ModelPicker {
         }
     }
 
-    /// Keeps the open tab's tile in the rail's view: agents first, then a hairline, then
-    /// the terminals.
+    /// Keeps the open agent tab's tile in the rail's view.
     fn scroll_tab_into_view(&self) {
-        match self.active_tab {
-            PickerTab::Favorites => {}
-            PickerTab::Target(target) => self.rail_scroll.scroll_to_item(target),
-            PickerTab::Terminal(terminal) => self
-                .rail_scroll
-                .scroll_to_item(self.targets.len() + 1 + terminal),
+        if let PickerTab::Target(target) = self.active_tab {
+            self.rail_scroll.scroll_to_item(target);
         }
     }
 
@@ -678,11 +661,6 @@ impl ModelPicker {
         match self.active_tab {
             PickerTab::Favorites => self.favorites.len(),
             PickerTab::Target(target) => self.target_data(target).models.len(),
-            PickerTab::Terminal(index) => self
-                .terminals
-                .get(index)
-                .map(|tab| tab.accounts.len().max(1))
-                .unwrap_or(0),
         }
     }
 
@@ -722,9 +700,7 @@ impl ModelPicker {
             return;
         }
         match self.active_tab {
-            PickerTab::Favorites | PickerTab::Terminal(_) => {
-                self.models_scroll.scroll_to_item(self.selected_index)
-            }
+            PickerTab::Favorites => self.models_scroll.scroll_to_item(self.selected_index),
             PickerTab::Target(target) => {
                 let child =
                     data::models_child_index(&self.target_data(target).models, self.selected_index);
@@ -734,10 +710,6 @@ impl ModelPicker {
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
-        if let PickerTab::Terminal(tab) = self.active_tab {
-            self.choose_terminal(tab, window, cx);
-            return;
-        }
         let chosen = if self.search_active(cx) {
             self.search_matches
                 .get(self.selected_index)
@@ -753,8 +725,6 @@ impl ModelPicker {
                     .models
                     .get(self.selected_index)
                     .map(|model| (target, model.value.clone())),
-                // Returned before here: a terminal pick isn't a model.
-                PickerTab::Terminal(_) => None,
             }
         };
         if let Some((target, model)) = chosen {
@@ -771,7 +741,7 @@ impl ModelPicker {
         if self.search_active(cx) {
             self.clear_search(cx);
             self.selected_index = match self.active_tab {
-                PickerTab::Favorites | PickerTab::Terminal(_) => 0,
+                PickerTab::Favorites => 0,
                 PickerTab::Target(target) => {
                     self.target_data(target).current_model_index.unwrap_or(0)
                 }
@@ -809,7 +779,6 @@ impl ModelPicker {
     fn step_tab(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
         let mut tabs = vec![PickerTab::Favorites];
         tabs.extend((0..self.targets.len()).map(PickerTab::Target));
-        tabs.extend((0..self.terminals.len()).map(PickerTab::Terminal));
         let Some(pos) = tabs.iter().position(|tab| *tab == self.active_tab) else {
             return;
         };
@@ -860,25 +829,14 @@ impl ModelPicker {
         self.pick(target, choices, window, cx);
     }
 
-    /// A terminal picked in a terminal tab's middle column: the plain terminal, or the
-    /// agent's CLI on the account picked.
-    pub(super) fn choose_terminal(
-        &mut self,
-        tab: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(pick), Some(tab)) = (self.pick_terminal.clone(), self.terminals.get(tab)) else {
+    /// The rail's Terminal tile: the user's shell in the project's folder.
+    pub(super) fn start_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = self.pick_terminal.clone() else {
             return;
-        };
-        let choice = match (&tab.agent_id, tab.accounts.get(self.selected_index)) {
-            (Some(agent_id), Some(account)) => Some((agent_id.clone(), account.account)),
-            (None, _) => None,
-            _ => return,
         };
         // A terminal replaces the draft: the composer it came from is gone.
         cx.emit(DismissEvent);
-        pick(choice, window, cx);
+        pick(window, cx);
     }
 
     /// Picks, and stays open as t3code's picker does: only a click outside or Escape closes

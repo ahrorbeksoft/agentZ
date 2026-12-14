@@ -597,12 +597,11 @@ fn click_selector_for_test(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The cascade's rail offers a plain terminal and each installed CLI agent's accounts on a
-/// project draft (design/skills-sharing topic 4 A); picking one asks the server for a
-/// terminal thread on the account, which replaces the draft. A sent thread's picker has
-/// neither.
+/// The cascade's rail offers one Terminal tile on a project draft (design/skills-sharing
+/// topic 4 A), never one per agent; a click asks the server for a terminal thread, the
+/// user's shell, which replaces the draft. A sent thread's picker has none.
 #[gpui::test]
-fn the_picker_offers_a_terminal_on_the_agents_accounts(cx: &mut TestAppContext) {
+fn the_picker_offers_one_terminal(cx: &mut TestAppContext) {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -633,10 +632,7 @@ fn the_picker_offers_a_terminal_on_the_agents_accounts(cx: &mut TestAppContext) 
                             update_available: false,
                         },
                         custom_command: None,
-                        accounts: Some(AccountSupport {
-                            cli: Some("mock".into()),
-                            ..AccountSupport::default()
-                        }),
+                        accounts: Some(AccountSupport::default()),
                     }],
                     is_fetching: false,
                     fetch_error: None,
@@ -661,24 +657,23 @@ fn the_picker_offers_a_terminal_on_the_agents_accounts(cx: &mut TestAppContext) 
     });
 
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("picker-terminal-0").is_some());
-    assert!(cx.debug_bounds("picker-terminal-1").is_some());
-    click_on("picker-terminal-1", cx);
-    click_on("picker-terminal-1-0", cx);
+    // One Terminal tile, not one per agent with a CLI; a click starts the user's shell.
+    assert!(cx.debug_bounds("picker-terminal").is_some());
+    click_on("picker-terminal", cx);
     assert!(created.borrow().iter().any(|request| matches!(
         request,
         Request::CreateTerminalThread {
             project_id: ProjectId(1),
             command,
             ..
-        } if command.cli_account == Some(("mock".to_string(), AccountId(1)))
+        } if command.command.is_none()
     )));
 
     // A sent thread's picker is for the thread's agent only: no terminals.
     let (sent_view, cx) = open(1, false, cx);
     let sent_client = sent_view.read_with(cx, |view, _| view.client.clone());
     click_on("who-answers", cx);
-    assert!(cx.debug_bounds("picker-terminal-0").is_none());
+    assert!(cx.debug_bounds("picker-terminal").is_none());
     assert!(
         !sent(&sent_client, cx)
             .iter()

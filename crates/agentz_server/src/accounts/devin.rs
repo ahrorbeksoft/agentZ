@@ -81,7 +81,6 @@ pub(super) fn description() -> AgentDescription {
         // Both, in a project.
         project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
         instructions_file: Some(".config/devin/AGENTS.md".into()),
-        cli: Some("devin".into()),
         // Its sessions open while it's logged out, with no models.
         login_check: LoginCheck::Command(StatusCommand {
             program: None,

@@ -85,7 +85,6 @@ pub(super) fn description() -> AgentDescription {
         project_instructions: vec!["CLAUDE.md".into(), "AGENTS.md".into()],
         // Its docs name no file an account's $GROK_HOME holds for them.
         instructions_file: None,
-        cli: Some("grok".into()),
         // Logged out, `session/new` fails with "Authentication required".
         login_check: LoginCheck::Session,
         reader: Some(Reader::GrokExtensions),

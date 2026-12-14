@@ -125,10 +125,7 @@ impl Server {
             let thread_id = server
                 .create_thread_in(
                     project_id,
-                    NewThread::Terminal(TerminalCommand {
-                        command,
-                        cli_account: None,
-                    }),
+                    NewThread::Terminal(TerminalCommand { command }),
                     folder,
                 )
                 .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;

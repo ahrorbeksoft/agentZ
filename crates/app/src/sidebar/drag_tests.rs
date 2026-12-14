@@ -306,7 +306,6 @@ fn an_agent_cli_card_moves_only_among_the_unpinned_cards(cx: &mut TestAppContext
     terminal.agent_id = None;
     terminal.terminal = Some(projects::TerminalCommand {
         command: Some("claude".to_string()),
-        ..Default::default()
     });
     show_snapshot(
         &store,

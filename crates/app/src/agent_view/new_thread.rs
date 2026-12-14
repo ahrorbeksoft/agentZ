@@ -102,8 +102,7 @@ impl AgentView {
                             // (`design/thread-panel`, topic 4 A).
                             .when(self.inspector.is_none(), |this| {
                                 this.child(self.render_composer_strip(ComposerStyle::NewThread, cx))
-                            })
-                            .children(self.render_errors(cx)),
+                            }),
                     ),
             );
         with_scrollbar(

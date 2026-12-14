@@ -247,10 +247,7 @@ From Zed's guidelines, which this code follows:
   subagents they gave, the `project:<file>` a project instructions file was told and each
   `off:<skill>` a project kept off (`mcp-instructions` asks the MCP server on its ACP
   connection). `instructions-file` replies with what `.mock/AGENTS.md` in MOCK_HOME says, as
-  an agent whose instructions file agentZ writes reads it. Run with `--cli`, it's the mock's
-  CLI, as `claude` is Claude Agent's: it prints the MOCK_HOME it runs with and whether the
-  account's login variable reached it (it never does: agentZ strips the login variables),
-  then echoes each line.
+  an agent whose instructions file agentZ writes reads it.
   It answers ACP's `auth/status` and reports logins with `auth/status_update`.
   With `MOCK_LOGIN_FILE` in its env it needs a login, and
   offers every kind: plain, terminal, browser (a page to open), API key and gateway; with

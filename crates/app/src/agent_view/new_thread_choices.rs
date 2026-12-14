@@ -1,7 +1,7 @@
 //! What changing a new thread's choices does: its agent, checkout, base, machine, project
 //! or account, by making the thread again in its place.
 
-use agentz_protocol::accounts::{AccountChoice, AccountId};
+use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::WorkspaceChoice;
 use gpui::{App, Context};
@@ -271,15 +271,10 @@ impl AgentView {
         }
     }
 
-    /// A terminal picked in the model picker's rail (design/skills-sharing topic 4 A): the
-    /// draft is replaced by a terminal thread in its checkout — the plain shell for `None`,
-    /// or the agent's CLI on the account for `Some`. The picker's rows only show on a project
-    /// draft, so this always has a project and a machine.
-    pub(super) fn replace_new_thread_terminal(
-        &mut self,
-        cli_account: Option<(AgentId, AccountId)>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The model picker's Terminal tile (design/skills-sharing topic 4 A): the draft is
+    /// replaced by a terminal thread, the user's shell, in its checkout. The tile only shows
+    /// on a project draft, so this always has a project and a machine.
+    pub(super) fn replace_new_thread_terminal(&mut self, cx: &mut Context<Self>) {
         if self.replacing.is_some() {
             return;
         }
@@ -290,10 +285,7 @@ impl AgentView {
             return;
         };
         let workspace = self.current_workspace_choice(cx);
-        let command = TerminalCommand {
-            cli_account: cli_account.map(|(agent_id, account)| (agent_id.0.to_string(), account)),
-            ..TerminalCommand::default()
-        };
+        let command = TerminalCommand::default();
         self.replacing = Some("Starting…".into());
         self.replace_error = None;
         cx.notify();

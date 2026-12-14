@@ -22,7 +22,7 @@ use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
 
 /// t3code's composer corners (`rounded-2xl`, `ComposerSurface.tsx`).
-const COMPOSER_RADIUS: gpui::Pixels = gpui::px(16.);
+pub(super) const COMPOSER_RADIUS: gpui::Pixels = gpui::px(16.);
 
 impl AgentView {
     /// Follows the thread's agent as it goes on with another ([`Request::SwitchAgent`]).
@@ -179,6 +179,12 @@ impl AgentView {
                     )
                     // A draft can still be typed, but the composer reads as waiting on the login.
                     .when(needs_login, |this| this.opacity(0.55))
+                    // The thread's error is the card's top section, edge to edge inside its
+                    // outline (`design/thread-callouts`, 1 C).
+                    .children(
+                        self.render_errors(window, cx)
+                            .map(|error| div().mx(px(-8.)).mt(px(-8.)).child(error)),
+                    )
                     .children(self.render_edit_chip(cx))
                     .children(self.render_handoff_chips(window, cx))
                     .child(

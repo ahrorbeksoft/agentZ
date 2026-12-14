@@ -156,17 +156,14 @@ impl AgentView {
                             }) as crate::model_picker::ManageModels;
                         // Terminals replace a project draft only: not a sent thread's, a
                         // chat's or a workspaces pane's pick (topic 4 A).
-                        let terminals = view
+                        let offers_terminal = view
                             .upgrade()
-                            .map(|view| view.read(cx).picker_terminals(picker, cx))
-                            .unwrap_or_default();
+                            .is_some_and(|view| view.read(cx).picker_offers_terminal(picker, cx));
                         let view_for_terminal = view.clone();
-                        let pick_terminal = (!terminals.is_empty()).then(|| {
-                            Rc::new(move |cli_account, _: &mut Window, cx: &mut App| {
+                        let pick_terminal = offers_terminal.then(|| {
+                            Rc::new(move |_: &mut Window, cx: &mut App| {
                                 view_for_terminal
-                                    .update(cx, |view, cx| {
-                                        view.replace_new_thread_terminal(cli_account, cx)
-                                    })
+                                    .update(cx, |view, cx| view.replace_new_thread_terminal(cx))
                                     .log_err();
                             }) as crate::model_picker::PickTerminal
                         });
@@ -176,7 +173,6 @@ impl AgentView {
                                 client,
                                 ModelPickerInput {
                                     targets,
-                                    terminals,
                                     pick_model,
                                     pick_terminal,
                                     manage_models,

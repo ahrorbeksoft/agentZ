@@ -389,9 +389,8 @@ impl ProjectStore {
         )
     }
 
-    /// A thread that runs a terminal instead of an agent. `command.cli_account` runs an
-    /// agent's CLI on an account of it (design/skills-sharing topic 4 A). Resolves once the
-    /// thread is in this copy.
+    /// A thread that runs a terminal instead of an agent. Resolves once the thread is in
+    /// this copy.
     pub fn create_terminal_thread(
         &mut self,
         project_id: ProjectId,

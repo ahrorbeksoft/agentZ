@@ -149,10 +149,7 @@ async fn agents_resume_where_they_ran_after_a_restart() {
     let Response::ThreadCreated(thread_id) = client
         .ok(Request::CreateTerminalThread {
             project_id,
-            command: TerminalCommand {
-                command: None,
-                ..Default::default()
-            },
+            command: TerminalCommand { command: None },
             workspace: Default::default(),
         })
         .await

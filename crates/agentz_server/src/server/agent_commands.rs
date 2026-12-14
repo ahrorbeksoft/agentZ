@@ -294,11 +294,6 @@ pub(super) struct AccountEnvironment {
 }
 
 impl AccountEnvironment {
-    /// The CLI a terminal on the account runs, if the agent has one (topic 4 A).
-    pub(super) fn cli(&self) -> Option<&str> {
-        self.description.cli.as_deref()
-    }
-
     /// The account's home made and `command`'s environment the account's own. Never on the
     /// agent's own login: [`Server::account_environment`] fails there first.
     pub(super) fn apply(self, command: &mut agentz_protocol::agents::AgentCommand) -> Result<()> {

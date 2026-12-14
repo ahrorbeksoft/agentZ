@@ -5,7 +5,7 @@
 
 use agentz_protocol::Request;
 use agentz_protocol::mcp_sign_in::{McpSignInCard, McpSignInRequest};
-use gpui::{AnyElement, Context, SharedString};
+use gpui::{AnyElement, ClickEvent, Context, SharedString};
 use ui::prelude::*;
 
 use crate::controls::{ActionButton, ActionStyle};
@@ -60,15 +60,11 @@ impl AgentView {
                     .max_w(rems(38.))
                     .rounded_lg()
                     .border_1()
-                    .when(card.waiting, |card| {
-                        card.border_color(cx.theme().colors().border)
-                            .bg(cx.theme().colors().panel_background)
-                    })
-                    .when(!card.waiting, |card| {
-                        let warning = cx.theme().status().warning;
-                        card.border_color(warning.opacity(0.35))
-                            .bg(warning.opacity(0.07))
-                    })
+                    // Neutral for both: the notice's ⚠ is its only color
+                    // (`design/thread-callouts`, 3 D).
+                    .border_color(cx.theme().colors().border)
+                    .bg(cx.theme().colors().panel_background)
+                    .when(!card.waiting, |card| card.items_center())
                     .child(
                         // The waiting card's plug in its square; the notice's is the bare
                         // warning icon.
@@ -99,15 +95,23 @@ impl AgentView {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(Label::new(title))
+                            .child(if card.waiting {
+                                Label::new(title)
+                            } else {
+                                Label::new(title).size(LabelSize::Custom(rems_from_px(13.0_f32)))
+                            })
                             .child(
                                 Label::new(if card.waiting {
                                     card.url.clone()
                                 } else {
                                     line.clone()
                                 })
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder)
+                                .when(card.waiting, |url| {
+                                    url.size(LabelSize::XSmall).color(Color::Placeholder)
+                                })
+                                .when(!card.waiting, |line| {
+                                    line.size(LabelSize::Small).color(Color::Muted)
+                                })
                                 .when(card.waiting, |url| url.buffer_font(cx))
                                 .truncate(),
                             )
@@ -170,15 +174,25 @@ impl AgentView {
                                 } else {
                                     "mcp-sign-in-authenticate"
                                 };
+                                let open =
+                                    cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                                        this.open_mcp_sign_in(&server, cx)
+                                    });
                                 div()
                                     .debug_selector(move || format!("{id}-{card_index}"))
-                                    .child(
+                                    .child(if card.waiting {
                                         ActionButton::new((id, card_index), label)
                                             .style(ActionStyle::Primary)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_mcp_sign_in(&server, cx)
-                                            })),
-                                    )
+                                            .on_click(open)
+                                            .into_any_element()
+                                    } else {
+                                        // Filled, 22 px, a 12 px label (3 D).
+                                        Button::new((id, card_index), label)
+                                            .style(ButtonStyle::Filled)
+                                            .label_size(LabelSize::Small)
+                                            .on_click(open)
+                                            .into_any_element()
+                                    })
                             }),
                     ),
             )
