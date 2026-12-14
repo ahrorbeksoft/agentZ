@@ -213,13 +213,15 @@ mod tests {
         assert_eq!(output.stdout, b"held");
     }
 
-    /// Output past the limit stops the command, keeping what came before it.
+    /// Output past the limit stops the command, keeping what came before it. The command
+    /// would sleep for a minute; a stop takes far less, even with PowerShell's slow cold start
+    /// on a CI runner, which once took over 3 seconds by itself.
     #[tokio::test]
     async fn stops_a_command_printing_past_its_limit() {
         let script = if cfg!(windows) {
-            "[Console]::Out.Write('1234567890'); Start-Sleep 5"
+            "[Console]::Out.Write('1234567890'); Start-Sleep 60"
         } else {
-            "echo 1234567890; sleep 5"
+            "echo 1234567890; sleep 60"
         };
         let child = shell(script)
             .stdout(Stdio::piped())
@@ -231,7 +233,7 @@ mod tests {
         let output = wait_with_limited_output(child, 4).await.expect("waits");
         assert!(output.status.is_none());
         assert_eq!(output.stdout, b"1234");
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     /// Input in a file ends where the file does, so a command reading it all finishes.
