@@ -34,6 +34,12 @@ impl Server {
             }
             Request::DeleteSkill(name) => {
                 skills::delete(&folder, &name)?;
+                // Its source goes with it: a skill of the name added again doesn't follow
+                // the old one's repository.
+                skills::change_choices(&self.data_dir, false, &name, |choices| {
+                    choices.source = None;
+                    choices.update = None;
+                })?;
                 name
             }
             Request::SetSkillKeptOff { name, kept_off } => {
@@ -224,17 +230,22 @@ impl Server {
         self.skills_synced = false;
     }
 
-    /// The skills in the folder, with the accounts each is kept off.
+    /// The skills in the folder, with the accounts each is kept off, where each came from
+    /// and what a check found there, and whether its files still are what was added.
     fn listed_skills(&self) -> Vec<Skill> {
-        let mut listed = skills::list(&skills::folder(&self.data_dir))
-            .log_err()
-            .unwrap_or_default();
+        let folder = skills::folder(&self.data_dir);
+        let mut listed = skills::list(&folder).log_err().unwrap_or_default();
         let mut choices = skills::load_choices(&self.data_dir)
             .log_err()
             .unwrap_or_default();
         for skill in &mut listed {
             if let Some(choices) = choices.remove(&skill.name) {
                 skill.kept_off = choices.kept_off;
+                skill.source = choices.source;
+                skill.update = choices.update;
+            }
+            if let Some(source) = &skill.source {
+                skill.edited = skills::is_edited(&folder, &skill.name, &source.files_hash);
             }
         }
         listed

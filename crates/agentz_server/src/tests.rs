@@ -57,6 +57,7 @@ mod agents;
 mod artifacts;
 mod browser_files;
 mod diffs;
+mod github_skills;
 mod https_exit;
 mod instructions;
 mod logins;

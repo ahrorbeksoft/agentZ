@@ -19,7 +19,7 @@ use crate::diff::DiffScope;
 use crate::instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageSearch;
-use crate::skills::SkillFile;
+use crate::skills::{RepoRequest, SkillFile};
 use crate::spaces::SpaceRequest;
 use crate::storage::{CleanupRules, StorageCache};
 use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
@@ -688,6 +688,13 @@ pub enum Request {
     SetSkillKeptOff {
         name: String,
         kept_off: Vec<AgentAccount>,
+    },
+    /// A repository's skills, or a skill that came from one (design/skills-sharing topics
+    /// 8 A, 9 A): Add from GitHub…'s listing and adds, and the update check, Update and pin
+    /// on a sourced row. `shared` asks Shared's skills; machine rows ask `false`.
+    RepoSkills {
+        shared: bool,
+        action: RepoRequest,
     },
     /// The skills a project keeps in its checkout, each with the agents that load it
     /// (design/skills-sharing topic 3 B): [`Response::ProjectSkills`]. Asked on the project's

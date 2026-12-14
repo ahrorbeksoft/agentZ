@@ -36,6 +36,101 @@ pub struct Skill {
     /// them: it doesn't really load it (agents that list skills as commands).
     #[serde(default)]
     pub not_loaded: Vec<MissingSkill>,
+    /// Where it came from, when Add from GitHub… added it (design/skills-sharing topic 8 A).
+    #[serde(default)]
+    pub source: Option<SkillSource>,
+    /// What a check found at its source, until Update takes it (topic 9 A).
+    #[serde(default)]
+    pub update: Option<SkillUpdate>,
+    /// Its files differ from what was added, by hand or by files a read can't carry
+    /// (a link): replacing it then asks first.
+    #[serde(default)]
+    pub edited: bool,
+}
+
+/// Where a skill came from: a folder in a git repository at a commit (topic 8 A). `repo` is
+/// `owner/repo` on GitHub, `path` the folder in it (`""` for its root), `ref_name` the branch
+/// or tag it was taken from, `tree_sha` the folder's git tree, and `files_hash` what its
+/// files hashed to as added (`server::skills::files_hash`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillSource {
+    pub repo: String,
+    pub path: String,
+    pub ref_name: String,
+    pub commit: String,
+    pub tree_sha: String,
+    pub files_hash: String,
+    /// Pinned to `commit`: checks skip it until unpinned.
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// What the skill's source moved to since it was added (topic 9 A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillUpdate {
+    /// The commit the source's ref is at now.
+    pub commit: String,
+    /// How many commits it is ahead of the one added, when the count was taken.
+    pub behind: usize,
+}
+
+/// A skill found in a repository's folder, as Add from GitHub… lists it
+/// ([`RepoRequest::List`]'s answer).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RepoSkill {
+    /// Its folder in the repository (`""` for the root, `skills/pdf` for one inside).
+    pub path: String,
+    pub name: String,
+    pub description: String,
+}
+
+/// The skills a repository holds at a commit, with what they were read at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RepoSkills {
+    /// `owner/repo`, as [`SkillSource::repo`] keeps it.
+    pub repo: String,
+    pub ref_name: String,
+    pub commit: String,
+    pub skills: Vec<RepoSkill>,
+}
+
+/// What an Update does with a skill edited since it was added (topic 9 A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillEditChoice {
+    /// Ask first: answered with [`crate::Response::ConfirmSkillReplace`].
+    Ask,
+    /// Replace it with the source's files.
+    Replace,
+    /// Keep the edits and stop it following the source.
+    Keep,
+}
+
+/// What [`crate::Request::RepoSkills`] asks, one repository or skill at a time (topics 8 A,
+/// 9 A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RepoRequest {
+    /// The skills the repository holds: [`crate::Response::RepoSkills`].
+    List { repository: String },
+    /// Add the skills at `paths` from the repository at `commit`, which [`RepoRequest::List`]
+    /// answered. `paths` are [`RepoSkill::path`]s.
+    Add {
+        repository: String,
+        commit: String,
+        paths: Vec<String>,
+    },
+    /// Check every skill with a source for what it's moved to: [`crate::Response::Ok`], the
+    /// skills' `update` fields following in [`crate::Event::Skills`].
+    Check,
+    /// Take the update `commit` [`Skill::update`] named for the skill `name`. With `edits`
+    /// [`SkillEditChoice::Ask`] and the skill changed since it was added, answered with
+    /// [`crate::Response::ConfirmSkillReplace`] instead.
+    Update {
+        name: String,
+        commit: String,
+        edits: SkillEditChoice,
+    },
+    /// Pin the skill `name` to its commit, or unpin it.
+    Pin { name: String, pinned: bool },
 }
 
 /// An account whose agent's session commands left out a skill agentZ linked for it.

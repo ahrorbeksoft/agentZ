@@ -276,6 +276,8 @@ impl Server {
             taught_offers: HashMap::default(),
             skill_baselines: HashMap::default(),
             project_skills_tail: None,
+            repo_skills_tail: None,
+            repo_skills_checked_at: None,
             draft_due: HashMap::default(),
             agents_idle_since: HashMap::default(),
             agent_sweep_at: None,

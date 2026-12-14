@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, PopoverMenu, Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
 
+use super::Section;
 use super::SettingsPage;
 use super::render_row;
 use super::skills::join_with_and;
@@ -121,6 +122,9 @@ impl SettingsPage {
         }
         self.skill_error = None;
         self.mcp_server_error = None;
+        if self.section == Section::Skills {
+            self.check_repo_skills(cx);
+        }
         cx.notify();
     }
 

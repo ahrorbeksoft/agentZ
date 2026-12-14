@@ -49,6 +49,9 @@ fn project_skills_come_from_the_copy_and_the_switches_write_it(cx: &mut TestAppC
                 skipped: Vec::new(),
                 kept_off: Vec::new(),
                 not_loaded: Vec::new(),
+                source: None,
+                update: None,
+                edited: false,
             }],
             cx,
         )

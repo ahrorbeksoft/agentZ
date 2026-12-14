@@ -283,6 +283,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::RepoSkills { shared, action },
+            } => self.repo_skill_request(client, id, shared, action),
+            Input::Request {
+                client,
+                id,
                 request: Request::BrowseDirectories { partial_path },
             } => self.spawn_then(
                 async move {
@@ -824,6 +829,9 @@ impl Server {
             request @ (Request::ProjectSkills(_)
             | Request::SetProjectSkills { .. }
             | Request::SetProjectSkillKeptOff { .. }) => self.project_skill_request(request),
+            Request::RepoSkills { .. } => {
+                Err(anyhow!("repository requests are handled separately"))
+            }
             Request::SetInstructions(settings) => {
                 self.set_instructions(settings)?;
                 Ok(Response::Ok)

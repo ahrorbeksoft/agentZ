@@ -71,9 +71,11 @@ impl Server {
 
     /// A source's logins that changed bump their revision, and Codex's near their end are
     /// renewed; a target's Codex copies near their end are asked for again. The
-    /// instructions files are re-read on the same beat, for edits made by hand.
+    /// instructions files are re-read on the same beat, for edits made by hand, and the
+    /// skills' repositories checked once a day.
     pub(crate) fn account_sync_tick(&mut self) {
         self.refresh_instruction_files();
+        self.check_repo_skills_if_due();
         for (agent_id, account) in self.synced_sources() {
             self.watch_login(&agent_id, account);
             self.renew_if_due(&agent_id, account);

@@ -471,6 +471,9 @@ mod tests {
             skipped: Vec::new(),
             kept_off: Vec::new(),
             not_loaded: Vec::new(),
+            source: None,
+            update: None,
+            edited: false,
         }
     }
 

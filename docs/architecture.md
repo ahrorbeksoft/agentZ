@@ -391,7 +391,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `accounts/<agent id>/<account id>/` | server | An agentZ account's home: the agent's login, sessions and own settings files |
 | `accounts/<agent id>/reader/` | server | Where the agent's reader runs, with the settings it runs with |
 | `skills/<name>/` | server | agentZ's skills (Settings › Skills), each linked into every account's skills folder |
-| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
+| `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu), and for one added from a repository where it came from, whether it's pinned, and the update a check offered |
+| `skills-check.json` | server | When the skills' repositories were last checked for updates (once a day) |
+| `test-github/<owner>/<repo>/` | server | Test fixtures for Add from GitHub…: the only repositories the test resolver's `file`-only git can fetch |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
 | `usage-history.json` | server | What Stats' scans read of the agents' history: each history file's identity, where to read on from, and its model calls, kept 92 days; derived, so dropped and rebuilt when its version changes |
@@ -1327,7 +1329,47 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a notice under the turn ("<Agent> made the skill <name>", `ThreadState::made_skills`,
   anchored after the turn's last entry, `agent_view/notices.rs`), with Dismiss
   (`Request::DismissSkill`) and the same Add to agentZ; adopting removes the notice
-  everywhere it was left. With more than one machine, a machine picker with Shared (above)
+  everywhere it was left. Add Skill's fourth item, Add from GitHub…
+  (`settings_page/skills/github.rs`, `server/repo_skill_requests.rs`,
+  `agentz_server::skills::github`; skills-sharing topics 8 A, 9 A), is a dialog in the shell's
+  overlay layer (`SettingsPageEvent::GitHubDialog`, `OverlayKind::GitHubSkills`): typing a
+  repository — `owner/repo[/folder][@ref]` or its GitHub URL, `…/tree/<branch>/<folder>`
+  included, `spec.rs` refusing anything else — lists its skills on a pause or Enter
+  (`Request::RepoSkills { action: RepoRequest::List }`, debounced), grouped by their folder,
+  what agentZ already has greyed, and Add N Skills sends the checked folders with the commit
+  they were listed at (`RepoRequest::Add`), which the server validates against that same
+  commit before it writes. The Add names the repository string that produced the listing —
+  a typed branch or folder included — and typing again throws every checked pick bound to
+  the previous answer away (stale responses dropped by an epoch). The server fetches once
+  into a temporary bare clone
+  (`git clone --bare --filter=blob:none --no-local`, `GIT_TERMINAL_PROMPT=0`, timeouts, only
+  `https` in production so the machine's own git credential helper — never a credential of
+  agentZ's nor a client-named local path — applies; `file` fixtures under
+  `data_dir/test-github` in tests), every spawn piped and output-bounded
+  (`child_process::wait_with_limited_output`, `kill_on_drop`, stderr drained and never
+  surfaced — a credential helper's chatter could carry a token), lists `SKILL.md` folders
+  with `ls-tree -rz -t` and reads bounded `cat-file` blobs by sha — links, `.git`,
+  `.DS_Store` and oversized folders never become
+  files, a `.claude-plugin/marketplace.json` narrows the listing to its plugins' skills —
+  a plugin's explicit `skills` resolved under its `source`, nothing else it holds —
+  all off the server loop, jobs chained on `repo_skills_tail` (a oneshot, so staged file
+  payloads are dropped with each job) so results apply in request
+  order and are re-checked against the skill's source, pin and commit before they write.
+  An added row tags where it came from (`Skill::source`: repo, folder, ref, commit, its
+  tree sha and a `files_hash` of what was added, kept in `skills.json`) with a ⋯ menu —
+  Pin to This Version / Unpin (`RepoRequest::Pin`) and Delete… — where Move to Shared goes.
+  A daily check on the account-sync tick (`skills-check.json`, `check_repo_skills_if_due`)
+  and an opportunistic one on opening Skills or switching its machine (`RepoRequest::Check`,
+  never on a render) compare the folder's tree at the source's ref — a commit alone moving
+  offers nothing — and count how far it moved (`Skill::update`, "Update available · N
+  commits" since the installed commit and an Update button; pinned skills are skipped). Update
+  (`RepoRequest::Update`) names the offered commit exactly — a pinned skill, a stale or
+  never-offered commit, and a client-named revision are refused at the gate — and writes
+  the staged swap through `skills::replace`; a skill whose
+  files differ from what was added — edited by hand, or holding a file a read can't carry
+  (`Skill::edited`) — is never overwritten: the server answers `ConfirmSkillReplace` and the
+  dialog asks Replace or Keep My Changes (`OverlayKind::ReplaceSkill`), Keep detaching the
+  source with no writes. With more than one machine, a machine picker with Shared (above)
   sits in the header.
 - **Settings › MCP Servers** (`settings_page/mcp_servers.rs`, its form in
   `settings_page/mcp_servers/form.rs`, `agentz_server::mcp_servers`,

@@ -78,6 +78,8 @@ struct DialogHost {
     page: Entity<SettingsPage>,
     dialog: Option<(Entity<AccountDialog>, Subscription)>,
     import_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
+    github_dialog: Option<(Entity<AddFromGitHubDialog>, Subscription)>,
+    replace_dialog: Option<(Entity<ReplaceEditedSkillDialog>, Subscription)>,
     _subscription: Subscription,
 }
 
@@ -103,6 +105,22 @@ impl DialogHost {
                     this.import_dialog = Some((dialog.clone(), dismissed));
                     cx.notify();
                 }
+                SettingsPageEvent::GitHubDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.github_dialog = None;
+                        cx.notify();
+                    });
+                    this.github_dialog = Some((dialog.clone(), dismissed));
+                    cx.notify();
+                }
+                SettingsPageEvent::ReplaceSkillDialog(dialog) => {
+                    let dismissed = cx.subscribe(dialog, |this, _, _: &DismissEvent, cx| {
+                        this.replace_dialog = None;
+                        cx.notify();
+                    });
+                    this.replace_dialog = Some((dialog.clone(), dismissed));
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -110,38 +128,46 @@ impl DialogHost {
             page,
             dialog: None,
             import_dialog: None,
+            github_dialog: None,
+            replace_dialog: None,
             _subscription: subscription,
         }
     }
 }
 
+fn modal_layer<V: Render>(dialog: &Entity<V>) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .occlude()
+        .child(dialog.clone())
+}
+
 impl Render for DialogHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let modal = |dialog: &Entity<ImportSkillsDialog>| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .occlude()
-                .child(dialog.clone())
-        };
         div()
             .size_full()
             .relative()
             .child(self.page.clone())
-            .children(self.dialog.as_ref().map(|(dialog, _)| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .occlude()
-                    .child(dialog.clone())
-            }))
-            .children(self.import_dialog.as_ref().map(|(dialog, _)| modal(dialog)))
+            .children(self.dialog.as_ref().map(|(dialog, _)| modal_layer(dialog)))
+            .children(
+                self.import_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog)),
+            )
+            .children(
+                self.github_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog)),
+            )
+            .children(
+                self.replace_dialog
+                    .as_ref()
+                    .map(|(dialog, _)| modal_layer(dialog)),
+            )
     }
 }
 

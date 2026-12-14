@@ -94,6 +94,7 @@ use rows::{
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
 pub(crate) use skills::ImportSkillsDialog;
+pub(crate) use skills::{AddFromGitHubDialog, ReplaceEditedSkillDialog};
 
 const KEY_CONTEXT: &str = "SettingsPage";
 const ACCOUNT_RENAME_KEY_CONTEXT: &str = "AccountRename";
@@ -162,6 +163,10 @@ pub enum SettingsPageEvent {
     OpenDialog(Entity<AccountDialog>),
     /// Show Add Skill's Import from Agents… dialog, in the shell's modal layer.
     ImportDialog(Entity<skills::ImportSkillsDialog>),
+    /// Show Add Skill's Add from GitHub… dialog, in the shell's overlay layer.
+    GitHubDialog(Entity<skills::AddFromGitHubDialog>),
+    /// Ask Replace or Keep for an edited skill's update, in the shell's overlay layer.
+    ReplaceSkillDialog(Entity<skills::ReplaceEditedSkillDialog>),
     /// Show a project's Choose icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.
@@ -532,6 +537,9 @@ impl SettingsPage {
         if section == Section::General {
             self.read_keep_running(cx);
             self.read_terminal_shells(cx);
+        }
+        if section == Section::Skills {
+            self.check_repo_skills(cx);
         }
         self.sync_storage_watch(cx);
         self.sync_network_watch(cx);
