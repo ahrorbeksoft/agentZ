@@ -480,10 +480,14 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            // Moves are only heard over the input, so leaving it ends a chip's hover.
+            // Moves are only heard over the input, so leaving it ends a chip's or hint's hover.
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !hovered && this.hovered_chip.take().is_some() {
-                    cx.notify();
+                if !hovered {
+                    let chip = this.hovered_chip.take().is_some();
+                    let hint = std::mem::take(&mut this.hint_hovered);
+                    if chip || hint {
+                        cx.notify();
+                    }
                 }
             }))
             .on_scroll(cx.listener(Self::on_scroll_wheel))
