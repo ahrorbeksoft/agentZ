@@ -4,7 +4,7 @@
 
 use gpui::{Context, Window};
 
-use super::{MainView, Shell, ThreadView};
+use super::{MainView, Shell, ThreadView, UsageSheet};
 use crate::web_routes::Route;
 use crate::web_transfer::Transfer;
 
@@ -89,6 +89,26 @@ mod history {
             log::warn!("couldn't show {path} in the address bar: {error:?}");
         }
     }
+
+    /// Signals `index.html` once the initial route is mounted so the per-page loading skeleton
+    /// cross-fades straight into the target page without flashing an intermediate empty state.
+    pub(super) fn mark_ready() {
+        thread_local! {
+            static SIGNALED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        }
+        if SIGNALED.with(|signaled| signaled.replace(true)) {
+            return;
+        }
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if let Some(root) = window.document().and_then(|doc| doc.document_element()) {
+            root.set_attribute("data-agentz-ready", "1").ok();
+        }
+        if let Ok(event) = web_sys::Event::new("agentz-ready") {
+            window.dispatch_event(&event).ok();
+        }
+    }
 }
 
 /// How long the page waits for the thread it was opened at to arrive with its machine.
@@ -138,6 +158,11 @@ impl Shell {
     fn route(&self) -> Route {
         if self.settings_page.is_some() {
             Route::Settings
+        } else if let Some((sheet, _)) = &self.usage_sheet {
+            match sheet {
+                UsageSheet::Usage(_) => Route::Usage,
+                UsageSheet::Stats(_) => Route::Stats,
+            }
         } else if self.view == MainView::Workspaces {
             Route::Workspaces
         } else {
@@ -150,9 +175,14 @@ impl Shell {
             Route::Thread(thread) => self.open_thread(thread, window, cx),
             Route::Workspaces => self.set_view(MainView::Workspaces, window, cx),
             Route::Settings => self.open_settings(&crate::OpenSettings, window, cx),
+            Route::Usage => self.open_usage(&crate::OpenUsage, window, cx),
+            Route::Stats => self.open_stats(&crate::OpenStats, window, cx),
             Route::Home => {
                 if self.settings_page.is_some() {
                     self.close_settings(window, cx);
+                }
+                if self.usage_sheet.is_some() {
+                    self.close_usage_sheet(window, cx);
                 }
                 self.set_view(MainView::Agents, window, cx);
             }
@@ -167,7 +197,9 @@ impl Shell {
         if let Some((opened_at, asked_at)) = history::OPENED_AT.with(|opened| *opened.borrow()) {
             let arrived = match opened_at {
                 Route::Thread(thread) => self.thread(thread, cx).is_some(),
-                Route::Home | Route::Workspaces | Route::Settings => true,
+                Route::Home | Route::Workspaces | Route::Settings | Route::Usage | Route::Stats => {
+                    true
+                }
             };
             // It wins over the new thread the app opens as it starts, until it's clearly not
             // coming.
@@ -177,7 +209,8 @@ impl Shell {
             }
             if arrived && !gave_up {
                 cx.defer_in(window, move |this, window, cx| {
-                    this.show_route(opened_at, window, cx)
+                    this.show_route(opened_at, window, cx);
+                    history::mark_ready();
                 });
                 return;
             }
@@ -185,6 +218,7 @@ impl Shell {
                 return;
             }
         }
+        history::mark_ready();
         let path = route.path();
         let previous = history::SHOWN.with(|shown| shown.borrow().clone());
         let title = match route {
@@ -194,6 +228,8 @@ impl Shell {
             ),
             Route::Workspaces => "Workspaces · agentZ".to_string(),
             Route::Settings => "Settings · agentZ".to_string(),
+            Route::Usage => "Usage · agentZ".to_string(),
+            Route::Stats => "Stats · agentZ".to_string(),
             Route::Home => "agentZ".to_string(),
         };
         // A thread's title comes once its first message is answered.

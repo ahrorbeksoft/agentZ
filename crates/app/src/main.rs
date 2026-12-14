@@ -85,7 +85,6 @@ mod usage_limits;
 mod usage_stats;
 mod usage_timeline;
 mod usage_view;
-mod waiting_list;
 #[cfg(target_family = "wasm")]
 mod web_fonts;
 #[cfg(target_family = "wasm")]
@@ -217,7 +216,6 @@ fn init_for_test(cx: &mut App) {
     agent_icons::init(cx);
     text_input::init(cx);
     artifacts_list::init(cx);
-    waiting_list::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
     elicitation_card::init(cx);
@@ -339,7 +337,11 @@ fn main() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();
-    let platform = std::rc::Rc::new(gpui_web::WebPlatform::new(false));
+    let platform = std::rc::Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
+        false,
+        gpui_web::WebBackendPreference::default(),
+        gpui_web::CanvasFontFallback::All,
+    ));
     let http_client = Arc::new(platform.fetch_http_client());
     run(gpui::Application::with_platform(platform), http_client);
 }
@@ -363,7 +365,6 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             text_input::init(cx);
             project_switcher::init(cx);
             artifacts_list::init(cx);
-            waiting_list::init(cx);
             new_thread_modal::init(cx);
             new_space_picker::init(cx);
             branch_picker::init(cx);

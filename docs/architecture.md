@@ -5337,10 +5337,11 @@ leaves out): what works, how each was tried, and what's left out and why.
   release-fast`; a dev profile reads its fonts, icons and themes from the checkout),
   `wasm-bindgen --target web` of the version in `Cargo.lock`, `wasm-opt -O` (binaryen,
   required for `release-web`; never `-Os` or `-Oz`, speed before size), and
-  `site/web/index.html` with the icon, into `target/web`. tree-sitter's C
-  core is compiled for wasm by clang (Apple's targets wasm32) and archived with LLVM's `ar`
-  (`rustup component add llvm-tools`): Apple's `ar` writes no symbol index for wasm objects,
-  and the link then finds none of its functions.
+  `site/web/index.html`, `site/web/sw.js` and `_headers` with content-hashed JS/WASM
+  filenames into `target/web`. `index.html` paints a route- and sidebar-aware app-shell
+  skeleton using the colors `app_settings.rs` persists in `localStorage` (`agentZ:web-theme`)
+  and cross-fades it out once GPUI's canvas paints, while `sw.js` and Cache Storage cache the
+  immutable assets and decompressed WASM module across refreshes.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
   agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. `.github/workflows/web.yml`
   publishes it after each GitHub release (the release workflow calls it) or when run by hand,

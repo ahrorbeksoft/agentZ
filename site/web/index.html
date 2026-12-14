@@ -7,45 +7,94 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <!-- Installed as an app, its window gets the keys a tab leaves to the browser (⌘N, ⌘T, ⌘W). -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#282c33" />
+    <meta name="theme-color" content="#131417" />
     <script>
-      // Apply the user's saved theme colors synchronously before first paint so the loading
-      // screen matches their chosen theme with no flash.
+      // Apply the user's saved theme colors, sidebar visibility and route synchronously before
+      // first paint so the app-shell skeleton matches the rendered app with zero layout shift.
       (function () {
         const root = document.documentElement;
+        const parts = location.pathname.split("/").filter(Boolean);
+        let route = "home";
+        if (parts.length === 1 && parts[0] === "workspaces") {
+          route = "workspaces";
+        } else if (parts.length === 1 && parts[0] === "settings") {
+          route = "settings";
+        } else if (parts.length === 1 && (parts[0] === "usage" || parts[0] === "stats")) {
+          route = "sheet";
+        } else if (parts.length === 2 && /^\d+$/.test(parts[1])) {
+          route = "thread";
+        }
+        root.dataset.route = route;
+
+        const set = (name, value) => {
+          if (typeof value === "string" && value) root.style.setProperty(name, value);
+        };
+        const setThemeColor = (value) => {
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta && typeof value === "string" && value) meta.setAttribute("content", value);
+        };
+
         try {
           const saved = JSON.parse(localStorage.getItem("agentZ:web-theme") || "null");
           if (saved && saved.bg) {
-            root.style.setProperty("--bg", saved.bg);
-            if (saved.fg) root.style.setProperty("--fg", saved.fg);
-            if (saved.muted) root.style.setProperty("--muted", saved.muted);
-            if (saved.accent) root.style.setProperty("--accent", saved.accent);
+            set("--bg", saved.bg);
+            set("--title-bar", saved.titleBar || saved.panel || saved.bg);
+            set("--panel", saved.panel || saved.bg);
+            set("--editor", saved.editor || saved.bg);
+            set("--surface", saved.surface || saved.panel || saved.bg);
+            set("--border", saved.border);
+            set("--composer-border", saved.composerBorder || saved.border);
+            set("--fg", saved.fg);
+            set("--muted", saved.muted);
+            set("--accent", saved.accent);
             if (saved.appearance === "light" || saved.appearance === "dark") {
               root.style.colorScheme = saved.appearance;
             }
-            const meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute("content", saved.bg);
+            if (saved.sidebarHidden) {
+              root.dataset.sidebar = "hidden";
+            }
+            setThemeColor(saved.titleBar || saved.bg);
             return;
           }
         } catch (_) {}
+
         if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
-          root.style.setProperty("--bg", "#fafafa");
-          root.style.setProperty("--fg", "#242529");
-          root.style.setProperty("--muted", "#5c5f6a");
-          root.style.setProperty("--accent", "#5c78e2");
+          set("--bg", "#f1efe9");
+          set("--title-bar", "#f1efe9");
+          set("--panel", "#f1efe9");
+          set("--editor", "#f9f8f5");
+          set("--surface", "#ffffff");
+          set("--border", "rgba(28, 27, 24, 0.11)");
+          set("--composer-border", "rgba(28, 27, 24, 0.14)");
+          set("--fg", "#1c1b18");
+          set("--muted", "#6d6a62");
+          set("--accent", "#3b6ce2");
           root.style.colorScheme = "light";
-          const meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute("content", "#fafafa");
+          setThemeColor("#f1efe9");
         }
       })();
     </script>
     <style>
       :root {
-        --bg: #282c33;
-        --fg: #dce0e5;
+        --bg: #131417;
+        --title-bar: #131417;
+        --panel: #131417;
+        --editor: #191b1f;
+        --surface: #232730;
+        --border: rgba(241, 243, 247, 0.08);
+        --composer-border: rgba(241, 243, 247, 0.12);
+        --fg: #f1f3f7;
         --muted: #8b93a1;
-        --accent: #74ade8;
+        --accent: #6aa2ff;
+        --sk-fill: color-mix(in srgb, var(--fg) 7.5%, transparent);
+        --sk-fill-strong: color-mix(in srgb, var(--fg) 12%, transparent);
         color-scheme: dark;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
       }
 
       html,
@@ -63,53 +112,424 @@
       }
 
       #loader {
-        position: absolute;
+        position: fixed;
         inset: 0;
+        z-index: 10;
         display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 140ms ease-out;
+      }
+
+      #loader.ready {
+        opacity: 0;
+      }
+
+      /* Top title bar: 40px (matches TITLE_BAR_HEIGHT). */
+      .sk-titlebar {
+        position: relative;
+        height: 40px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px 0 8px;
+        background: var(--title-bar);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-progress {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 2px;
+        overflow: hidden;
+      }
+
+      .sk-progress-bar {
+        width: 28%;
+        height: 100%;
+        background: var(--accent);
+        opacity: 0.85;
+        animation: agentz-slide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      .sk-spacer {
+        flex: 1;
+      }
+
+      /* Shell body under the 40px title bar. */
+      .sk-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        position: relative;
+      }
+
+      /* Sidebar: 290px (matches SIDEBAR_WIDTH). */
+      .sk-sidebar {
+        width: 290px;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+      }
+
+      html[data-sidebar="hidden"] .sk-sidebar {
+        display: none;
+      }
+
+      /* Sidebar search header: 36px (matches TOOLBAR_HEIGHT). */
+      .sk-sidebar-head {
+        height: 36px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px 0 6px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-sidebar-list {
+        flex: 1;
+        min-height: 0;
+        padding: 12px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        overflow: hidden;
+      }
+
+      .sk-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .sk-row {
+        height: 30px;
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      /* Sidebar foot: 44px (matches render_sidebar_foot). */
+      .sk-sidebar-foot {
+        height: 44px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px;
+        border-top: 1px solid var(--border);
+      }
+
+      /* Main pane beside sidebar. */
+      .sk-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--editor);
+      }
+
+      /* Thread toolbar: 36px (matches TOOLBAR_HEIGHT). */
+      .sk-toolbar {
+        height: 36px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 8px;
+        background: var(--title-bar);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-thread-area {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        container-name: sk-main;
+        container-type: inline-size;
+      }
+
+      .sk-thread-col {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* Conversation skeleton (shown on /<machine>/<id>). */
+      .sk-convo {
+        flex: 1;
+        min-height: 0;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        padding: 24px 20px;
+        overflow: hidden;
+      }
+
+      html[data-route="thread"] .sk-convo {
+        display: flex;
+      }
+
+      .sk-convo-inner {
+        width: 100%;
+        max-width: 736px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      .sk-msg-user {
+        align-self: flex-end;
+        width: min(360px, 68%);
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: var(--sk-fill);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .sk-msg-agent {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 0 4px;
+      }
+
+      /* Composer wrapper at bottom of a thread: 16px sides, 12px bottom, max 736px. */
+      .sk-thread-composer {
+        display: none;
+        justify-content: center;
+        padding: 0 16px 12px;
+        flex: none;
+      }
+
+      html[data-route="thread"] .sk-thread-composer {
+        display: flex;
+      }
+
+      /* Home / new-thread view: centered max 680px (matches NEW_THREAD_WIDTH). */
+      .sk-home {
+        flex: 1;
+        min-height: 0;
+        display: none;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 16px;
-        padding: 1rem;
-        text-align: center;
-        pointer-events: none;
+        padding: 0 16px;
       }
 
-      #loader-mark {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        opacity: 0.92;
+      html[data-route="home"] .sk-home,
+      html[data-route="settings"] .sk-home,
+      html[data-route="sheet"] .sk-home {
+        display: flex;
       }
 
-      #loader-track {
-        width: 144px;
-        height: 3px;
-        border-radius: 999px;
+      .sk-home-inner {
+        width: 100%;
+        max-width: 680px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      .sk-composer-card {
+        width: 100%;
+        max-width: 736px;
+        padding: 8px;
+        border-radius: 16px;
+        border: 1px solid var(--composer-border);
+        background: var(--surface);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .sk-composer-input {
+        min-height: 44px;
+        padding: 6px 8px;
+        display: flex;
+        align-items: flex-start;
+      }
+
+      .sk-composer-foot {
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .sk-composer-left {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* Docked right thread panel: 280px (matches INSPECTOR_WIDTH), inline >= 840px. */
+      .sk-inspector {
+        width: 280px;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border-left: 1px solid var(--border);
+      }
+
+      @container sk-main (max-width: 839px) {
+        .sk-inspector {
+          display: none;
+        }
+      }
+
+      .sk-inspector-body {
+        flex: 1;
+        padding: 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
         overflow: hidden;
-        background: color-mix(in srgb, var(--fg) 14%, transparent);
       }
 
-      #loader-bar {
-        width: 42%;
-        height: 100%;
+      .sk-inspector-foot {
+        padding: 12px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      /* Workspaces route hides the thread chrome and shows a calm workspace canvas. */
+      html[data-route="workspaces"] .sk-toolbar,
+      html[data-route="workspaces"] .sk-inspector {
+        display: none;
+      }
+
+      /* Settings route shows the modal sheet centered over the shell. */
+      .sk-settings-backdrop {
+        display: none;
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.32);
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+
+      html[data-route="settings"] .sk-settings-backdrop,
+      html[data-route="sheet"] .sk-settings-backdrop {
+        display: flex;
+      }
+
+      html[data-route="sheet"] .sk-settings-nav {
+        display: none;
+      }
+
+      .sk-settings-sheet {
+        width: min(1020px, 100%);
+        height: min(740px, 100%);
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--editor);
+        display: flex;
+        overflow: hidden;
+      }
+
+      .sk-settings-nav {
+        width: 220px;
+        flex: none;
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+        padding: 16px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .sk-settings-content {
+        flex: 1;
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* Skeleton primitives. */
+      .sk {
+        border-radius: 6px;
+        background: var(--sk-fill);
+        animation: agentz-pulse 1.6s ease-in-out infinite;
+      }
+
+      .sk-strong {
+        background: var(--sk-fill-strong);
+      }
+
+      .sk-circle {
         border-radius: 999px;
-        background: var(--accent);
-        animation: agentz-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        flex: none;
+      }
+
+      .sk-tabs {
+        width: 148px;
+        height: 24px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--sk-fill);
+      }
+
+      /* Error overlay if WebAssembly fails to boot. */
+      #error-box {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--bg);
+        text-align: center;
+      }
+
+      #loader.error .sk-progress {
+        display: none;
+      }
+
+      #loader.error ~ #error-box {
+        display: flex;
+      }
+
+      #error-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        max-width: 360px;
       }
 
       #status {
         margin: 0;
         font-size: 13px;
-        color: var(--muted);
-      }
-
-      #loader.error #loader-track {
-        display: none;
-      }
-
-      #loader.error #status {
         color: var(--fg);
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
       }
 
       @keyframes agentz-slide {
@@ -117,21 +537,31 @@
           transform: translateX(-110%);
         }
         100% {
-          transform: translateX(350%);
+          transform: translateX(420%);
+        }
+      }
+
+      @keyframes agentz-pulse {
+        0%,
+        100% {
+          opacity: 0.55;
+        }
+        50% {
+          opacity: 1;
         }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #loader-bar {
-          width: 100%;
-          opacity: 0.6;
+        .sk,
+        .sk-progress-bar {
           animation: none;
+        }
+        #loader {
+          transition: none;
         }
       }
 
-      /* The app's canvas covers the page once it starts, and GPUI's web platform adds a
-         message of its own when the browser has no graphics for it. */
-      body:has(> canvas) #loader,
+      /* GPUI's web platform adds a <p> message when the browser lacks graphics support. */
       body:has(> p) #loader {
         display: none;
       }
@@ -139,15 +569,191 @@
   </head>
   <body>
     <div id="loader" role="status" aria-live="polite">
-      <img id="loader-mark" src="/icon.svg" alt="" width="44" height="44" />
-      <div id="loader-track" aria-hidden="true"><div id="loader-bar"></div></div>
-      <p id="status">Loading agentZ…</p>
+      <span id="sr-status" class="sr-only">Loading agentZ…</span>
+      <header class="sk-titlebar" aria-hidden="true">
+        <div class="sk" style="width: 24px; height: 24px"></div>
+        <div class="sk" style="width: 112px; height: 24px"></div>
+        <div class="sk-spacer"></div>
+        <div class="sk-tabs"></div>
+        <div class="sk-progress"><div class="sk-progress-bar"></div></div>
+      </header>
+
+      <div class="sk-body" aria-hidden="true">
+        <aside class="sk-sidebar">
+          <div class="sk-sidebar-head">
+            <div class="sk" style="flex: 1; height: 26px"></div>
+            <div class="sk" style="width: 24px; height: 24px"></div>
+          </div>
+          <div class="sk-sidebar-list">
+            <div class="sk-group">
+              <div class="sk sk-strong" style="width: 84px; height: 11px; margin: 0 8px 4px"></div>
+              <div class="sk-row">
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+                <div class="sk" style="flex: 1; height: 12px"></div>
+                <div class="sk" style="width: 22px; height: 10px"></div>
+              </div>
+              <div class="sk-row">
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+                <div class="sk" style="width: 72%; height: 12px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 18px; height: 10px"></div>
+              </div>
+              <div class="sk-row">
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+                <div class="sk" style="width: 58%; height: 12px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 20px; height: 10px"></div>
+              </div>
+            </div>
+            <div class="sk-group">
+              <div class="sk sk-strong" style="width: 102px; height: 11px; margin: 0 8px 4px"></div>
+              <div class="sk-row">
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+                <div class="sk" style="width: 68%; height: 12px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 20px; height: 10px"></div>
+              </div>
+              <div class="sk-row">
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+                <div class="sk" style="width: 80%; height: 12px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 18px; height: 10px"></div>
+              </div>
+            </div>
+          </div>
+          <div class="sk-sidebar-foot">
+            <div class="sk" style="width: 86px; height: 28px; border-radius: 7px"></div>
+            <div class="sk" style="width: 74px; height: 28px; border-radius: 7px"></div>
+          </div>
+        </aside>
+
+        <main class="sk-main">
+          <div class="sk-toolbar">
+            <div class="sk" style="width: 88px; height: 18px"></div>
+            <div class="sk sk-strong" style="width: 176px; height: 18px"></div>
+            <div class="sk-spacer"></div>
+            <div class="sk" style="width: 24px; height: 24px"></div>
+            <div class="sk" style="width: 24px; height: 24px"></div>
+          </div>
+
+          <div class="sk-thread-area">
+            <div class="sk-thread-col">
+              <div class="sk-convo">
+                <div class="sk-convo-inner">
+                  <div class="sk-msg-user">
+                    <div class="sk sk-strong" style="width: 88%; height: 12px"></div>
+                    <div class="sk" style="width: 54%; height: 12px"></div>
+                  </div>
+                  <div class="sk-msg-agent">
+                    <div class="sk sk-strong" style="width: 94%; height: 12px"></div>
+                    <div class="sk" style="width: 86%; height: 12px"></div>
+                    <div class="sk" style="width: 78%; height: 12px"></div>
+                    <div class="sk" style="width: 48%; height: 12px"></div>
+                  </div>
+                  <div class="sk-msg-user" style="width: min(260px, 52%)">
+                    <div class="sk sk-strong" style="width: 82%; height: 12px"></div>
+                  </div>
+                  <div class="sk-msg-agent">
+                    <div class="sk sk-strong" style="width: 90%; height: 12px"></div>
+                    <div class="sk" style="width: 66%; height: 12px"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sk-thread-composer">
+                <div class="sk-composer-card">
+                  <div class="sk-composer-input">
+                    <div class="sk" style="width: 160px; height: 12px"></div>
+                  </div>
+                  <div class="sk-composer-foot">
+                    <div class="sk-composer-left">
+                      <div class="sk" style="width: 24px; height: 24px"></div>
+                      <div class="sk" style="width: 128px; height: 24px"></div>
+                      <div class="sk" style="width: 64px; height: 24px"></div>
+                    </div>
+                    <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sk-home">
+                <div class="sk-home-inner">
+                  <div class="sk sk-strong" style="width: 220px; height: 24px; align-self: center"></div>
+                  <div class="sk-composer-card">
+                    <div class="sk-composer-input">
+                      <div class="sk" style="width: 170px; height: 12px"></div>
+                    </div>
+                    <div class="sk-composer-foot">
+                      <div class="sk-composer-left">
+                        <div class="sk" style="width: 24px; height: 24px"></div>
+                        <div class="sk" style="width: 128px; height: 24px"></div>
+                        <div class="sk" style="width: 64px; height: 24px"></div>
+                      </div>
+                      <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="sk-inspector">
+              <div class="sk-inspector-body">
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 68px; height: 10px; margin-bottom: 4px"></div>
+                  <div class="sk" style="width: 82%; height: 14px"></div>
+                  <div class="sk" style="width: 60%; height: 12px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 52px; height: 10px; margin-bottom: 4px"></div>
+                  <div class="sk" style="width: 74%; height: 14px"></div>
+                  <div class="sk" style="width: 50%; height: 12px"></div>
+                </div>
+                <div class="sk-group">
+                  <div class="sk sk-strong" style="width: 64px; height: 10px; margin-bottom: 4px"></div>
+                  <div class="sk" style="width: 88%; height: 14px"></div>
+                </div>
+              </div>
+              <div class="sk-inspector-foot">
+                <div class="sk" style="width: 96px; height: 11px"></div>
+                <div class="sk" style="width: 100%; height: 6px; border-radius: 999px"></div>
+              </div>
+            </aside>
+          </div>
+        </main>
+
+        <div class="sk-settings-backdrop">
+          <div class="sk-settings-sheet">
+            <div class="sk-settings-nav">
+              <div class="sk sk-strong" style="width: 84px; height: 14px; margin-bottom: 6px"></div>
+              <div class="sk" style="width: 100%; height: 28px"></div>
+              <div class="sk" style="width: 100%; height: 28px"></div>
+              <div class="sk" style="width: 100%; height: 28px"></div>
+              <div class="sk" style="width: 100%; height: 28px"></div>
+            </div>
+            <div class="sk-settings-content">
+              <div class="sk sk-strong" style="width: 140px; height: 20px"></div>
+              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
+              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
+              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <div id="error-box" role="alert">
+      <div id="error-card">
+        <img src="/icon.svg" alt="" width="40" height="40" style="border-radius: 10px" />
+        <p id="status">agentZ couldn't start in this browser.</p>
+      </div>
+    </div>
+
     <noscript>agentZ needs JavaScript to load its WebAssembly module.</noscript>
     <script type="module">
       import start from "/__AGENTZ_JS__";
 
       const loader = document.querySelector("#loader");
+      const srStatus = document.querySelector("#sr-status");
       const status = document.querySelector("#status");
       const BUILD_HASH = "__BUILD_HASH__";
       const WASM_CACHE = `agentz-wasm-${BUILD_HASH}`;
@@ -156,6 +762,60 @@
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
+
+      // Fade the skeleton out only after GPUI mounts its <canvas> and signals that the
+      // target route has opened (with a safety timeout if a paired machine is offline),
+      // preventing any blank flash or jump from an empty home state.
+      let hasCanvas = false;
+      let hasRoute = document.documentElement.dataset.agentzReady === "1";
+      let fallbackTimer = null;
+
+      function dismissSkeleton() {
+        if (!loader || loader.classList.contains("ready")) return;
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            loader.classList.add("ready");
+            const remove = () => loader.remove();
+            if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+              remove();
+            } else {
+              loader.addEventListener("transitionend", remove, { once: true });
+              setTimeout(remove, 250);
+            }
+          });
+        });
+      }
+
+      function maybeDismiss() {
+        if (hasCanvas && hasRoute) {
+          dismissSkeleton();
+        }
+      }
+
+      window.addEventListener(
+        "agentz-ready",
+        () => {
+          hasRoute = true;
+          maybeDismiss();
+        },
+        { once: true },
+      );
+
+      const observer = new MutationObserver(() => {
+        if (document.querySelector("body > canvas")) {
+          observer.disconnect();
+          hasCanvas = true;
+          maybeDismiss();
+          if (!hasRoute) {
+            fallbackTimer = setTimeout(dismissSkeleton, 3000);
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true });
 
       async function pruneOldWasmCaches() {
         if (!("caches" in window)) return;
@@ -177,7 +837,7 @@
             const cache = await caches.open(WASM_CACHE);
             const cached = await cache.match(WASM_CACHE_KEY);
             if (cached) {
-              status.textContent = "Starting agentZ…";
+              srStatus.textContent = "Starting agentZ…";
               pruneOldWasmCaches().catch(() => {});
               return cached;
             }
@@ -188,7 +848,7 @@
         if (!response.ok) {
           throw new Error(`__AGENTZ_WASM__: ${response.status}`);
         }
-        status.textContent = "Starting agentZ…";
+        srStatus.textContent = "Starting agentZ…";
         const unpacked = response.body.pipeThrough(new DecompressionStream("gzip"));
         const headers = { "Content-Type": "application/wasm" };
 
@@ -206,6 +866,7 @@
 
       start({ module_or_path: moduleResponse() }).catch((error) => {
         console.error(error);
+        observer.disconnect();
         loader.classList.add("error");
         status.textContent = "agentZ couldn't start in this browser.";
       });

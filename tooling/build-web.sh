@@ -10,9 +10,8 @@
 # `wasm-opt -O` optimize the module, which makes it faster and smaller; `--profile
 # release-fast` rebuilds quicker and skips wasm-opt unless it's installed. A dev profile won't
 # do: debug builds read their fonts, icons and themes from the checkout, which a browser
-# doesn't have. Needs the wasm32-unknown-unknown target (`rustup target add`), a clang that
-# targets wasm32 (Apple's does), LLVM's ar (`rustup component add llvm-tools`, or one on the
-# PATH), wasm-bindgen-cli of the version in Cargo.lock (`cargo install wasm-bindgen-cli
+# doesn't have. Needs the wasm32-unknown-unknown target (`rustup target add`),
+# wasm-bindgen-cli of the version in Cargo.lock (`cargo install wasm-bindgen-cli
 # --version <version>`) and binaryen's wasm-opt (`brew install binaryen`, or `apt install
 # binaryen`).
 set -eu
@@ -48,48 +47,7 @@ if ! command -v wasm-opt >/dev/null; then
     echo "wasm-opt isn't installed: the module goes unoptimized by it" >&2
 fi
 
-# tree-sitter's C core is compiled for wasm. Apple's ar writes no symbol index for wasm
-# objects, and the linker then finds none of its functions.
-if [ -z "${AR_wasm32_unknown_unknown:-}" ]; then
-    if command -v llvm-ar >/dev/null; then
-        AR_wasm32_unknown_unknown=llvm-ar
-    else
-        host=$(rustc -vV | sed -n 's/^host: //p')
-        AR_wasm32_unknown_unknown="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-ar"
-        [ -x "$AR_wasm32_unknown_unknown" ] || {
-            echo "LLVM's ar is needed: rustup component add llvm-tools" >&2
-            exit 1
-        }
-    fi
-    export AR_wasm32_unknown_unknown
-fi
-
-# The grammars for code blocks are C too, compiled against the headers tree-sitter gives for
-# wasm32-unknown-unknown, which has no libc; its core supplies the functions they call, and
-# tooling/web/wasm-libc.h the one some scanners call that the headers leave out. Grammar
-# crates built by older tree-sitter CLIs also compile a libc of their own from
-# tree-sitter-language's `wasm-src`, which now stops the build with an error, so its metadata is
-# given here with empty files in its place (Cargo's override of a `links` build script).
-headers=$(cargo metadata --format-version 1 --locked | python3 -I -c '
-import json, os, sys
-for package in json.load(sys.stdin)["packages"]:
-    if package["name"] == "tree-sitter-language":
-        print(os.path.join(os.path.dirname(package["manifest_path"]), "wasm", "include"))
-        break
-')
-[ -d "$headers" ] || {
-    echo "tree-sitter's wasm headers weren't found (tree-sitter-language/wasm/include)" >&2
-    exit 1
-}
-# The checkout's path may have spaces, so the flags are quoted as a shell would.
-export CC_SHELL_ESCAPED_FLAGS=1
-export CFLAGS_wasm32_unknown_unknown="${CFLAGS_wasm32_unknown_unknown:-} -isystem '$headers' \
-    -include '$PWD/tooling/web/wasm-libc.h'"
-language=target.wasm32-unknown-unknown.tree-sitter-language
-
-cargo build --target wasm32-unknown-unknown -p app --bin agentz --profile "$profile" \
-    --config "$language.wasm-headers='$headers'" \
-    --config "$language.wasm-src='$PWD/tooling/web/tree-sitter-wasm-src'"
+cargo build --target wasm32-unknown-unknown -p app --bin agentz --profile "$profile"
 
 out=target/web
 rm -rf "$out"

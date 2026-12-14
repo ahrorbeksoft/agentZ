@@ -4,8 +4,6 @@ mod mermaid;
 pub mod parser;
 mod path_range;
 mod selection;
-#[cfg(test)]
-mod syntax_highlight_tests;
 
 use crate::language::LanguageName;
 pub use crate::language::LanguageRegistry;

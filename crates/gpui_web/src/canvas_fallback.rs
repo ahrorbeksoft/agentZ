@@ -24,6 +24,8 @@ pub enum CanvasFontFallback {
     Emoji,
     /// Also allow approximate independent rendering of eligible horizontal CJK text.
     EmojiAndCjk,
+    /// Allow browser system-font fallback for any non-ASCII grapheme missing from loaded fonts.
+    All,
 }
 
 impl CanvasFontFallback {
@@ -32,8 +34,13 @@ impl CanvasFontFallback {
         match self {
             Self::Disabled => false,
             Self::Emoji => is_emoji,
-            Self::EmojiAndCjk => true,
+            Self::EmojiAndCjk | Self::All => true,
         }
+    }
+
+    #[cfg(any(target_family = "wasm", test))]
+    pub(crate) fn allows_any_missing(self) -> bool {
+        matches!(self, Self::All)
     }
 }
 
@@ -255,7 +262,12 @@ mod tests {
                 "{grapheme:?}",
             );
             assert!(CanvasFontFallback::EmojiAndCjk.allows(fallback.is_emoji));
+            assert!(CanvasFontFallback::All.allows(fallback.is_emoji));
         }
+        assert!(!CanvasFontFallback::Disabled.allows_any_missing());
+        assert!(!CanvasFontFallback::Emoji.allows_any_missing());
+        assert!(!CanvasFontFallback::EmojiAndCjk.allows_any_missing());
+        assert!(CanvasFontFallback::All.allows_any_missing());
     }
 
     #[test]

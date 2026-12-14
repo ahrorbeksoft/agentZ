@@ -663,8 +663,6 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
         Ok(theme) => {
             let theme =
                 crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
-            #[cfg(target_family = "wasm")]
-            save_web_loading_theme(&theme, is_dark);
             let (theme, picture_changed) = window_background::apply(theme, settings, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
@@ -674,32 +672,42 @@ fn apply_theme(settings: &AppSettings, cx: &mut App) {
             } else if picture_changed {
                 cx.refresh_windows();
             }
+            #[cfg(target_family = "wasm")]
+            save_web_loading_theme(cx, is_dark, settings.is_sidebar_hidden);
         }
         Err(error) => log::error!("{error:#}"),
     }
 }
 
-/// Persists the resolved theme colors to `localStorage` so `index.html` paints the loading
-/// screen in the user's selected theme before the WebAssembly module finishes starting.
+/// Persists the resolved theme colors and sidebar state to `localStorage` so `index.html`
+/// paints a matching app-shell skeleton before the WebAssembly module finishes starting.
 #[cfg(target_family = "wasm")]
-fn save_web_loading_theme(theme: &theme::Theme, is_dark: bool) {
-    let hex = |color: gpui::Hsla| {
+fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
+    let channel = |value: f32| (value * 255.).round().clamp(0., 255.) as u8;
+    let css = |color: gpui::Hsla| {
         let rgba = color.to_rgb();
-        format!(
-            "#{:02x}{:02x}{:02x}",
-            (rgba.r * 255.).round().clamp(0., 255.) as u8,
-            (rgba.g * 255.).round().clamp(0., 255.) as u8,
-            (rgba.b * 255.).round().clamp(0., 255.) as u8,
-        )
+        let (r, g, b) = (channel(rgba.r), channel(rgba.g), channel(rgba.b));
+        if rgba.a >= 0.995 {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        } else {
+            format!("rgba({r}, {g}, {b}, {:.3})", rgba.a.clamp(0., 1.))
+        }
     };
-    let colors = theme.colors();
-    let bg = hex(colors.background);
+    let colors = cx.theme().colors();
+    let title_bar = css(colors.title_bar_background);
     let payload = serde_json::json!({
-        "bg": bg,
-        "fg": hex(colors.text),
-        "muted": hex(colors.text_muted),
-        "accent": hex(colors.text_accent),
+        "bg": css(colors.background),
+        "titleBar": title_bar,
+        "panel": css(colors.panel_background),
+        "editor": css(colors.editor_background),
+        "surface": css(crate::theme_colors::composer_background(cx)),
+        "border": css(colors.border),
+        "composerBorder": css(crate::theme_colors::composer_outline(cx)),
+        "fg": css(colors.text),
+        "muted": css(colors.text_muted),
+        "accent": css(colors.text_accent),
         "appearance": if is_dark { "dark" } else { "light" },
+        "sidebarHidden": sidebar_hidden,
     });
     if let Ok(text) = serde_json::to_string(&payload) {
         crate::web_storage::set("agentZ:web-theme", &text).log_err();
@@ -707,7 +715,15 @@ fn save_web_loading_theme(theme: &theme::Theme, is_dark: bool) {
     if let Some(document) = web_sys::window().and_then(|window| window.document())
         && let Ok(Some(meta)) = document.query_selector("meta[name=\"theme-color\"]")
     {
-        meta.set_attribute("content", &bg).ok();
+        let opaque_title = colors.background.blend(colors.title_bar_background);
+        let rgba = opaque_title.to_rgb();
+        let hex = format!(
+            "#{:02x}{:02x}{:02x}",
+            channel(rgba.r),
+            channel(rgba.g),
+            channel(rgba.b)
+        );
+        meta.set_attribute("content", &hex).ok();
     }
 }
 

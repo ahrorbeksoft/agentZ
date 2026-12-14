@@ -49,11 +49,27 @@ pub fn listen(shell: WeakEntity<Shell>, cx: &mut App) -> Result<()> {
         let Some(data) = event.clipboard_data() else {
             return;
         };
-        // GPUI's paste takes the pictures.
-        let (files, _) = files_of(&data.items(), |item| {
-            gpui::ImageFormat::from_mime_type(&item.type_()).is_none()
-        });
-        send_when_read(files, sender.clone());
+        // If GPUI's focused input handler already took the paste (setting `defaultPrevented`),
+        // it delivered the images; only take non-image files here. Otherwise (e.g. pasting an
+        // image while the composer isn't focused), take every file, images included.
+        let take_images = !event.default_prevented();
+        let (mut files, _) = files_of(&data.items(), |item| take_images || !is_image_item(item));
+        if files.is_empty()
+            && let Some(file_list) = data.files()
+        {
+            for index in 0..file_list.length() {
+                let Some(file) = file_list.get(index) else {
+                    continue;
+                };
+                if take_images || !is_image_mime(&file.type_()) {
+                    files.push(file);
+                }
+            }
+        }
+        if !files.is_empty() {
+            event.prevent_default();
+            send_when_read(files, sender.clone());
+        }
     });
     window
         .add_event_listener_with_callback("drop", on_drop.as_ref().unchecked_ref())
@@ -118,6 +134,53 @@ fn is_folder(item: &web_sys::DataTransferItem) -> bool {
         .is_some_and(|is_directory| is_directory.is_truthy())
 }
 
+fn is_image_mime(raw: &str) -> bool {
+    let normalized = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    gpui::ImageFormat::from_mime_type(&normalized).is_some()
+}
+
+fn is_image_item(item: &web_sys::DataTransferItem) -> bool {
+    is_image_mime(&item.type_())
+        || item
+            .get_as_file()
+            .ok()
+            .flatten()
+            .is_some_and(|file| is_image_mime(&file.type_()))
+}
+
+fn file_path_for(file: &web_sys::File) -> String {
+    let name = file.name();
+    let has_extension = std::path::Path::new(&name).extension().is_some();
+    if !name.is_empty() && has_extension {
+        return name;
+    }
+    let normalized = file
+        .type_()
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let extension = match normalized.as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    };
+    match (name.is_empty(), extension) {
+        (true, Some(ext)) => format!("image.{ext}"),
+        (false, Some(ext)) => format!("{name}.{ext}"),
+        (true, None) => "pasted-file".to_string(),
+        (false, None) => name,
+    }
+}
+
 fn send_when_read(files: Vec<web_sys::File>, sender: mpsc::UnboundedSender<Transfer>) {
     if files.is_empty() {
         return;
@@ -125,9 +188,10 @@ fn send_when_read(files: Vec<web_sys::File>, sender: mpsc::UnboundedSender<Trans
     wasm_bindgen_futures::spawn_local(async move {
         let mut read = Vec::new();
         for file in files {
+            let path = file_path_for(&file);
             match JsFuture::from(file.array_buffer()).await {
                 Ok(buffer) => read.push(PickedFile {
-                    path: file.name(),
+                    path,
                     bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
                 }),
                 Err(error) => log::error!("couldn't read {}: {:#}", file.name(), js_error(error)),

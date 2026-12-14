@@ -417,10 +417,17 @@ impl AgentView {
         )
     }
 
-    /// Whether the conversation is scrolled up from its end. Unknown (all of it fits, or it
-    /// isn't measured yet) counts as at the end.
+    /// Whether the conversation is scrolled up from its end. On long threads where rows above
+    /// the viewport haven't been measured yet, `is_scrolled_to_end` returns `None`, so fall back
+    /// to whether tail-following disengaged on a scrollable list.
     fn is_scrolled_up(list_state: &ListState) -> bool {
-        list_state.is_scrolled_to_end() == Some(false)
+        match list_state.is_scrolled_to_end() {
+            Some(at_end) => !at_end,
+            None => {
+                !list_state.is_following_tail()
+                    && list_state.max_offset_for_scrollbar().y > gpui::px(0.)
+            }
+        }
     }
 
     /// t3code's Scroll to end: while the conversation is scrolled up from its end, a pill over

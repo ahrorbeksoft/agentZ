@@ -27,6 +27,7 @@ pub(crate) fn collect_candidates(
     text: &str,
     font_runs: &[FontRun],
     layout: &LineLayout,
+    allow_any_missing: bool,
 ) -> Vec<Candidate> {
     let mut font_runs = font_runs.iter().peekable();
     let mut font_run = font_runs.next();
@@ -47,8 +48,15 @@ pub(crate) fn collect_candidates(
         if end > run_end {
             continue;
         }
-        let Some(fallback) = classify_canvas_fallback(grapheme) else {
-            continue;
+        let fallback = match classify_canvas_fallback(grapheme) {
+            Some(fallback) => fallback,
+            None if allow_any_missing && !grapheme.is_ascii() => {
+                crate::canvas_fallback::CanvasFallback {
+                    is_emoji: false,
+                    emoji_presentation: false,
+                }
+            }
+            None => continue,
         };
         candidates.push(Candidate {
             source: start..end,
@@ -257,6 +265,7 @@ mod tests {
                 font_id: FontId(7),
             }],
             &layout,
+            false,
         );
         assert_eq!(candidates.len(), 2);
         let first = candidates.first().context("missing first candidate")?;
@@ -298,7 +307,7 @@ mod tests {
                 font_id: FontId(7),
             },
         ];
-        let candidates = collect_candidates(text, &font_runs, &layout);
+        let candidates = collect_candidates(text, &font_runs, &layout, false);
         assert_eq!(candidates.len(), 1);
         let span = candidates
             .first()
@@ -310,7 +319,7 @@ mod tests {
         assert!(span.contiguous);
 
         font_runs[1].font_id = FontId(8);
-        assert!(collect_candidates(text, &font_runs, &layout).is_empty());
+        assert!(collect_candidates(text, &font_runs, &layout, false).is_empty());
         Ok(())
     }
 
@@ -330,6 +339,7 @@ mod tests {
                 font_id: FontId(7),
             }],
             &layout,
+            false,
         );
         let first = candidates
             .first()
@@ -359,7 +369,7 @@ mod tests {
         }];
         for (id, color) in [(0, false), (1, false), (0, true), (1, true)] {
             layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![source_glyph(0, 0.0, id, color)]);
-            let candidates = collect_candidates("😀", &font_runs, &layout);
+            let candidates = collect_candidates("😀", &font_runs, &layout, false);
             let candidate = candidates.first().context("missing candidate")?;
             assert!(candidate.color);
             let span = candidate.glyphs.as_ref().context("missing span")?;
@@ -367,13 +377,31 @@ mod tests {
             assert_eq!(span.native_color, color);
         }
         layout.runs[0].glyphs = ShapedGlyphs::default();
-        let candidates = collect_candidates("😀", &font_runs, &layout);
+        let candidates = collect_candidates("😀", &font_runs, &layout, false);
         assert!(
             candidates
                 .first()
                 .context("missing candidate")?
                 .glyphs
                 .is_none()
+        );
+        // With `allow_any_missing`, non-Emoji/non-CJK scripts (e.g. Cyrillic Uzbek) are
+        // eligible candidates when their glyph is missing from bundled fonts.
+        let uzbek = "Қ";
+        let uzbek_runs = [FontRun {
+            len: uzbek.len(),
+            font_id: FontId(7),
+        }];
+        layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![source_glyph(0, 0.0, 0, false)]);
+        assert!(collect_candidates(uzbek, &uzbek_runs, &layout, false).is_empty());
+        let uzbek_candidates = collect_candidates(uzbek, &uzbek_runs, &layout, true);
+        assert_eq!(uzbek_candidates.len(), 1);
+        assert!(!uzbek_candidates[0].is_emoji);
+        assert!(
+            uzbek_candidates[0]
+                .glyphs
+                .as_ref()
+                .is_some_and(|s| s.missing)
         );
         Ok(())
     }

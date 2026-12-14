@@ -1064,7 +1064,15 @@ impl WebWindowInner {
     /// application-level paste action would behave.
     fn register_paste(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("paste", move |event: JsValue| {
+        let target: web_sys::EventTarget = self
+            .browser_window
+            .document()
+            .map(Into::into)
+            .unwrap_or_else(|| self.ime_mirror.event_target().clone());
+        EventListenerHandle::add(&target, "paste", move |event: JsValue| {
+            if this.state.borrow().input_handler.is_none() {
+                return;
+            }
             let event: web_sys::ClipboardEvent = event.unchecked_into();
             let Some(clipboard_data) = event.clipboard_data() else {
                 return;
@@ -1086,10 +1094,24 @@ impl WebWindowInner {
                 if item.kind() != "file" {
                     continue;
                 }
-                let Some(format) = ImageFormat::from_mime_type(&item.type_()) else {
+                let Ok(Some(file)) = item.get_as_file() else {
                     continue;
                 };
-                if let Ok(Some(file)) = item.get_as_file() {
+                let Some(format) = image_format_for_paste(&item.type_(), &file) else {
+                    continue;
+                };
+                image_files.push((format, file));
+            }
+            if image_files.is_empty()
+                && let Some(files) = clipboard_data.files()
+            {
+                for index in 0..files.length() {
+                    let Some(file) = files.get(index) else {
+                        continue;
+                    };
+                    let Some(format) = image_format_for_paste("", &file) else {
+                        continue;
+                    };
                     image_files.push((format, file));
                 }
             }
@@ -1104,6 +1126,7 @@ impl WebWindowInner {
                     this.with_input_handler(|handler| {
                         handler.paste(ClipboardItem::new_string(text));
                     });
+                    this.schedule_ime_mirror_sync();
                 }
                 return;
             }
@@ -1133,6 +1156,7 @@ impl WebWindowInner {
                 this.with_input_handler(|handler| {
                     handler.paste(ClipboardItem { entries });
                 });
+                this.schedule_ime_mirror_sync();
             });
         })
     }
@@ -1407,11 +1431,38 @@ fn compute_key_char(
 
     let raw_key = event.key();
 
-    if raw_key.len() == 1 {
+    if raw_key.chars().count() == 1 && !raw_key.chars().next().is_some_and(char::is_control) {
         return Some(raw_key);
     }
 
     None
+}
+
+fn image_format_for_paste(item_mime: &str, file: &web_sys::File) -> Option<ImageFormat> {
+    let parse_mime = |raw: &str| {
+        let normalized = raw
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        ImageFormat::from_mime_type(&normalized)
+    };
+    parse_mime(item_mime)
+        .or_else(|| parse_mime(&file.type_()))
+        .or_else(|| {
+            let name = file.name();
+            let extension = name.rsplit('.').next()?.to_ascii_lowercase();
+            match extension.as_str() {
+                "png" => Some(ImageFormat::Png),
+                "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+                "gif" => Some(ImageFormat::Gif),
+                "webp" => Some(ImageFormat::Webp),
+                "bmp" => Some(ImageFormat::Bmp),
+                "tif" | "tiff" => Some(ImageFormat::Tiff),
+                _ => None,
+            }
+        })
 }
 
 fn pointer_position_in_element(event: &web_sys::PointerEvent) -> Point<Pixels> {

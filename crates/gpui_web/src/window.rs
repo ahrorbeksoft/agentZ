@@ -860,10 +860,12 @@ impl PlatformWindow for WebWindow {
                     self.inner.focus_ime_mirror();
                 }
             }
-            TextInputStateChange::FocusLost => {
-                self.inner.ime_mirror.set_read_only(true);
-            }
-            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
+            // Keep the hidden mirror writable on desktop so browser Edit > Paste and Cmd/Ctrl-V
+            // still fire DOM `paste` events (e.g. pasting images into an open thread when the
+            // composer isn't focused). `register_input` ignores edits with no input handler.
+            TextInputStateChange::FocusLost
+            | TextInputStateChange::SelectionChanged
+            | TextInputStateChange::ContentChanged => {}
         }
     }
 

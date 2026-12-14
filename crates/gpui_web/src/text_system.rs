@@ -195,7 +195,12 @@ impl WebTextSystem {
             return;
         }
         let mut replacements = Vec::new();
-        for candidate in collect_candidates(text, font_runs, layout) {
+        for candidate in collect_candidates(
+            text,
+            font_runs,
+            layout,
+            self.canvas_font_fallback.allows_any_missing(),
+        ) {
             if !self.canvas_font_fallback.allows(candidate.is_emoji) {
                 continue;
             }

@@ -19,6 +19,8 @@ pub enum Route {
     Thread(ThreadKey),
     Workspaces,
     Settings,
+    Usage,
+    Stats,
 }
 
 impl Route {
@@ -28,6 +30,8 @@ impl Route {
             Route::Thread(thread) => format!("/{}/{}", thread.machine.slug(), thread.thread.0),
             Route::Workspaces => "/workspaces".to_string(),
             Route::Settings => "/settings".to_string(),
+            Route::Usage => "/usage".to_string(),
+            Route::Stats => "/stats".to_string(),
         }
     }
 
@@ -37,6 +41,8 @@ impl Route {
         match parts.as_slice() {
             ["workspaces"] => Route::Workspaces,
             ["settings"] => Route::Settings,
+            ["usage"] => Route::Usage,
+            ["stats"] => Route::Stats,
             [machine, thread] => {
                 match (MachineId::from_slug(machine), thread.parse::<u64>().ok()) {
                     (Some(machine), Some(thread)) => Route::Thread(ThreadKey {
@@ -62,7 +68,14 @@ mod tests {
             thread: ThreadId(41),
         });
         assert_eq!(thread.path(), "/remote-2/41");
-        for route in [Route::Home, thread, Route::Workspaces, Route::Settings] {
+        for route in [
+            Route::Home,
+            thread,
+            Route::Workspaces,
+            Route::Settings,
+            Route::Usage,
+            Route::Stats,
+        ] {
             assert_eq!(Route::parse(&route.path()), route);
         }
         for path in ["/pair", "", "/remote-2/forty", "/nowhere/3", "/a/b/c"] {
