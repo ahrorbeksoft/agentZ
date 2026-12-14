@@ -57,6 +57,8 @@ pub struct Sentence {
     /// typed into.
     pub object: Option<(String, Subject)>,
     pub opens: Option<ThreadId>,
+    /// Where in Settings what a catalog call changed shows, once it's done.
+    pub setting: Option<agentz_protocol::setup::SettingsPlace>,
 }
 
 /// What came of one of agentZ's tools, after its sentence ([`OwnTool::result`]).

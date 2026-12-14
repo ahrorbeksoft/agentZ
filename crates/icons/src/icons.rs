@@ -260,6 +260,7 @@ pub enum IconName {
     Server,
     Settings,
     Share,
+    Shield,
     Shift,
     SignalHigh,
     SignalLow,

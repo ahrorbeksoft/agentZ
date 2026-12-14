@@ -261,6 +261,9 @@ impl Shell {
                     SpacesViewEvent::OpenAgentModels { machine, agent_id } => {
                         this.open_agent_models(*machine, agent_id, window, cx)
                     }
+                    SpacesViewEvent::OpenSettingsPlace { machine, place } => {
+                        this.open_settings_place(*machine, place, window, cx)
+                    }
                 },
             ),
             cx.observe_in(&machines, window, |this, _, window, cx| {

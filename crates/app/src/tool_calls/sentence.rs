@@ -1,5 +1,6 @@
 //! What one of agentZ's tools did, as its row says it ([`OwnTool::sentence`]).
 
+use agentz_protocol::setup::{catalog_wording, settings_place};
 use projects::ThreadId;
 use serde_json::Value;
 
@@ -63,6 +64,7 @@ impl OwnTool {
             past: past.to_string(),
         };
         let mut object = None;
+        let mut setting = None;
         let (verbs, subject, opens) = match self {
             Self::Capabilities => (
                 verbs(
@@ -443,15 +445,45 @@ impl OwnTool {
                 argument("query").map(Subject::title),
                 None,
             ),
-            Self::ToolCall => (
-                verbs(
-                    "Call an agentZ tool:",
-                    "Calling an agentZ tool:",
-                    "Called an agentZ tool:",
-                ),
-                argument("name").map(Subject::code),
-                None,
-            ),
+            // A catalog tool says what it does in its own words ("Installed Codex"), and
+            // once it's done links to where its change shows in Settings.
+            Self::ToolCall => {
+                let name = argument("name");
+                let inner = super::arguments_in(arguments.get("arguments").cloned());
+                match name.as_deref().and_then(catalog_wording) {
+                    Some(wording) => {
+                        if let (Some(name), Value::Object(inner)) = (&name, &inner) {
+                            setting = settings_place(name, inner);
+                        }
+                        let subject = if wording.subject.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                wording
+                                    .subject
+                                    .iter()
+                                    .find_map(|key| text_in(inner.get(*key)))
+                                    .map(Subject::title)
+                                    .unwrap_or_else(|| Subject::plain(wording.stand_in)),
+                            )
+                        };
+                        (
+                            verbs(wording.base, wording.present, wording.past),
+                            subject,
+                            None,
+                        )
+                    }
+                    None => (
+                        verbs(
+                            "Call an agentZ tool:",
+                            "Calling an agentZ tool:",
+                            "Called an agentZ tool:",
+                        ),
+                        name.map(Subject::code),
+                        None,
+                    ),
+                }
+            }
         };
         let mut verb = match state {
             CallState::Running => verbs.present,
@@ -471,6 +503,7 @@ impl OwnTool {
             subject,
             object,
             opens: opens.filter(|_| state == CallState::Done),
+            setting: setting.filter(|_| state == CallState::Done),
         }
     }
 }

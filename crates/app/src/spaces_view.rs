@@ -229,6 +229,11 @@ pub enum SpacesViewEvent {
         machine: MachineId,
         agent_id: AgentId,
     },
+    /// A tool row's link to the setting an agent changed.
+    OpenSettingsPlace {
+        machine: MachineId,
+        place: agentz_protocol::setup::SettingsPlace,
+    },
 }
 
 #[derive(Clone)]

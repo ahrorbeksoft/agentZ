@@ -1,0 +1,244 @@
+//! Settings › Activity: what agents changed through agentZ's tools on every machine, newest
+//! first (`design/agent-control-everything` topic 14, without undo): each change with its
+//! thread, agent, machine and time, whether the user allowed it in a card, and a link to the
+//! setting it changed. It reads each server's log as it opens and again when one changes.
+
+use std::time::SystemTime;
+
+use agentz_protocol::setup::{Activity, SettingsPlace};
+use agentz_protocol::{Request, Response};
+use gpui::{AnyElement, Context, Subscription, Task, Window};
+use ui::prelude::*;
+
+use super::rows::render_section;
+use super::{Section, SettingsPage};
+use crate::machines::MachineId;
+use crate::server_client::ServerClientEvent;
+use crate::sidebar::format_relative_time;
+
+#[derive(Default)]
+pub(super) struct ActivityPage {
+    /// Each machine's log as last read, with the machine's name.
+    entries: Vec<(MachineId, SharedString, Activity)>,
+    /// A machine whose log couldn't be read, and why.
+    errors: Vec<(SharedString, SharedString)>,
+    loading: bool,
+    _read: Option<Task<()>>,
+    /// Every machine's server, while the page is open, for its log's changes.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsPage {
+    /// Reads every machine's log, and follows their changes while the page is open.
+    pub(super) fn open_activity(&mut self, cx: &mut Context<Self>) {
+        let clients = self.machines.read(cx).clients().to_vec();
+        self.activity._subscriptions = clients
+            .iter()
+            .map(|client| {
+                cx.subscribe(client, |this, _, event, cx| {
+                    if matches!(event, ServerClientEvent::ActivityChanged)
+                        && this.section == Section::Activity
+                    {
+                        this.read_activity(cx);
+                    }
+                })
+            })
+            .collect();
+        self.read_activity(cx);
+    }
+
+    pub(super) fn close_activity(&mut self) {
+        self.activity._subscriptions.clear();
+        self.activity._read = None;
+    }
+
+    fn read_activity(&mut self, cx: &mut Context<Self>) {
+        let reads: Vec<_> = self
+            .machines
+            .read(cx)
+            .clients()
+            .iter()
+            .filter(|client| client.read(cx).is_online())
+            .map(|client| {
+                let client = client.read(cx);
+                (
+                    client.machine(),
+                    client.label().clone(),
+                    client.request(Request::Activity { since: None }),
+                )
+            })
+            .collect();
+        self.activity.loading = true;
+        self.activity._read = Some(cx.spawn(async move |this, cx| {
+            let mut entries = Vec::new();
+            let mut errors = Vec::new();
+            for (machine, label, read) in reads {
+                match read.await {
+                    Ok(Response::Activity(activities)) => entries.extend(
+                        activities
+                            .into_iter()
+                            .map(|activity| (machine, label.clone(), activity)),
+                    ),
+                    Ok(_) => errors.push((label, "The server answered something else.".into())),
+                    Err(error) => errors.push((label, format!("{error:#}").into())),
+                }
+            }
+            entries.sort_by_key(|(_, _, activity)| std::cmp::Reverse(activity.at));
+            this.update(cx, |this, cx| {
+                this.activity.entries = entries;
+                this.activity.errors = errors;
+                this.activity.loading = false;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn render_activity(
+        &self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let now = SystemTime::now();
+        let mut rows: Vec<AnyElement> = self
+            .activity
+            .entries
+            .iter()
+            .map(|(machine, label, activity)| {
+                self.render_activity_row(*machine, label, activity, now, cx)
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .debug_selector(|| "activity-empty".to_string())
+                    .px_4()
+                    .py_3()
+                    .child(
+                        Label::new(if self.activity.loading {
+                            "Reading…"
+                        } else {
+                            "Nothing yet. When an agent changes a setting through agentZ, it shows here."
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows.extend(self.activity.errors.iter().map(|(machine, error)| {
+            div()
+                .px_4()
+                .py_2()
+                .child(
+                    Label::new(format!("Couldn't read {machine}'s: {error}"))
+                        .size(LabelSize::Small)
+                        .color(Color::Error),
+                )
+                .into_any_element()
+        }));
+        vec![render_section("What agents changed", rows, cx)]
+    }
+
+    fn render_activity_row(
+        &self,
+        machine: MachineId,
+        label: &SharedString,
+        activity: &Activity,
+        now: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = activity.id;
+        let slug = machine.slug();
+        let details = [
+            Some(activity.thread_title.clone()),
+            Some(activity.agent.clone()),
+            Some(if activity.machine.is_empty() {
+                label.to_string()
+            } else {
+                activity.machine.clone()
+            }),
+            Some(format_relative_time(activity.at, now)),
+            activity.allowed.then(|| "you allowed it".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|detail| !detail.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        h_flex()
+            .debug_selector(move || format!("activity-{slug}-{id}"))
+            .px_4()
+            .py_2p5()
+            .gap_3()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(Label::new(activity.summary.clone()).truncate())
+                    .child(
+                        Label::new(details)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+            .children(activity.place.clone().map(|place| {
+                let slug = machine.slug();
+                div()
+                    .flex_none()
+                    .debug_selector(move || format!("activity-open-{slug}-{id}"))
+                    .child(
+                        Button::new(("activity-open", id as usize), place.label())
+                            .label_size(LabelSize::Small)
+                            .color(Color::Accent)
+                            .end_icon(
+                                Icon::new(IconName::ArrowUpRight)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_place(machine, &place, window, cx)
+                            })),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    /// The page a change shows on: an agent's own page for its accounts and settings, and a
+    /// machine's own lists (not Shared's) for what it changed there.
+    pub fn show_place(
+        &mut self,
+        machine: MachineId,
+        place: &SettingsPlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let section = match place {
+            SettingsPlace::Agent(agent_id) => {
+                self.show_agent_accounts(machine, agent_id, window, cx);
+                return;
+            }
+            SettingsPlace::General => Section::General,
+            SettingsPlace::Appearance => Section::Appearance,
+            SettingsPlace::Notifications => Section::Notifications,
+            SettingsPlace::Threads => Section::Threads,
+            SettingsPlace::Subthreads => Section::Subthreads,
+            SettingsPlace::ThreadTitles => Section::ThreadTitles,
+            SettingsPlace::Artifacts => Section::Artifacts,
+            SettingsPlace::Agents => Section::Agents,
+            SettingsPlace::Skills => Section::Skills,
+            SettingsPlace::McpServers => Section::McpServers,
+            SettingsPlace::Machines => Section::Machines,
+            SettingsPlace::Sharing => Section::Sharing,
+            SettingsPlace::Storage => Section::Storage,
+        };
+        self.select(section, window, cx);
+        self.set_agents_machine(machine, cx);
+        self.lists_shared = false;
+        self.storage_shared = false;
+        self.sync_storage_watch(cx);
+        cx.notify();
+    }
+}

@@ -922,3 +922,35 @@ fn commands_say_how_they_ended() {
     assert_eq!(format_bytes(1_468_006), "1.4 MB");
     assert_eq!(format_bytes(900), "900 B");
 }
+
+/// A catalog tool called through `agentz_tool_call` says what it does in its own words, and
+/// once it's done links to where its change shows in Settings.
+#[test]
+fn catalog_calls_say_what_they_changed() {
+    let titles = |_: ThreadId| None;
+    let install = json!({"name": "agentz_agent_install", "arguments": {"agentId": "codex-acp"}});
+    let done = OwnTool::ToolCall.sentence(&install, None, CallState::Done, &titles);
+    assert_eq!(sentence_text(&done), "Installed codex-acp");
+    assert_eq!(
+        done.setting,
+        Some(agentz_protocol::setup::SettingsPlace::Agent(
+            agentz_protocol::agents::AgentId::new("codex-acp")
+        ))
+    );
+    let running = OwnTool::ToolCall.sentence(&install, None, CallState::Running, &titles);
+    assert_eq!(sentence_text(&running), "Installing codex-acp");
+    assert_eq!(running.setting, None, "nothing changed yet");
+
+    // A read changes nothing, so it links nowhere.
+    let list = json!({"name": "agentz_agent_list", "arguments": {}});
+    let listed = OwnTool::ToolCall.sentence(&list, None, CallState::Done, &titles);
+    assert_eq!(sentence_text(&listed), "Listed agents");
+    assert_eq!(listed.setting, None);
+
+    // A tool it doesn't know keeps the call's own words.
+    let unknown = json!({"name": "agentz_nothing", "arguments": {}});
+    assert_eq!(
+        sentence_text(&OwnTool::ToolCall.sentence(&unknown, None, CallState::Done, &titles)),
+        "Called an agentZ tool: agentz_nothing"
+    );
+}

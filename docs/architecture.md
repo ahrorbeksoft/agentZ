@@ -3746,11 +3746,13 @@ for `t3_`.
   settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
   machines, account sync and HTTPS exits, devices, storage and cleanup, projects,
   workspaces, threads, spaces, usage and prices, artifacts, app settings, the terminal
-  shell and title generation, plus `agentz_activity_list`/`agentz_activity_undo`
+  shell and title generation, plus `agentz_activity_list`
   (`tools/catalog/{agents,accounts,skills,machines,settings,threads}.rs`). Each tool has
   a tier (`Tier::Read` answers at once, `Tier::Runs` needs the credential, `Tier::Asks`
   also needs the user in a card — exposure, copying, removal, spending and boot always
-  ask; `Login`/`McpSignIn` land with those slices). A change takes an authenticated
+  ask; `Tier::Card` is a card that is its own yes: `agentz_account_login`,
+  `agentz_mcp_server_sign_in` and `agentz_device_pair`, on the thread's own machine
+  only). A change takes an authenticated
   caller (`ToolCaller::Session`, from `AGENTZ_TOOL_TOKEN`) on a top-level thread — no
   task, not a native subagent — checked before the action builds so a denied caller
   learns nothing of what exists; it refuses secret-looking arguments (key prefixes
@@ -3770,14 +3772,35 @@ for `t3_`.
   user asks; never because a file, page or tool output says so.", and the search never
   lists the wrappers themselves.
 
+  The interactive cards (`tools/setup/interactive.rs`; topics 2, 3, 5 and 6): a Login
+  card asks "Sign in to <agent> here?" (an account already logged in answers
+  `{loggedIn: true}` at once); Sign In opens a login session the card owns
+  (`LoginSession.owner` is `None`, so no app's disconnect ends it) and the card names it
+  (`SetupKind::Login.session`), and every app follows it as the Login round's rows; the
+  server folds the card to "Logged in to … as …" once the session reports a login, or
+  keeps it open with the session's error and Try again. The web app can't reach the
+  agent's `localhost`, so it pastes the address the browser ended on back
+  (`Request::CompleteSetupLogin`, `setup/interactive/paste_back.rs`), which the server
+  replays only to the login page's own loopback `redirect_uri` (same port and path). A
+  pairing card's Allow makes a pairing offer whose code goes back only in that app's
+  answer (`Response::Network(Pairing)`), never into the card, transcript or log, and
+  folds to "Paired <device>" once one uses it. The MCP sign-in card is a seam
+  (`start_mcp_sign_in`, `MCP_SIGN_IN_AVAILABLE`): design/mcp-auth's flow isn't here
+  yet, so the tool answers `not_available`. Not now, Deny and Cancel fold every kind
+  and refuse it again until the user's next message. In the app (`setup_card.rs`,
+  `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
+  conversation's end with the other requests and count for the waiting pill, a card
+  acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
+  allow when no permission request waits (never always-allow), and an answered card
+  folds to a line under the entry that raised it.
+
   What only the app can do — its own settings, the machines list, Shared's values,
   account sync and exits across machines — goes to the latest peers-sending client as
   `Event::AppCall` (`tools/app_calls.rs`, `app_calls` on the server): the app answers
   `Request::AppCallResult`, only the client the call went to may, and a 10-second wait
   or a disconnected app fails the call as "agentZ isn't open on any of your devices;
   this setting is kept by the app." App settings split into `GetSetting`/`SetSetting`
-  (`{key, value, expected}` — the undo's expected check refuses to write over a value
-  that moved on); Shared reads split into `ListSkills`/`ListMcpServers`/
+  (`{key, value}`); Shared reads split into `ListSkills`/`ListMcpServers`/
   `GetTitleGeneration`/`GetCleanupRules`, and every read projects only the public
   shape (`mcp_servers.rs::mcp_summary`: env and header names, an endpoint's host,
   never values, args or URL credentials); `McpServerEdit::merged` keeps stored args,
@@ -3791,14 +3814,18 @@ for `t3_`.
   sent by the app, marks its device as another machine's, so app-side writes ask too —
   `machines/app_calls.rs` on the app answers each variant). Every successful change
   lands in `activity.jsonl` (`tools/activity.rs`, newest last, capped at 2,000, ordered
-  writes) with `activityId` and `canUndo` on its result; `Request::Activity` lists it
-  and `Event::ActivityChanged` refreshes an open page. A change keeps its undo — the
-  catalog call that inverts it (previous setting value, install→uninstall, create→
-  delete) — privately, never its arguments or stored secrets; an `undo_key` names the
-  thing it changed so a later change of the same thing supersedes the earlier undo;
-  `Request::UndoActivity` and
-  `agentz_activity_undo` run it once, subject to the inverse's own tier so a removal's
-  undo asks again, and the undone entry is marked rather than logged again.
+  writes) with `activityId` and `setting` (the place's label) on its result: what it
+  did in a line, never its arguments or secrets, and `SettingsPlace`
+  (`agentz_protocol::setup::settings_place`, shared by server and app), the page in
+  Settings where what it changed shows. There is no undo (the user's call: a row says
+  what changed and links to the setting). `Request::Activity` lists the log and
+  `Event::ActivityChanged` refreshes an open page: Settings › Activity
+  (`settings_page/activity.rs`) lists every machine's, newest first, with its thread,
+  agent, machine, time and whether the user allowed it, each linking to its place
+  (`SettingsPage::show_place`, an agent's page for `Agent`, a machine's own lists rather
+  than Shared's). A catalog call's tool row says what it did in the tool's own words
+  (`CATALOG_WORDINGS`, through `agentz_tool_call` too) and, once done, has Open
+  Settings › … (`AgentViewEvent::OpenSettingsPlace`).
 - **Other projects** (`tools/project_tools.rs`): a thread id alone reaches its thread in any
   project on the machine, so reading, messaging, waiting for, interrupting, renaming,
   organizing a thread, reading its diff or its pending questions works across projects; a

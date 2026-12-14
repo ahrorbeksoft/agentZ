@@ -39,6 +39,7 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
             ("Agents", IconName::Sparkle, Section::Agents),
             ("Skills", IconName::Book, Section::Skills),
             ("MCP Servers", IconName::ToolHammer, Section::McpServers),
+            ("Activity", IconName::Clock, Section::Activity),
         ],
     ),
     (
@@ -222,6 +223,7 @@ impl SettingsPage {
             Section::Agents => "settings-nav-agents".into(),
             Section::Skills => "settings-nav-skills".into(),
             Section::McpServers => "settings-nav-mcp-servers".into(),
+            Section::Activity => "settings-nav-activity".into(),
             Section::Machines => "settings-nav-machines".into(),
             Section::Sharing => "settings-nav-sharing".into(),
             Section::Storage => "settings-nav-storage".into(),

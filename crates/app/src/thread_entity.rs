@@ -18,6 +18,9 @@ pub struct AgentThread {
     client: Entity<ServerClient>,
     /// `None` until the server has opened a login session.
     connection: Option<ConnectionId>,
+    /// The login session is this copy's to close: false for a setup card's, which the
+    /// server keeps with its card.
+    owns_login_session: bool,
     view: ThreadView,
     /// A revision for each entry, raised when it changes, so views redo only what changed.
     entry_revisions: Vec<u64>,
@@ -56,7 +59,9 @@ impl Drop for AgentThread {
         };
         // Sent now; nobody waits for the answers.
         drop(server.request(Request::UnsubscribeThread(connection)));
-        if let ConnectionId::LoginSession(login_session_id) = connection {
+        if let ConnectionId::LoginSession(login_session_id) = connection
+            && self.owns_login_session
+        {
             drop(server.request(Request::CloseLoginSession(login_session_id)));
         }
     }
@@ -67,6 +72,7 @@ impl AgentThread {
         Self {
             client,
             connection: None,
+            owns_login_session: true,
             view: ThreadView {
                 state: ThreadState {
                     agent_name,
@@ -162,6 +168,57 @@ impl AgentThread {
         this
     }
 
+    /// Follows the login session a setup card opened on Sign In
+    /// (`design/agent-control-everything` topic 2 A). The card owns it: it stays when this
+    /// is dropped, and every app showing the card follows the same one.
+    pub fn follow_card_login(
+        client: Entity<ServerClient>,
+        login_session_id: u64,
+        agent_name: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(client, agent_name);
+        this.owns_login_session = false;
+        this.attach(ConnectionId::LoginSession(login_session_id), cx);
+        this
+    }
+
+    /// Answers one of the server's setup cards on this thread; the response carries what
+    /// only the answering app sees (a pairing's code).
+    pub fn answer_setup_card(
+        &self,
+        id: u64,
+        answer: agentz_protocol::thread::SetupAnswer,
+        cx: &App,
+    ) -> Option<futures::future::BoxFuture<'static, anyhow::Result<Response>>> {
+        let Some(ConnectionId::Thread(thread_id)) = self.connection else {
+            return None;
+        };
+        Some(self.client.read(cx).request(Request::AnswerSetupCard {
+            thread_id,
+            id,
+            answer,
+        }))
+    }
+
+    /// A login card's paste-back: the address the browser ended on, for the server to replay
+    /// on the agent's machine.
+    pub fn complete_setup_login(
+        &self,
+        id: u64,
+        address: String,
+        cx: &App,
+    ) -> Option<futures::future::BoxFuture<'static, anyhow::Result<Response>>> {
+        let Some(ConnectionId::Thread(thread_id)) = self.connection else {
+            return None;
+        };
+        Some(self.client.read(cx).request(Request::CompleteSetupLogin {
+            thread_id,
+            id,
+            address,
+        }))
+    }
+
     fn attach(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         self.connection = Some(connection);
         let this = cx.weak_entity();
@@ -227,6 +284,8 @@ impl AgentThread {
             // keeping its agent running.
             Some(ConnectionId::Thread(_)) if self.is_unwatched => self.needs_subscription = true,
             Some(ConnectionId::Thread(_)) => self.subscribe(cx),
+            // A card's session outlives the connection; the app's own ended with it.
+            Some(ConnectionId::LoginSession(_)) if !self.owns_login_session => self.subscribe(cx),
             Some(ConnectionId::LoginSession(_)) => self.closed(cx),
             None => {}
         }

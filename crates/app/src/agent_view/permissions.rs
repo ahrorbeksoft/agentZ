@@ -2,7 +2,7 @@
 //! call, and what a chosen answer says it did.
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{PermissionOption, ToolAnswer, ToolCall};
+use agentz_protocol::thread::{PermissionOption, SetupAnswer, ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Subscription};
 use projects::ThreadId;
 use ui::prelude::*;
@@ -135,7 +135,15 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         let Some((thread, tool_call_id)) = self.first_permission_request(cx) else {
-            cx.propagate();
+            let answer = match kind {
+                acp::PermissionOptionKind::AllowOnce => Some(SetupAnswer::Allow),
+                acp::PermissionOptionKind::RejectOnce => Some(SetupAnswer::Deny),
+                // No always-allow for a setup card (topic 13 A).
+                _ => None,
+            };
+            if !answer.is_some_and(|answer| self.answer_first_setup_card(answer, cx)) {
+                cx.propagate();
+            }
             return;
         };
         let option_id = thread

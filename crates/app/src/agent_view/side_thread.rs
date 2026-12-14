@@ -168,6 +168,9 @@ impl AgentView {
                     agent_id: agent_id.clone(),
                 })
             }
+            AgentViewEvent::OpenSettingsPlace(place) => {
+                cx.emit(AgentViewEvent::OpenSettingsPlace(place.clone()))
+            }
             // A subthread or subchat is never archived, has no header to start threads from,
             // no new thread screen to replace and no panel.
             AgentViewEvent::Unarchive

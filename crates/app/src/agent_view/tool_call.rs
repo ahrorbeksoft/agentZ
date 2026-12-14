@@ -142,6 +142,9 @@ impl AgentView {
             })
         };
         let opens = sentence.as_ref().and_then(|sentence| sentence.opens);
+        let setting = sentence
+            .as_ref()
+            .and_then(|sentence| sentence.setting.clone());
         // What came of one of agentZ's tools, after its sentence; one that made something has
         // Open instead.
         let result = match &kind {
@@ -249,6 +252,32 @@ impl AgentView {
                                     cx.stop_propagation();
                                     cx.emit(AgentViewEvent::OpenThread(thread_id));
                                 })),
+                        ),
+                )
+            })
+            .when_some(setting, |this, place| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("tool-call-setting-{index}"))
+                        .child(
+                            Button::new(
+                                ("tool-call-setting", index),
+                                format!("Open {}", place.label()),
+                            )
+                            .label_size(LabelSize::Small)
+                            .color(Color::Accent)
+                            .end_icon(
+                                Icon::new(IconName::ArrowUpRight)
+                                    .size(IconSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(AgentViewEvent::OpenSettingsPlace(place.clone()));
+                                },
+                            )),
                         ),
                 )
             })

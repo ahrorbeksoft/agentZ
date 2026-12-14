@@ -572,6 +572,13 @@ impl ServerClient {
             .map(|connection| connection.welcome().server_version.as_str())
     }
 
+    /// The hostname of the machine the server runs on, which its setup cards name.
+    pub fn hostname(&self) -> Option<&str> {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.welcome().machine.hostname.as_str())
+    }
+
     /// Stops the machine's server. The connection drops, and reconnecting starts the server
     /// installed now.
     pub fn restart_server(&self, cx: &App) {

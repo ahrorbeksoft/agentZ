@@ -187,6 +187,12 @@ impl SpacesView {
                                 agent_id: agent_id.clone(),
                             })
                         }
+                        AgentViewEvent::OpenSettingsPlace(place) => {
+                            cx.emit(SpacesViewEvent::OpenSettingsPlace {
+                                machine,
+                                place: place.clone(),
+                            })
+                        }
                     });
                     (PaneView::Agent(view), vec![subscription])
                 }

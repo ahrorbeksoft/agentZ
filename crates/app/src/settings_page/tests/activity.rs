@@ -1,0 +1,79 @@
+//! Tests of Settings › Activity: what agents changed, newest first, each linking to the
+//! setting it changed.
+
+use std::time::{Duration, SystemTime};
+
+use agentz_protocol::setup::{Activity, SettingsPlace};
+use projects::ThreadId;
+
+use super::*;
+
+fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) -> Activity {
+    Activity {
+        id,
+        at: SystemTime::UNIX_EPOCH + Duration::from_secs(at_secs),
+        thread_id: ThreadId(4),
+        thread_title: "Set up the agents".into(),
+        agent: "Mock".into(),
+        tool: "agentz_skill_create".into(),
+        summary: summary.into(),
+        allowed: false,
+        machine: "this-mac".into(),
+        place,
+    }
+}
+
+#[gpui::test]
+fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.answer_for_test(|request| match request {
+                Request::Activity { .. } => Some(Response::Activity(vec![
+                    activity(
+                        1,
+                        100,
+                        "Created the skill \"review\"",
+                        Some(SettingsPlace::Skills),
+                    ),
+                    activity(2, 200, "Renamed the thread", None),
+                ])),
+                _ => None,
+            });
+        });
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Activity, window, cx)
+    });
+    cx.run_until_parked();
+
+    let older = cx
+        .debug_bounds("activity-local-1")
+        .expect("the skill's change");
+    let newer = cx.debug_bounds("activity-local-2").expect("the rename");
+    assert!(newer.top() < older.top(), "newest first");
+    assert!(
+        cx.debug_bounds("activity-open-local-2").is_none(),
+        "a change with no setting links nowhere"
+    );
+
+    let open = cx
+        .debug_bounds("activity-open-local-1")
+        .expect("a link to Settings › Skills");
+    cx.simulate_click(open.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(shown_section(&page, cx), Section::Skills);
+    assert!(
+        !page.read_with(cx, |page, _| page.lists_shared),
+        "the machine's own skills, where the change was made"
+    );
+}
