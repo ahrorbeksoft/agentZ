@@ -37,6 +37,15 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("session-notices").is_some());
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.run_until_parked();
+    let notices = cx.debug_bounds("session-notices").expect("the notices");
+    let canvas = cx.debug_bounds("thread-canvas").expect("the canvas");
+    assert!(notices.size.width <= MAX_CONTENT_WIDTH, "{notices:?}");
+    assert!(
+        (notices.center().x - canvas.center().x).abs() <= px(1.),
+        "{notices:?} in {canvas:?}"
+    );
     click_on("dismiss-session-notice-3", cx);
     assert!(
         sent(&client, cx)
@@ -142,6 +151,52 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     assert!(!compacts(&client, cx), "a click alone doesn't compact");
     click_on("MENU_ITEM-Compact Context", cx);
     assert!(compacts(&client, cx));
+}
+
+/// Opening a compaction at the end of a conversation taller than the view scrolls its
+/// summary into view instead of leaving it clipped under "Scroll to end".
+#[gpui::test]
+fn an_opened_compaction_scrolls_into_view(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::Compaction;
+
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = Vec::new();
+    for index in 0..20 {
+        entries.push(Entry::UserMessage(format!("Fix part {index}")));
+        entries.push(Entry::AgentMessage(format!("Fixed part {index}.")));
+    }
+    entries.push(Entry::UserMessage("/compact".into()));
+    let compaction_index = entries.len();
+    let mut compaction = Compaction::new(acp::CompactionId::new("compaction-tall"));
+    compaction.status = acp::CompactionStatus::Completed;
+    compaction.summary = "Kept the plan.
+
+- The cart tests still fail.
+- The checkout copy is done.
+- Next, fix the discount rounding."
+        .into();
+    entries.push(Entry::Compaction(compaction));
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(500.)));
+    cx.run_until_parked();
+
+    assert_eq!(compaction_index, 41);
+    click_on("compaction-41", cx);
+    cx.executor()
+        .advance_clock(super::super::entries::MARKDOWN_APPEND_DELAY);
+    cx.run_until_parked();
+    let collapse = cx
+        .debug_bounds("compaction-summary-collapse-41")
+        .expect("the collapse button");
+    let conversation = cx
+        .debug_bounds("agent-conversation")
+        .expect("the conversation");
+    assert!(
+        collapse.bottom() <= conversation.bottom(),
+        "{collapse:?} outside {conversation:?}"
+    );
+    assert!(cx.debug_bounds("scroll-to-end").is_none());
 }
 
 /// An archived thread takes no messages, so there's nothing to start.
@@ -290,12 +345,33 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(retries(cx), 2);
 
+    // The failed turn's callout retries it too.
+    let callout = cx
+        .debug_bounds("composer-error")
+        .expect("the turn's error callout");
+    let retry = cx.debug_bounds("retry-turn").expect("Retry in the callout");
+    assert!(callout.contains(&retry.center()));
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(retries(cx), 3);
+
     // An error with nothing to send again has no Retry.
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(|state| state.failed_message = None, cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("retry-message").is_none());
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.turn_error = None, cx)
+    });
+    view.update(cx, |view, cx| {
+        view.continue_error = Some("Couldn't continue it".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-error").is_some());
+    assert!(cx.debug_bounds("retry-turn").is_none());
 }
 
 /// An Antigravity `VALIDATION_REQUIRED` turn failure shows a "Verify Google account" button

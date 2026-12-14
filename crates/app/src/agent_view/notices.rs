@@ -24,13 +24,34 @@ use crate::settings_page::account_entry;
 use crate::snooze;
 
 use super::composer::COMPOSER_RADIUS;
-use super::{AgentView, AgentViewEvent};
+use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH};
 
 mod error_text;
 
 use error_text::{ERROR_LINES, can_expand, json_error_message};
 
 impl AgentView {
+    /// The conversation's column, which these notices share with the composer.
+    fn notice_column(&self, child: AnyElement) -> AnyElement {
+        h_flex()
+            .w_full()
+            .px(if self.in_mobile_shell {
+                px(8.)
+            } else {
+                px(16.)
+            })
+            .pb_2()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(MAX_CONTENT_WIDTH)
+                    .min_w_0()
+                    .child(child),
+            )
+            .into_any_element()
+    }
+
     /// Zed's notice for agents that continue a session without showing its earlier messages.
     /// Takes the composer's place while the thread is archived, like t3code's notice for a
     /// settled thread.
@@ -291,17 +312,17 @@ impl AgentView {
             LostHistory::Unexplained => format!("{agent_name} couldn't load this conversation."),
         };
         Some(
-            div()
-                .debug_selector(|| "lost-history-notice".into())
-                .px_2()
-                .pb_2()
-                .child(
-                    Callout::new()
-                        .severity(Severity::Warning)
-                        .title("Conversation not loaded")
-                        .description(description),
-                )
-                .into_any_element(),
+            self.notice_column(
+                div()
+                    .debug_selector(|| "lost-history-notice".into())
+                    .child(
+                        Callout::new()
+                            .severity(Severity::Warning)
+                            .title("Conversation not loaded")
+                            .description(description),
+                    )
+                    .into_any_element(),
+            ),
         )
     }
 
@@ -358,20 +379,17 @@ impl AgentView {
             })
             .collect();
         Some(
-            div()
-                .px_2()
-                .pb_2()
-                .child(
-                    v_flex()
-                        .id("session-notices")
-                        .debug_selector(|| "session-notices".into())
-                        .w_full()
-                        .flex_shrink_0()
-                        .max_h(rems_from_px(192_f32))
-                        .overflow_y_scroll()
-                        .children(callouts),
-                )
-                .into_any_element(),
+            self.notice_column(
+                v_flex()
+                    .id("session-notices")
+                    .debug_selector(|| "session-notices".into())
+                    .w_full()
+                    .flex_shrink_0()
+                    .max_h(rems_from_px(192_f32))
+                    .overflow_y_scroll()
+                    .children(callouts)
+                    .into_any_element(),
+            ),
         )
     }
     /// A skill the turn left in the account's own folder (design/skills-sharing topic 2 B):
@@ -603,15 +621,17 @@ impl AgentView {
             && thread.status() == &ConnectionStatus::Ready
             && !thread.is_working();
         // A message that didn't get through has its Retry under it.
-        let (title, description, verification_link): (
+        let (title, description, verification_link, retries): (
             SharedString,
             Option<SharedString>,
             Option<SharedString>,
+            bool,
         ) = if let ConnectionStatus::Failed(error) = thread.status() {
             (
                 format!("{} couldn't start", self.agent_name(cx)).into(),
                 Some(error.clone()),
                 None,
+                false,
             )
         } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
             let title = if verification_url.is_some() {
@@ -619,17 +639,18 @@ impl AgentView {
             } else {
                 "The agent stopped with an error".into()
             };
-            (title, Some(error.clone()), verification_url)
+            (title, Some(error.clone()), verification_url, can_retry)
         } else if let Some(error) = &self.continue_error {
-            (error.clone(), None, None)
+            (error.clone(), None, None, false)
         } else if let Some(error) = &self.replace_error {
             (
                 "Couldn't start the thread that way".into(),
                 Some(error.clone()),
                 None,
+                false,
             )
         } else if let Some(error) = &self.attachment_error {
-            (error.clone(), None, None)
+            (error.clone(), None, None, false)
         } else {
             return None;
         };
@@ -646,31 +667,30 @@ impl AgentView {
         let actions = h_flex()
             .gap_0p5()
             .when_some(verification_link, |actions, url| {
-                actions
-                    .child(
-                        div()
-                            .debug_selector(|| "verify-google-account".into())
-                            .child(
-                                Button::new("verify-google-account", "Verify Google account")
-                                    .style(ButtonStyle::Filled)
-                                    .label_size(LabelSize::Small)
-                                    .end_icon(
-                                        Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall),
-                                    )
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
-                            ),
-                    )
-                    .when(can_retry, |actions| {
-                        actions.child(
-                            Button::new("verify-retry-message", "Retry")
+                actions.child(
+                    div()
+                        .debug_selector(|| "verify-google-account".into())
+                        .child(
+                            Button::new("verify-google-account", "Verify Google account")
                                 .style(ButtonStyle::Filled)
                                 .label_size(LabelSize::Small)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.thread
-                                        .update(cx, |thread, cx| thread.retry_message(cx));
-                                })),
-                        )
-                    })
+                                .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        ),
+                )
+            })
+            .when(retries, |actions| {
+                actions.child(
+                    div().debug_selector(|| "retry-turn".into()).child(
+                        Button::new("retry-turn", "Retry")
+                            .style(ButtonStyle::Filled)
+                            .label_size(LabelSize::Small)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.thread
+                                    .update(cx, |thread, cx| thread.retry_message(cx));
+                            })),
+                    ),
+                )
             })
             .child(
                 div().debug_selector(|| "copy-error".into()).child(
