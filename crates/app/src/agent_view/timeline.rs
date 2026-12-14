@@ -199,8 +199,8 @@ impl Layout<'_> {
             .iter()
             .rposition(|entry| matches!(entry, Entry::AgentMessage(_)))
             .map(|offset| start + offset);
-        let folds_end = reply.unwrap_or(end);
-        if !(start..folds_end).any(|index| self.is_step(index)) {
+        let folds_end = reply.unwrap_or_else(|| self.last_run_start(start, end));
+        if !(start..reply.unwrap_or(end)).any(|index| self.is_step(index)) {
             self.itemize(start, end, false);
             return;
         }
@@ -296,6 +296,18 @@ impl Layout<'_> {
 
     fn has_model_change(&self, index: usize) -> bool {
         self.inputs.model_changes.binary_search(&index).is_ok()
+    }
+
+    /// Where a replyless turn's last run of work starts, which stays in view under its head.
+    fn last_run_start(&self, start: usize, end: usize) -> usize {
+        let mut index = end;
+        while index > start
+            && (self.is_step(index - 1) || self.is_marker(index - 1))
+            && !self.has_model_change(index)
+        {
+            index -= 1;
+        }
+        index
     }
 
     /// Lays out `start..end` as t3code lists a turn: messages and cards as rows of their own,
