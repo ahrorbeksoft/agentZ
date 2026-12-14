@@ -227,7 +227,7 @@ impl DiffPanel {
                     .tooltip(Tooltip::text("Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
             )
-            .map(|this| {
+            .when(!self.only_full_screen, |this| {
                 let is_full_screen = self.is_full_screen;
                 this.child(
                     IconButton::new(

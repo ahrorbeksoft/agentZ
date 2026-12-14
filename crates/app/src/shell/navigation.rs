@@ -118,9 +118,19 @@ impl Shell {
     pub(super) fn toggle_sidebar(
         &mut self,
         _: &ToggleSidebar,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.view == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
+            self.tablet_drawer_open = !self.tablet_drawer_open;
+            cx.notify();
+            return;
+        }
+        if self.view == MainView::Workspaces && crate::responsive::is_narrow_desktop(window) {
+            self.spaces_view
+                .update(cx, |view, cx| view.toggle_sidebar_drawer(cx));
+            return;
+        }
         AppSettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
                 |settings| settings.is_sidebar_hidden = !settings.is_sidebar_hidden,

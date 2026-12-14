@@ -34,6 +34,7 @@ mod machine_icon_picker;
 #[cfg(not(target_family = "wasm"))]
 mod machine_modal;
 mod machines;
+mod main_window;
 mod markdown_text;
 mod mcp_sign_in;
 mod mention_menu;
@@ -60,6 +61,7 @@ mod sheet_header;
 mod shell;
 mod shortcut_sheet;
 mod sidebar;
+mod sidebar_drawer;
 mod slide_drag;
 mod slider;
 mod snooze;
@@ -107,8 +109,7 @@ use std::sync::Arc;
 
 use assets::Assets;
 use gpui::{
-    App, Bounds, Focusable as _, Font, KeyBinding, Menu, MenuItem, Pixels, TitlebarOptions,
-    WindowBounds, WindowDecorations, WindowOptions, actions, point, px, size,
+    App, Bounds, Focusable as _, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size,
 };
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
@@ -406,46 +407,26 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             init_actions(cx);
 
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let window = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        // X11's own frame shows it when client-side decorations fall back.
-                        title: cfg!(target_os = "linux").then(|| "agentZ".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(12.), px(12.))),
-                    }),
-                    // The shell draws its own title bar and handles its drag and double-click,
-                    // as Zed's does. Left to AppKit too, macOS 27 zooms the window on the
-                    // double-click as well, so it zooms and immediately unzooms.
-                    app_owns_titlebar_drag: true,
-                    // On Linux, the frame too where the desktop lets it (Zed's default), and
-                    // the desktop entry's name, which Wayland matches the window to.
-                    window_decorations: Some(WindowDecorations::Client),
-                    app_id: Some(APP_ID.to_string()),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let shell = cx.new(|cx| Shell::new(window, cx));
-                    window.focus(&shell.focus_handle(cx), cx);
-                    // A pairing link opens Add Machine with its address and secret filled in
-                    // (decision 9 A).
-                    #[cfg(target_family = "wasm")]
-                    if let Some(found) = pair_modal::take_pairing_link() {
-                        shell.update(cx, |shell, cx| {
-                            shell.open_browser_pairing(Some(found), window, cx)
-                        });
+            let window = cx.open_window(main_window::main_window_options(bounds), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(window, cx));
+                window.focus(&shell.focus_handle(cx), cx);
+                // A pairing link opens Add Machine with its address and secret filled in
+                // (decision 9 A).
+                #[cfg(target_family = "wasm")]
+                if let Some(found) = pair_modal::take_pairing_link() {
+                    shell.update(cx, |shell, cx| {
+                        shell.open_browser_pairing(Some(found), window, cx)
+                    });
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
+                        log::error!("couldn't take dropped files: {error:#}");
                     }
-                    #[cfg(target_family = "wasm")]
-                    {
-                        if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
-                            log::error!("couldn't take dropped files: {error:#}");
-                        }
-                        shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
-                    }
-                    shell
-                },
-            );
+                    shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
+                }
+                shell
+            });
             cx.spawn(async move |cx| {
                 if let Err(error) = window.await {
                     log::error!("failed to open window: {error:#}");

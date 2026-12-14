@@ -84,7 +84,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if crate::responsive::is_phone(window) {
+        if crate::responsive::has_phone_chrome(window) {
             let insets = crate::responsive::SafeAreaInsets::current();
             return div()
                 .id(SharedString::from(format!("{name}-sheet-backdrop")))
@@ -111,6 +111,7 @@ impl Shell {
         ));
         let backdrop = format!("{name}-backdrop");
         let sheet = format!("{name}-sheet");
+        let fills_space = crate::responsive::is_narrow_desktop(window);
         div()
             .id(SharedString::from(backdrop.clone()))
             .debug_selector(move || backdrop)
@@ -134,13 +135,20 @@ impl Shell {
                     .id(SharedString::from(sheet.clone()))
                     .debug_selector(move || sheet)
                     .flex_none()
-                    .w(sheet_size.width)
-                    .h(sheet_size.height)
-                    .rounded(SETTINGS_CORNER_RADIUS)
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.55))
-                            .blur_radius(px(64.)),
-                    ])
+                    .map(|sheet| {
+                        if fills_space {
+                            sheet.w_full().h_full()
+                        } else {
+                            sheet
+                                .w(sheet_size.width)
+                                .h(sheet_size.height)
+                                .rounded(SETTINGS_CORNER_RADIUS)
+                                .shadow(vec![
+                                    BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.55))
+                                        .blur_radius(px(64.)),
+                                ])
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(content),
             )

@@ -310,6 +310,8 @@ pub struct SpacesView {
     collapsed_groups: HashSet<GroupKey>,
     /// Workspaces by when they were last used here, most recent first, for New Workspace.
     recent_spaces: Vec<SpaceKey>,
+    /// Whether the sidebar is open as a drawer in a narrow desktop window.
+    sidebar_drawer_open: bool,
     /// The row whose counts are under the mouse, which show a tooltip instead of the details.
     hovered_contents: Option<SpaceKey>,
     is_visible: bool,
@@ -371,6 +373,7 @@ impl SpacesView {
             hovered_space: None,
             collapsed_groups: HashSet::default(),
             recent_spaces: Vec::new(),
+            sidebar_drawer_open: false,
             hovered_contents: None,
             is_visible: false,
             _subscriptions: subscriptions,
@@ -700,12 +703,22 @@ impl SpacesView {
         cx.notify();
     }
 
+    pub(crate) fn toggle_sidebar_drawer(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_drawer_open = !self.sidebar_drawer_open;
+        cx.notify();
+    }
+
+    pub(crate) fn is_sidebar_drawer_open(&self) -> bool {
+        self.sidebar_drawer_open
+    }
+
     pub(crate) fn activate_space(
         &mut self,
         key: SpaceKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sidebar_drawer_open = false;
         let Some(space) = self.space(key, cx) else {
             return;
         };
@@ -756,6 +769,9 @@ impl Render for SpacesView {
         // Drawn with what it draws, as switching tabs and workspaces happens in many places.
         self.sync_hidden_terminals(cx);
         let is_sidebar_hidden = crate::app_settings::is_sidebar_hidden(cx);
+        if !crate::responsive::is_narrow_desktop(window) && self.sidebar_drawer_open {
+            self.sidebar_drawer_open = false;
+        }
         // Only what applies is handled, so the command palette lists only that.
         let has_tab = self.visible_tab(cx).is_some();
         let active_space = self.active_space.and_then(|key| self.space(key, cx));
@@ -806,6 +822,7 @@ impl Render for SpacesView {
                 this.activate_pane_in(NavDirection::Down, window, cx)
             }))
             .id("workspaces")
+            .relative()
             .size_full()
             .on_drop(cx.listener(|this, dragged: &DraggedSplit, _, cx| {
                 if let Some(split) = this
@@ -853,6 +870,19 @@ impl Render for SpacesView {
                     .h_full()
                     .bg(main_background)
                     .child(main),
+            )
+            .when(
+                crate::responsive::is_narrow_desktop(window) && self.sidebar_drawer_open,
+                |view| {
+                    view.child(crate::sidebar_drawer::render_sidebar_drawer(
+                        "workspaces-sidebar-drawer",
+                        self.render_sidebar(window, cx).into_any_element(),
+                        cx.listener(|this, _, _, cx| {
+                            this.sidebar_drawer_open = false;
+                            cx.notify();
+                        }),
+                    ))
+                },
             )
     }
 }

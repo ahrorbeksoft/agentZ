@@ -106,7 +106,9 @@ impl AgentView {
             .max()
             .map(|number| number.to_string().len());
         let lines = v_flex()
+            .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
             .min_w_full()
+            .flex_none()
             .children(hunk.into_iter().map(|(kind, number, line)| {
                 let (marker, background) = match kind {
                     DiffLineKind::Context => ("", None),
@@ -147,8 +149,9 @@ impl AgentView {
         let scroller = div()
             .id(ElementId::Name(format!("tool-diff-{entry}-{part}").into()))
             .debug_selector(move || format!("tool-diff-{entry}-{part}"))
-            .w_full()
+            .flex()
             .overflow_x_scroll()
+            .restrict_scroll_to_axis()
             .py_1()
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))

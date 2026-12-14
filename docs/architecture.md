@@ -574,14 +574,23 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 
 ### Window, sidebar and settings
 
-- **Window** (`shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
+- **Window** (`main_window.rs`, `responsive.rs`, `sidebar_drawer.rs`, `shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
   Project…), the Waiting button,
   connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
   side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
   sidebar; the open thread; the
-  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The connection status
+  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
+  keeps its title bar and window controls at every width (`responsive::keeps_desktop_chrome`);
+  the phone chrome is the web app's, and tests stand in for the web unless they take
+  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons, and under
+  480 px Agents | Workspaces is two icons. Under 640 px, and in tablet portrait, the sidebar
+  is a drawer over the thread opened by the title bar's toggle (`sidebar_drawer.rs`), as
+  Workspaces' is in a narrow desktop window. Sheets fill the space under the title bar there,
+  and the Changes panel takes the thread's place whenever fewer than 600 px are left for it
+  beside the thread after any inline sidebar. The window's minimum size is Zed's 360 × 240
+  (`main_window.rs`). The connection status
   (`Shell::render_connection_status`, the user's choice of designs) is each machine that can't
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
@@ -957,7 +966,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the whole window): Settings opens as a sheet centered over the window below the title bar,
   growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
   `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
-  panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
+  panel stay drawn behind it. In a narrow desktop window it fills the whole space under the
+  title bar instead. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
@@ -1675,7 +1685,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   fences keep their plain text style, and Copy and Wrap are unchanged.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
-  that scrolls: a tool call's output (an edit's long lines sideways), the Agents, Plan and
+  that scrolls: a tool call's output (an edit's long lines sideways in their card), the Agents, Plan and
   queue lists, the handoff preview and the new thread screen. Each goes on a
   wrapper that doesn't scroll, and a tool call's handle and scrollbar are kept by its id, since
   the conversation's rows share their call sites.
@@ -2376,7 +2386,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   90% of the text color (`reply_style`), bold text (`MarkdownStyle::strong`, an agentZ hook in
   the markdown crate) and headings semibold at the full text color so they lead, inline code at
   0.85 of the body on the text at 8% with no border, code blocks with 8 px corners and `border`
-  lines, and tables at the body's 14 px with t3code's cell padding (12 × 7 px). Under each
+  lines (12 px mono under 640 px), and tables at the body's 14 px with t3code's cell padding
+  (12 × 7 px). Under each
   finished reply (the last agent message of its turn) are t3code's buttons
   (`render_reply_footer`, `design/thread-timeline` topic 8 B), or, when work followed the reply
   in its turn, after that work at the turn's end, as Zed places a turn's controls after its

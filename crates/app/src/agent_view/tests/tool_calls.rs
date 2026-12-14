@@ -572,3 +572,75 @@ fn a_tool_call_without_output_opens_directly_to_its_input(cx: &mut TestAppContex
         "input JSON should be expanded immediately when output is empty"
     );
 }
+
+/// A long diff line is wider than its card and scrolls sideways inside it, while a vertical
+/// wheel keeps scrolling the conversation (`design/mobile-view`, topic 7 A).
+#[gpui::test]
+fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(480.), px(800.)));
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let long_old = "o".repeat(220);
+    let long_new = "n".repeat(220);
+    let mut edit = completed_call("long-edit", "Edit", acp::ToolKind::Edit, None);
+    edit.diffs = vec![FileDiff {
+        path: "/tmp/demo/long.ts".into(),
+        old_text: Some(format!("fn demo() {{\n    let old = \"{long_old}\";\n}}\n")),
+        new_text: format!("fn demo() {{\n    let new = \"{long_new}\";\n}}\n"),
+        start_line: Some(1),
+    }];
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Edit it".into()),
+                Entry::ToolCall(edit),
+                Entry::AgentMessage("Done.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    click("tool-call-row-1", cx);
+
+    let scroller = cx.debug_bounds("tool-diff-1-0").expect("the diff scroller");
+    let lines = cx
+        .debug_bounds("tool-diff-lines-1-0")
+        .expect("the diff lines");
+    assert!(
+        lines.size.width > scroller.size.width,
+        "lines {lines:?} should overflow scroller {scroller:?}"
+    );
+    assert!(scroller.right() <= px(480.));
+    let initial_left = lines.left();
+    cx.simulate_mouse_move(scroller.center(), None, gpui::Modifiers::none());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: scroller.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-160.), px(0.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = cx
+        .debug_bounds("tool-diff-lines-1-0")
+        .expect("the scrolled diff lines");
+    assert!(
+        scrolled.left() < initial_left,
+        "horizontal wheel left lines at {:?}, started at {initial_left:?}",
+        scrolled.left()
+    );
+    let scroller_after = cx.debug_bounds("tool-diff-1-0").expect("the diff scroller");
+    assert_eq!(scroller_after.origin, scroller.origin);
+    assert!(scroller_after.right() <= px(480.));
+
+    let before_vertical = scrolled.left();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: scroller_after.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let after_vertical = cx
+        .debug_bounds("tool-diff-lines-1-0")
+        .expect("the diff lines after a vertical wheel");
+    assert_eq!(after_vertical.left(), before_vertical);
+}

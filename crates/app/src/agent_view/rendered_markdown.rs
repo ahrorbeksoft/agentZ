@@ -327,6 +327,11 @@ pub(super) fn chat_style(window: &Window, cx: &App) -> MarkdownStyle {
     style.code_block.border_color = Some(colors.border);
     // t3code's `th, td { padding: 0.45rem 0.75rem }`.
     style.table_cell_padding = point(px(12.), px(7.));
+    if crate::responsive::is_phone(window) {
+        // A narrow thread keeps long lines scrolling sideways inside the card; the smaller mono
+        // leaves more of them in view (`design/mobile-view`, topic 7 A).
+        style.code_block.text.font_size = Some(rems_from_px(12_f32).into());
+    }
     style
 }
 
