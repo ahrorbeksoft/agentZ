@@ -790,6 +790,23 @@ impl AgentThread {
         )
     }
 
+    /// Replaces a queued message's prompt, keeping its place in the queue.
+    pub fn update_queued_message(
+        &mut self,
+        id: u64,
+        prompt: Vec<agentz_protocol::PromptPart>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request(
+            |connection| Request::UpdateQueuedMessage {
+                connection,
+                id,
+                prompt,
+            },
+            cx,
+        )
+    }
+
     pub fn steer_queued_message(&mut self, id: u64, cx: &mut Context<Self>) {
         self.request(
             |connection| Request::SteerQueuedMessage { connection, id },

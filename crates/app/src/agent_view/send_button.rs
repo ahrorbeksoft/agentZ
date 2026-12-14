@@ -69,6 +69,8 @@ impl AgentView {
             "Log In to Send"
         } else if is_editor_empty {
             "Type to Send"
+        } else if self.editing_queued_message(cx).is_some() {
+            "Update Queued Message"
         } else if is_generating {
             "Queue and Send"
         } else {

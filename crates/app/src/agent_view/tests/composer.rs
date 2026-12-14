@@ -498,8 +498,8 @@ fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAp
     assert!(cx.debug_bounds("queued-messages").is_none());
 }
 
-/// The queue shows what the server keeps. Editing a message takes it out of the queue and
-/// brings it back to the composer as it was, its mentions as chips.
+/// The queue shows what the server keeps. Editing a message keeps its place in the queue
+/// and brings its text back to the composer as it was, its mentions as chips.
 #[gpui::test]
 fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -537,7 +537,7 @@ fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(
-        sent(&client, cx)
+        !sent(&client, cx)
             .iter()
             .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 7, .. }))
     );

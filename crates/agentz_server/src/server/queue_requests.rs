@@ -172,6 +172,21 @@ impl Server {
                 }
                 self.queue_changed(thread_id);
             }
+            Request::UpdateQueuedMessage {
+                connection,
+                id,
+                prompt,
+            } => {
+                let thread_id = self.queue_thread(connection)?;
+                ensure_not_empty(&prompt)?;
+                let (queue, index) = self.queued_message(thread_id, id)?;
+                let message = queue
+                    .messages
+                    .get_mut(index)
+                    .context("the message was already sent")?;
+                message.prompt = prompt;
+                self.queue_changed(thread_id);
+            }
             Request::SteerQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
                 self.steer_queued_message(thread_id, id)?;

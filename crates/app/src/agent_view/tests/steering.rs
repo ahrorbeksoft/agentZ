@@ -58,10 +58,10 @@ fn enter_queues_then_enter_again_steers(cx: &mut TestAppContext) {
     );
 }
 
-/// A queued message's Edit takes it out of the queue and back into the composer; sending the
-/// edited text queues it again while the agent works.
+/// A queued message's Edit keeps it in the queue while it changes in the composer; sending
+/// the edited text updates that same message in place.
 #[gpui::test]
-fn editing_a_queued_message_queues_the_edited_text(cx: &mut TestAppContext) {
+fn editing_a_queued_message_updates_it_in_place(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -79,20 +79,109 @@ fn editing_a_queued_message_queues_the_edited_text(cx: &mut TestAppContext) {
     });
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
+    view.update(cx, |view, cx| {
+        view.queue_expanded = true;
+        cx.notify();
+    });
 
     view.update_in(cx, |view, window, cx| {
         view.edit_queued_message(7, window, cx)
     });
     cx.run_until_parked();
     assert!(
-        sent(&client, cx)
+        !sent(&client, cx)
             .iter()
             .any(|request| matches!(request, Request::RemoveQueuedMessage { id: 7, .. }))
     );
+    assert!(cx.debug_bounds("queued-editing-0").is_some());
+
     cx.simulate_input(" and the changelog");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(sent(&client, cx).iter().any(|request| matches!(request,
-        Request::QueueMessage { prompt, .. }
+        Request::UpdateQueuedMessage { id: 7, prompt, .. }
             if *prompt == PromptPart::text("Then the docs and the changelog"))));
+    assert!(
+        !sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::QueueMessage { .. }))
+    );
+}
+
+/// Escape leaves a queued message's edit and clears the composer without stopping the turn.
+#[gpui::test]
+fn escape_leaves_a_queued_messages_edit(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_working_for_test(true, cx);
+        thread.set_queued_messages_for_test(
+            vec![QueuedMessage {
+                id: 7,
+                prompt: PromptPart::text("Then the docs"),
+            }],
+            false,
+            cx,
+        );
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+
+    view.update_in(cx, |view, window, cx| {
+        view.edit_queued_message(7, window, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.composer.read(cx).plain_text()),
+        ""
+    );
+    assert!(
+        !sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::Cancel(..)))
+    );
+}
+
+/// If the message leaves the queue during its edit, what the composer holds is a normal
+/// draft again: Enter queues it as a new message rather than updating a message that's gone.
+#[gpui::test]
+fn an_edit_of_a_message_gone_from_the_queue_sends_normally(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_working_for_test(true, cx);
+        thread.set_queued_messages_for_test(
+            vec![QueuedMessage {
+                id: 7,
+                prompt: PromptPart::text("Then the docs"),
+            }],
+            false,
+            cx,
+        );
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+
+    view.update_in(cx, |view, window, cx| {
+        view.edit_queued_message(7, window, cx)
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(vec![], false, cx)
+    });
+    cx.run_until_parked();
+    cx.simulate_input(" instead");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sent(&client, cx).iter().any(|request| matches!(request,
+        Request::QueueMessage { prompt, .. }
+            if *prompt == PromptPart::text("Then the docs instead"))));
+    assert!(
+        !sent(&client, cx)
+            .iter()
+            .any(|request| matches!(request, Request::UpdateQueuedMessage { .. }))
+    );
 }
