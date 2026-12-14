@@ -3,7 +3,8 @@
 # each with only its own server (a DMG per kind of Mac, the x86_64 Linux app as .tar.xz, the
 # x86_64 Windows setup .exe), every platform's server as agentz-server-<rust target>.gz, which
 # the apps download for machines they reach over SSH and servers for `update --latest`, and
-# SHA256SUMS, which site/install.sh, site/install.ps1 and the apps check them against. Then the
+# SHA256SUMS, which site/install.sh, site/install.ps1 and the apps check them against, with
+# docs/releases/<tag>.md as its notes when that file exists. Then the
 # web app is published to agent.1lc.uz (site/web/wrangler.jsonc), with the Cloudflare API token
 # in the CLOUDFLARE_API_TOKEN secret.
 name: Release
@@ -179,7 +180,11 @@ jobs:
           cd dist
           sha256sum agentZ-* agentz-server-*.gz > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+          # The release's changelog, docs/releases/<tag>.md, when it has one.
+          notes=../docs/releases/$GITHUB_REF_NAME.md
+          if [ -f "$notes" ]; then notes_args="--notes-file $notes"; else notes_args=--generate-notes; fi
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" --verify-tag $notes_args \
             --title "agentZ ${GITHUB_REF_NAME#v}" \
             agentZ-* agentz-server-*.gz SHA256SUMS
 
