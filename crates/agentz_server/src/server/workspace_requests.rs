@@ -379,7 +379,9 @@ impl Server {
             .project(project_id)
             .is_some_and(|project| project.share_project_skills)
         {
-            let _ = self.sync_checkout_skills(path.clone(), true);
+            // Queued behind earlier reconciles — the completion future is only awaited by
+            // a thread start, so here it's dropped once scheduled.
+            drop(self.sync_checkout_skills(path.clone(), true));
         }
         path
     }

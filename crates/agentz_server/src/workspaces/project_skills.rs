@@ -208,9 +208,11 @@ struct Recorded {
     target: PathBuf,
 }
 
-/// `record` is one agentZ could have written: `path` is `<a destination folder>/<name>`
-/// and `target` exactly the relative link into a known skills folder with the same name —
-/// no `..` but the exact ones reaching back to the checkout's top.
+/// `record` is one agentZ could have written: `path` is `<a known skills folder>/<valid
+/// name>` and `target` exactly the relative link into a known skills folder with the same
+/// name — no `..` but the exact ones reaching back to the checkout's top. The path's folder
+/// may be *any* known folder, destination or not: an agent uninstalled since still leaves
+/// records behind, and they must stay legible so the cleanup owns them.
 fn validate_record(record: &Recorded, context: &Context) -> Result<()> {
     let path = &record.path;
     anyhow::ensure!(safe_relative(path), "bad project skills record {path:?}");
@@ -219,10 +221,12 @@ fn validate_record(record: &Recorded, context: &Context) -> Result<()> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .context("bad project skills record")?;
     anyhow::ensure!(
-        context.destinations.contains(destination),
+        context.folders.contains_key(destination),
         "{destination:?} is no folder agentZ links skills into"
     );
     let name = path.file_name().context("bad project skills record")?;
+    agentz_protocol::skills::validate_name(&name.to_string_lossy())
+        .map_err(|reason| anyhow::anyhow!("bad project skills record name: {reason}"))?;
     anyhow::ensure!(
         context
             .folders
@@ -376,6 +380,13 @@ pub(crate) fn sync(
         "{} is a home agentZ never writes into",
         checkout.display()
     );
+    // `info/exclude` lives in the repository's .git — that file is written too, so a
+    // common dir inside a home is refused just like the checkout itself.
+    anyhow::ensure!(
+        !context.forbidden(common_dir),
+        "{} is under a home agentZ never writes into",
+        common_dir.display()
+    );
     let tag = tag(checkout);
     let info = common_dir.join("info");
     let exclude = info.join("exclude");
@@ -492,9 +503,23 @@ pub(crate) fn sync(
 
 /// A cloned checkout keeps its source's `info/exclude` — a pasture's `.git` is a full
 /// copy — so the source's block in it is re-keyed to the clone: it records links the clone
-/// holds too, their paths and targets being relative. Only the tags change.
+/// holds too, their paths and targets being relative. Only the tags change. A linked
+/// `.git/info` or `exclude` is refused before a single read — a pasture without `info/`
+/// simply has nothing to re-key.
 pub(crate) fn retag(checkout: &Path, source: &Path) -> Result<()> {
-    let exclude = checkout.join(".git").join("info").join("exclude");
+    let info = checkout.join(".git").join("info");
+    let exclude = info.join("exclude");
+    check_directory(checkout, &info)
+        .with_context(|| format!("{} is not a plain directory", info.display()))?;
+    match std::fs::symlink_metadata(&exclude) {
+        Ok(metadata) => anyhow::ensure!(
+            metadata.is_file() && !metadata.is_symlink(),
+            "{} is a link",
+            exclude.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", exclude.display())),
+    }
     let text = match std::fs::read_to_string(&exclude) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

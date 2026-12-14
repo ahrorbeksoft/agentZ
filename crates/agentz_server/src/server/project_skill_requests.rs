@@ -37,9 +37,9 @@ impl Server {
                 context.forbid_under(external_home);
             }
             for folder in &description.outside_skills_folders {
-                if let Ok(folder) = description.external_path(&user_home, folder) {
-                    context.forbid_under(folder);
-                }
+                // These folders live in the *user's* home (~/.agents/skills), not the
+                // agent's own home — forbid them exactly there, nothing resolved further.
+                context.forbid_under(user_home.join(folder));
             }
             context.add(
                 agent_id.clone(),
@@ -76,7 +76,9 @@ impl Server {
         };
         let share = project.share_project_skills;
         for checkout in self.project_checkouts(project_id) {
-            let _ = self.sync_checkout_skills(checkout, share);
+            // Queued behind every earlier reconcile — the completion future matters only
+            // to a starting thread, so here it's dropped once scheduled.
+            drop(self.sync_checkout_skills(checkout, share));
         }
     }
 
