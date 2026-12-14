@@ -4,6 +4,7 @@
 use std::time::SystemTime;
 
 use agentz_protocol::ConnectionId;
+use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::AgentId;
 use projects::{ProjectStore, Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
@@ -13,6 +14,9 @@ use super::{
     Arguments, Caller, END_TURN_NOTE, Failure, FollowUp, MAX_PROMPT_CHARS, Outcome, Server, Step,
     failure, invalid, timestamp,
 };
+
+/// `task_send`'s arguments that switch the task's agent, account or model first.
+const SWITCH_KEYS: [&str; 5] = ["agentId", "account", "model", "sidekick", "effort"];
 
 impl Server {
     /// More work for a task the caller delegated, as a message from it: queued behind a
@@ -38,8 +42,24 @@ impl Server {
         if delegated.is_agents_own() {
             return Err(read_only_subagent(task, delegated.parent, true));
         }
+        let switch = SWITCH_KEYS.iter().any(|key| arguments.0.contains_key(*key));
         if delegated.runs_on.is_some() {
+            if switch {
+                return Err(failure(
+                    "thread_not_sendable",
+                    "The task runs on another machine; it can't switch agents from here.",
+                ));
+            }
             return self.task_send_elsewhere(task, arguments);
+        }
+        if switch {
+            if delegated.is_queued() {
+                return Err(failure(
+                    "thread_not_sendable",
+                    "The task hasn't started yet; switch it once it has.",
+                ));
+            }
+            self.switch_task(caller, task, arguments)?;
         }
         let from = caller.creator();
         let follow_up = FollowUp {
@@ -114,6 +134,45 @@ impl Server {
             "status": self.task_status(task).0,
             "note": END_TURN_NOTE,
         })))
+    }
+
+    /// Switches a task to the agent, account, model or effort `task_send` names, as the
+    /// user's model picker does ([`Server::switch_agent`]): it goes on in the same thread and
+    /// folder, a running turn first ending on the agent it started on. Unnamed, the agent is
+    /// the task's own.
+    fn switch_task(
+        &mut self,
+        caller: Caller,
+        task: ThreadId,
+        arguments: &Arguments,
+    ) -> Result<(), Failure> {
+        let mut named = arguments.0.clone();
+        named.remove("message");
+        if !named.contains_key("agentId") {
+            let agent_id = self
+                .projects
+                .thread(task)
+                .and_then(|thread| thread.agent_id.clone())
+                .ok_or_else(|| failure("thread_not_sendable", "The task has no agent."))?;
+            named.insert("agentId".to_string(), Value::String(agent_id));
+        }
+        let spec = self.launch_spec(caller, &Arguments(&named), "message")?;
+        // The model before the effort and the caller's mode, since an agent's choices can
+        // change with it.
+        let config_options = spec
+            .model
+            .iter()
+            .chain(&spec.effort)
+            .chain(&spec.mode_option)
+            .map(|(config_id, value)| (config_id.0.to_string(), value.clone()))
+            .collect();
+        self.switch_agent(
+            task,
+            spec.agent_id,
+            AccountChoice::of(spec.account),
+            config_options,
+        )
+        .map_err(|error| failure("thread_not_sendable", format!("{error:#}")))
     }
 
     /// A message steered into a turn that waits on a question never reaches the question

@@ -117,7 +117,11 @@ impl ThreadInspector {
             .filter_map(|(id, _)| {
                 let thread = store.thread(id)?;
                 let task = thread.task.as_ref()?;
-                (task.outcome.is_none() && !task.is_queued()).then(|| {
+                // An ended task the user messaged works again, and its row shows what it does
+                // now, as one that never ended does.
+                let at_work = (task.outcome.is_none() && !task.is_queued())
+                    || store.thread_status(id) == Some(ThreadStatus::Working);
+                at_work.then(|| {
                     let (client, working) = working_thread(&self.client, thread, cx);
                     (id, client, working)
                 })

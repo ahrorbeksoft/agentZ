@@ -81,6 +81,7 @@ mod subagents;
 mod synced_exits;
 mod task_results;
 mod task_scheduling;
+mod task_switch;
 mod task_waiting;
 mod tasks;
 mod terminal_threads;

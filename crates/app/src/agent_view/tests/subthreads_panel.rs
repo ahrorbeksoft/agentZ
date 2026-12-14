@@ -119,6 +119,31 @@ fn the_lineage_groups_running_and_finished_subthreads(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("inspector-line-15").is_some());
 }
 
+/// An ended subthread the user messaged works again, and its row shows its latest line, as
+/// one that never ended does.
+#[gpui::test]
+fn a_subthread_at_work_again_shows_its_latest_line(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    snapshot.working_threads.push(ThreadId(10));
+    let (view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(800.)));
+    cx.run_until_parked();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let subthread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(10), cx));
+    subthread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Go on".into()),
+                Entry::AgentMessage("Reading the relay".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-subthread-10").is_some());
+    assert!(cx.debug_bounds("inspector-line-10").is_some());
+}
+
 /// Running keeps the order the subthreads started, oldest first, with the queued after them
 /// in the order they'll start, each labeled Queued; the finished ones fold under Previous
 /// agents (`design/planned-ui/decisions.md`, topic 3 A, without its Queued group).

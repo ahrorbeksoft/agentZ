@@ -3964,7 +3964,16 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   in `auto` mode also does), otherwise queued behind the running turn (or, for a queued task,
   behind its prompt), or starting one. An ended task runs again (`reopen_task`): its outcome
   and changes are cleared, and its parent is told again once it ends. `agentz_thread_send`
-  refuses subthreads and points to `task_send`.
+  refuses subthreads and points to `task_send`. With `agentId`, `account`, `model`,
+  `sidekick` or `effort`, `task_send` first switches the task as the user's model picker does
+  (`switch_task` in `tools/tasks.rs`, resolved as `delegate_task`'s `launch_spec`, then
+  `Server::switch_agent`): it goes on in the same thread and folder, its message going to the
+  new agent with what that agent hasn't seen; a running task switches once its turn ends, and
+  a queued one or one on another machine is refused (the user's request of December 14, 2026,
+  to move running builds from Devin to Claude).
+- **Lineage rows of ended tasks at work again** (`sync_followed_subthreads`): a task the user
+  messaged after it ended keeps its first result but is followed again while its thread
+  works, so its row shows its latest line.
 - Finalization runs after every batch: a task ends when its child is idle with nothing queued
   and no `task_send` work left, after which its changes are read from its checkpoints
   (`read_task_changes`, `Task::changes`) before its parent is told. The parent hears, in one

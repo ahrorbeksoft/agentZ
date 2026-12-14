@@ -376,12 +376,17 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "task_send",
             "title": "Send to a delegated task",
-            "description": "Send more work to a task this thread delegated, as a message from this thread. A running task gets it into its current turn if its agent takes messages mid-turn (delivery='steered'), and otherwise once its current turn ends (delivery='queued'); a queued task gets it after its own prompt. An ended task runs again with it, and this thread is sent a message with its new result once it ends, so end the turn instead of waiting. clientRequestId makes retries idempotent.",
+            "description": "Send more work to a task this thread delegated, as a message from this thread. A running task gets it into its current turn if its agent takes messages mid-turn (delivery='steered'), and otherwise once its current turn ends (delivery='queued'); a queued task gets it after its own prompt. An ended task runs again with it, and this thread is sent a message with its new result once it ends, so end the turn instead of waiting. agentId, account, model, sidekick or effort switch the task to that agent, account or model first, as the user's model picker does: it goes on in the same thread and folder, and the message goes to the new agent with what it hasn't seen of the thread. A running task switches once its current turn ends. Switch only when the user asks. clientRequestId makes retries idempotent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "taskId": {"type": "integer", "description": "The taskId from delegate_task or delegate_tasks."},
                     "message": {"type": "string", "maxLength": MAX_PROMPT_CHARS},
+                    "agentId": {"type": "string", "description": "Switch the task to this installed agent from orchestrator_capabilities. Defaults to the task's agent."},
+                    "account": account,
+                    "model": {"type": "string", "description": "Switch the task to this model: an id or name the agent (or the chosen account) advertises, or for Devin a fusion lead's id or name (with sidekick), a full fusion id, or \"fusion\" for the default pairing."},
+                    "sidekick": sidekick,
+                    "effort": effort,
                     "clientRequestId": client_request_id,
                 },
                 "required": ["taskId", "message"],
