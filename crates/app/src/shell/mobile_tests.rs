@@ -8,7 +8,7 @@ use super::*;
 use crate::OpenSettings;
 use crate::server_client::ServerClient;
 
-fn init_shell_with_thread(cx: &mut TestAppContext) -> ThreadKey {
+pub(super) fn init_shell_with_thread(cx: &mut TestAppContext) -> ThreadKey {
     let thread_id = ThreadId(10);
     cx.update(|cx| {
         crate::init_for_test(cx);

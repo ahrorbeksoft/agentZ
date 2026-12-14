@@ -29,6 +29,9 @@ mod focus_tests;
 #[cfg(test)]
 mod menu_tests;
 mod parts;
+mod phone_home;
+#[cfg(test)]
+mod phone_home_tests;
 mod search;
 mod selection;
 mod selection_menu;
@@ -57,7 +60,7 @@ pub(crate) use drag::DraggedThread;
 use drag::ThreadDrag;
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, render_chat_icon, render_folder_icon,
-    render_sidebar_foot, render_status_dot, render_status_pill, repository_branch,
+    render_sidebar_foot, render_status_dot, render_status_pill, repository_branch, status_color,
     thread_agent_icon, with_regenerate_title,
 };
 use selection::CardSelection;
@@ -207,6 +210,8 @@ pub struct Sidebar {
     /// none when something else was drawn in its place or the user opened or closed a group:
     /// its next change then appears at once.
     card_motion_scope: Option<(Scope, bool)>,
+    /// The phone home list's scroll, which pull-to-refresh reads (Brief B).
+    phone_home_scroll: gpui::ScrollHandle,
     /// The cards selected with ⌘-click or ⇧-click.
     selection: CardSelection,
     /// Whether the cards show their ⌘1–⌘9 keys, with ⌘ held for a moment.
@@ -290,6 +295,7 @@ impl Sidebar {
             archived_top: Rc::default(),
             card_motion: CardMotion::default(),
             card_motion_scope: None,
+            phone_home_scroll: gpui::ScrollHandle::new(),
             selection: CardSelection::default(),
             jump_hints_shown: false,
             jump_hint_cards: Vec::new(),
@@ -323,6 +329,17 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phone = crate::responsive::is_phone(window);
+        // The field's offer names what it searches at the width it's drawn: the phone's
+        // "Search threads", the desktop's shorter one.
+        let placeholder = if phone { "Search threads" } else { "Search…" };
+        if self.search.read(cx).placeholder() != placeholder {
+            self.search
+                .update(cx, |search, cx| search.set_placeholder(placeholder, cx));
+        }
+        if phone {
+            return self.render_phone_home(window, cx);
+        }
         let colors = cx.theme().colors();
         let border = colors.border;
         let panel_background = colors.panel_background;
@@ -360,7 +377,8 @@ impl Render for Sidebar {
             })
             .children(self.render_raised_thread(cx))
             .children(self.render_snooze_menu())
-            .children(self.render_undo_notice(cx))
+            .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot("sidebar-foot", cx))
+            .into_any_element()
     }
 }

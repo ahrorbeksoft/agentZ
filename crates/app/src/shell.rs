@@ -46,7 +46,10 @@ mod go_to_tests;
 mod kept_threads;
 #[cfg(test)]
 mod kept_threads_tests;
+mod mobile_header;
 mod mobile_home;
+#[cfg(test)]
+mod mobile_route_tests;
 #[cfg(test)]
 mod mobile_tests;
 #[cfg(test)]
@@ -55,6 +58,7 @@ mod modals;
 #[cfg(test)]
 mod model_menu_tests;
 mod navigation;
+mod routes;
 #[cfg(test)]
 mod settings_sheet_tests;
 mod sheets;
@@ -318,6 +322,7 @@ impl Shell {
                     .is_some_and(|thread_id| !is_live(thread_id));
                 if closed_active_thread {
                     this.active_thread = None;
+                    this.mobile_showing_thread = false;
                     // Deferred: the change may have come from the sidebar itself.
                     let sidebar = this.sidebar.clone();
                     cx.defer(move |cx| {
@@ -346,6 +351,10 @@ impl Shell {
                     let next = project.and_then(|project| this.latest_thread_in(project, cx));
                     cx.defer_in(window, move |this, window, cx| {
                         if this.active_thread.is_some() {
+                            return;
+                        }
+                        // On the phone the list is the landing: nothing else opens over it.
+                        if crate::responsive::is_phone(window) {
                             return;
                         }
                         match next.filter(|_| this.shows_agents()) {
@@ -793,9 +802,24 @@ impl Render for Shell {
             .text_color(text_color)
             .font_ui(cx)
             .text_ui(cx)
-            .child(self.render_title_bar(window, cx))
+            .when(!is_phone_shell, |shell| {
+                shell.child(self.render_title_bar(window, cx))
+            })
             .when(shows_workspaces, |shell| {
-                shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
+                if is_phone_shell {
+                    // Workspaces' page is its header and the spaces view; no attention banner
+                    // (its threads' waiting state counts in the header's switcher instead).
+                    shell.child(
+                        v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.render_mobile_two_row_header(cx))
+                            .child(div().flex_1().min_h_0().child(self.spaces_view.clone())),
+                    )
+                } else {
+                    shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
+                }
             })
             .when(!shows_workspaces, |shell| {
                 let is_phone = crate::responsive::is_phone(window);
@@ -803,11 +827,19 @@ impl Render for Shell {
                 let is_touch = crate::responsive::is_touch_layout(window);
 
                 if is_phone {
-                    // Phone (< 640px): one pane at a time (`design/mobile-view`, topics 2 A & 4 C),
-                    // with left-edge swipe back from a pushed thread (topic 14 A).
-                    let content = if !self.mobile_showing_thread {
-                        self.render_mobile_home(window, cx)
-                    } else if let Some(panel) = diff_panel {
+                    // Phone (< 640px): one page at a time (`design/mobile-view`, topics 2 A,
+                    // 3 B & 4 C), with left-edge swipe back from a pushed thread (topic 14 A).
+                    let showing_thread = self.mobile_showing_thread && self.active_thread.is_some();
+                    if !showing_thread {
+                        let body = self.render_mobile_home_body(cx);
+                        let page = self.render_mobile_page(
+                            self.render_mobile_two_row_header(cx),
+                            body,
+                            cx,
+                        );
+                        return shell.child(div().flex_1().min_h_0().w_full().child(page));
+                    }
+                    let content = if let Some(panel) = diff_panel {
                         div()
                             .debug_selector(|| "diff-panel".into())
                             .size_full()
@@ -846,7 +878,9 @@ impl Render for Shell {
                             })
                             .into_any_element()
                     };
-                    return shell.child(div().flex_1().min_h_0().w_full().child(content));
+                    let page =
+                        self.render_mobile_page(self.render_mobile_thread_header(cx), content, cx);
+                    return shell.child(div().flex_1().min_h_0().w_full().child(page));
                 }
 
                 let show_inline_sidebar = !is_sidebar_hidden(cx) && !is_tablet_portrait;

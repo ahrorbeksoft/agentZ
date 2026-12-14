@@ -238,6 +238,11 @@ impl Shell {
         if !self.shows_agents() || self.active_thread.is_some() || self._starting_draft.is_some() {
             return;
         }
+        // On the phone the Agents list is itself the landing: no blank draft opens over it
+        // (each visit to `/` would start another empty thread, which the server then reaps).
+        if crate::responsive::is_phone(window) {
+            return;
+        }
         #[cfg(target_family = "wasm")]
         if self.has_pending_browser_route() {
             return;
@@ -284,6 +289,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.active_thread != Some(thread) || !self.shows_agents() {
+            return;
+        }
+        // On the phone the archived thread closes and the list shows; a draft pushed over it
+        // would hide that anything happened.
+        if crate::responsive::is_phone(window) {
+            self.mobile_go_back(window, cx);
             return;
         }
         if let Some(project) = self

@@ -646,7 +646,18 @@ fn save_web_loading_theme(cx: &App, is_dark: bool, sidebar_hidden: bool) {
     if let Some(document) = web_sys::window().and_then(|window| window.document())
         && let Ok(Some(meta)) = document.query_selector("meta[name=\"theme-color\"]")
     {
-        let opaque_title = colors.background.blend(colors.title_bar_background);
+        // At phone width the browser's bar sits over the phone header, which is the panel's
+        // colour, not the desktop title bar's (`design/mobile-view`, topic 15 A).
+        let phone_width = web_sys::window()
+            .and_then(|window| window.inner_width().ok())
+            .and_then(|width| width.as_f64())
+            .is_some_and(|width| width < 640.);
+        let bar = if phone_width {
+            colors.panel_background
+        } else {
+            colors.title_bar_background
+        };
+        let opaque_title = colors.background.blend(bar);
         let rgba = opaque_title.to_rgb();
         let hex = format!(
             "#{:02x}{:02x}{:02x}",

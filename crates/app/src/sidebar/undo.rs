@@ -138,7 +138,11 @@ impl Sidebar {
     }
 
     /// t3code's notice: "Snoozed 2 threads, Undo", over the sidebar's footer.
-    pub(super) fn render_undo_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_undo_notice(
+        &self,
+        cx: &mut Context<Self>,
+        touch: bool,
+    ) -> Option<AnyElement> {
         let (undo, count) = self.undo_run()?;
         let done = match undo {
             ThreadUndo::Snoozed => "Snoozed",
@@ -170,16 +174,39 @@ impl Sidebar {
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                         )
-                        .child(
-                            div().debug_selector(|| "undo-thread-actions".into()).child(
-                                Button::new("undo-thread-actions", "Undo")
-                                    .label_size(LabelSize::Small)
-                                    .color(Color::Accent)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)),
-                                    ),
-                            ),
-                        ),
+                        .child(if touch {
+                            // The phone's finger needs the HIG's 44 px hit area, which the
+                            // small desktop button doesn't have.
+                            div()
+                                .id("undo-thread-actions")
+                                .debug_selector(|| "undo-thread-actions".into())
+                                .min_h(crate::responsive::TOUCH_TARGET_MIN)
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)),
+                                )
+                                .child(
+                                    Label::new("Undo")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Accent),
+                                )
+                                .into_any_element()
+                        } else {
+                            div()
+                                .debug_selector(|| "undo-thread-actions".into())
+                                .child(
+                                    Button::new("undo-thread-actions", "Undo")
+                                        .label_size(LabelSize::Small)
+                                        .color(Color::Accent)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.undo_thread_actions(cx)
+                                        })),
+                                )
+                                .into_any_element()
+                        }),
                 )
                 .into_any_element(),
         )

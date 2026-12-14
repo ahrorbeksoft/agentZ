@@ -110,6 +110,9 @@ cat > "$out/_headers" <<'EOF'
 EOF
 cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
+cp site/apple-touch-icon.png "$out/apple-touch-icon.png"
+cp site/icon-192.png "$out/icon-192.png"
+cp site/icon-512.png "$out/icon-512.png"
 # The fallback font the app loads the first time a glyph is missing (`web_fonts.rs`).
 cp -R site/web/fonts "$out/fonts"
 # agentZ's OAuth client metadata document (design/mcp-auth topic 7).
