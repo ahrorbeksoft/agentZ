@@ -66,6 +66,8 @@ over value rows (round 7 D). The Mode flyout is 214 px (round 7 A). There's "No 
      shrinks against the `flex_1` spacer.
    - Fix: give the name a `flex_shrink_0` up to its width (or let the inner box `flex_1`), and
      truncate only the suffix. **S**
+   - **Fixed** (December 15, 2026): the lead's name no longer shrinks, only its suffix does, and the row's
+     spare spacer went. Seen: `design/ui-polish/composer/``2-3-fusion-picker-after.png`.
 2. **The right column cuts off Speed and hides Fast when a fusion model is chosen.** The
    Sidekick heading and row (devin-fusion 1 C) push Mode and Speed down. "Standard ›" is cut
    at the card's bottom edge and the Fast switch is out of sight, with no scrollbar or fade.
@@ -74,6 +76,9 @@ over value rows (round 7 D). The Mode flyout is 214 px (round 7 A). There's "No 
      scrollbar. The card is fixed at `CARD_HEIGHT` 316 (`model_picker/render.rs:26`).
    - Fix: tighten the column (one hairline and gap less, 24 px headings over 26 px rows), and
      when it still overflows, show a scrollbar or a bottom fade. **M**
+   - **Fixed** (December 15, 2026): a scrollbar shows whenever the column overflows; nothing was resized.
+     Seen: `2-3-fusion-picker-after.png`, `2-fusion-picker-after-scrolled.png`, and
+     `2-plain-picker-after.png` (no scrollbar when it fits).
 3. **An agent that hasn't run yet can't be picked at all.** Its tab says "Models load when this
    agent starts". A tile click only switches tabs (`model_picker/render.rs:383-385`), so in a
    new thread there's no way to switch to it until something else starts the agent. I had to
@@ -83,6 +88,10 @@ over value rows (round 7 D). The Mode flyout is 214 px (round 7 A). There's "No 
    - Fix: opening the tab should start the agent's empty session (as its Settings page does)
      and show a loading row. Failing that, offer "Use Mock" so the thread switches and loads it.
      **M**
+   - **Fixed** (December 15, 2026): opening the tab already started a logged-in account's agent; it now
+     also starts one whose login isn't known yet and whose models aren't either, and says
+     "Loading models…" meanwhile. An account known logged out still isn't started. Seen:
+     `4-models-loading-after.png`, `4-models-loaded-after.png`.
 4. **Search matches the agent's name, so every model matches.** "son" lists all nine Fusion
    Mock models, because "Fu**s**i**on** Mock" fuzzy-matches; only "Claude Sonnet" is
    highlighted, and it's fourth. Fusion results are cut to "Claude… + SWE…" beside the agent
@@ -93,6 +102,9 @@ over value rows (round 7 D). The Mode flyout is 214 px (round 7 A). There's "No 
      "{target_label} {full_name}", and no ranking).
    - Fix: match the agent's name only by word prefix, put name matches first, and drop the
      agent column's text to the icon and its tooltip so names have room. **S**
+   - **Fixed** (December 15, 2026): agent, account and group words match only as word prefixes, and
+     model-name matches come first. The agent column's text is as it was. Seen:
+     `6-search-after.png`.
 5. **⌘ shows on Linux and in the browser.** The Favorites tooltip reads "Favorites (⌘1–⌘9)",
    and favorite rows end in "⌘1"…, while the keys are `secondary!("1")`, which is Ctrl on
    Linux.
@@ -184,6 +196,9 @@ What's right:
    - Code: `agent_view/usage.rs:43-45`.
    - Fix: draw the track at `border` strength, and either grey the arc until 50% or show the
      ring only once context is over a threshold, as t3code does. **S**
+   - **Fixed** (December 15, 2026): the track is drawn in `border`, and the ring shows only from half
+     full. Seen: `1-context-ring-after-low.png`; the mock's context never reaches half, so
+     the ring with its new track is covered by a test only.
 2. **The composer card, the bar above it and the conversation have three different widths.**
    The conversation column is 696 px. The activity bar is 712 px (`MAX_CONTENT_WIDTH - 24`).
    The card is 736 px. So none of their edges line up, and the snooze callout (below) is wider
@@ -193,6 +208,9 @@ What's right:
      `agent_view/layout.rs:166-179`.
    - Fix: one column width. Inset the activity bar to the card's inner edge (16 px radius) and
      the text column to the card's text inset, or make all three 736 px. **M**
+   - **Left as is** (December 15, 2026): not a one-constant fix. All three share the 736 px column; the
+     bar is a tab inset 12 px from the card's sides on purpose, and the text is padded 20 px
+     inside the column. Lining them up means moving the conversation's text or the bar.
 3. **The @ menu covers the new-thread headline and isn't aligned with the card.** It opens
    above the composer, 26 rem wide, about 9 px right of the card's edge, over "What should we
    build in proj ?". Its "Files" heading is 10 px.
@@ -231,6 +249,9 @@ What's right:
    - Code: `agent_view/activity_bar.rs:479-497` (`remove_queued_message`).
    - Fix: keep the row, marked "Editing", and update it in place; Send's tooltip says "Update
      Queued Message". **M**
+   - **Fixed** (December 15, 2026): Edit keeps the row, marked "Editing…"; Send updates it in place
+     (`Request::UpdateQueuedMessage`) and its tooltip says "Update Queued Message"; Escape
+     leaves the edit. Seen: `5-queue-edit-after.png`, `5-queue-updated-after.png`.
 2. **The queue rows aren't the picked design.** Topic 3 A: "2 queued messages", each row's
    text with ↑ "Send into the current turn", a pencil and × on hover, and "Send Now goes". The
    app has:
@@ -248,6 +269,7 @@ What's right:
      `img/composer-subthreads-subthread-side-panel.png`.
    - Code: `agent_view/conversation.rs:24-25`.
    - Fix: "Subthread of" for delegated tasks, "Subagent of" only for an agent's own. **S**
+   - **Fixed** (December 15, 2026). Seen: `7-subthread-divider-after.png`.
 4. **The folded task message is hard to read.** The first message in a subthread shows as
    "Checkout page wit…  running ⌄": the parent's title is cut, and the task (bold) is cut
    beside it. In the side panel both are cut ("Checkout page wit…  Find the co…").
@@ -390,6 +412,10 @@ What's right:
    - Fix: ask the user which stands. If the rounds do, put the title bar back on the
      breadcrumb row and bring back the sidebar rows, with finished ones at the bottom. **L**
      (decision first)
+   - **Decided and fixed in part** (December 15, 2026): the user keeps t3code's layout, and the parent
+     card's count now opens a small menu of its subthreads, each opening the one picked.
+     Seen: `8-subthread-badge-menu-after.png`, `8-subthread-opened-after.png`. The open
+     subthread's header is as it was.
 2. **"Waiting on 2 subthreads" has no time or count of running** (subthreads-3 topic 1 B:
    "Working for 4m 12s · 3 subthreads running"; subthreads-machines topic 8 A: a spinner). It
    shows a Brain icon with a shimmering label, and the time it already computes is never shown.
@@ -452,6 +478,8 @@ code).
    - Code: `sidebar/snoozing.rs:113-118` (anchored at the click point).
    - Fix: anchor it to the clock button's bounds, top-left under it, and dismiss the tooltip on
      open. **S**
+   - **Fixed in part** (December 15, 2026): the clock has no tooltip while its menu is open. The menu
+     still opens where it was clicked. Seen: `9-snooze-menu-after.png`.
 3. **The Snoozed shelf header isn't in the accent color** (topic 4 A: "'Snoozed (2)' folded,
    in the accent color"). It's muted, with the count at the right like the other shelves.
    `docs/architecture.md:909` says accent.
@@ -495,23 +523,23 @@ with nothing archived (`img/pins-drag.png`).
 Most visible first:
 
 1. **The context ring reads as a spinner** beside Send in every thread. Give it a visible track
-   and hide it at low fill (`agent_view/usage.rs:43`). S
+   and hide it at low fill (`agent_view/usage.rs:43`). S **Fixed.**
 2. **The model picker's right column clips Speed and Fast** once Sidekick shows. Tighten it and
-   add a scrollbar or fade (`model_picker/render/controls.rs:142-166`). M
+   add a scrollbar or fade (`model_picker/render/controls.rs:142-166`). M **Fixed** (a scrollbar).
 3. **The current fusion model's name truncates** in its own row with room to spare
-   (`model_picker/render.rs:562-603`). S
+   (`model_picker/render.rs:562-603`). S **Fixed.**
 4. **An agent whose models aren't known can't be picked** from the picker: start its session
-   when its tab opens (`model_picker/render.rs:788-800`). M
+   when its tab opens (`model_picker/render.rs:788-800`). M **Fixed.**
 5. **One column width** for the conversation, the activity bar, the composer and the snooze
-   callout (696, 712, 736 and full width today). M
+   callout (696, 712, 736 and full width today). M **Left as is** (not a one-constant fix).
 6. **Editing a queued message should keep its place**, with "Update queued message"
-   (`agent_view/activity_bar.rs:479-497`). M
+   (`agent_view/activity_bar.rs:479-497`). M **Fixed.**
 7. **The queue rows as picked:** ↑, pencil and × on hover, no Send Now, "2 queued messages"
    (`agent_view/activity_bar.rs:164-349`). M
 8. **Picker search:** match agent names by prefix only, rank name matches first, and give
-   names room (`model_picker/data.rs:578-612`). S
+   names room (`model_picker/data.rs:578-612`). S **Fixed** (matching and ranking; the rows are as they were).
 9. **"Subthread of" for agentZ's own subthreads**, not "Subagent of"
-   (`agent_view/conversation.rs:24-25`). S
+   (`agent_view/conversation.rs:24-25`). S **Fixed.**
 10. **Remove the "Asking for your input" row** over question cards
     (`agent_view/tool_call.rs:37-39`). S
 11. **One style for request cards**, with one header wording for subagents' and subthreads'
@@ -519,11 +547,11 @@ Most visible first:
     M
 12. **Settle the open subthread's header and the sidebar's subthread rows** with the user. The
     rounds' picks were replaced by an undecided t3code layout (`agent_view/subthreads.rs:544-642`,
-    `sidebar/parts.rs:217-219`). L
+    `sidebar/parts.rs:217-219`). L **Decided:** t3code's layout stays, and the card's count opens a menu of its subthreads (**fixed**).
 13. **"Working for 4m 12s · 2 subthreads running"** in place of "Waiting on 2 subthreads"
     (`agent_view/work_groups.rs:374-379`). S
 14. **Fork and the other reply icons on hover** for every reply but the last
     (`agent_view/reply_footer.rs:104-117`). S
 15. **The snooze menu under its clock, without the lingering tooltip, and the Snoozed header
     in the accent color** (`sidebar/snoozing.rs:113-118`, `sidebar/thread_list_rows.rs:647-657`).
-    S
+    S **The tooltip is fixed**; the rest is open.
