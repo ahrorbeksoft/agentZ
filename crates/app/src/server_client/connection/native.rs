@@ -245,8 +245,12 @@ async fn connect_route(
                 install_over: None,
             })
         }
-        RouteKind::ThisNetwork | RouteKind::Tailscale => {
-            let connected = connect_network(&runtime, &plan, &route).await?;
+        RouteKind::ThisNetwork | RouteKind::Tailscale | RouteKind::Relay => {
+            let connected = if route.kind == RouteKind::Relay {
+                connect_relay(&runtime, &plan, &route).await?
+            } else {
+                connect_network(&runtime, &plan, &route).await?
+            };
             let install_over = plan
                 .routes
                 .iter()
@@ -262,6 +266,32 @@ async fn connect_route(
             })
         }
     }
+}
+
+/// A Cloud Relay route (`wss://t-<id>.1lc.uz/connect`) authenticated with the device token
+/// stored for this machine, verified against system WebPKI roots (no self-signed cert pin).
+async fn connect_relay(
+    runtime: &tokio::runtime::Handle,
+    plan: &ConnectionPlan,
+    route: &Route,
+) -> Result<agentz_client::network::NetworkConnection> {
+    let machine_id = plan
+        .machine_id
+        .as_deref()
+        .context("it hasn't been connected to before")?;
+    let kept = plan
+        .token
+        .as_ref()
+        .context("this Mac isn't paired with it")?;
+    agentz_client::network_ws::connect_relay(
+        runtime,
+        &route.address,
+        machine_id,
+        kept.token.clone(),
+        ClientKind::App,
+        VERSION.to_string(),
+    )
+    .await
 }
 
 /// A network route, with the token kept for the machine; over Tailscale without one, as this

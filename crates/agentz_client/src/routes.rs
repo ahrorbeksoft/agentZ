@@ -19,6 +19,8 @@ pub enum RouteKind {
     Local,
     ThisNetwork,
     Tailscale,
+    /// Managed Cloudflare Tunnel via `agent.1lc.uz` (`wss://t-<id>.1lc.uz/connect`).
+    Relay,
     Ssh,
 }
 
@@ -28,6 +30,7 @@ impl RouteKind {
             RouteKind::Local => "Local",
             RouteKind::ThisNetwork => "This network",
             RouteKind::Tailscale => "Tailscale",
+            RouteKind::Relay => "Relay",
             RouteKind::Ssh => "SSH",
         }
     }
@@ -39,12 +42,16 @@ impl RouteKind {
             RouteKind::Local | RouteKind::Ssh => None,
             RouteKind::ThisNetwork => Some(Duration::from_secs(3)),
             RouteKind::Tailscale => Some(Duration::from_secs(5)),
+            RouteKind::Relay => Some(Duration::from_secs(8)),
         }
     }
 
     /// Whether it goes through the network listener, with a device's token.
     pub fn is_network(self) -> bool {
-        matches!(self, RouteKind::ThisNetwork | RouteKind::Tailscale)
+        matches!(
+            self,
+            RouteKind::ThisNetwork | RouteKind::Tailscale | RouteKind::Relay
+        )
     }
 }
 
@@ -177,6 +184,28 @@ mod tests {
         assert_eq!(
             kinds,
             [RouteKind::ThisNetwork, RouteKind::Tailscale, RouteKind::Ssh]
+        );
+        let with_relay: Vec<RouteKind> = ordered(vec![
+            Route::new(RouteKind::Ssh, "devbox1", "devbox1"),
+            Route::new(
+                RouteKind::Relay,
+                "t-abcdef012345.1lc.uz",
+                "t-abcdef012345.1lc.uz",
+            ),
+            Route::new(RouteKind::Tailscale, "100.101.7.12:7400", "devbox1.ts.net"),
+            Route::new(RouteKind::ThisNetwork, "192.168.1.40:7400", "192.168.1.40"),
+        ])
+        .into_iter()
+        .map(|route| route.kind)
+        .collect();
+        assert_eq!(
+            with_relay,
+            [
+                RouteKind::ThisNetwork,
+                RouteKind::Tailscale,
+                RouteKind::Relay,
+                RouteKind::Ssh,
+            ]
         );
     }
 

@@ -20,6 +20,8 @@ use super::listener::{HELLO_TIMEOUT, serve_device};
 pub(crate) const CONNECT_PATH: &str = "/connect";
 /// What `tailscale serve` adds to a request from a tailnet user it hands over.
 const TAILSCALE_USER_HEADER: &str = "Tailscale-User-Login";
+/// What Cloudflare Tunnel adds to a request arriving through Cloud Relay.
+const CF_RAY_HEADER: &str = "cf-ray";
 /// How much a device can have in flight between the WebSocket and the protocol.
 const BRIDGE_BUFFER: usize = 1 << 16;
 
@@ -34,12 +36,14 @@ pub(super) async fn serve(
 ) -> Result<()> {
     let browsers = network.settings().browsers;
     let mut tailscale_user: Option<String> = None;
+    let mut via_cloudflare_relay = false;
     let check = |request: &Request, response: Response| {
         tailscale_user = request
             .headers()
             .get(TAILSCALE_USER_HEADER)
             .and_then(|login| login.to_str().ok())
             .map(str::to_string);
+        via_cloudflare_relay = request.headers().contains_key(CF_RAY_HEADER);
         check_request(request, browsers).map(|()| response)
     };
     let config = WebSocketConfig::default()
@@ -54,10 +58,11 @@ pub(super) async fn serve(
     .context("refused its request")?;
     // `tailscale serve` names the tailnet user only on what it hands over to 127.0.0.1.
     let tailscale_user = tailscale_user.filter(|_| loopback);
-    let route = match (loopback, tailscale_user.is_some()) {
-        (false, _) => DeviceRoute::ThisNetwork,
-        (true, true) => DeviceRoute::Tailscale,
-        (true, false) => DeviceRoute::ThisMachine,
+    let route = match (loopback, tailscale_user.is_some(), via_cloudflare_relay) {
+        (false, _, _) => DeviceRoute::ThisNetwork,
+        (true, true, _) => DeviceRoute::Tailscale,
+        (true, false, true) => DeviceRoute::Relay,
+        (true, false, false) => DeviceRoute::ThisMachine,
     };
 
     // Asked which server this is first (another server finding the tailnet's servers for a

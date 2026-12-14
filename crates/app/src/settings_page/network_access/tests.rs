@@ -38,6 +38,7 @@ fn status(this_network: bool, port: Option<u16>) -> NetworkStatus {
         devices: vec![device()],
         tailscale: Default::default(),
         exit: Default::default(),
+        relay: Default::default(),
     }
 }
 

@@ -111,6 +111,8 @@ pub enum DeviceRoute {
     ThisNetwork,
     /// Through `tailscale serve`, which forwards to 127.0.0.1 and names the tailnet user.
     Tailscale,
+    /// Through the Cloud Relay (`cloudflared` tunnel to `agent.1lc.uz`).
+    Relay,
     /// 127.0.0.1 with no word from Tailscale: something on this machine.
     ThisMachine,
 }
@@ -120,6 +122,7 @@ impl DeviceRoute {
         match self {
             DeviceRoute::ThisNetwork => "This network",
             DeviceRoute::Tailscale => "Tailscale",
+            DeviceRoute::Relay => "Relay",
             DeviceRoute::ThisMachine => "This machine",
         }
     }
@@ -160,6 +163,45 @@ pub struct NetworkStatus {
     /// The Agent HTTPS exit: where it listens and the machines that may use it.
     #[serde(default)]
     pub exit: crate::https_exit::ExitStatus,
+    /// Cloud Relay (`cloudflared` tunnel via `agent.1lc.uz`) status for this machine.
+    #[serde(default)]
+    pub relay: RelayStatus,
+}
+
+/// Lifecycle state of this machine's managed Cloudflare Tunnel relay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelayState {
+    #[default]
+    Off,
+    Connecting,
+    Connected,
+    Error,
+}
+
+/// Cloud Relay status for Settings › Sharing and `agentz-server status`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayStatus {
+    pub enabled: bool,
+    pub state: RelayState,
+    /// Public relay hostname (e.g. `t-a1b2c3d4e5f6.1lc.uz`), once allocated.
+    pub hostname: Option<String>,
+    /// Username of the linked agentZ account (`@alex_uzb`).
+    pub account: Option<String>,
+    /// Why the tunnel couldn't start or stay up.
+    pub error: Option<String>,
+    /// Whether `cloudflared` is already installed on this machine.
+    pub cloudflared_installed: bool,
+}
+
+/// Returned when a machine enables Cloud Relay so the caller can publish its relay route and
+/// device token to the user's E2E-encrypted vault.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayLinkGrant {
+    pub machine_id: String,
+    pub name: String,
+    pub hostname: String,
+    pub device: DeviceId,
+    pub token: String,
 }
 
 /// Where Sharing sends someone without Tailscale (in the app and the web app alike).
@@ -290,6 +332,15 @@ pub enum NetworkRequest {
     GrantExit { machine_id: String, name: String },
     /// Withdraws the machine's credential for the exit and closes its tunnels.
     RevokeExit(String),
+    /// Links this machine to the user's Cloud Relay account and starts its managed
+    /// `cloudflared` tunnel, returning [`NetworkResponse::RelayLinked`].
+    EnableRelay {
+        base_url: String,
+        session_token: String,
+        account_username: String,
+    },
+    /// Stops this machine's managed `cloudflared` tunnel and deletes its relay allocation.
+    DisableRelay,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -300,6 +351,7 @@ pub enum NetworkResponse {
     Granted(DeviceGrant),
     BrowserServers(Vec<BrowserServer>),
     ExitGrant(crate::https_exit::ExitGrant),
+    RelayLinked(RelayLinkGrant),
 }
 
 /// An agentZ server on the tailnet that a browser can pair with: one that answers at its

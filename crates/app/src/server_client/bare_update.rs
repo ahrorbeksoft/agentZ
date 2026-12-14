@@ -56,21 +56,34 @@ async fn connect_network(plan: ConnectionPlan) -> Result<BareConnection> {
         .token
         .clone()
         .context("this Mac isn't paired with it")?;
-    let mut last_error = anyhow!("it wasn't found on this network or the tailnet");
+    let runtime = reqwest_client::runtime().handle().clone();
+    let mut last_error = anyhow!("it wasn't found on this network, tailnet, or Cloud Relay");
     for route in plan.routes.iter().filter(|route| route.kind.is_network()) {
-        let Some(fingerprint) = plan.fingerprint(route) else {
-            continue;
+        let attempt = if route.kind == agentz_client::routes::RouteKind::Relay {
+            agentz_client::network_ws::connect_bare_relay(
+                &runtime,
+                &route.address,
+                machine_id,
+                token.token.clone(),
+                ClientKind::App,
+                VERSION.to_string(),
+            )
+            .await
+        } else {
+            let Some(fingerprint) = plan.fingerprint(route) else {
+                continue;
+            };
+            agentz_client::network::connect_bare_route(
+                &route.address,
+                machine_id,
+                &fingerprint,
+                Credential::Token(token.token.clone()),
+                ClientKind::App,
+                VERSION.to_string(),
+            )
+            .await
         };
-        match agentz_client::network::connect_bare_route(
-            &route.address,
-            machine_id,
-            &fingerprint,
-            Credential::Token(token.token.clone()),
-            ClientKind::App,
-            VERSION.to_string(),
-        )
-        .await
-        {
+        match attempt {
             Ok(connection) => return Ok(connection),
             Err(error) => last_error = error,
         }

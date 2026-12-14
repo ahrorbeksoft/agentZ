@@ -5505,21 +5505,34 @@ since a thread's workspace is its checkout.
 
 Settled in [`design/user-account/decisions.md`](../design/user-account/decisions.md).
 
-- **Cloudflare Worker + D1** (`site/web/worker/index.ts`, `site/web/migrations/0001_accounts.sql`,
-  `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the same `agentz-web` Worker serves
-  static SPA assets and handles `/api/auth/*` and `/api/sync/*` against one D1 database
-  (`agentz-accounts`). Open username/password sign-up with per-IP rate limiting; server stores
+- **Cloudflare Worker + D1** (`site/web/worker/{index,relay}.ts`, `site/web/migrations/0001_accounts.sql`,
+  `0002_invites.sql`, `0003_relay.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
+  same `agentz-web` Worker serves static SPA assets and handles `/api/auth/*`, `/api/sync/*`, and
+  `/api/relay/*` against one D1 database (`agentz-accounts`). Invite-only username/password sign-up
+  (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP rate limiting; server stores
   a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
   device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
   vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
   latest ciphertext when another device pushed first).
+- **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/relay.ts`,
+  `crates/agentz_server/src/network/relay.rs`, `crates/agentz_client/src/network_ws.rs`,
+  `crates/app/src/settings_page/network_access/relay.rs`,
+  `crates/app/src/user_account/store/relay.rs`): allocates a single-level `t-<hex>.1lc.uz`
+  Cloudflare Tunnel + proxied CNAME per linked machine (`POST /api/relay/tunnels/ensure`,
+  `heartbeat`, `DELETE`, plus scheduled idle reclamation). `agentz-server` runs `cloudflared`
+  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`), marks traffic as
+  `DeviceRoute::Relay`, and returns a device token published into the user's E2E vault. Desktop and
+  web try routes in order (`Local` → `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), with desktop
+  connecting to `wss://t-<hex>.1lc.uz/connect` via WebPKI roots (`network_ws.rs`).
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
   machines/routes/cert-pins/device tokens, appearance & app preferences, default agent behavior,
-  and shared skills/instructions/MCP metadata before upload. First sign-in on a device with
-  existing setup prompts Merge (recommended) / Use Cloud / Keep Local; ongoing changes push
-  after a 2 s debounce and pull on startup, on a 60 s timer, and on `Sync Now`.
+  and shared skills/instructions/MCP metadata before upload. Desktop filters out its own
+  `machine_id` locally while preserving its remote profile in the vault for browsers and other
+  devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
+  the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
+  the dead session and cross-tab `storage` events keep browser tabs in sync.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
   `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu

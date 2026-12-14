@@ -29,6 +29,7 @@ mod identity;
 mod listener;
 mod pages_proxy;
 mod pairing;
+mod relay;
 mod synced_logins;
 mod tailscale;
 #[cfg(test)]
@@ -131,6 +132,7 @@ struct Inner {
     applying: tokio::sync::Mutex<()>,
     state: Mutex<State>,
     exit: Mutex<exit::ExitState>,
+    relay: Mutex<relay::RelayRuntime>,
 }
 
 struct State {
@@ -193,6 +195,7 @@ impl Network {
             agentz_client::tailscale::Tailscale::find()
         };
         let exit_folder = folder.clone();
+        let relay_runtime = relay::RelayRuntime::load(&folder);
         Self {
             inner: Arc::new(Inner {
                 folder,
@@ -223,6 +226,7 @@ impl Network {
                     status_sent: None,
                 }),
                 exit: Mutex::new(exit::ExitState::new(&exit_folder)),
+                relay: Mutex::new(relay_runtime),
             }),
         }
     }
@@ -241,6 +245,7 @@ impl Network {
         self.inner.runtime.spawn(async move {
             network.refresh_tailscale().await;
             network.apply(true).await;
+            network.sync_relay();
             network.keep_up_with_tailscale().await;
         });
     }
@@ -265,6 +270,7 @@ impl Network {
         state.connections.clear();
         drop(state);
         self.stop_exit();
+        self.stop_relay();
         self.inner.server.lock().take();
     }
 
@@ -463,6 +469,7 @@ impl Network {
                 .list(|device| connections.contains_key(device)),
             tailscale: state.tailscale.status(state.settings.served),
             exit: self.exit_status(),
+            relay: self.relay_status(),
         }
     }
 
@@ -529,6 +536,9 @@ impl Network {
             && let Some(url) = ts_status.serve_url
         {
             return Ok(url.trim_start_matches("https://").to_string());
+        }
+        if browsers && let Some(relay_host) = self.relay_hostname() {
+            return Ok(relay_host);
         }
         let tailnet_host = (ts_status.state == agentz_protocol::network::TailscaleState::Running)
             .then(|| {

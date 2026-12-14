@@ -3,6 +3,8 @@
 // against Cloudflare D1. All synced settings, machines, and device tokens arrive as opaque
 // AES-256-GCM ciphertext; this Worker never sees plaintext passwords or vault contents.
 
+import { deleteAllUserRelayTunnels, handleRelayApi, reclaimIdleTunnels } from "./relay.ts";
+
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
@@ -25,6 +27,14 @@ export interface Env {
   PRELOGIN_PEPPER?: string;
   /** Optional comma-separated reusable invite codes (in addition to D1 `invite_codes`). */
   INVITE_CODES?: string;
+  /** Cloudflare API credentials for Cloud Relay tunnel provisioning. */
+  CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
+  CF_ZONE_ID?: string;
+  RELAY_DOMAIN?: string;
+  MAX_TUNNELS_PER_USER?: string;
+  RELAY_IDLE_RECLAIM_SECS?: string;
+  CF_API_BASE_URL?: string;
 }
 
 const SESSION_COOKIE = "agentz_session";
@@ -50,7 +60,7 @@ interface UserRow {
   updated_at: number;
 }
 
-interface SessionRow {
+export interface SessionRow {
   id: string;
   user_id: string;
   username: string;
@@ -728,6 +738,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!user || !(await verifyAuthKey(authKey, user.server_salt, user.auth_hash))) {
       return errorResponse(401, "Password is incorrect.");
     }
+    await deleteAllUserRelayTunnels(env, user.id);
     await env.DB.batch([
       env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM sync_vaults WHERE user_id = ?").bind(user.id),
@@ -812,6 +823,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     });
   }
 
+  if (path.startsWith("/api/relay/")) {
+    const auth = await authenticate(request, env.DB);
+    if (auth instanceof Response) return auth;
+    return handleRelayApi(request, env, auth.session);
+  }
+
   return errorResponse(404, "Not found.");
 }
 
@@ -822,5 +839,8 @@ export default {
       return handleApi(request, env);
     }
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(_controller: unknown, env: Env): Promise<void> {
+    await reclaimIdleTunnels(env);
   },
 };

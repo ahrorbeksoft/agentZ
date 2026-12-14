@@ -70,12 +70,15 @@ impl ConnectionPlan {
     pub(super) fn fingerprint(&self, route: &Route) -> Option<String> {
         self.token
             .as_ref()
-            .map(|token| token.fingerprint.clone())
+            .map(|token| token.fingerprint.as_str())
+            .filter(|fp| !fp.is_empty())
+            .map(str::to_string)
             .or_else(|| self.fingerprints.get(&route.address).cloned())
     }
 }
 
-/// A route of a network address kept in a profile: Tailscale's for a tailnet address.
+/// A route of a network address kept in a profile: Tailscale's for a tailnet address,
+/// Relay's for a managed Cloudflare Tunnel hostname (`t-<id>.1lc.uz`).
 pub(crate) fn saved_route(address: &str) -> Route {
     let host = address
         .rsplit_once(':')
@@ -85,9 +88,16 @@ pub(crate) fn saved_route(address: &str) -> Route {
         Ok(ip) if is_tailnet(ip) => RouteKind::Tailscale,
         // A MagicDNS name, as `tailscale serve` serves the listener on (decision 11 D).
         Err(_) if host.ends_with(".ts.net") => RouteKind::Tailscale,
+        // A managed Cloud Relay tunnel hostname (`t-<hex>.1lc.uz`).
+        Err(_) if is_relay_host(&host) => RouteKind::Relay,
         _ => RouteKind::ThisNetwork,
     };
     Route::new(kind, address, host)
+}
+
+fn is_relay_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower.ends_with(".1lc.uz") && lower != "agent.1lc.uz"
 }
 
 /// Tailscale's addresses: 100.64.0.0/10.
@@ -108,6 +118,7 @@ pub fn route_mark(kind: RouteKind) -> Option<ui::IconName> {
         RouteKind::Local => None,
         RouteKind::ThisNetwork => Some(ui::IconName::Wifi),
         RouteKind::Tailscale => Some(ui::IconName::Network),
+        RouteKind::Relay => Some(ui::IconName::Cloud),
         RouteKind::Ssh => Some(ui::IconName::Terminal),
     }
 }
@@ -253,5 +264,23 @@ impl ServerClient {
             self.routes.statuses.insert(route, (answers, round_trip));
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_route_classifies_relay_tailscale_and_lan() {
+        assert_eq!(saved_route("t-0123456789ab.1lc.uz").kind, RouteKind::Relay);
+        assert_eq!(
+            saved_route("mac.tail7f203f.ts.net").kind,
+            RouteKind::Tailscale
+        );
+        assert_eq!(
+            saved_route("192.168.1.40:7400").kind,
+            RouteKind::ThisNetwork
+        );
     }
 }

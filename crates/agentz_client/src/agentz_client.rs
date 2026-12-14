@@ -15,6 +15,8 @@ pub mod bonjour;
 mod native;
 #[cfg(not(target_family = "wasm"))]
 pub mod network;
+#[cfg(not(target_family = "wasm"))]
+pub mod network_ws;
 pub mod routes;
 #[cfg(not(target_family = "wasm"))]
 pub mod ssh;

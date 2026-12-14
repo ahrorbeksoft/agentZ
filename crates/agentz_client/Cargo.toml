@@ -26,7 +26,9 @@ sha2.workspace = true
 
 # What a browser lacks: sockets, processes and SSH.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-tungstenite = { workspace = true, features = ["tokio-runtime"] }
 child_process.workspace = true
+http_client_tls.workspace = true
 libc.workspace = true
 rustls.workspace = true
 # The mDNS responder and browser where there's no dns-sd (Linux and Windows).

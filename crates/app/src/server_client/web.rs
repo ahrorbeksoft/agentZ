@@ -54,40 +54,48 @@ impl Connector {
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        // A machine paired again at another name keeps both; the browser holds a token for
-        // the names it paired at.
-        let Some((route, token)) = network
-            .find_map(|route| web_storage::token_for(&route.address).map(|token| (route, token)))
-        else {
+        // Try each paired network route in priority order (e.g. Tailscale first, then Cloud Relay).
+        let candidates: Vec<(Route, DeviceToken)> = network
+            .filter_map(|route| web_storage::token_for(&route.address).map(|token| (route, token)))
+            .collect();
+        if candidates.is_empty() {
             return Some(Err(MachineStatus::Attention {
                 error: "This browser isn't paired with it.".into(),
                 hint: Some(PAIR_AGAIN.into()),
             }));
-        };
-        let connected = agentz_client::web::connect(
-            &route.address,
-            NetworkHello::Token(token.token),
-            VERSION.to_string(),
-            Some(web_storage::browser_name()),
-        )
-        .await;
-        Some(match connected {
-            Ok(WebConnection {
-                connection, events, ..
-            }) => Ok(Connected {
-                connection,
-                events,
-                // A browser never sees the binary installed there.
-                is_outdated: false,
-                route,
-                install_over: None,
-            }),
-            Err(error) => {
-                this.update(cx, |this, cx| this.note_route(&route, false, None, cx))
-                    .ok()?;
-                Err(status_after(&error))
+        }
+        let mut last_error = None;
+        for (route, token) in candidates {
+            match agentz_client::web::connect(
+                &route.address,
+                NetworkHello::Token(token.token),
+                VERSION.to_string(),
+                Some(web_storage::browser_name()),
+            )
+            .await
+            {
+                Ok(WebConnection {
+                    connection, events, ..
+                }) => {
+                    return Some(Ok(Connected {
+                        connection,
+                        events,
+                        // A browser never sees the binary installed there.
+                        is_outdated: false,
+                        route,
+                        install_over: None,
+                    }));
+                }
+                Err(error) => {
+                    this.update(cx, |this, cx| this.note_route(&route, false, None, cx))
+                        .ok()?;
+                    last_error = Some(error);
+                }
             }
-        })
+        }
+        Some(Err(status_after(
+            &last_error.unwrap_or_else(|| anyhow!("No network route connected.")),
+        )))
     }
 
     /// A browser has its one route, so there's nothing above it to try.

@@ -85,6 +85,35 @@ impl Server {
             NetworkRequest::RevokeExit(machine_id) => {
                 network.revoke_exit(&machine_id).map(|()| Response::Ok)
             }
+            NetworkRequest::EnableRelay {
+                base_url,
+                session_token,
+                account_username,
+            } => {
+                self.spawn_then(
+                    async move {
+                        network
+                            .enable_relay(base_url, session_token, account_username)
+                            .await
+                    },
+                    move |server, outcome| {
+                        let response = outcome
+                            .map(|grant| Response::Network(NetworkResponse::RelayLinked(grant)));
+                        server.respond(client, id, response);
+                    },
+                );
+                return;
+            }
+            NetworkRequest::DisableRelay => {
+                self.spawn_then(
+                    async move { network.disable_relay().await },
+                    move |server, outcome| {
+                        let response = outcome.map(|()| Response::Ok);
+                        server.respond(client, id, response);
+                    },
+                );
+                return;
+            }
         };
         self.respond(client, id, result);
     }

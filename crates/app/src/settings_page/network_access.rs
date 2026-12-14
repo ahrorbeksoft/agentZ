@@ -173,6 +173,7 @@ impl SettingsPage {
                     gpui::Empty.into_any_element(),
                     cx,
                 ),
+                self.render_cloud_relay_row(client, status, cx),
                 self.render_https_exit_row(client, status, cx),
             ],
             cx,
@@ -187,9 +188,9 @@ impl SettingsPage {
     ) -> AnyElement {
         let machine = self.agents_machine;
         let listening = status.port.is_some();
-        // Use the browser-reachable Tailscale HTTPS name whenever `tailscale serve` is active
+        // Use the browser-reachable Tailscale HTTPS or Cloud Relay hostname whenever active
         // so the agent.1lc.uz link and QR code work in both apps and browsers.
-        let browsers = status.tailscale.serve_url.is_some();
+        let browsers = status.tailscale.serve_url.is_some() || status.relay.hostname.is_some();
         let pair_button = Button::new("sharing-pair", "Pair a Device…")
             .style(ButtonStyle::Subtle)
             .label_size(LabelSize::Small)
@@ -626,6 +627,7 @@ fn render_qr_code(text: &str) -> AnyElement {
 
 mod https_exit;
 mod machines_using;
+mod relay;
 mod tailscale;
 #[cfg(test)]
 mod tests;

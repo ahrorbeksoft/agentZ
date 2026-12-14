@@ -82,6 +82,7 @@ fn listening_line(exit: &ExitStatus) -> String {
         .map(|address| {
             let route = match address.route {
                 DeviceRoute::Tailscale => "Tailscale",
+                DeviceRoute::Relay => "Relay",
                 DeviceRoute::ThisNetwork | DeviceRoute::ThisMachine => "this network",
             };
             format!("{} ({route})", address.address)

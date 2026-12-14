@@ -21,9 +21,12 @@ use super::crypto::{
     encrypt_vault, random_salt_b64,
 };
 use super::vault::{
-    SyncCategories, SyncedAgentDefaults, VaultPayload, apply_vault_to_settings, apply_vault_tokens,
-    capture_local_vault, is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
+    SyncCategories, SyncedAgentDefaults, SyncedDesktopToken, SyncedMachines, SyncedWebToken,
+    VaultPayload, apply_vault_to_settings, apply_vault_tokens, capture_local_vault,
+    is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
 };
+
+mod relay;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::Machines;
 use crate::storage;
