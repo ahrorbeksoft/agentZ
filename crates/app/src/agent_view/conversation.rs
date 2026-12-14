@@ -17,12 +17,16 @@ use super::{
 
 impl AgentView {
     /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
-    /// "Subagent of · parent", or a subchat's "Context from · parent", a pill between two
-    /// lines that opens the parent.
+    /// "Subthread of · parent" (or an agent's own subagent's "Subagent of · parent"), or a
+    /// subchat's "Context from · parent", a pill between two lines that opens the parent.
     fn render_parent_divider(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let parent = self.parent(cx)?;
         let (icon, label) = if self.is_subthread(cx) {
-            (IconName::Bot, "Subagent of")
+            if self.is_agents_own_subagent(cx) {
+                (IconName::Bot, "Subagent of")
+            } else {
+                (IconName::Bot, "Subthread of")
+            }
         } else {
             (IconName::MessagesSquare, "Context from")
         };
@@ -59,10 +63,16 @@ impl AgentView {
                         .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx)))
                         .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
                         .child(
-                            Label::new(label)
-                                .size(LabelSize::XSmall)
-                                .weight(gpui::FontWeight::MEDIUM)
-                                .color(Color::Muted),
+                            div()
+                                .debug_selector(move || {
+                                    format!("parent-divider-label-{}", label.replace(' ', "-"))
+                                })
+                                .child(
+                                    Label::new(label)
+                                        .size(LabelSize::XSmall)
+                                        .weight(gpui::FontWeight::MEDIUM)
+                                        .color(Color::Muted),
+                                ),
                         )
                         .when(!title.is_empty(), |pill| {
                             pill.child(

@@ -763,7 +763,7 @@ fn click_on(name: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
     let target = bounds(cx, name);
     cx.simulate_mouse_move(target.center(), None, Modifiers::none());
 }
@@ -968,7 +968,7 @@ fn a_woken_thread_is_marked_until_its_mark_is_clicked(cx: &mut TestAppContext) {
 }
 
 /// A subthread of thread 1, running until it's given an end.
-fn subthread(id: u64, end: Option<projects::TaskEnd>) -> Thread {
+pub(super) fn subthread(id: u64, end: Option<projects::TaskEnd>) -> Thread {
     let mut thread = thread(id, false, None);
     let mut task: projects::Task =
         serde_json::from_value(json!({"parent": 1, "prompt": "Look around"})).expect("a task");
