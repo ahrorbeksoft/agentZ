@@ -372,6 +372,7 @@ impl SettingsPage {
         let mut rows: Vec<AnyElement> = project
             .workspaces
             .iter()
+            .filter(|workspace| !workspace.removed)
             .enumerate()
             .map(|(index, workspace)| {
                 let branch = store

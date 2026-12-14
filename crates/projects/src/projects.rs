@@ -171,6 +171,10 @@ pub struct Workspace {
     #[serde(default)]
     pub base: Option<String>,
     pub created_at: SystemTime,
+    /// True while auto-cleanup removed this checkout from disk, kept only so its thread can
+    /// remake it on the next message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// Where a fork came from ([`Thread::forked_from`]): its source, and how many of the source's

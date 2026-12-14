@@ -910,6 +910,7 @@ impl Server {
                             branch: None,
                             base: None,
                             created_at: SystemTime::now(),
+                            removed: false,
                         };
                         // Its own commits were checked above.
                         (removing, workspace)
@@ -927,6 +928,7 @@ impl Server {
                             branch: None,
                             base: None,
                             created_at: SystemTime::now(),
+                            removed: false,
                         };
                         (repo, workspace)
                     }

@@ -434,6 +434,7 @@ mod tests {
                     branch: Some("checkout-flow".into()),
                     base: None,
                     created_at: SystemTime::now(),
+                    removed: false,
                 },
             }],
             agents: vec![(

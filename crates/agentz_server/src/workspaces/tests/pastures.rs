@@ -106,6 +106,7 @@ async fn removing_a_pasture_asks_for_commits_on_its_other_branches_and_stashes()
         branch: Some("main".into()),
         base: None,
         created_at: SystemTime::now(),
+        removed: false,
     };
     assert!(!has_own_commits(&repo, &path).await);
 

@@ -215,7 +215,11 @@ impl NewSpacePicker {
                     section: section.clone(),
                     positions: Vec::new(),
                 });
-                for workspace in &project.workspaces {
+                for workspace in project
+                    .workspaces
+                    .iter()
+                    .filter(|workspace| !workspace.removed)
+                {
                     let name = workspace.branch.clone().unwrap_or_else(|| {
                         workspace
                             .path

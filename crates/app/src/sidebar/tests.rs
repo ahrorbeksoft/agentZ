@@ -61,6 +61,7 @@ fn project(id: u64, path: &str, workspaces: &[&str]) -> Project {
                 branch: None,
                 base: None,
                 created_at: SystemTime::UNIX_EPOCH,
+                removed: false,
             })
             .collect(),
         repository: None,

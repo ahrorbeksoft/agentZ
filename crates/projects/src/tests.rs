@@ -536,6 +536,7 @@ fn threads_work_in_workspaces() {
             branch: Some("agentz/1".into()),
             base: Some("main".into()),
             created_at: SystemTime::now(),
+            removed: false,
         },
     );
     let lead = store.add_thread(project, "Lead", None).expect("thread");
@@ -595,6 +596,7 @@ fn workspaces_threads_work_in_any_folder_until_moved_to_a_project() {
             branch: Some("agentz/1".into()),
             base: None,
             created_at: SystemTime::now(),
+            removed: false,
         },
     );
 
@@ -851,6 +853,7 @@ fn imported_sessions_become_threads_in_their_folder() {
             branch: Some("agentz/1".into()),
             base: None,
             created_at: SystemTime::now(),
+            removed: false,
         },
     );
     assert_eq!(store.folder_owner(&project_path), Some((project, None)));

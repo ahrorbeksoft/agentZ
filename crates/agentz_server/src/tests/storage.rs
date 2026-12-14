@@ -281,8 +281,12 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         (CleanupOutcome::Kept, "Has uncommitted changes (1 file)")
     );
     assert!(changed_path.exists());
-    // Its thread stays in it, to make it again.
-    assert!(client.project_workspace(&archived_path).is_some());
+    // Its thread stays in it, to make it again, but marked removed so pickers hide it.
+    assert!(
+        client
+            .project_workspace(&archived_path)
+            .is_some_and(|workspace| workspace.removed)
+    );
     let deleted_entry = client.cleanup_entry(&deleted_path).expect("listed");
     assert_eq!(
         (deleted_entry.outcome, deleted_entry.reason.as_str()),
@@ -309,6 +313,11 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         })
         .await;
     assert!(archived_path.exists());
+    assert!(
+        client
+            .project_workspace(&archived_path)
+            .is_some_and(|workspace| !workspace.removed)
+    );
     assert_eq!(
         git(&archived_path, &["branch", "--show-current"])
             .await
@@ -363,5 +372,12 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
             client.cleanup_entry(&archived_path).is_none()
                 && client.cleanup_entry(&changed_path).is_some()
         })
+        .await;
+
+    // A workspace deleted outside cleanup is forgotten even when its thread still references it.
+    std::fs::remove_dir_all(&changed_path).expect("removes externally");
+    client.ok(Request::CleanUpNow).await;
+    client
+        .wait_until(|client| client.project_workspace(&changed_path).is_none())
         .await;
 }

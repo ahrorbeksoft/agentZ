@@ -147,6 +147,7 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
         branch: Some(branch),
         base: Some(base),
         created_at: SystemTime::now(),
+        removed: false,
     })
 }
 

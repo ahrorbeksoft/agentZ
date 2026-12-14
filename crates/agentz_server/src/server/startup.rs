@@ -323,6 +323,7 @@ impl Server {
         server.registry_sent = server.registry_snapshot();
         server.list_skills();
         server.skills_sent = server.skills.clone();
+        server.forget_gone_workspaces();
         server.refresh_repositories();
         #[cfg(unix)]
         let handed_follow_ups = config.handed_over.map(|handed_over| {

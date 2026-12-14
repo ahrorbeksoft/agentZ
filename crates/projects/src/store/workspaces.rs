@@ -166,4 +166,19 @@ impl ProjectStore {
             self.changed();
         }
     }
+
+    /// Marks whether auto-cleanup removed a workspace's folder from disk.
+    pub fn set_workspace_removed(&mut self, path: &Path, removed: bool) {
+        let workspace = self
+            .projects
+            .iter_mut()
+            .flat_map(|project| project.workspaces.iter_mut())
+            .find(|workspace| workspace.path == path);
+        if let Some(workspace) = workspace
+            && workspace.removed != removed
+        {
+            workspace.removed = removed;
+            self.changed();
+        }
+    }
 }

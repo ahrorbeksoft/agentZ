@@ -97,6 +97,10 @@ impl Cleanups {
         self.deleted.iter().any(|deleted| deleted.path == path)
     }
 
+    pub(super) fn is_removed(&self, path: &Path) -> bool {
+        self.removed.iter().any(|removed| removed.path == path)
+    }
+
     /// The commit a removed workspace was at.
     pub(super) fn removed_head(&self, path: &Path) -> Option<String> {
         self.removed
@@ -223,6 +227,7 @@ impl Server {
 
     /// The workspace was made again.
     pub(super) fn forget_removed_workspace(&mut self, path: &Path) {
+        self.projects.set_workspace_removed(path, false);
         self.cleanups.removed.retain(|removed| removed.path != path);
         self.save_cleanups().log_err();
     }
@@ -248,19 +253,31 @@ impl Server {
         );
     }
 
-    /// Forgets workspaces whose folders are gone and that no thread uses: there's nothing to
-    /// make again or to remove.
-    fn forget_gone_workspaces(&mut self) {
+    /// Forgets workspaces whose folders are gone from disk, except those removed by cleanup
+    /// while a thread still references them (kept hidden so the next message can remake them).
+    pub(super) fn forget_gone_workspaces(&mut self) {
         let mut gone = Vec::new();
+        let mut removed_updates = Vec::new();
         for project in self.projects.projects() {
             for workspace in &project.workspaces {
-                if !workspace.path.exists() && self.workspace_users(&workspace.path).is_empty() {
-                    gone.push((project.id, workspace.path.clone()));
+                if !workspace.path.exists() {
+                    if self.workspace_users(&workspace.path).is_empty()
+                        || !self.cleanups.is_removed(&workspace.path)
+                    {
+                        gone.push((project.id, workspace.path.clone()));
+                    } else if !workspace.removed {
+                        removed_updates.push((workspace.path.clone(), true));
+                    }
+                } else if workspace.removed {
+                    removed_updates.push((workspace.path.clone(), false));
                 }
             }
         }
         for (project_id, path) in &gone {
             self.projects.remove_workspace(*project_id, path);
+        }
+        for (path, removed) in &removed_updates {
+            self.projects.set_workspace_removed(path, *removed);
         }
         let projects = &self.projects;
         let is_kept = |path: &Path| {
@@ -535,6 +552,7 @@ impl Server {
                     .retain(|deleted| &deleted.path != path);
             }
             Some(thread_id) => {
+                self.projects.set_workspace_removed(path, true);
                 self.cleanups
                     .removed
                     .retain(|removed| &removed.path != path);

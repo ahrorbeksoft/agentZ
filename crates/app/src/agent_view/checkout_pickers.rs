@@ -175,6 +175,7 @@ impl AgentView {
                 .map(|project| project.workspaces.clone())
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|workspace| !workspace.removed)
                 .map(|workspace| {
                     let branch = store
                         .git_head(&workspace.path)
