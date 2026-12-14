@@ -156,18 +156,37 @@ impl AgentView {
             .iter()
             .map(|update| update.entry)
             .collect();
+        let mcp_sign_ins: Vec<usize> = thread
+            .state
+            .mcp_sign_in_cards
+            .iter()
+            .map(|card| card.entry)
+            .collect();
+        // A call a sign-in card waits on keeps its own row, as an answered question's does.
+        let waiting_calls: HashSet<&str> = thread
+            .state
+            .mcp_sign_in_cards
+            .iter()
+            .filter(|card| card.waiting)
+            .filter_map(|card| card.requested_by.as_deref())
+            .collect();
+        let entries = thread.entries();
         let steers = thread.steered_messages();
         let model_changes = thread.model_change_entries();
         timeline::lay_out(&timeline::Inputs {
-            entries: thread.entries(),
+            entries,
             is_working: thread.is_working(),
             thinks: self.thinks(app),
             shows_thoughts: self.shows_thoughts,
-            keeps: &|index| self.awaits_confirmation(index, app),
+            keeps: &|index| {
+                self.awaits_confirmation(index, app)
+                    || matches!(&entries[index], Entry::ToolCall(call) if waiting_calls.contains(call.id.0.as_ref()))
+            },
             opened_turns,
             opened_groups: &self.opened_groups,
             turn_ends: &turn_ends,
             agent_updates: &agent_updates,
+            mcp_sign_ins: &mcp_sign_ins,
             steers: &steers,
             model_changes: &model_changes,
         })
@@ -179,7 +198,14 @@ impl AgentView {
     fn thinks(&self, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         if thread.is_working() {
-            thread.state.permission_requests.is_empty() && !thread.is_compacting()
+            thread.state.permission_requests.is_empty()
+                && !thread.is_compacting()
+                // A waiting sign-in card stands in for it.
+                && !thread
+                    .state
+                    .mcp_sign_in_cards
+                    .iter()
+                    .any(|card| card.waiting)
         } else {
             self.subthreads_at_work(cx).is_some()
         }

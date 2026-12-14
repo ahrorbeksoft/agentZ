@@ -203,6 +203,14 @@ impl AgentView {
                 .get(*mark)
                 .is_some_and(|update| update.entry > edited),
             Row::ModelChange(entry) => *entry > edited,
+            // A card stands until its anchor's replaced, as `replace_from` keeps it.
+            Row::McpSignIn(card) => self
+                .thread
+                .read(cx)
+                .state
+                .mcp_sign_in_cards
+                .get(*card)
+                .is_none_or(|card| card.entry > edited),
             Row::ReplyFooter(reply) => *reply > edited,
             Row::Head | Row::Thinking | Row::Tail => false,
         }

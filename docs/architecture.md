@@ -393,6 +393,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `skills/<name>/` | server | agentZ's skills (Settings › Skills), each linked into every account's skills folder |
 | `skills.json` | server | The accounts each of agentZ's skills is kept off (its accounts menu) |
 | `mcp-servers.json` | server | agentZ's MCP servers (Settings › MCP Servers), given to every session, with the accounts each is kept off, and whether agentZ's own `agentz` server is on |
+| `mcp-sign-ins.json` | server | agentZ's OAuth sign-ins to remote MCP servers, by server and URL: tokens, the client it registered, when it signed in and renewed (0600; never leaves the machine) |
 | `machine.json` | server | The machine icon chosen in Settings › Machines |
 | `usage-history.json` | server | What Stats' scans read of the agents' history: each history file's identity, where to read on from, and its model calls, kept 92 days; derived, so dropped and rebuilt when its version changes |
 | `usage-prices.json` | server | LiteLLM's published model prices as last fetched, cut to the prices, with when |
@@ -1296,21 +1297,63 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   get it, then Configure, Uninstall (at once, as in Zed) and a switch that turns it off
   (`Request::SetMcpServerEnabled`). Add Server is Add Local Server (Server Name, Command,
   Arguments, Environment Variables) and Add Remote Server (Server Name, URL, Headers), Zed's
-  form as a sub-page with its checks and words; Zed's timeout and OAuth client ID are left out,
-  ACP having neither (`Request::SaveMcpServer`). agentZ's own `agentz` server is listed first
+  form as a sub-page with its checks and words; Zed's timeout is left out, ACP having none
+  (`Request::SaveMcpServer`). A value may be `${NAME}`, filled from the machine's environment
+  (MCP sign-in, below). agentZ's own `agentz` server is listed first
   (`McpTransport::Agentz`, which `mcp_servers::load` adds to the file's list while it's missing),
   tagged Built-in, with its switch and accounts menu but no Configure or Uninstall, as Zed lists
   an extension's server; the server refuses to configure or remove it. Off, or kept off an
   account, it's left out of sessions started afterwards (`mcp_servers::gives_agentz`); the
   agent's `AGENTZ_*` variables for the CLI stay. `start_thread` adds the enabled ones to the
   session's servers after `agentz` (`mcp_servers::for_session`; a bare command is looked up on
-  the server's `PATH`, as ACP wants an absolute path), and `agent_thread`'s `open_session`
-  leaves out HTTP and SSE servers its agent doesn't announce in `mcpCapabilities`. Agents that
-  ignore ACP's servers (`IGNORES_MCP_SERVERS`: Cline, Cortex Code, the pi and Autohand
-  adapters) get none. What each agent announced is kept in its own settings
-  (`AgentSettings::mcp_capabilities`) when a thread or login session starts it, so the page
-  can say "Not given to Cursor, which takes local servers only." for remote servers.
+  the server's `PATH`, as ACP wants an absolute path). A remote server reaches the agent
+  through agentZ's relay (MCP sign-in, below): as HTTP to an agent that announces it in
+  `mcpCapabilities`, else as the `mcp-bridge --server <name>` stdio command, so local-only
+  agents get remote servers too. Agents that ignore ACP's servers (`IGNORES_MCP_SERVERS`:
+  Cline, Cortex Code, the pi and Autohand adapters) get none, and the row says so.
   With more than one machine, a machine picker with Shared (above) sits in the header.
+- **MCP sign-in** (`agentz_server::mcp_auth` with `discovery`, `registration`, `flow` and
+  `tokens`, `server/mcp_sign_in.rs`, `server/mcp_renewal.rs`, `mcp_proxy`, `mcp_bridge`,
+  `server/mcp_cards.rs`; the app's `mcp_sign_in.rs` dialog,
+  `settings_page/mcp_servers/sign_in.rs` and `agent_view/mcp_sign_in.rs`;
+  `design/mcp-auth/decisions.md` and `plan.md`, ported from Zed's `context_server/oauth.rs`,
+  with t3code's gateway and cards): agentZ signs in to remote MCP servers with OAuth itself
+  and agents never see the token.
+  - *Signing in*: `Request::McpSignIn` `Start` binds `127.0.0.1:<port>/callback` on the
+    machine's server, discovers the authorization server (RFC 9728, then 8414 or OIDC, with
+    Zed's URL checks), registers in Zed's order (agentZ's client metadata document at
+    `https://agent.1lc.uz/oauth/client-metadata.json`, from `site/web/oauth/`, then DCR, then
+    a Client ID the user adds, asked for only once a sign-in fails for want of one,
+    `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it; on an
+    SSH machine it forwards the callback's port over the SSH connection first, as
+    `agent_login::loopback_forwards` does for agents' logins. Where nothing can forward (a
+    machine reached over the network or Tailscale only) and in the web app, the dialog takes
+    the address the browser lands on (`Complete`), checked the same way. The grant goes in
+    `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
+    server with an `Authorization` header never signs in. `LogOut` revokes where the issuer
+    offers it.
+  - *Each machine signs in by itself* (the user's change of December 14, 2026, dropping the
+    round's topics 10 and 11): no token, access or refresh, ever leaves its machine, and each
+    machine's server renews its own grant. Its row has a Needs sign-in or Signed in tag, with
+    Authenticate or Log Out; Configure's Sign-in section says when it signed in and renewed,
+    the access granted, the issuer and how agentZ registered. Shared holds no token: its row
+    lists the machines whose server of that name and URL is signed in, each machine's state on
+    hover, with Authenticate on This Mac while This Mac isn't.
+  - *The relay*: a session's remote server is `http://127.0.0.1:<pages port>/mcp/up/<name>`
+    with a credential for that session as its `Authorization`. The relay checks the
+    credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
+    and passes requests and responses through verbatim (SSE included). It renews a token near
+    its end, and once on a 401, single-flight per server. Other headers pass through.
+    `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route.
+  - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
+    needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in.
+    `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
+    (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
+    call waits on a card (Not now, Sign In), returns "added and signed in", or after Not now or
+    10 minutes returns without it, and a later sign-in messages the agent.
+  - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
+    environment (the server's login shell's), filled when a session starts; a row names what
+    isn't set ("GITHUB_TOKEN isn't set on proton.").
 - **The accounts menu on skills and MCP servers** (`settings_page/accounts_menu.rs`; accounts
   topic 20): a menu on each skill's and server's row, "Every account" or "2 of 5", listing
   the accounts of the installed agents that could load it (for a server, those that get it),

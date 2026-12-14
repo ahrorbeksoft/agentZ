@@ -35,6 +35,7 @@ mod machine_icon_picker;
 mod machine_modal;
 mod machines;
 mod markdown_text;
+mod mcp_sign_in;
 mod mention_menu;
 mod model_picker;
 mod new_space_picker;
@@ -223,6 +224,7 @@ fn init_for_test(cx: &mut App) {
     new_space_picker::init(cx);
     branch_picker::init(cx);
     model_picker::init(cx);
+    mcp_sign_in::init(cx);
     spaces_view::init(cx);
     agent_view::init(cx);
     diff_panel::init(cx);
@@ -363,6 +365,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             new_space_picker::init(cx);
             branch_picker::init(cx);
             model_picker::init(cx);
+            mcp_sign_in::init(cx);
             spaces_view::init(cx);
             add_project_modal::init(cx);
             worktree_modal::init(cx);

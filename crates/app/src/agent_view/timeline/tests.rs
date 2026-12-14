@@ -53,6 +53,7 @@ fn lay_out_entries(
         opened_groups: &opened_groups,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     })
@@ -245,6 +246,7 @@ fn hidden_thoughts_draw_no_row() {
         opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -292,6 +294,7 @@ fn steps_waiting_on_the_user_stay_in_view() {
         opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -324,6 +327,7 @@ fn turn_ends_and_updates_follow_their_turns() {
         // The first turn was refused, and the second, with nothing to show, cut short.
         turn_ends: &[(0, 8), (1, 9)],
         agent_updates: &[8, 9],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[],
     });
@@ -390,6 +394,7 @@ fn lay_out_steered(
         opened_groups: &opened_groups,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers,
         model_changes: &[],
     })
@@ -623,6 +628,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[2],
     });
@@ -653,6 +659,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
+        mcp_sign_ins: &[],
         steers: &[],
         model_changes: &[2],
     });

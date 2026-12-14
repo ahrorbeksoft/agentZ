@@ -145,10 +145,11 @@ impl Shell {
 
     /// Closes whatever sheet is open for another, which keeps the focus to give back.
     /// Returns whether one was open.
-    pub(super) fn replace_sheet(&mut self) -> bool {
+    pub(super) fn replace_sheet(&mut self, cx: &mut Context<Self>) -> bool {
         let had_settings = self.settings_page.take().is_some();
         if had_settings {
             self.account_dialog = None;
+            self.drop_mcp_sign_in(cx);
         }
         let had_sheet = self.usage_sheet.take().is_some();
         had_settings || had_sheet
@@ -205,7 +206,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.replace_sheet() {
+        if !self.replace_sheet(cx) {
             self.sheet_previous_focus = window.focused(cx);
         }
         window.focus(&sheet.focus_handle(cx), cx);

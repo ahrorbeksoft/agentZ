@@ -157,6 +157,8 @@ pub enum SettingsPageEvent {
     OpenThread(ThreadKey),
     /// Show an account's dialog, in the shell's modal layer.
     OpenDialog(Entity<AccountDialog>),
+    /// A server's sign-in, in the shell's modal layer (design/mcp-auth).
+    OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
     /// Show a project's Choose icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
     /// Show a project's Choose file picker, in the shell's modal layer.
