@@ -4787,7 +4787,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 
 - **Connecting** (`agentz_client/src/ssh.rs` and `agentz_client/src/ssh/`, `machines.rs`,
   `server_client/connection.rs`): OpenSSH with
-  `BatchMode` and a shared ControlMaster; `uname -sm`; the server uploaded to
+  `BatchMode` and a shared ControlMaster, which the app ends with `ssh -O exit` as it quits
+  (`shared_ssh.rs`: a master outlived it ten minutes, and macOS kept agentZ in the Dock as
+  "Running in Background" meanwhile); `uname -sm`; the server uploaded to
   `~/.agentz/server/`, one path for every version as herdr's install is, since a server hands
   off to the binary at its own path (skipped when the SHA-256 matches; streamed in chunks with
   its progress shown on the machine's row, and given up only when it stops moving for a

@@ -65,6 +65,8 @@ impl Ssh {
                 .arg("-o")
                 .arg(format!("ControlPath={}", control_path.display()))
                 .args(["-o", "ControlMaster=auto", "-o", "ControlPersist=600"]);
+            #[cfg(unix)]
+            super::note_shared_target(&self.target);
         }
         for option in BATCH_OPTIONS {
             command.arg("-o").arg(option);

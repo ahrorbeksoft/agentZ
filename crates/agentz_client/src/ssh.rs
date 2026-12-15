@@ -331,7 +331,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// OpenSSH's `ssh`. On Windows, Windows' own `ssh.exe` (decision 16 A), which reads
 /// `~\.ssh\config` and uses Windows' ssh-agent service, rather than whichever `ssh` is first
 /// on `PATH` (Git's, whose agent is another).
-fn ssh_program() -> PathBuf {
+pub fn ssh_program() -> PathBuf {
     if let Some(program) = std::env::var_os(SSH_PROGRAM_ENV_VAR) {
         return PathBuf::from(program);
     }
@@ -343,6 +343,54 @@ fn ssh_program() -> PathBuf {
         }
     }
     PathBuf::from("ssh")
+}
+
+/// The machines this process reached through a shared connection, whose masters
+/// [`end_shared_connection_commands`] ends as the app quits.
+#[cfg(unix)]
+static SHARED_TARGETS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Notes that this process reached `target` through its shared connection.
+#[cfg(unix)]
+fn note_shared_target(target: &str) {
+    if let Ok(mut targets) = SHARED_TARGETS.lock() {
+        targets.insert(target.to_string());
+    }
+}
+
+/// `ssh -O exit` for each machine this process reached through a shared connection, which ends
+/// its master. A master stays up ten minutes past its last session (`ControlPersist`), and
+/// macOS counts it as the app's, so after quitting, the Dock kept agentZ "Running in
+/// Background" for as long as one ran. The app runs them as it quits. Nothing on Windows,
+/// whose OpenSSH has no ControlMaster.
+pub fn end_shared_connection_commands() -> Vec<std::process::Command> {
+    #[cfg(unix)]
+    {
+        let Some(control_path) = shared_control_path() else {
+            return Vec::new();
+        };
+        let targets = SHARED_TARGETS
+            .lock()
+            .map(|targets| targets.clone())
+            .unwrap_or_default();
+        targets
+            .into_iter()
+            .map(|target| {
+                let mut command = std::process::Command::new(ssh_program());
+                command
+                    .arg("-o")
+                    .arg(format!("ControlPath={}", control_path.display()))
+                    .args(["-o", "BatchMode=yes", "-O", "exit"])
+                    .arg(target);
+                command
+            })
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
+    }
 }
 
 /// `/tmp/agentz-ssh-<uid>`, private to this user, for the control sockets. It's `/tmp` rather

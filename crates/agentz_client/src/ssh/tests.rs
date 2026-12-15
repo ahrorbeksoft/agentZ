@@ -38,6 +38,37 @@ fn validates_targets() {
     }
 }
 
+/// A machine reached through the shared connection gets an `ssh -O exit` for the app to run
+/// as it quits, through the same control socket.
+#[cfg(unix)]
+#[test]
+fn ends_the_shared_connections_it_used() {
+    let ssh = Ssh::new("ends-its-master").expect("valid target");
+    let _command = ssh.command("true");
+    let commands: Vec<Vec<String>> = end_shared_connection_commands()
+        .iter()
+        .map(|command| {
+            command
+                .get_args()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect()
+        })
+        .collect();
+    let control_path = shared_control_path().expect("has a control directory");
+    assert!(
+        commands.contains(&vec![
+            "-o".to_string(),
+            format!("ControlPath={}", control_path.display()),
+            "-o".to_string(),
+            "BatchMode=yes".to_string(),
+            "-O".to_string(),
+            "exit".to_string(),
+            "ends-its-master".to_string(),
+        ]),
+        "{commands:?}"
+    );
+}
+
 #[test]
 fn quotes_for_the_shell() {
     assert_eq!(shell_quote("plain-word_1.2"), "plain-word_1.2");
