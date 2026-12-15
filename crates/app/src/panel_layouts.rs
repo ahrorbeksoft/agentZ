@@ -105,6 +105,11 @@ pub struct PanelLayouts {
     _save: Option<Task<()>>,
 }
 
+/// Every panel's size went back to its default.
+pub struct LayoutReset;
+
+impl gpui::EventEmitter<LayoutReset> for PanelLayouts {}
+
 struct GlobalPanelLayouts(Entity<PanelLayouts>);
 
 impl Global for GlobalPanelLayouts {}
@@ -156,6 +161,21 @@ impl PanelLayouts {
         Self::global(cx).update(cx, |layouts, cx| {
             layouts.saved.sidebar = width.map(f32::from);
             layouts.changed(cx);
+        });
+    }
+
+    /// Settings › Appearance's Reset Layout and View › Reset Layout: every width back to its
+    /// default, for every thread and the shared ones. Thread views put their terminals back
+    /// to their height as they hear it.
+    pub fn reset_sizes(cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            layouts.saved.sidebar = None;
+            layouts.saved.shared = Widths::default();
+            for layout in layouts.saved.threads.values_mut() {
+                layout.widths = Widths::default();
+            }
+            layouts.changed(cx);
+            cx.emit(LayoutReset);
         });
     }
 

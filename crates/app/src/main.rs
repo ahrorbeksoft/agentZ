@@ -158,6 +158,8 @@ actions!(
         ToggleSidebar,
         /// Opens or closes the terminal under the open thread.
         ToggleTerminalDrawer,
+        /// Puts the sidebar, the panels and the terminals back to their default sizes.
+        ResetLayout,
         /// Opens the open thread's folder in the editor last used for it.
         OpenInEditor,
         /// Lists the shortcuts for what's focused, and the app's.
@@ -325,6 +327,8 @@ fn init_actions(cx: &mut App) {
             MenuItem::action("Sidebar", ToggleSidebar),
             MenuItem::action("Changes", ToggleDiff),
             MenuItem::action("Terminal", ToggleTerminalDrawer),
+            MenuItem::separator(),
+            MenuItem::action("Reset Layout", ResetLayout),
         ]),
     ]);
     cx.on_window_closed(|cx, _| {

@@ -1,13 +1,15 @@
 //! Settings › Appearance › Panels: the thread panel docked or as a card (`design/panels`,
-//! topic 2 A), and whose widths the panels keep (topic 5).
+//! topic 2 A), whose widths the panels keep (topic 5), and Reset Layout.
 
 use gpui::{AnyElement, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 
 use super::SettingsPage;
 use super::defaults::reset_app_setting;
-use super::rows::render_row_with_reset;
+use super::rows::{render_row, render_row_with_reset};
 use crate::app_settings::{PanelWidths, ThreadPanelStyle};
+use crate::controls::ActionButton;
+use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::rows::SettingsSelect as _;
 
 impl SettingsPage {
@@ -38,7 +40,7 @@ impl SettingsPage {
         render_row_with_reset(
             "Thread panel",
             "Docked at the thread's right, or a card over the conversation's top right. The \
-             header's panel button shows and hides it either way.",
+             header's details button shows and hides it either way.",
             div()
                 .debug_selector(|| "thread-panel-style".to_string())
                 .child(
@@ -84,6 +86,23 @@ impl SettingsPage {
                 .child(DropdownMenu::new("panel-widths", current.label(), menu).settings_select())
                 .into_any_element(),
             reset_app_setting!(self, cx, panel_widths),
+            cx,
+        )
+    }
+
+    /// Every size dragged, back to its default, as View › Reset Layout does.
+    pub(super) fn render_reset_layout_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        render_row(
+            "Reset layout",
+            "Puts the sidebar, the thread panel, the tabbed panel and the terminals back to \
+             their default sizes, for every thread.",
+            div()
+                .debug_selector(|| "reset-layout".to_string())
+                .child(
+                    ActionButton::new("reset-layout", "Reset Layout")
+                        .on_click(|_, _, cx| PanelLayouts::reset_sizes(cx)),
+                )
+                .into_any_element(),
             cx,
         )
     }

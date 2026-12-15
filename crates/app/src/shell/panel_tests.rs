@@ -1,6 +1,6 @@
 //! Tests of the panels' widths (`design/panels`, topics 3 to 5): the sidebar's and Changes'
-//! edges, double-clicks that put them back, shrinking before hiding, and widths kept per
-//! thread or shared.
+//! edges, double-clicks that put them back, shrinking before hiding, widths kept per thread
+//! or shared, and Reset Layout.
 
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
@@ -172,5 +172,21 @@ fn changes_widths_are_per_thread_or_shared(cx: &mut TestAppContext) {
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH + px(40.)));
 
     double_click("tabbed-panel-resize-edge", cx);
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
+}
+
+/// View › Reset Layout puts every width dragged back to its default.
+#[gpui::test]
+fn reset_layout_puts_every_width_back(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    drag("sidebar-resize-edge", 60., cx);
+    drag("tabbed-panel-resize-edge", -100., cx);
+    assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH + px(60.)));
+    cx.dispatch_action(crate::ResetLayout);
+    cx.run_until_parked();
+    assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
 }

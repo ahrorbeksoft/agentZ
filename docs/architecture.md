@@ -1827,6 +1827,9 @@ double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narr
 tabbed panel gives way toward its minimum first, then the thread panel, then the sidebar, and
 they grow back as room returns, keeping the widths set (`panel_sizes::fit`); only once the
 minimums don't fit does the thread panel hide or the tabbed panel fill the thread's area.
+Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
+Panels) puts every width back to its default, for every thread, and the terminals' drawers
+to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
 on the web): the sidebar's one, and the thread panel's and the tabbed panel's per thread or,
 with Settings › Appearance › Panel widths' "The same for every thread", one each for all;
@@ -1835,7 +1838,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
 - **The tabbed panel** (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
   panes): one panel at the right of the Threads view's thread, in place of the Changes panel
-  and the 400 px subthread side panel. Its tabs are Changes (the `DiffPanel`, kept while its
+  and the 400 px subthread side panel. The thread header's right-panel button, between the
+  details button and the terminal's, shows or hides it as it was left, or opens it at Changes
+  when it has no tabs (`PanelTabs::toggle_shown`, `AgentViewEvent::TogglePanel`); a chat's
+  button shows only once it has tabs (`AgentView::set_tabbed_panel`). Its tabs are Changes (the `DiffPanel`, kept while its
   tab is open, ⌘D and the thread panel's Changes row open or select it, or close the panel
   when it shows) and threads, each a live `AgentView` with its own composer
   (`show_in_panel_tab`): subthreads and subchats opened as tabs (`agent_view/open_subthread.rs`
@@ -2277,8 +2283,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   There's no Terminal row (the header's bottom toggle opens the drawer) and no agent row (the
   user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
-  and the header's toggle floats it over the conversation as a card, which a click outside
-  or Escape closes (Escape closes it first, without stopping the turn). The toggle (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
+  and the header's details button (ⓘ) floats it over the conversation as a card, which a click outside
+  or Escape closes (Escape closes it first, without stopping the turn). The button (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
@@ -3039,7 +3045,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   second frame; `render_toolbar`, `render_artifacts_menu`; design round
   `design/thread-narrow/`, 2 C and 3 B, from t3code's compact controls): a thread can be as
   narrow as 320 px (a small window, or the Changes panel beside it). Its panel floats from the
-  header's toggle (Thread panel). In the header the title truncates, keeping at least 120 px,
+  header's details button (Thread panel). In the header the title truncates, keeping at least 120 px,
   and the project's name shrinks only after it. At 360 px and under the project shows only its
   icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. In
   the composer the chip's model, effort and settings truncate from the label's end, the

@@ -120,6 +120,16 @@ impl Shell {
         }
     }
 
+    /// The thread header's panel button: the tabbed panel hides, or shows as it was left, or
+    /// opens at Changes. A chat has none, so its button shows only once it has tabs.
+    pub(super) fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.panel_thread() else {
+            return;
+        };
+        let first = self.has_changes(key, cx).then_some(PanelTab::Changes);
+        self.update_panel(|tabs| tabs.toggle_shown(first), cx);
+    }
+
     /// Opens a tab beside the active thread, focused. A thread this machine doesn't know yet,
     /// or the active thread itself, opens in the main view instead.
     pub(super) fn open_in_panel(
@@ -222,10 +232,21 @@ impl Shell {
         let shows_changes = open
             .filter(|(_, tabs)| tabs.shows(&PanelTab::Changes))
             .map(|(key, _)| *key);
+        let shown = open
+            .filter(|(_, tabs)| !tabs.is_empty())
+            .map(|(key, _)| *key);
+        // Only the Threads view's thread has the panel; a chat's button waits for tabs.
+        let can_show = panel.as_ref().and_then(|(key, tabs)| {
+            (!tabs.is_empty() || self.has_changes(*key, cx)).then_some(*key)
+        });
         for (key, open_thread) in &self.open_threads {
             open_thread
                 .view
                 .set_diff_open(shows_changes == Some(*key), cx);
+            if let ThreadView::Agent(view) = &open_thread.view {
+                let tabbed_panel = (can_show == Some(*key)).then_some(shown == Some(*key));
+                view.update(cx, |view, cx| view.set_tabbed_panel(tabbed_panel, cx));
+            }
         }
         cx.notify();
     }

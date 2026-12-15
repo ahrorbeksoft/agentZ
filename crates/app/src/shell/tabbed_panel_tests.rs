@@ -71,6 +71,22 @@ fn cmd_d_opens_the_changes_tab_and_closes_the_panel(cx: &mut TestAppContext) {
     assert!(tabs.is_some_and(|tabs| tabs.find(&PanelTab::Changes).is_some()));
 }
 
+/// The thread header's panel button opens the panel at Changes and hides it, and its own
+/// button beside it shows the thread's details.
+#[gpui::test]
+fn the_header_button_shows_and_hides_the_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    assert!(cx.debug_bounds("thread-header-details").is_some());
+    click("thread-header-panel", cx);
+    assert!(cx.debug_bounds("tabbed-panel").is_some());
+    assert!(cx.debug_bounds("panel-tab-changes").is_some());
+    click("thread-header-panel", cx);
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
+    let tabs = shell.read_with(cx, |shell, cx| shell.panel_tabs(cx).map(|(_, tabs)| tabs));
+    assert!(tabs.is_some_and(|tabs| tabs.find(&PanelTab::Changes).is_some()));
+}
+
 /// A thread opens as a tab with its own live view; the tabs are the thread's own, so another
 /// thread has none, and coming back finds them.
 #[gpui::test]

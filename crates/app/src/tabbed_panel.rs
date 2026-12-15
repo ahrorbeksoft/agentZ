@@ -241,6 +241,19 @@ impl PanelTabs {
         }
     }
 
+    /// The header's panel button: a shown panel hides, and a hidden one shows its tabs as
+    /// they were left, or opens at `first` when it has none.
+    pub fn toggle_shown(&mut self, first: Option<PanelTab>) {
+        if self.is_open && !self.is_empty() {
+            self.is_open = false;
+            self.is_full_screen = false;
+        } else if !self.is_empty() {
+            self.is_open = true;
+        } else if let Some(tab) = first {
+            self.open(tab);
+        }
+    }
+
     /// Closes a tab. A group left without tabs goes, and the panel closes with its last tab.
     pub fn close_tab(&mut self, group: u64, index: usize) {
         let Some(shown) = self.group_mut(group) else {
@@ -479,6 +492,22 @@ mod tests {
         panel.toggle(PanelTab::Changes);
         assert!(!panel.is_open);
         // The tabs stay for next time.
+        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
+    }
+
+    #[test]
+    fn the_panel_button_shows_the_tabs_as_left_or_opens_at_changes() {
+        let mut panel = PanelTabs::default();
+        // A chat has nothing to open.
+        panel.toggle_shown(None);
+        assert!(!panel.is_open);
+        panel.toggle_shown(Some(PanelTab::Changes));
+        assert!(panel.shows(&PanelTab::Changes));
+        panel.open(thread(2));
+        panel.toggle_shown(Some(PanelTab::Changes));
+        assert!(!panel.is_open);
+        panel.toggle_shown(Some(PanelTab::Changes));
+        assert!(panel.shows(&thread(2)));
         assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
     }
 

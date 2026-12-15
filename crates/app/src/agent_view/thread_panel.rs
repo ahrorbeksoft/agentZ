@@ -27,7 +27,7 @@ use super::agent_picker::with_agent_options;
 use super::composer::ChipStyle;
 use super::format::{diff_stat, indicator_dot};
 use super::panes::open_with;
-use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
+use super::{AgentView, AgentViewEvent, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
 use arrange::ArrangedBlocks;
 pub(super) use arrange::MENU_KEY_CONTEXT as BLOCKS_MENU_KEY_CONTEXT;
 pub(crate) use arrange::PanelBlocksState;
@@ -78,9 +78,10 @@ impl AgentView {
             .when(is_compact, |this| {
                 this.children(self.render_artifacts_menu(cx))
             })
-            // The panel's toggle, then the drawer's (`design/thread-panel-2`, topic 1 A): the
-            // right panel, then the bottom one.
+            // The details' toggle, then the tabbed panel's and the drawer's
+            // (`design/thread-panel-2`, topic 1 A): the right panel, then the bottom one.
             .children(self.render_details_toggle(cx))
+            .children(self.render_panel_toggle(cx))
             .when(!is_chat, |this| this.child(self.render_terminal_button(cx)))
     }
 
@@ -493,8 +494,30 @@ impl AgentView {
             div()
                 .debug_selector(|| "thread-header-details".into())
                 .child(
+                    IconButton::new("toggle-thread-details", IconName::Info)
+                        .icon_size(IconSize::Small)
+                        .toggle_state(is_shown)
+                        .tooltip(Tooltip::text(if is_shown {
+                            "Hide Thread Details"
+                        } else {
+                            "Show Thread Details"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The tabbed panel beside the thread (Changes, Terminal, files, threads), shown or hidden
+    /// by the shell.
+    fn render_panel_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_shown = self.tabbed_panel?;
+        Some(
+            div()
+                .debug_selector(|| "thread-header-panel".into())
+                .child(
                     IconButton::new(
-                        "toggle-thread-details",
+                        "toggle-tabbed-panel",
                         if is_shown {
                             IconName::ThreadsSidebarRightOpen
                         } else {
@@ -504,11 +527,11 @@ impl AgentView {
                     .icon_size(IconSize::Small)
                     .toggle_state(is_shown)
                     .tooltip(Tooltip::text(if is_shown {
-                        "Hide Thread Details"
+                        "Hide Panel"
                     } else {
-                        "Show Thread Details"
+                        "Show Panel"
                     }))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::TogglePanel))),
                 )
                 .into_any_element(),
         )

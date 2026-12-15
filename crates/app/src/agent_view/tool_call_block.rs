@@ -548,10 +548,15 @@ fn sent_json(tool_call: &ToolCall) -> String {
 fn file_of(uri: &str) -> Option<PathBuf> {
     if let Some(path) = uri.strip_prefix("file://") {
         let path = path.split('#').next().unwrap_or(path);
-        return url::Url::parse(uri)
+        // A browser has no file paths of its own to decode one into; the path is the
+        // machine's, as written.
+        #[cfg(not(target_family = "wasm"))]
+        let decoded = url::Url::parse(uri)
             .ok()
-            .and_then(|url| url.to_file_path().ok())
-            .or_else(|| Some(PathBuf::from(path)));
+            .and_then(|url| url.to_file_path().ok());
+        #[cfg(target_family = "wasm")]
+        let decoded = None;
+        return decoded.or_else(|| Some(PathBuf::from(path)));
     }
     uri.starts_with('/').then(|| PathBuf::from(uri))
 }

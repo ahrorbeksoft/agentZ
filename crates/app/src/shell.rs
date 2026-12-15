@@ -790,6 +790,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_usage))
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(|_: &crate::ResetLayout, _, cx| PanelLayouts::reset_sizes(cx))
             // The Threads view's title bar and thread, which Workspaces doesn't show, so the
             // command palette leaves them out there.
             .when(self.view == MainView::Agents, |shell| {

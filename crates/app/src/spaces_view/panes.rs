@@ -175,6 +175,7 @@ impl SpacesView {
                         AgentViewEvent::OpenChangesAgainstBase
                         | AgentViewEvent::OpenFile { .. }
                         | AgentViewEvent::ToggleTerminalTab
+                        | AgentViewEvent::TogglePanel
                         | AgentViewEvent::TerminalTabFullScreen
                         | AgentViewEvent::TerminalTabClosed => {}
                         // A pane holds threads of its own machine only.

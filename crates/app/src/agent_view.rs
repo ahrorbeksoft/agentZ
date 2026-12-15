@@ -414,6 +414,8 @@ pub enum AgentViewEvent {
         path: PathBuf,
         line: Option<u32>,
     },
+    /// The header's panel button: the tabbed panel shows or hides.
+    TogglePanel,
     /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.
     ToggleTerminalTab,
     /// The terminals' Full Screen, as a tab: the panel's.
@@ -466,6 +468,9 @@ pub struct AgentView {
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
+    /// The tabbed panel beside this thread: whether it shows, or `None` when it has nothing
+    /// to show (a chat with no tabs, or a thread not in the Threads view).
+    tabbed_panel: Option<bool>,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -837,6 +842,13 @@ impl AgentView {
         .detach();
         thread.update(cx, |thread, cx| thread.add_view(false, cx));
         subscriptions.push(cx.subscribe(
+            &crate::panel_layouts::PanelLayouts::global(cx),
+            |this, _, _: &crate::panel_layouts::LayoutReset, cx| {
+                this.drawer_height = DRAWER_HEIGHT;
+                cx.notify();
+            },
+        ));
+        subscriptions.push(cx.subscribe(
             &composer,
             |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed => {
@@ -892,6 +904,7 @@ impl AgentView {
             phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
+            tabbed_panel: None,
             client,
             store,
             registry,

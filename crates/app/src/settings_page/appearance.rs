@@ -298,6 +298,7 @@ impl SettingsPage {
                 vec![
                     self.render_thread_panel_style_row(window, cx),
                     self.render_panel_widths_row(window, cx),
+                    self.render_reset_layout_row(cx),
                 ],
                 cx,
             ),

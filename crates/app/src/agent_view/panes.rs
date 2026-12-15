@@ -210,6 +210,13 @@ impl AgentView {
         }
     }
 
+    pub(crate) fn set_tabbed_panel(&mut self, tabbed_panel: Option<bool>, cx: &mut Context<Self>) {
+        if self.tabbed_panel != tabbed_panel {
+            self.tabbed_panel = tabbed_panel;
+            cx.notify();
+        }
+    }
+
     pub fn set_diff_open(&mut self, is_diff_open: bool, cx: &mut Context<Self>) {
         if self.is_diff_open != is_diff_open {
             self.is_diff_open = is_diff_open;

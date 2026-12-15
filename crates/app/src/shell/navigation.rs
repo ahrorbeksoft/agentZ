@@ -424,6 +424,7 @@ impl Shell {
                     this.open_file_in_panel(key.machine, path, *line, window, cx)
                 }
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
+                AgentViewEvent::TogglePanel => this.toggle_panel(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {
                     this.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);

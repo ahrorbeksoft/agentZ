@@ -233,6 +233,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("New Thread…", &NewThread),
             entry("Open Folder…", &OpenFolder),
             entry("Toggle Sidebar", &ToggleSidebar),
+            entry("Reset Layout", &crate::ResetLayout),
         ];
         // The project switcher and the open thread's panels, which the Workspaces view
         // doesn't show.
