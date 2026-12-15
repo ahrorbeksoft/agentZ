@@ -1,0 +1,295 @@
+//! Tests of Settings › Dictation's rows: every control writes the app's setting, adding a
+//! language downloads its pack, the shortcut recorder takes the next keys, and clean-up's Try
+//! It asks the machine's server.
+
+use super::*;
+use crate::app_settings::{CleanupInstructions, DictationFinish, DictationShortcutMode};
+use crate::dictation::models::{DictationModels, PackStatus};
+use crate::dictation::{self, InputDeviceInfo, Inventory, PermissionStatus, Support};
+
+fn open_dictation<'a>(
+    models: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<SettingsPage>, &'a mut gpui::VisualTestContext) {
+    open_dictation_with(models, |_| {}, cx)
+}
+
+fn open_dictation_with<'a>(
+    models: &std::path::Path,
+    set_up: impl FnOnce(&mut ServerClient),
+    cx: &'a mut TestAppContext,
+) -> (Entity<SettingsPage>, &'a mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, _| set_up(client));
+        crate::machines::init_for_test(vec![client], cx);
+        dictation::models::init_with_store(speech::ModelStore::new(models.to_path_buf()), cx);
+        dictation::set_support_for_test(Support::Available, None, cx);
+        dictation::set_inventory_for_test(
+            Inventory {
+                microphones: vec![
+                    InputDeviceInfo {
+                        uid: "built-in".into(),
+                        name: "MacBook Pro Microphone".into(),
+                    },
+                    InputDeviceInfo {
+                        uid: "usb".into(),
+                        name: "USB Microphone".into(),
+                    },
+                ],
+                automatic_microphone: Some("built-in".into()),
+                microphone_permission: PermissionStatus::Authorized,
+            },
+            cx,
+        );
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    // Tall enough for every language's row and the sections after them.
+    cx.simulate_resize(gpui::size(px(1100.), px(9000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Dictation, window, cx)
+    });
+    cx.run_until_parked();
+    (page, cx)
+}
+
+fn click_dropdown_item(dropdown: &'static str, item: &str, cx: &mut gpui::VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(dropdown)
+        .unwrap_or_else(|| panic!("{dropdown} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let item_selector = format!("MENU_ITEM-{item}");
+    let bounds = cx
+        .debug_bounds(item_selector.leak())
+        .unwrap_or_else(|| panic!("{item} is in the menu"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn dictation_settings(
+    page: &Entity<SettingsPage>,
+    cx: &mut gpui::VisualTestContext,
+) -> crate::app_settings::DictationSettings {
+    page.read_with(cx, |page, cx| {
+        page.app_settings.read(cx).settings().dictation.clone()
+    })
+}
+
+#[gpui::test]
+fn dictation_rows_write_their_settings(cx: &mut TestAppContext) {
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    // The nav lists Dictation only where the app can record.
+    assert_eq!(
+        cx.debug_bounds("settings-nav-dictation").is_some(),
+        cfg!(target_os = "macos")
+    );
+    assert!(cx.debug_bounds("dictation-microphone-granted").is_some());
+
+    click_dropdown_item("dictation-finish", "Send it", cx);
+    assert_eq!(dictation_settings(&page, cx).finish, DictationFinish::Send);
+
+    let sounds = cx
+        .debug_bounds("dictation-sounds")
+        .expect("the sounds switch is shown");
+    cx.simulate_click(sounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!dictation_settings(&page, cx).sounds);
+
+    click_dropdown_item("dictation-microphone", "USB Microphone", cx);
+    assert_eq!(
+        dictation_settings(&page, cx).microphone,
+        Some("usb".to_string())
+    );
+
+    click_dropdown_item("dictation-shortcut-mode", "Hold", cx);
+    assert_eq!(
+        dictation_settings(&page, cx).shortcut_mode,
+        DictationShortcutMode::Hold
+    );
+
+    let auto_detect = cx
+        .debug_bounds("dictation-auto-detect")
+        .expect("the Auto-Detect switch is shown");
+    cx.simulate_click(auto_detect.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!dictation_settings(&page, cx).auto_detect);
+}
+
+/// Every language has a row; Download adds it, which downloads its pack (here from a server
+/// that's down, so the download fails), and ⋯ › Remove lets it go.
+#[gpui::test]
+fn adding_a_language_downloads_its_pack(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let requested = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let client = {
+        let requested = requested.clone();
+        http_client::FakeHttpClient::create(move |request| {
+            requested
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(request.uri().to_string());
+            async move {
+                Ok(http_client::Response::builder()
+                    .status(503)
+                    .body(http_client::AsyncBody::empty())?)
+            }
+        })
+    };
+    cx.update(|cx| cx.set_http_client(client));
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    for code in ["en", "ru", "uz", "de"] {
+        let selector = format!("dictation-add-{code}");
+        assert!(
+            cx.debug_bounds(selector.leak()).is_some(),
+            "{code} has a row"
+        );
+    }
+    let uzbek = speech::packs::pack("uz").expect("the Uzbek pack");
+    let status = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            DictationModels::global(cx)
+                .expect("the packs")
+                .read(cx)
+                .status(uzbek)
+        })
+    };
+    assert_eq!(status(cx), PackStatus::NotSelected);
+
+    let add = cx
+        .debug_bounds("dictation-add-uz")
+        .expect("Uzbek's Download");
+    cx.simulate_click(add.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(dictation_settings(&page, cx).languages, ["uz"]);
+    assert!(cx.debug_bounds("dictation-language-uz").is_some());
+    for _ in 0..500 {
+        if matches!(status(cx), PackStatus::Failed(_)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+    let PackStatus::Failed(message) = status(cx) else {
+        panic!("the download never failed: {:?}", status(cx));
+    };
+    assert!(message.contains("503"), "{message}");
+    let requested = requested
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    // The pack's file and those every pack shares, from tinyasr's pinned commit.
+    assert!(
+        requested.iter().any(|url| url
+            == &format!(
+                "https://raw.githubusercontent.com/dkaraush/tinyasr/{}/models/uz.tzf.gz",
+                speech::packs::TINYASR_COMMIT
+            )),
+        "{requested:?}"
+    );
+    assert!(
+        requested
+            .iter()
+            .any(|url| url.ends_with("/models/silero_vad.onnx.gz")),
+        "{requested:?}"
+    );
+    assert!(!cx.update(|_, cx| DictationModels::is_ready(cx)));
+
+    click_dropdown_item("dictation-more-uz", "Remove", cx);
+    assert!(dictation_settings(&page, cx).languages.is_empty());
+    assert_eq!(status(cx), PackStatus::NotSelected);
+}
+
+#[gpui::test]
+fn the_recorder_takes_the_next_shortcut(cx: &mut TestAppContext) {
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    let recorder = cx
+        .debug_bounds("dictation-shortcut")
+        .expect("the shortcut recorder");
+    cx.simulate_click(recorder.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    // A key without a modifier can't be the shortcut: it would type.
+    cx.simulate_keystrokes("v");
+    cx.run_until_parked();
+    assert_eq!(
+        dictation_settings(&page, cx).shortcut,
+        crate::app_settings::DEFAULT_DICTATION_SHORTCUT
+    );
+    cx.simulate_keystrokes("ctrl-alt-v");
+    cx.run_until_parked();
+    assert_eq!(dictation_settings(&page, cx).shortcut, "ctrl-alt-v");
+}
+
+/// Clean-up's rows write its settings, and Try It sends the sample with the built-in
+/// instructions to the machine's server, showing what came back.
+#[gpui::test]
+fn clean_up_rows_and_try_it(cx: &mut TestAppContext) {
+    let models = tempfile::tempdir().expect("temporary directory");
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (page, cx) = open_dictation_with(
+        models.path(),
+        {
+            let asked = asked.clone();
+            move |client| {
+                client.answer_for_test(move |request| match request {
+                    Request::CleanUpDictation {
+                        text, instructions, ..
+                    } => {
+                        asked
+                            .borrow_mut()
+                            .push((text.clone(), instructions.clone()));
+                        Some(Response::CleanedUp(
+                            "So I think we should meet tomorrow at the office.".into(),
+                        ))
+                    }
+                    _ => None,
+                })
+            }
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("dictation-cleanup-provider").is_none());
+    let switch = cx
+        .debug_bounds("dictation-cleanup")
+        .expect("the clean-up switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(dictation_settings(&page, cx).cleanup.enabled);
+    assert!(cx.debug_bounds("dictation-cleanup-provider").is_some());
+
+    click_dropdown_item("dictation-cleanup-instructions", "Custom", cx);
+    assert_eq!(
+        dictation_settings(&page, cx).cleanup.instructions,
+        CleanupInstructions::Custom
+    );
+    assert!(cx.debug_bounds("dictation-cleanup-editor").is_some());
+    click_dropdown_item("dictation-cleanup-instructions", "Built-in", cx);
+
+    let try_it = cx
+        .debug_bounds("dictation-cleanup-try-button")
+        .expect("Try It is shown");
+    cx.simulate_click(try_it.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        *asked.borrow(),
+        [(
+            crate::dictation::cleanup::TRY_IT.to_string(),
+            crate::dictation::cleanup::BUILT_IN.to_string()
+        )]
+    );
+    page.read_with(cx, |page, _| {
+        assert!(
+            matches!(&page.cleanup_try, crate::settings_page::dictation::cleanup::CleanupTry::Done { text, .. } if text.starts_with("So I think")),
+            "Try It shows the answer"
+        );
+    });
+}

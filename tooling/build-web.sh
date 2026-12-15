@@ -48,17 +48,27 @@ if ! command -v wasm-opt >/dev/null; then
 fi
 
 cargo build --target wasm32-unknown-unknown -p app --bin agentz --profile "$profile"
+# Dictation's recognizer, run in a worker (`site/web/dictation-worker.js`): tinyasr's kernels
+# have SIMD versions for wasm, which every browser agentZ runs in has.
+RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
+    cargo build --target wasm32-unknown-unknown -p speech_worker --lib --profile "$profile" \
+    --target-dir "${CARGO_TARGET_DIR:-target}/speech-worker"
 
 out=target/web
 rm -rf "$out"
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name agentz \
     "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/agentz.wasm"
+wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name speech_worker \
+    "${CARGO_TARGET_DIR:-target}/speech-worker/wasm32-unknown-unknown/$profile/speech_worker.wasm"
 if command -v wasm-opt >/dev/null; then
     # The features Rust's wasm32 target turns on, which every browser agentZ runs in has.
     wasm-opt -O --enable-bulk-memory --enable-mutable-globals --enable-sign-ext \
         --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue \
         "$out/agentz_bg.wasm" -o "$out/agentz_bg.wasm"
+    wasm-opt -O --enable-bulk-memory --enable-mutable-globals --enable-sign-ext \
+        --enable-nontrapping-float-to-int --enable-reference-types --enable-multivalue \
+        --enable-simd "$out/speech_worker_bg.wasm" -o "$out/speech_worker_bg.wasm"
 fi
 # Cloudflare serves static files of up to 25 MiB, and the module is larger, so it's stored gzipped
 # and the page unpacks it as it downloads; that's also what a browser would have fetched.
@@ -85,6 +95,27 @@ text = open(src).read()
 text = text.replace("__BUILD_HASH__", h).replace("__AGENTZ_JS__", js).replace("__AGENTZ_WASM__", wasm)
 open(dst, "w").write(text)
 ' site/web/index.html "$out/index.html" "$hash" "$js_file" "$wasm_file"
+# The dictation worker's recognizer, hashed the same way; the worker's own script keeps its
+# name, which the app knows, and is never cached for long.
+speech_hash=$(python3 -I -c '
+import hashlib, sys
+h = hashlib.sha256()
+for path in sys.argv[1:]:
+    with open(path, "rb") as f:
+        h.update(f.read())
+print(h.hexdigest()[:12])
+' "$out/speech_worker.js" "$out/speech_worker_bg.wasm")
+speech_js="speech_worker.$speech_hash.js"
+speech_wasm="speech_worker_bg.$speech_hash.wasm"
+mv "$out/speech_worker.js" "$out/$speech_js"
+mv "$out/speech_worker_bg.wasm" "$out/$speech_wasm"
+python3 -I -c '
+import sys
+src, dst, js, wasm = sys.argv[1:]
+text = open(src).read()
+text = text.replace("__SPEECH_JS__", js).replace("__SPEECH_WASM__", wasm)
+open(dst, "w").write(text)
+' site/web/dictation-worker.js "$out/dictation-worker.js" "$speech_js" "$speech_wasm"
 python3 -I -c '
 import sys
 src, dst, h, js, wasm = sys.argv[1:]
@@ -104,6 +135,10 @@ cat > "$out/_headers" <<'EOF'
 /agentz.*.js
   Cache-Control: public, max-age=31536000, immutable
 /agentz_bg.*.wasm.gz
+  Cache-Control: public, max-age=31536000, immutable
+/dictation-worker.js
+  Cache-Control: no-cache
+/speech_worker.*
   Cache-Control: public, max-age=31536000, immutable
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable

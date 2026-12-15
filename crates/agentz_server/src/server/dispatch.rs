@@ -195,6 +195,16 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    Request::CleanUpDictation {
+                        text,
+                        instructions,
+                        generation,
+                    },
+            } => self.clean_up_dictation(client, id, text, instructions, generation),
+            Input::Request {
+                client,
+                id,
                 request: Request::ProjectImageFiles(project_id),
             } => self.project_image_files(client, id, project_id),
             Input::Request {
@@ -937,6 +947,9 @@ impl Server {
             Request::ProjectFavicon(_) => Err(anyhow!("favicons are handled separately")),
             Request::RegenerateTitle(_) => {
                 Err(anyhow!("regenerating titles is handled separately"))
+            }
+            Request::CleanUpDictation { .. } => {
+                Err(anyhow!("cleaning up dictations is handled separately"))
             }
             Request::ClearStorage(_) => Err(anyhow!("clearing storage is handled separately")),
             Request::UsageStats(_) | Request::SetModelPrice { .. } => {

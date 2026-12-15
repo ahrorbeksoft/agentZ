@@ -37,6 +37,7 @@ mod account_sync;
 mod accounts;
 mod activity;
 mod agents;
+mod dictation;
 mod fusion;
 mod general;
 mod header;

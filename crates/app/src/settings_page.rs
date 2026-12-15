@@ -24,6 +24,7 @@ mod appearance;
 mod artifacts;
 mod custom_agent;
 mod defaults;
+mod dictation;
 mod general;
 mod header;
 mod instructions;
@@ -180,13 +181,14 @@ pub enum SettingsPageEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Section {
+pub(crate) enum Section {
     General,
     Account,
     Appearance,
     Notifications,
     /// macOS's Screen Recording and Accessibility, listed only on macOS.
     Permissions,
+    Dictation,
     Threads,
     Subthreads,
     ThreadTitles,
@@ -257,6 +259,11 @@ pub struct SettingsPage {
     project_skills_for: Option<ProjectKey>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
+    /// The next keystroke becomes Dictation's custom push-to-talk key.
+    dictation_key_capture: bool,
+    /// Clean-up's custom instructions (`settings_page/dictation/cleanup.rs`).
+    cleanup_instructions_input: Entity<TextInput>,
+    cleanup_try: dictation::CleanupTry,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -379,6 +386,10 @@ impl SettingsPage {
             // Keystrokes still inside their debounce are never lost with the page.
             this.flush_instructions(cx);
         }));
+        // A language's download shows its progress on its row.
+        if let Some(models) = crate::dictation::models::DictationModels::global(cx) {
+            subscriptions.push(cx.observe(&models, |_, _, cx| cx.notify()));
+        }
         let agent_search = cx.new(|cx| TextInput::new("Search agents…", cx));
         subscriptions.push(
             cx.subscribe(&agent_search, |this, _, _: &TextInputEvent, cx| {
@@ -401,6 +412,27 @@ impl SettingsPage {
         if let Some(account) = crate::user_account::UserAccountStore::try_global(cx) {
             subscriptions.push(cx.observe(&account, |_, _, cx| cx.notify()));
         }
+        let cleanup_instructions_input = cx.new(|cx| {
+            let custom = app_settings
+                .read(cx)
+                .settings()
+                .dictation
+                .cleanup
+                .custom_instructions
+                .clone();
+            let mut input = TextInput::new("Instructions for clean-up…", cx)
+                .multi_line(instructions::EDITOR_LINES);
+            input.set_text(custom, cx);
+            input
+        });
+        subscriptions.push(cx.subscribe(
+            &cleanup_instructions_input,
+            |this, _, event: &TextInputEvent, cx| {
+                if let TextInputEvent::Changed = event {
+                    this.cleanup_instructions_changed(cx);
+                }
+            },
+        ));
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -420,6 +452,9 @@ impl SettingsPage {
             project_skills: Vec::new(),
             project_skills_for: None,
             storage_shared: false,
+            dictation_key_capture: false,
+            cleanup_instructions_input,
+            cleanup_try: Default::default(),
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -546,6 +581,16 @@ impl SettingsPage {
         self.content_list.reset(0);
     }
 
+    /// Opens `section`, as a link elsewhere in the app does.
+    pub(crate) fn show_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(section, window, cx);
+    }
+
     fn select(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         if self.section != section {
             self.scroll_content_to_top();
@@ -569,6 +614,10 @@ impl SettingsPage {
         }
         if section == Section::Permissions {
             self.open_permissions(window, cx);
+        }
+        self.dictation_key_capture = false;
+        if section == Section::Dictation {
+            self.probe_dictation(cx);
         }
         if section == Section::Account
             && let Some(account) = crate::user_account::UserAccountStore::try_global(cx)
@@ -654,6 +703,10 @@ impl SettingsPage {
                 self.render_notifications(window, cx),
             ),
             Section::Permissions => (PageHeader::new("Permissions"), self.render_permissions(cx)),
+            Section::Dictation => (
+                PageHeader::new("Dictation"),
+                self.render_dictation(window, cx),
+            ),
             Section::Threads => (
                 self.behavior_header("Threads", "threads-machine", window, cx),
                 self.render_threads(window, cx),
@@ -828,6 +881,10 @@ impl Render for SettingsPage {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                this.capture_dictation_key(event, cx)
+            }))
+            .relative()
             .size_full()
             .when(!is_phone, |el| {
                 el.rounded(SETTINGS_CORNER_RADIUS)

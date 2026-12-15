@@ -853,7 +853,7 @@ prompt = sys.stdin.read()
 with open({calls:?}, "a") as calls:
     calls.write(json.dumps({{"program": os.path.basename(sys.argv[0]), "args": args,
                             "stdin": prompt, "cwd": os.getcwd()}}) + "\n")
-answer = {{"title": {title:?}, "needsRefinement": False}}
+answer = {{"title": {title:?}, "text": {text:?}, "needsRefinement": False}}
 if "--output-last-message" in args:
     with open(args[args.index("--output-last-message") + 1], "w") as output:
         output.write(json.dumps(answer))
@@ -862,6 +862,7 @@ else:
 "#,
         calls = calls.to_string_lossy(),
         title = format!("\"{title}\""),
+        text = title,
     );
     for name in ["codex", "claude"] {
         let path = folder.path().join(name);

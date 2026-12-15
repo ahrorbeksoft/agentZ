@@ -1,0 +1,43 @@
+[package]
+name = "speech"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "src/speech.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["native"]
+# The threaded dictation and the model files on disk; the browser's worker runs `step` alone.
+native = [
+    "dep:async-compression",
+    "dep:async-fs",
+    "dep:futures",
+    "dep:http_client",
+    "dep:parking_lot",
+    "dep:sha2",
+    "dep:tempfile",
+]
+
+[dependencies]
+anyhow.workspace = true
+async-compression = { workspace = true, optional = true }
+async-fs = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+http_client = { workspace = true, optional = true }
+log.workspace = true
+parking_lot = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+tinyasr.workspace = true
+tinylid.workspace = true
+
+[dev-dependencies]
+http_client = { workspace = true, features = ["test-support"] }
+smol.workspace = true

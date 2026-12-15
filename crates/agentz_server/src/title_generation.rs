@@ -500,7 +500,17 @@ fn chars(text: &str) -> isize {
     text.chars().count() as isize
 }
 
-fn output_schema() -> Value {
+/// The JSON the CLI answers with: a title (with t3code's `needsRefinement`), or another
+/// `field` alone.
+fn output_schema(field: &str) -> Value {
+    if field != "title" {
+        return json!({
+            "type": "object",
+            "properties": {field: {"type": "string"}},
+            "required": [field],
+            "additionalProperties": false,
+        });
+    }
     json!({
         "type": "object",
         "properties": {
@@ -534,11 +544,33 @@ pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
     Some(format!("{}...", cut.trim_end()))
 }
 
+/// The prompt that has a CLI clean up a dictated transcript: the user's instructions (or the
+/// built-in ones), then the transcript, which is text to correct and never a request.
+pub(crate) fn cleanup_prompt(instructions: &str, text: &str) -> String {
+    format!(
+        "{}\n\nReturn JSON with the key text: the corrected transcript alone.\n\n<transcript>\n{}\n</transcript>",
+        instructions.trim(),
+        text.trim()
+    )
+}
+
 /// A title from the chosen CLI on `search_path` (the server's `PATH` if `None`), for the
 /// [`prompt`] of a thread's first message or the [`regeneration_prompt`] of its messages.
 pub(crate) async fn generate(
     settings: TitleGeneration,
     prompt: String,
+    search_path: Option<OsString>,
+) -> Result<String> {
+    let raw = ask(&settings, &prompt, "title", search_path).await?;
+    sanitize_title(&raw).ok_or_else(|| anyhow!("the title was empty"))
+}
+
+/// Asks the chosen CLI `prompt`, in an empty temporary folder, and returns the `field` of the
+/// JSON it answers with.
+pub(crate) async fn ask(
+    settings: &TitleGeneration,
+    prompt: &str,
+    field: &str,
     search_path: Option<OsString>,
 ) -> Result<String> {
     let program = find_program(&settings.provider, search_path.as_ref()).ok_or_else(|| {
@@ -547,27 +579,27 @@ pub(crate) async fn generate(
             settings.provider.program().unwrap_or("its CLI")
         )
     })?;
-    // Titles need only the prompt, not anything of the checkout.
+    // The CLI needs only the prompt, not anything of the checkout.
     let directory = std::env::temp_dir().join(format!("agentz-title-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("creating {}", directory.display()))?;
-    let result = run(&settings, &program, &directory, &prompt, search_path).await;
+    let result = run(settings, &program, &directory, prompt, field, search_path).await;
     if let Err(error) = std::fs::remove_dir_all(&directory) {
         log::warn!("couldn't remove {}: {error}", directory.display());
     }
-    let raw = result?;
-    sanitize_title(&raw).ok_or_else(|| anyhow!("the title was empty"))
+    result
 }
 
-/// Runs the provider's CLI as t3code does, and returns the title it wrote, as written.
+/// Runs the provider's CLI as t3code does, and returns the `field` it wrote, as written.
 async fn run(
     settings: &TitleGeneration,
     program: &Path,
     directory: &Path,
     prompt: &str,
+    field: &str,
     search_path: Option<OsString>,
 ) -> Result<String> {
-    let schema = output_schema().to_string();
+    let schema = output_schema(field).to_string();
     let mcp_servers_off = match &settings.provider {
         TitleProvider::Codex => codex_mcp_servers_off(
             &codex_mcp_servers(program, directory, search_path.as_ref()).await,
@@ -667,15 +699,21 @@ async fn run(
         ));
     }
     match &settings.provider {
-        TitleProvider::Codex => std::fs::read_to_string(&output_path)
-            .with_context(|| format!("reading {}", output_path.display())),
-        TitleProvider::Claude => claude_title(&output.stdout),
-        _ => antigravity_title(&output.stdout),
+        TitleProvider::Codex => {
+            let output = std::fs::read_to_string(&output_path)
+                .with_context(|| format!("reading {}", output_path.display()))?;
+            Ok(serde_json::from_str::<Value>(&output)
+                .ok()
+                .and_then(|value| value[field].as_str().map(str::to_string))
+                .unwrap_or(output))
+        }
+        TitleProvider::Claude => claude_output(&output.stdout, field),
+        _ => antigravity_output(&output.stdout, field),
     }
 }
 
 /// Claude's JSON result, or the last result among its messages, as t3code reads it.
-fn claude_title(stdout: &[u8]) -> Result<String> {
+fn claude_output(stdout: &[u8], field: &str) -> Result<String> {
     let output: Value = serde_json::from_slice(stdout).context("parsing Claude's output")?;
     let envelope = match &output {
         Value::Array(messages) => messages
@@ -685,23 +723,23 @@ fn claude_title(stdout: &[u8]) -> Result<String> {
             .ok_or_else(|| anyhow!("Claude's output has no result"))?,
         envelope => envelope,
     };
-    envelope["structured_output"]["title"]
+    envelope["structured_output"][field]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow!("Claude returned no title"))
+        .ok_or_else(|| anyhow!("Claude returned no {field}"))
 }
 
 /// Antigravity's headless JSON envelope: its structured output, else its response.
-fn antigravity_title(stdout: &[u8]) -> Result<String> {
+fn antigravity_output(stdout: &[u8], field: &str) -> Result<String> {
     let envelope: Value = serde_json::from_slice(stdout).context("parsing Antigravity's output")?;
     if !envelope["error"].is_null() {
         return Err(anyhow!("Antigravity failed: {}", envelope["error"]));
     }
-    envelope["structured_output"]["title"]
+    envelope["structured_output"][field]
         .as_str()
         .or_else(|| envelope["response"].as_str())
         .map(str::to_string)
-        .ok_or_else(|| anyhow!("Antigravity returned no title"))
+        .ok_or_else(|| anyhow!("Antigravity returned no {field}"))
 }
 
 #[cfg(test)]
@@ -817,12 +855,18 @@ mod tests {
     #[test]
     fn reads_claudes_result() -> Result<()> {
         let object = json!({"type": "result", "structured_output": {"title": "One"}});
-        assert_eq!(claude_title(object.to_string().as_bytes())?, "One");
+        assert_eq!(
+            claude_output(object.to_string().as_bytes(), "title")?,
+            "One"
+        );
         let messages = json!([
             {"type": "assistant", "structured_output": {"title": "Not a result"}},
             {"type": "result", "structured_output": {"title": "Two"}},
         ]);
-        assert_eq!(claude_title(messages.to_string().as_bytes())?, "Two");
+        assert_eq!(
+            claude_output(messages.to_string().as_bytes(), "title")?,
+            "Two"
+        );
         Ok(())
     }
 }

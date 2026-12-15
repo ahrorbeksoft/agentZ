@@ -23,6 +23,7 @@ pub(super) const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
             ("Appearance", IconName::Eye, Section::Appearance),
             ("Notifications", IconName::Bell, Section::Notifications),
             ("Permissions", IconName::Lock, Section::Permissions),
+            ("Dictation", IconName::Mic, Section::Dictation),
         ],
     ),
     (
@@ -62,9 +63,14 @@ pub(super) struct ProjectPage {
     pub(super) project: Project,
 }
 
-/// Whether the page is listed here: Permissions is macOS's alone.
+/// Whether the page is listed here: Permissions is macOS's alone, and Dictation the Mac's and
+/// the browser's, which can record.
 pub(super) fn is_listed(section: Section) -> bool {
-    !matches!(section, Section::Permissions) || cfg!(target_os = "macos")
+    match section {
+        Section::Permissions => cfg!(target_os = "macos"),
+        Section::Dictation => cfg!(any(target_os = "macos", target_family = "wasm")),
+        _ => true,
+    }
 }
 
 /// The stable element id each settings page's row keeps across layouts.
@@ -75,6 +81,7 @@ pub(super) fn settings_nav_id(section: Section) -> SharedString {
         Section::Appearance => "settings-nav-appearance".into(),
         Section::Notifications => "settings-nav-notifications".into(),
         Section::Permissions => "settings-nav-permissions".into(),
+        Section::Dictation => "settings-nav-dictation".into(),
         Section::Threads => "settings-nav-threads".into(),
         Section::Subthreads => "settings-nav-subthreads".into(),
         Section::ThreadTitles => "settings-nav-thread-titles".into(),

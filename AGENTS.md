@@ -25,6 +25,16 @@ This file is for any agent continuing the work. Read it before changing anything
   "settle".
 - **herdr** (`references/herdr`, a read-only clone, gitignored, Apache-2.0) is the model for
   background servers, attention states, terminal panes, SSH machines and the Workspaces view.
+- **Ovoz** (`~/projects/dictation`, the user's standalone dictation app, read-only from here)
+  is where dictation's speech crates and recording helper come from; agentZ's dictation is its
+  own, in the composer only (`design/dictation-2`). **Dictator** (`references/dictator`, a
+  read-only clone of `TelegramMessenger/Dictator`, gitignored, MIT) is the model for its
+  microphone handling.
+- **Telegram Android** (github.com/DrKLO/Telegram 13.4.6, not cloned; its `DictationRecognizer`
+  and `DictationModels`) is the model for dictation's speech recognition with Telegram's
+  tinyasr and tinylid, which are vendored unmodified in `crates/tinyasr` and `crates/tinylid`
+  (GPL-3.0-or-later, models included): which pack and languages a dictation starts in, when
+  tinylid moves it, the stop's verdict, and the packs offered.
 - **cow** (`references/cow`, a read-only clone, gitignored, MIT) is the model for copy-on-write
   workspaces, which cow calls pastures (instant APFS copies of a project for each thread).
 - **OpenUsage** (`references/openusage`, a read-only clone of `robinebers/openusage`,

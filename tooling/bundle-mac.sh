@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds target/bundle/agentZ.app: the app in Contents/MacOS, agentz-server in the
+# Builds target/bundle/agentZ.app: the app and its recording helper agentz-dictation in
+# Contents/MacOS, agentz-server in the
 # background-only helper Contents/Helpers/agentz-server.app with a link to it in Contents/MacOS,
 # the servers from tooling/build-remote-servers.sh (if built) in Contents/Resources, the icon,
 # and a signature with agentZ's certificate. Run from a bundle, macOS shows agentZ's notifications, and
@@ -75,10 +76,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$helper/Contents/MacOS
 ln -s ../Helpers/agentz-server.app/Contents/MacOS/agentz-server "$app/Contents/MacOS/agentz-server"
 if [ -n "$target" ]; then
     cp "target/$target/release/agentz" "$app/Contents/MacOS/agentz"
+    cp "target/$target/release/agentz-dictation" "$app/Contents/MacOS/agentz-dictation"
     cp "target/remote-servers/agentz-server-$target" "$helper/Contents/MacOS/agentz-server"
 else
     # Clones on APFS, so the copies take no space until they change.
-    cp -c "target/$profile/agentz" "$app/Contents/MacOS/"
+    cp -c "target/$profile/agentz" "target/$profile/agentz-dictation" "$app/Contents/MacOS/"
     cp -c "target/$profile/agentz-server" "$helper/Contents/MacOS/"
     for server in target/remote-servers/agentz-server-*; do
         if [ -f "$server" ]; then
@@ -128,6 +130,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<string>public.app-category.developer-tools</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>agentZ connects to your machines on this network, and the commands its terminals and agents run reach devices on it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>agentZ uses the microphone for voice input when you start dictation.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_agentz._tcp</string>
@@ -197,6 +201,7 @@ sign() {
 # its resources. The server is its own app to macOS, with its own identifier (the helper's
 # CFBundleIdentifier, dev.agentz.agentZ.server).
 sign "$helper"
+sign --identifier dev.agentz.agentZ.dictation "$app/Contents/MacOS/agentz-dictation"
 for server in "$app"/Contents/Resources/agentz-server-*-apple-darwin; do
     if [ -f "$server" ]; then
         sign --identifier dev.agentz.agentZ.server "$server"

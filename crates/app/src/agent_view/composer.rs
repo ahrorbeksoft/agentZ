@@ -1,6 +1,6 @@
 //! The composer: the message editor, its footer (`design/composer-subthreads`, topic 1 A: +,
-//! who answers and the mode at the left, the context ring and Send at the right), the strip of
-//! chips under it, and switching the thread's agent.
+//! who answers and the mode at the left, the context ring, the mic and Send at the right), the
+//! strip of chips under it, and switching the thread's agent.
 
 use std::time::Duration;
 
@@ -203,6 +203,7 @@ impl AgentView {
                                     .gap_1p5()
                                     // Right before Send/Stop, where the user expects it.
                                     .children(self.render_context_usage(cx))
+                                    .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),
                     ),
@@ -245,6 +246,9 @@ impl AgentView {
             .on_action(cx.listener(Self::pick_favorite_action))
             .on_action(cx.listener(Self::cycle_mode))
             .on_action(cx.listener(Self::paste_raw))
+            .on_action(cx.listener(Self::toggle_dictation))
+            .on_key_up(cx.listener(Self::dictation_key_up))
+            .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
             // Only while there's a queue, so the command palette lists them only then.
             .when(
                 !self.thread.read(cx).state.queued_messages.is_empty(),

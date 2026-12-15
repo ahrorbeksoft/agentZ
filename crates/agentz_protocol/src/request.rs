@@ -880,6 +880,14 @@ pub enum Request {
     /// does, even over a title the user gave it. Answered once the title is set, or with why
     /// it couldn't be (title generation is off, or the CLI failed).
     RegenerateTitle(ThreadId),
+    /// Has a CLI clean up a dictated transcript (`design/dictation-2`, topics 9 to 11): the
+    /// machine runs `generation`'s provider, model and effort with `instructions` on `text`,
+    /// as it writes a title. Answered with [`crate::Response::CleanedUp`], or why it couldn't.
+    CleanUpDictation {
+        text: String,
+        instructions: String,
+        generation: title_generation::TitleGeneration,
+    },
     /// Archives threads left alone for this many days, going by their last activity; `None`
     /// archives none. The app's setting, given to each server as it connects and as it
     /// changes. The server keeps it, so threads archive while the app is closed.

@@ -41,6 +41,7 @@ mod browser;
 mod changes_panel;
 #[cfg(test)]
 mod dialog_fit_tests;
+mod dictation;
 #[cfg(test)]
 mod draft_tests;
 mod drafts;
@@ -300,6 +301,23 @@ impl Shell {
                     SpacesViewEvent::OpenSettingsPlace { machine, place } => {
                         this.open_settings_place(*machine, place, window, cx)
                     }
+                },
+            ),
+            cx.observe_in(
+                &crate::dictation::session::DictationSession::global(cx),
+                window,
+                |this, session, _, cx| {
+                    let session = session.read(cx);
+                    // Once the microphone is off, a hidden target is only a kept view, as
+                    // leaving the thread ordinarily leaves it: it may be closed with the
+                    // others kept past their number.
+                    if !session.is_active()
+                        && let Some(target) = session.target_key()
+                        && this.active_thread != Some(target)
+                    {
+                        this.trim_kept_threads(cx);
+                    }
+                    cx.notify();
                 },
             ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
@@ -707,6 +725,7 @@ impl Render for Shell {
                 shell.on_action(cx.listener(Self::new_chat))
             })
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_dictation_settings))
             .on_action(cx.listener(Self::open_usage))
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
@@ -931,6 +950,7 @@ impl Render for Shell {
                         }),
                 )
             })
+            .children(self.render_dictation_pill(cx))
             .when_some(sheet, |shell, (name, sheet)| {
                 shell
                     .children(self.render_title_bar_dim(window))

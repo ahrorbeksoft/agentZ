@@ -157,6 +157,35 @@ impl Server {
     }
 }
 
+impl Server {
+    /// Has the chosen CLI clean up a dictation (`Request::CleanUpDictation`), as it writes a
+    /// title, and answers with the text it wrote.
+    pub(super) fn clean_up_dictation(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        text: String,
+        instructions: String,
+        generation: TitleGeneration,
+    ) {
+        let search_path = self.title_generation_path.clone();
+        let shell_environment_ready = self.shell_environment_ready.clone();
+        self.spawn_then(
+            async move {
+                shell_environment_ready.await;
+                let prompt = title_generation::cleanup_prompt(&instructions, &text);
+                title_generation::ask(&generation, &prompt, "text", search_path).await
+            },
+            move |server, result| {
+                if let Err(error) = &result {
+                    log::warn!("couldn't clean up a dictation: {error:#}");
+                }
+                server.respond(client, id, result.map(Response::CleanedUp));
+            },
+        );
+    }
+}
+
 /// The user's messages and the agent's replies, in order, for [`title_generation::thread_context`].
 fn title_messages(entries: &[Entry]) -> Vec<(Speaker, String)> {
     entries

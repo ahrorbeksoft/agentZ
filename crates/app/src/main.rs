@@ -22,6 +22,7 @@ mod confirm_dialog;
 mod controls;
 mod diagnostics;
 mod dialog_layout;
+mod dictation;
 mod diff_panel;
 mod discovery;
 mod edge_swipe;
@@ -141,6 +142,8 @@ actions!(
         NewChat,
         /// Opens the settings page.
         OpenSettings,
+        /// Opens Settings › Dictation, as a dictation's capsule does.
+        OpenDictationSettings,
         /// Opens the Usage sheet: every account's limits, on every machine.
         OpenUsage,
         /// Opens the Stats sheet: tokens and cost over time.
@@ -401,6 +404,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             #[cfg(not(target_os = "macos"))]
             ui_prompt::init(cx);
             agent_view::init(cx);
+            dictation::init(cx);
             thread_inspector::init(cx);
             agent_login::init(cx);
             elicitation_card::init(cx);

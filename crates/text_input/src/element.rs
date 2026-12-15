@@ -223,37 +223,48 @@ impl TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(hint_range) = &hint_range {
-            // Its text brightens under the pointer, as a button's.
-            let hint_color = if input.hint_hovered {
-                colors.text
+        let runs =
+            if let Some(hint_range) = &hint_range {
+                // Its text brightens under the pointer, as a button's.
+                let hint_color = if input.hint_hovered {
+                    colors.text
+                } else {
+                    color
+                };
+                vec![
+                    TextRun {
+                        len: hint_range.start,
+                        ..base.clone()
+                    },
+                    TextRun {
+                        len: hint_range.end - hint_range.start,
+                        color: hint_color,
+                        ..base
+                    },
+                ]
+            } else if is_placeholder {
+                vec![base]
             } else {
-                color
+                let chip_font = gpui::Font {
+                    family: theme::theme_settings(cx).buffer_font(cx).family.clone(),
+                    ..style.font()
+                };
+                let marked = input.marked_range.as_ref().map(|range| {
+                    input.display_offset(range.start)..input.display_offset(range.end)
+                });
+                let dimmed = input.dimmed_range.as_ref().map(|range| {
+                    input.display_offset(range.start)..input.display_offset(range.end)
+                });
+                runs_for(
+                    &text,
+                    &base,
+                    &chip_font,
+                    &input.chips,
+                    marked,
+                    dimmed,
+                    colors.text_placeholder,
+                )
             };
-            vec![
-                TextRun {
-                    len: hint_range.start,
-                    ..base.clone()
-                },
-                TextRun {
-                    len: hint_range.end - hint_range.start,
-                    color: hint_color,
-                    ..base
-                },
-            ]
-        } else if is_placeholder {
-            vec![base]
-        } else {
-            let chip_font = gpui::Font {
-                family: theme::theme_settings(cx).buffer_font(cx).family.clone(),
-                ..style.font()
-            };
-            let marked = input
-                .marked_range
-                .as_ref()
-                .map(|range| input.display_offset(range.start)..input.display_offset(range.end));
-            runs_for(&text, &base, &chip_font, &input.chips, marked)
-        };
         Shaping {
             text,
             runs,
@@ -265,13 +276,16 @@ impl TextElement {
     }
 }
 
-/// The runs for the shown text: chips in the code font, and marked text underlined.
+/// The runs for the shown text: chips in the code font, marked text underlined, and a range
+/// such as dictation's volatile guess dimmed.
 pub(super) fn runs_for(
     text: &str,
     base: &TextRun,
     chip_font: &gpui::Font,
     chips: &[Chip],
     marked: Option<Range<usize>>,
+    dimmed: Option<Range<usize>>,
+    dimmed_color: gpui::Hsla,
 ) -> Vec<TextRun> {
     let mut breaks = vec![0, text.len()];
     for chip in chips {
@@ -279,6 +293,9 @@ pub(super) fn runs_for(
     }
     if let Some(marked) = &marked {
         breaks.extend([marked.start, marked.end]);
+    }
+    if let Some(dimmed) = &dimmed {
+        breaks.extend([dimmed.start, dimmed.end]);
     }
     breaks.retain(|offset| *offset <= text.len());
     breaks.sort_unstable();
@@ -293,6 +310,9 @@ pub(super) fn runs_for(
             let is_marked = marked
                 .as_ref()
                 .is_some_and(|marked| marked.start <= range.start && range.end <= marked.end);
+            let is_dimmed = dimmed
+                .as_ref()
+                .is_some_and(|dimmed| dimmed.start <= range.start && range.end <= dimmed.end);
             TextRun {
                 len: range.end - range.start,
                 font: if in_chip {
@@ -300,6 +320,7 @@ pub(super) fn runs_for(
                 } else {
                     base.font.clone()
                 },
+                color: if is_dimmed { dimmed_color } else { base.color },
                 underline: is_marked.then(|| UnderlineStyle {
                     color: Some(base.color),
                     thickness: px(1.0),

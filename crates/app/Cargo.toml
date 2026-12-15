@@ -53,6 +53,9 @@ search_folding.workspace = true
 scheduler.workspace = true
 serde.workspace = true
 sha2.workspace = true
+# Dictation's packs, languages and writing systems; the browser recognizes in its worker
+# (`crates/speech_worker`).
+speech.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
 strum.workspace = true
@@ -76,6 +79,8 @@ env_logger.workspace = true
 reqwest_client.workspace = true
 ring.workspace = true
 smol.workspace = true
+# Dictation's recognition: Telegram's tinyasr and tinylid, run in the app.
+speech = { workspace = true, features = ["native"] }
 tokio = { workspace = true, features = ["fs", "process", "time"] }
 
 # The web app (design/network-access, "The browser"): GPUI's web platform, single-threaded so
@@ -135,6 +140,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation.workspace = true
+core-graphics.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSSound"] }
 objc2-foundation.workspace = true

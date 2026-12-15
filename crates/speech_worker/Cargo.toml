@@ -1,0 +1,29 @@
+[package]
+name = "speech_worker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+# The web app's dictation recognizer (`site/web/dictation-worker.js` runs it in a Web Worker):
+# tinyasr and tinylid on the worker's one thread, through `speech::step`. Built by
+# `tooling/build-web.sh` for wasm32 with SIMD.
+[lib]
+path = "src/speech_worker.rs"
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+speech.workspace = true
+tinyasr.workspace = true
+tinylid.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen.workspace = true

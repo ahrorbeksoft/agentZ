@@ -68,6 +68,7 @@ impl SettingsPage {
                         "Sound when finished",
                         "When to play a sound as an agent finishes its turn, and a soft click as it waits on background work.",
                         Sound::Finished,
+                        false,
                         when_finished,
                         window,
                         cx,
@@ -76,6 +77,7 @@ impl SettingsPage {
                         "Sound when input is needed",
                         "When to play a sound as an agent asks for a permission or an answer.",
                         Sound::NeedsInput,
+                        true,
                         when_input_needed,
                         window,
                         cx,
@@ -162,6 +164,7 @@ impl SettingsPage {
         title: &'static str,
         description: &'static str,
         sound: Sound,
+        input_needed: bool,
         current: PlaySound,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -178,12 +181,11 @@ impl SettingsPage {
                     move |_, cx| {
                         app_settings.update(cx, |store, cx| {
                             store.update(
-                                |settings| match sound {
-                                    Sound::Finished | Sound::Waiting => {
-                                        settings.play_sound_when_finished = value
-                                    }
-                                    Sound::NeedsInput => {
-                                        settings.play_sound_when_input_needed = value
+                                |settings| {
+                                    if input_needed {
+                                        settings.play_sound_when_input_needed = value;
+                                    } else {
+                                        settings.play_sound_when_finished = value;
                                     }
                                 },
                                 cx,
@@ -197,15 +199,15 @@ impl SettingsPage {
             }
             menu
         });
-        let id = match sound {
-            Sound::Finished | Sound::Waiting => "sound-when-finished",
-            Sound::NeedsInput => "sound-when-input-needed",
+        let id = if input_needed {
+            "sound-when-input-needed"
+        } else {
+            "sound-when-finished"
         };
-        let reset = match sound {
-            Sound::Finished | Sound::Waiting => {
-                reset_app_setting!(self, cx, play_sound_when_finished)
-            }
-            Sound::NeedsInput => reset_app_setting!(self, cx, play_sound_when_input_needed),
+        let reset = if input_needed {
+            reset_app_setting!(self, cx, play_sound_when_input_needed)
+        } else {
+            reset_app_setting!(self, cx, play_sound_when_finished)
         };
         render_row_with_reset(
             title,

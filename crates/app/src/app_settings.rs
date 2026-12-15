@@ -26,6 +26,9 @@ use crate::theme_colors::{
 };
 use crate::usage_view::UsageFilters;
 
+mod dictation;
+pub use dictation::*;
+
 const DEFAULT_LIGHT_THEME: &str = "One Light";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +346,8 @@ pub struct AppSettings {
     pub artifact_auto_open: ArtifactAutoOpen,
     /// Which of an account's windows the composer's usage gauge and its agent picker show.
     pub usage_window: UsageWindow,
+    /// Dictation: its shortcut and mode, languages, finish, sounds, microphone and clean-up.
+    pub dictation: DictationSettings,
     pub play_sound_when_finished: PlaySound,
     /// When a permission request or a question arrives. Always by default, as herdr plays its
     /// request sound: it needs an answer either way.
@@ -415,6 +420,7 @@ impl Default for AppSettings {
             download_updates: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
+            dictation: DictationSettings::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
             play_sound_when_input_needed: PlaySound::Always,
             sound_volume: 1.,

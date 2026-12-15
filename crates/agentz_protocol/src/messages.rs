@@ -169,6 +169,8 @@ pub enum Response {
     },
     /// [`Request::ThreadMarkdown`]'s answer.
     ThreadMarkdown(String),
+    /// [`Request::CleanUpDictation`]'s answer: the transcript as the CLI cleaned it up.
+    CleanedUp(String),
     /// [`Request::Activity`]'s answer: what agents changed, newest last.
     Activity(Vec<crate::setup::Activity>),
     /// The titles of the threads whose turns are running.
