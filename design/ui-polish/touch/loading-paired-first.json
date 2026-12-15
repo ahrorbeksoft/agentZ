@@ -1,0 +1,410 @@
+{
+  "summary": {
+    "label": "paired-first",
+    "url": "http://localhost:8102/remote-1/2",
+    "mode": "desktop",
+    "fresh": false,
+    "frameStoppedLoading": 160,
+    "loadEvent": 24,
+    "readyState": {
+      "at5s": "complete",
+      "at15s": "complete",
+      "at30s": "complete"
+    },
+    "pendingAtEnd": [],
+    "targets": [
+      {
+        "type": "service_worker",
+        "url": "http://localhost:8102/sw.js",
+        "title": "Service Worker http://localhost:8102/sw.js"
+      },
+      {
+        "type": "browser_ui",
+        "url": "chrome://omnibox-popup.top-chrome/",
+        "title": "Omnibox Popup"
+      },
+      {
+        "type": "page",
+        "url": "http://localhost:8102/remote-1/2",
+        "title": "Checkout page with pay button · agentZ"
+      }
+    ],
+    "swRegistrations": [
+      {
+        "scope": "http://localhost:8102/",
+        "state": "activated",
+        "installing": false,
+        "waiting": false
+      }
+    ],
+    "eventCount": 80
+  },
+  "events": [
+    {
+      "t": 20,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 23,
+      "method": "Page.lifecycleEvent",
+      "name": "commit"
+    },
+    {
+      "t": 24,
+      "method": "Page.lifecycleEvent",
+      "name": "DOMContentLoaded"
+    },
+    {
+      "t": 24,
+      "method": "Page.lifecycleEvent",
+      "name": "load"
+    },
+    {
+      "t": 24,
+      "method": "Page.lifecycleEvent",
+      "name": "networkAlmostIdle"
+    },
+    {
+      "t": 24,
+      "method": "Page.lifecycleEvent",
+      "name": "networkIdle"
+    },
+    {
+      "t": 27,
+      "method": "Page.frameStartedNavigating"
+    },
+    {
+      "t": 28,
+      "method": "Page.frameStartedLoading",
+      "frameId": "4F12CDDAED2C136B62BF69376A173E8F"
+    },
+    {
+      "t": 30,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/remote-1/2",
+      "type": "Document",
+      "initiator": "other",
+      "requestId": "AEF95FD9A44F73C8F784F5502C8053D8"
+    },
+    {
+      "t": 32,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 34,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 36,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 125,
+      "method": "Page.lifecycleEvent",
+      "name": "init"
+    },
+    {
+      "t": 125,
+      "method": "Page.frameNavigated"
+    },
+    {
+      "t": 128,
+      "method": "Network.policyUpdated"
+    },
+    {
+      "t": 131,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 131,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/icon.svg",
+      "type": "Image",
+      "initiator": "parser",
+      "requestId": "139158.32"
+    },
+    {
+      "t": 146,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 147,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 147,
+      "method": "Network.loadingFinished",
+      "requestId": "139158.32"
+    },
+    {
+      "t": 147,
+      "method": "Network.loadingFinished",
+      "requestId": "AEF95FD9A44F73C8F784F5502C8053D8"
+    },
+    {
+      "t": 148,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/agentz.279823455840.js",
+      "type": "Script",
+      "initiator": "script",
+      "requestId": "139158.34"
+    },
+    {
+      "t": 148,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/manifest.webmanifest",
+      "type": "Manifest",
+      "initiator": "parser",
+      "requestId": "139158.35"
+    },
+    {
+      "t": 156,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 157,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 157,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 157,
+      "method": "Network.loadingFinished",
+      "requestId": "139158.34"
+    },
+    {
+      "t": 157,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 159,
+      "method": "Page.domContentEventFired"
+    },
+    {
+      "t": 159,
+      "method": "Page.lifecycleEvent",
+      "name": "DOMContentLoaded"
+    },
+    {
+      "t": 159,
+      "method": "Page.loadEventFired"
+    },
+    {
+      "t": 159,
+      "method": "Page.lifecycleEvent",
+      "name": "load"
+    },
+    {
+      "t": 160,
+      "method": "Page.frameStoppedLoading",
+      "frameId": "4F12CDDAED2C136B62BF69376A173E8F"
+    },
+    {
+      "t": 160,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 161,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 161,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 161,
+      "method": "Network.loadingFinished",
+      "requestId": "139158.35"
+    },
+    {
+      "t": 178,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/icon.svg",
+      "type": "Other",
+      "initiator": "other",
+      "requestId": "139158.36"
+    },
+    {
+      "t": 190,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 190,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 190,
+      "method": "Network.loadingFinished",
+      "requestId": "139158.36"
+    },
+    {
+      "t": 267,
+      "method": "Page.lifecycleEvent",
+      "name": "firstMeaningfulPaintCandidate"
+    },
+    {
+      "t": 267,
+      "method": "Page.lifecycleEvent",
+      "name": "firstPaint"
+    },
+    {
+      "t": 429,
+      "method": "Network.webSocketCreated",
+      "url": "ws://127.0.0.1:41871/connect",
+      "requestId": "139158.37"
+    },
+    {
+      "t": 486,
+      "method": "Network.webSocketWillSendHandshakeRequest"
+    },
+    {
+      "t": 500,
+      "method": "Network.webSocketHandshakeResponseReceived"
+    },
+    {
+      "t": 503,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 506,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 507,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 508,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 509,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 509,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 509,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 509,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 518,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 518,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 519,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 519,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 519,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 575,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 993,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 993,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 998,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 1008,
+      "method": "Page.frameStartedLoading",
+      "frameId": "4F12CDDAED2C136B62BF69376A173E8F"
+    },
+    {
+      "t": 1011,
+      "method": "Page.navigatedWithinDocument"
+    },
+    {
+      "t": 1011,
+      "method": "Page.frameStoppedLoading",
+      "frameId": "4F12CDDAED2C136B62BF69376A173E8F"
+    },
+    {
+      "t": 1023,
+      "method": "Network.webSocketFrameSent"
+    },
+    {
+      "t": 1043,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 1072,
+      "method": "Page.lifecycleEvent",
+      "name": "networkAlmostIdle"
+    },
+    {
+      "t": 1072,
+      "method": "Page.lifecycleEvent",
+      "name": "networkIdle"
+    },
+    {
+      "t": 1072,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 2232,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 2232,
+      "method": "Page.lifecycleEvent",
+      "name": "firstContentfulPaint"
+    },
+    {
+      "t": 2233,
+      "method": "Page.lifecycleEvent",
+      "name": "firstMeaningfulPaint"
+    },
+    {
+      "t": 6236,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 7229,
+      "method": "Page.lifecycleEvent",
+      "name": "InteractiveTime"
+    },
+    {
+      "t": 11238,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 16240,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 21243,
+      "method": "Network.webSocketFrameReceived"
+    },
+    {
+      "t": 26246,
+      "method": "Network.webSocketFrameReceived"
+    }
+  ]
+}

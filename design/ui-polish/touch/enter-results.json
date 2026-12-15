@@ -1,0 +1,302 @@
+{
+  "a": {
+    "valueBefore": "hello",
+    "events": [
+      {
+        "type": "keydown",
+        "key": "Enter",
+        "code": "Enter",
+        "defaultPrevented": false,
+        "ts": 243126
+      },
+      {
+        "type": "keydown",
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "defaultPrevented": false,
+        "ts": 243126
+      },
+      {
+        "type": "keypress",
+        "key": "Enter",
+        "code": "Enter",
+        "defaultPrevented": false,
+        "ts": 243127
+      },
+      {
+        "type": "keypress",
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "defaultPrevented": false,
+        "ts": 243127
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 243128
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 243128
+      },
+      {
+        "type": "keyup",
+        "key": "Enter",
+        "code": "Enter",
+        "defaultPrevented": false,
+        "ts": 243128
+      },
+      {
+        "type": "keyup",
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "defaultPrevented": false,
+        "ts": 243128
+      }
+    ],
+    "valueAfter": "hello"
+  },
+  "b1": {
+    "valueBefore": "hello",
+    "events": [
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 244510
+      },
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 244510
+      },
+      {
+        "type": "keypress",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 244511
+      },
+      {
+        "type": "keypress",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 13,
+        "defaultPrevented": false,
+        "ts": 244511
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 244511
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 244511
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 244512
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 244512
+      }
+    ],
+    "valueAfter": "hello"
+  },
+  "b2": {
+    "valueBefore": "hello",
+    "events": [
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 245862
+      },
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 245862
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertText",
+        "data": "\n",
+        "defaultPrevented": false,
+        "ts": 245864
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertText",
+        "data": "\n",
+        "defaultPrevented": false,
+        "ts": 245864
+      },
+      {
+        "type": "textInput",
+        "data": "\n",
+        "defaultPrevented": false,
+        "ts": 245864
+      },
+      {
+        "type": "input",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 245864
+      },
+      {
+        "type": "input",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 245864
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 245865
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 245865
+      }
+    ],
+    "valueAfter": "hello\n"
+  },
+  "b3": {
+    "valueBefore": "hello",
+    "events": [
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 249183
+      },
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 249183
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 249184
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertLineBreak",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 249184
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 249185
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 249185
+      }
+    ],
+    "valueAfter": "hello"
+  },
+  "c": {
+    "valueBefore": "hello",
+    "events": [
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 250522
+      },
+      {
+        "type": "keydown",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 250522
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertParagraph",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 250523
+      },
+      {
+        "type": "beforeinput",
+        "inputType": "insertParagraph",
+        "data": null,
+        "defaultPrevented": false,
+        "ts": 250523
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "defaultPrevented": false,
+        "ts": 250524
+      },
+      {
+        "type": "keyup",
+        "key": "Unidentified",
+        "code": "",
+        "keyCode": 229,
+        "defaultPrevented": false,
+        "ts": 250524
+      }
+    ],
+    "valueAfter": "hello"
+  }
+}
