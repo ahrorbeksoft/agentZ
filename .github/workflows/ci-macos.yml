@@ -1,0 +1,43 @@
+# What only macOS compiles, for every push to main and every pull request: the app's macOS code
+# (Metal, AppKit, the system prompt), with clippy over AGENTS.md's Check list and the tests,
+# which run some of it. ci.yml checks the rest on Linux. Caches are saved from main only; pull
+# requests read them.
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  GIT_CONFIG_GLOBAL: /dev/null
+
+jobs:
+  checks:
+    name: Clippy and tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-macos
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: >-
+          cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
+          -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
+          --features gpui_platform/runtime_shaders -- -D warnings
+      - name: Tests
+        run: >-
+          cargo test -p app -p agent_thread -p projects -p registry -p releases
+          -p agentz_protocol -p agentz_server -p agentz_client -p child_process
+          --features gpui_platform/runtime_shaders

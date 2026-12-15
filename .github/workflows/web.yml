@@ -1,10 +1,9 @@
-# Publishes the web app and accounts Worker to agent.1lc.uz (site/web/wrangler.jsonc). The
-# release workflow runs it after each GitHub release; run it by hand (`gh workflow run web.yml`)
-# to publish main again. Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
+# Publishes main's web app and accounts Worker to agent.1lc.uz (site/web/wrangler.jsonc), by
+# hand (`gh workflow run web.yml`). A release publishes its own after the GitHub release
+# (release.yml). Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
 name: Web app
 
 on:
-  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -14,36 +13,22 @@ concurrency:
   group: web
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   publish:
     name: Publish to agent.1lc.uz
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Apply D1 migrations
-        working-directory: site/web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.173.1 d1 migrations apply agentz-accounts --remote
-      - name: Install Rust
-        run: |
-          rustup toolchain install
-          rustup component add llvm-tools
-          version=$(awk '/^name = "wasm-bindgen"$/ { getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit }' Cargo.lock)
-          echo "WASM_BINDGEN_VERSION=$version" >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/setup-rust
         with:
-          tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
-      - name: Install binaryen
-        run: |
-          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz | tar xz
-          echo "$PWD/binaryen-version_123/bin" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
+          # The release's web build cache, which builds the same profile.
+          cache-key: web
+      - uses: ./.github/actions/setup-web-tools
       - run: tooling/build-web.sh
-      - name: Publish to agent.1lc.uz
-        working-directory: site/web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.173.1 deploy
+      - uses: ./.github/actions/publish-web
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

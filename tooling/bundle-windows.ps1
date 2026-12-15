@@ -13,7 +13,8 @@
 # setup on a Windows machine. release.yml keeps the default. Both link the C runtime
 # in, as Zed's Windows builds do, so they run where the Visual C++ runtime isn't installed.
 # Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). AGENTZ_RELEASE_TAG, as
-# release.yml sets it, makes a published app, one that updates itself.
+# release.yml sets it, makes a published app, one that updates itself. With AGENTZ_PREBUILT set,
+# it builds nothing and puts together the app and server release.yml built in jobs of their own.
 param(
     [string]$Target = "x86_64-pc-windows-msvc",
     # Empty for the published profiles: `release` for the app, `release-server` for the server.
@@ -76,12 +77,21 @@ $previousRustFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-feature=+crt-static"
 try {
     # Without symbols, as bundle-linux.sh builds it; rebuild the same commit with
-    # CARGO_PROFILE_RELEASE_STRIP=debuginfo to read a panic's backtrace.
+    # CARGO_PROFILE_RELEASE_DEBUG=limited and CARGO_PROFILE_RELEASE_STRIP=none to read a panic's
+    # backtrace.
     Set-Item -Path "Env:\$stripVariable" -Value "symbols"
-    Invoke-Native cargo @("build", "--profile", $appProfile, "-p", "app", "--bin", "agentz",
-        "--target", $Target)
+    # AGENTZ_PREBUILT: the app and server are built already (release.yml builds them in jobs of
+    # their own, in parallel), so this only puts them together.
+    if (-not $env:AGENTZ_PREBUILT) {
+        Invoke-Native cargo @("build", "--profile", $appProfile, "-p", "app", "--bin", "agentz",
+            "--target", $Target)
+    }
     $server = "target\remote-servers\agentz-server-$Target"
-    if ($Profile) {
+    if ($env:AGENTZ_PREBUILT) {
+        if (-not (Test-Path -LiteralPath $server)) {
+            throw "AGENTZ_PREBUILT is set, but $server isn't there"
+        }
+    } elseif ($Profile) {
         Invoke-Native cargo @("build", "--profile", $Profile, "-p", "agentz_server",
             "--bin", "agentz-server", "--target", $Target)
         $server = "target\$Target\$Profile\agentz-server.exe"

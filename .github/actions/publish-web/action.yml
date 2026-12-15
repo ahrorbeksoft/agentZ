@@ -1,0 +1,28 @@
+# Publishes target/web, as tooling/build-web.sh leaves it, and the accounts Worker to
+# agent.1lc.uz (site/web/wrangler.jsonc), after applying the accounts database's migrations.
+name: Publish the web app
+description: D1 migrations, then wrangler deploy of target/web and the Worker to agent.1lc.uz
+inputs:
+  cloudflare-api-token:
+    description: The CLOUDFLARE_API_TOKEN secret
+    required: true
+  cloudflare-account-id:
+    description: The CLOUDFLARE_ACCOUNT_ID secret
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Apply D1 migrations
+      shell: bash
+      working-directory: site/web
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare-api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare-account-id }}
+      run: npx --yes wrangler@4.173.1 d1 migrations apply agentz-accounts --remote
+    - name: Publish to agent.1lc.uz
+      shell: bash
+      working-directory: site/web
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ inputs.cloudflare-api-token }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.cloudflare-account-id }}
+      run: npx --yes wrangler@4.173.1 deploy

@@ -1,0 +1,65 @@
+# The checks for every platform, run on Linux for every push to main and every pull request:
+# formatting, clippy and the tests (AGENTS.md's Check list), and the web app: that it compiles
+# for the browser and that the accounts Worker's tests pass. What only compiles elsewhere has its
+# own workflow: ci-macos.yml and ci-windows.yml. Caches are saved from main only; pull requests
+# read them.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A new push to a pull request replaces its run; every push to main is checked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # The tests make git repositories and commits of their own; the runner's settings stay out.
+  GIT_CONFIG_GLOBAL: /dev/null
+
+jobs:
+  checks:
+    name: Format, clippy and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci
+          gui-libraries: "true"
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - name: Clippy
+        run: >-
+          cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
+          -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
+          --features gpui_platform/runtime_shaders -- -D warnings
+      - name: Tests
+        run: >-
+          cargo test -p app -p agent_thread -p projects -p registry -p releases
+          -p agentz_protocol -p agentz_server -p agentz_client -p child_process
+          --features gpui_platform/runtime_shaders
+
+  web:
+    name: Web app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-web
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Compile for the browser
+        run: cargo check --target wasm32-unknown-unknown -p app --bin agentz
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Test the accounts Worker
+        run: node --test site/web/worker/worker.test.mjs

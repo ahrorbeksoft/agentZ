@@ -1,0 +1,21 @@
+# What tooling/build-web.sh needs beside Rust: llvm-tools, the wasm-bindgen CLI of the version
+# Cargo.lock builds against, and binaryen's wasm-opt.
+name: Set up the web tools
+description: llvm-tools, wasm-bindgen and binaryen for tooling/build-web.sh
+runs:
+  using: composite
+  steps:
+    - name: Find the wasm-bindgen version
+      shell: bash
+      run: |
+        rustup component add llvm-tools
+        version=$(awk '/^name = "wasm-bindgen"$/ { getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit }' Cargo.lock)
+        echo "WASM_BINDGEN_VERSION=$version" >> "$GITHUB_ENV"
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+    - name: Install binaryen
+      shell: bash
+      run: |
+        curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/binaryen-version_123/bin" >> "$GITHUB_PATH"

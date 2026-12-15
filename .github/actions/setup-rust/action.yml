@@ -1,0 +1,40 @@
+# The toolchain rust-toolchain.toml names, any extra targets, the libraries GPUI builds against
+# on Linux when asked, and a build cache. The cache is saved even when the job fails, so running
+# it again starts from what it had built.
+name: Set up Rust
+description: Rust from rust-toolchain.toml, extra targets, Linux's GUI libraries and a build cache
+inputs:
+  targets:
+    description: Extra Rust targets, separated by spaces
+    default: ""
+  cache-key:
+    description: Names the build cache; jobs that build the same thing share one
+    required: true
+  save-cache:
+    description: Whether to save the build cache ("true" or "false")
+    default: "true"
+  gui-libraries:
+    description: Install the libraries GPUI builds against on Linux ("true" or "false")
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Install the libraries GPUI builds against (Zed's list, as agentZ needs them)
+      if: inputs.gui-libraries == 'true'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+          libx11-xcb-dev libfontconfig-dev libzstd-dev
+    - name: Install Rust
+      shell: bash
+      run: |
+        rustup toolchain install
+        for target in ${{ inputs.targets }}; do
+          rustup target add "$target"
+        done
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        cache-on-failure: true
+        save-if: ${{ inputs.save-cache }}

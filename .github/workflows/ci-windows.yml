@@ -1,0 +1,37 @@
+# What only Windows compiles, for every push to main and every pull request while the Windows
+# port lands: the portable crates' tests there, and that the server and the app compile. ci.yml
+# checks the rest on Linux. Caches are saved from main only; pull requests read them.
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    name: Portable crates, server and app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-windows
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test the portable crates
+        run: cargo test -p agentz_protocol -p projects -p registry -p child_process -p paths -p releases
+      - name: Compile the server
+        run: cargo check -p agentz_server --bin agentz-server
+      - name: Compile the app
+        run: cargo check -p app --bin agentz

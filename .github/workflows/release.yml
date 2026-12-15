@@ -1,168 +1,249 @@
-# Publishes a release when a version tag is pushed: `git tag v0.1.0 && git push origin v0.1.0`.
-# The tag must match the workspace's version in Cargo.toml. The release has an app per platform,
-# each with only its own server (a DMG per kind of Mac, the x86_64 Linux app as .tar.xz, the
-# x86_64 Windows setup .exe), every platform's server as agentz-server-<rust target>.gz, which
-# the apps download for machines they reach over SSH and servers for `update --latest`, and
-# SHA256SUMS, which site/install.sh, site/install.ps1 and the apps check them against, with
-# docs/releases/<tag>.md as its notes when that file exists. Then the
-# web app is published to agent.1lc.uz (site/web/wrangler.jsonc), with the Cloudflare API token
-# in the CLOUDFLARE_API_TOKEN secret.
+# Publishes a release when main's Cargo.toml has a version with no release yet: bump the
+# workspace's version, push it to main, and this builds it and makes its tag, v<version>. It runs
+# on main, not on a tag, so its build caches carry over to the next release (GitHub keeps a tag's
+# caches to that tag). The release has an app per platform, each with only its own server (a DMG
+# per kind of Mac, the x86_64 Linux app as .tar.xz, the x86_64 Windows setup .exe), every
+# platform's server as agentz-server-<rust target>.gz, which the apps download for machines they
+# reach over SSH and servers for `update --latest`, and SHA256SUMS, which site/install.sh,
+# site/install.ps1 and the apps check them against, with docs/releases/<tag>.md as its notes
+# when that file exists. Then the web app is published to agent.1lc.uz.
+#
+# Every server, app and the web app build at once, each in a job of its own; packaging waits for
+# its app and server only. A job that fails keeps what the others built: "Re-run failed jobs"
+# runs it alone, from the build cache it saved. Run it by hand (Run workflow) with "dry run" to
+# build everything without publishing.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build everything without publishing
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 env:
-  # The release the apps download other machines' servers from.
-  AGENTZ_RELEASE_TAG: ${{ github.ref_name }}
+  CARGO_TERM_COLOR: always
 
 jobs:
-  linux-servers:
-    name: Linux servers
+  version:
+    name: Version
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-      - name: Check the tag matches the version
+      - id: version
+        name: Find the version and whether it's released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::$GITHUB_REF_NAME doesn't match version $version in Cargo.toml"
-            exit 1
+          tag="v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then released=true; else released=false; fi
+          if [ "$DRY_RUN" = true ]; then
+            build=true publish=false
+          elif [ "$released" = true ]; then
+            build=false publish=false
+          else
+            build=true publish=true
           fi
-      - name: Install Rust
-        run: |
-          rustup toolchain install
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.16.0
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-      - uses: Swatinem/rust-cache@v2
-      - run: tooling/build-remote-servers.sh x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-      - name: Compress the servers
-        run: |
-          mkdir -p target/release-assets
-          for server in target/remote-servers/agentz-server-*-linux-musl; do
-            gzip -9 -n -c "$server" > "target/release-assets/$(basename "$server").gz"
-          done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linux-servers
-          path: target/remote-servers/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: assets-linux-servers
-          path: target/release-assets/
-          if-no-files-found: error
+          echo "$tag: released $released, build $build, publish $publish"
+          {
+            echo "tag=$tag"
+            echo "build=$build"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
 
-  macos-apps:
-    name: macOS apps
-    runs-on: macos-15
+  servers:
+    name: Server (${{ matrix.target }})
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: Install Rust
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: server-${{ matrix.target }}
+      - if: contains(matrix.target, '-linux-musl')
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - if: contains(matrix.target, '-linux-musl')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - run: tooling/build-remote-servers.sh ${{ matrix.target }}
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-${{ matrix.target }}
+          path: target/remote-servers/agentz-server-${{ matrix.target }}
+          if-no-files-found: error
+
+  apps:
+    name: App (${{ matrix.name }})
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-aarch64, os: macos-15, target: aarch64-apple-darwin, binary: agentz }
+          - { name: macos-x86_64, os: macos-15, target: x86_64-apple-darwin, binary: agentz }
+          # The oldest Ubuntu runner, so the app runs where glibc is older too.
+          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, binary: agentz }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, binary: agentz.exe }
+    runs-on: ${{ matrix.os }}
+    env:
+      # A published app updates itself from this release (crates/app/src/server_client.rs).
+      AGENTZ_RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      # As the bundle scripts build it: stripped of its symbol table, which costs no speed.
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: app-${{ matrix.name }}
+          gui-libraries: ${{ startsWith(matrix.os, 'ubuntu') }}
+      - name: Build the app
+        shell: bash
         run: |
-          rustup toolchain install
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - run: tooling/build-remote-servers.sh aarch64-apple-darwin x86_64-apple-darwin
+          # Windows links the C runtime in, as Zed's builds do (tooling/bundle-windows.ps1).
+          if [ "${{ matrix.target }}" = x86_64-pc-windows-msvc ]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo build --release -p app --bin agentz --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.name }}
+          path: target/${{ matrix.target }}/release/${{ matrix.binary }}
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.name }})
+    needs: [version, servers, apps]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-aarch64
+            os: macos-15
+            server: aarch64-apple-darwin
+            app-folder: target/aarch64-apple-darwin/release
+          - name: macos-x86_64
+            os: macos-15
+            server: x86_64-apple-darwin
+            app-folder: target/x86_64-apple-darwin/release
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            server: x86_64-unknown-linux-musl
+            app-folder: target/release
+          - name: windows-x86_64
+            os: windows-latest
+            server: x86_64-pc-windows-msvc
+            app-folder: target/x86_64-pc-windows-msvc/release
+    runs-on: ${{ matrix.os }}
+    env:
+      # The bundle scripts put together what the jobs above built, and build nothing.
+      AGENTZ_PREBUILT: "1"
+      AGENTZ_RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-${{ matrix.server }}
+          path: target/remote-servers
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-${{ matrix.name }}
+          path: ${{ matrix.app-folder }}
+      - name: Make the downloads runnable
+        if: runner.os != 'Windows'
+        # Artifacts lose their modes on the way between jobs.
+        run: chmod 755 ${{ matrix.app-folder }}/agentz target/remote-servers/agentz-server-*
       # Signed with agentZ's certificate (tooling/make-signing-identity.sh), so macOS keeps the
       # app's privacy grants across updates; bundle-mac.sh fails without it.
-      - name: Bundle the apps
+      - name: Bundle the Mac app
+        if: runner.os == 'macOS'
         env:
           AGENTZ_SIGNING_PASSWORD: ${{ secrets.AGENTZ_SIGNING_PASSWORD }}
           SIGNING_P12_BASE64: ${{ secrets.AGENTZ_SIGNING_P12 }}
         run: |
           export AGENTZ_SIGNING_P12="$RUNNER_TEMP/agentZ.p12"
           printf '%s' "$SIGNING_P12_BASE64" | base64 --decode > "$AGENTZ_SIGNING_P12"
-          tooling/bundle-mac.sh --dmg aarch64-apple-darwin
-          tooling/bundle-mac.sh --dmg x86_64-apple-darwin
+          tooling/bundle-mac.sh --dmg ${{ matrix.server }}
           rm -f "$AGENTZ_SIGNING_P12"
-      - name: Gather the DMGs and compress the servers
-        run: |
-          mkdir -p target/release-assets
-          mv target/bundle/agentZ-macos-*.dmg target/release-assets/
-          for server in target/remote-servers/agentz-server-*-apple-darwin; do
-            gzip -9 -n -c "$server" > "target/release-assets/$(basename "$server").gz"
-          done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: assets-macos
-          path: target/release-assets/
-          if-no-files-found: error
-
-  linux-app:
-    name: Linux app
-    needs: linux-servers
-    # The oldest Ubuntu runner, so the app runs where glibc is older too.
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the libraries GPUI builds against (Zed's list, as agentZ needs them)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libx11-xcb-dev libfontconfig-dev libzstd-dev
-      - name: Install Rust
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux-servers
-          path: target/remote-servers
-      - run: tooling/bundle-linux.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: assets-linux-app
-          path: target/bundle/agentZ-linux-x86_64.tar.xz
-          if-no-files-found: error
-
-  windows:
-    name: Windows app and server
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Bundle the Linux app
+        if: runner.os == 'Linux'
+        run: tooling/bundle-linux.sh
       - name: Install Inno Setup
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
-      # The server carries Microsoft's ConPTY inside (round topic 11 B in design/windows/).
-      - run: tooling/build-remote-servers.sh x86_64-pc-windows-msvc
-        shell: bash
-      - run: tooling/bundle-windows.ps1 -Target x86_64-pc-windows-msvc
+      - name: Bundle the Windows setup
+        if: runner.os == 'Windows'
         shell: pwsh
-      - name: Gather the setup and compress the server
-        shell: bash
-        run: |
-          mkdir -p target/release-assets
-          mv target/bundle/agentZ-windows-x86_64-setup.exe target/release-assets/
-          gzip -9 -n -c target/remote-servers/agentz-server-x86_64-pc-windows-msvc \
-            > target/release-assets/agentz-server-x86_64-pc-windows-msvc.gz
+        run: tooling/bundle-windows.ps1 -Target ${{ matrix.server }}
       - uses: actions/upload-artifact@v7
         with:
-          name: assets-windows
-          path: target/release-assets/
+          name: package-${{ matrix.name }}
+          path: |
+            target/bundle/agentZ-*.dmg
+            target/bundle/agentZ-*.tar.xz
+            target/bundle/agentZ-*-setup.exe
           if-no-files-found: error
+
+  web-build:
+    name: Web app build
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: web
+      - uses: ./.github/actions/setup-web-tools
+      - run: tooling/build-web.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: target/web
+          if-no-files-found: error
+          include-hidden-files: true
 
   release:
     name: GitHub release
-    needs: [linux-servers, macos-apps, linux-app, windows]
+    needs: [version, servers, package]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -170,28 +251,51 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: "assets-*"
+          pattern: "package-*"
           path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "server-*"
+          path: servers
           merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
+          for server in servers/agentz-server-*; do
+            gzip -n -c "$server" > "dist/$(basename "$server").gz"
+          done
           cd dist
           sha256sum agentZ-* agentz-server-*.gz > SHA256SUMS
           cat SHA256SUMS
+          # Run again after a failure, the release may be there already: its files are replaced.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" --clobber agentZ-* agentz-server-*.gz SHA256SUMS
+            exit 0
+          fi
           # The release's changelog, docs/releases/<tag>.md, when it has one.
-          notes=../docs/releases/$GITHUB_REF_NAME.md
+          notes=../docs/releases/$TAG.md
           if [ -f "$notes" ]; then notes_args="--notes-file $notes"; else notes_args=--generate-notes; fi
           # shellcheck disable=SC2086
-          gh release create "$GITHUB_REF_NAME" --verify-tag $notes_args \
-            --title "agentZ ${GITHUB_REF_NAME#v}" \
+          gh release create "$TAG" --target "$GITHUB_SHA" $notes_args \
+            --title "agentZ ${TAG#v}" \
             agentZ-* agentz-server-*.gz SHA256SUMS
 
-  web:
-    name: Web app
+  web-publish:
+    name: Web app publish
     # After the release, so agent.1lc.uz changes along with the servers it talks to: they share
     # one protocol, with nothing kept for older versions.
-    needs: [release]
-    uses: ./.github/workflows/web.yml
-    secrets: inherit
+    needs: [release, web-build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: target/web
+      - uses: ./.github/actions/publish-web
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

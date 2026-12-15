@@ -13,6 +13,9 @@
 #
 #   tooling/bundle-mac.sh [--debug | --dmg <rust target>]
 #
+# With AGENTZ_PREBUILT set, --dmg builds nothing: it bundles target/<rust target>/release/agentz
+# and target/remote-servers/agentz-server-<rust target>, as release.yml builds them.
+#
 # Without arguments it builds the `release-fast` profile: optimized, quick to rebuild, unstripped.
 # --debug bundles the debug builds instead of making release ones. --dmg makes the release
 # that's published for one kind of Mac (aarch64-apple-darwin or x86_64-apple-darwin),
@@ -42,13 +45,17 @@ case "${1:-}" in
 esac
 
 if [ -n "$target" ]; then
-    # The release profile's debug info would more than double the download, and the symbol
-    # table is a large part of the rest (Zed strips local symbols from its bundles for the
-    # same reason); a panic's backtrace then has addresses only.
-    CARGO_PROFILE_RELEASE_STRIP=symbols \
-        cargo build --release -p app --bin agentz --target "$target"
-    if [ ! -f "target/remote-servers/agentz-server-$target" ]; then
-        tooling/build-remote-servers.sh "$target"
+    # AGENTZ_PREBUILT: the app and server are built already (release.yml builds them in jobs
+    # of their own, in parallel), so this only puts them together.
+    if [ -z "${AGENTZ_PREBUILT:-}" ]; then
+        # The release profile's debug info would more than double the download, and the symbol
+        # table is a large part of the rest (Zed strips local symbols from its bundles for the
+        # same reason); a panic's backtrace then has addresses only.
+        CARGO_PROFILE_RELEASE_STRIP=symbols \
+            cargo build --release -p app --bin agentz --target "$target"
+        if [ ! -f "target/remote-servers/agentz-server-$target" ]; then
+            tooling/build-remote-servers.sh "$target"
+        fi
     fi
 elif [ "$profile" = release-fast ]; then
     cargo build --profile release-fast -p app -p agentz_server --bin agentz --bin agentz-server
@@ -219,8 +226,8 @@ mkdir -p "$contents"
 ditto "$app" "$contents/agentZ.app"
 # To drag the app to, as in Zed's DMG.
 ln -s /Applications "$contents/Applications"
-# LZMA (ULMO, macOS 10.15 and later) rather than the zlib of Zed's DMG (UDZO): about a third
-# smaller, as xz is than gzip.
-hdiutil create -volname agentZ -srcfolder "$contents" -ov -format ULMO "$dmg"
+# LZFSE (ULFO, macOS 10.11 and later), Apple's own: quicker to make and to open than LZMA (ULMO),
+# and smaller than the zlib of Zed's DMG (UDZO).
+hdiutil create -volname agentZ -srcfolder "$contents" -ov -format ULFO "$dmg"
 rm -rf "$contents"
 echo "$dmg"

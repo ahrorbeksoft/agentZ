@@ -40,7 +40,8 @@ OutputBaseFilename=agentZ-windows-{#Arch}-setup
 SetupIconFile=agentZ.ico
 UninstallDisplayIcon={app}\agentZ.ico
 UninstallDisplayName={#AppName}
-Compression=lzma2/max
+; Quicker to make than lzma2/max, for a slightly larger setup.
+Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 ; Nothing is closed: the running app and server are set aside instead (PrepareToInstall).

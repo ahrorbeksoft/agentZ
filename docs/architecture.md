@@ -235,10 +235,22 @@ for the server's designated requirement, so it survives updates as the app's doe
 
 ### Releases and installing
 
-- **Releases** (`.github/workflows/release.yml`): a `v<version>` tag matching the workspace's
-  version in `Cargo.toml` (one for the app and `agentz-server`, which the Machines settings
-  show side by side) builds every platform's server, an app per platform with only its own
-  server (`agentZ-macos-aarch64.dmg` and `agentZ-macos-x86_64.dmg`, LZMA-compressed, and
+- **CI** (`.github/workflows/ci.yml`, `ci-macos.yml`, `ci-windows.yml`): every push to main
+  and every pull request runs AGENTS.md's Check list on Linux, with clippy's warnings as
+  errors, and checks the web app compiles for the browser and the accounts Worker's tests
+  pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
+  `ci-windows.yml` the portable crates' tests and the Windows server and app builds. The
+  shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
+  the web app). Build caches are saved from main only, even from a failed job.
+- **Releases** (`.github/workflows/release.yml`): pushing a new workspace version in
+  `Cargo.toml` to main (one for the app and `agentz-server`, which the Machines settings show
+  side by side) releases it, and the workflow makes its `v<version>` tag. It runs on main
+  rather than on the tag so its build caches carry over to the next release, as GitHub keeps
+  a tag's caches to that tag. Every server, app and the web app build at once in jobs of their
+  own, the bundle scripts then only put each app together (`AGENTZ_PREBUILT`), and a failed
+  job is re-run alone, from the cache it saved; Run workflow with "dry run" builds everything
+  without publishing. It builds every platform's server, an app per platform with only its own
+  server (`agentZ-macos-aarch64.dmg` and `agentZ-macos-x86_64.dmg`, LZFSE-compressed, and
   `agentZ-linux-x86_64.tar.xz` from `tooling/bundle-linux.sh`, on Ubuntu 22.04 for an older
   glibc, and `agentZ-windows-x86_64-setup.exe` from `tooling/bundle-windows.ps1`), and publishes a GitHub release with them, each server as
   `agentz-server-<rust target>.gz`, and `SHA256SUMS`. There's no update server: releases are

@@ -15,13 +15,17 @@ arch=$(uname -m)
 server_target="$arch-unknown-linux-musl"
 app_id=dev.agentz.agentZ
 
-# The release profile's debug info would more than double the download, and the symbol table
-# that's left is a large part of what remains (Zed's "Strip local symbols from macOS and Linux
-# release bundles": about 100 MB of its binary). A panic's backtrace then has addresses only;
-# rebuild the same commit with `CARGO_PROFILE_RELEASE_STRIP=debuginfo` to read one.
-CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -p app --bin agentz
-if [ ! -f "target/remote-servers/agentz-server-$server_target" ]; then
-    tooling/build-remote-servers.sh "$server_target"
+# Stripped of its symbol table, a large part of the binary (Zed's "Strip local symbols from macOS
+# and Linux release bundles": about 100 MB of its binary), which costs nothing in speed. A
+# panic's backtrace then has addresses only; rebuild the same commit with
+# `CARGO_PROFILE_RELEASE_DEBUG=limited CARGO_PROFILE_RELEASE_STRIP=none` to read one.
+# AGENTZ_PREBUILT: target/release/agentz and the server are built already (release.yml builds
+# them in jobs of their own, in parallel), so this only puts them together.
+if [ -z "${AGENTZ_PREBUILT:-}" ]; then
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release -p app --bin agentz
+    if [ ! -f "target/remote-servers/agentz-server-$server_target" ]; then
+        tooling/build-remote-servers.sh "$server_target"
+    fi
 fi
 
 bundle=target/bundle/linux
@@ -50,8 +54,9 @@ StartupWMClass=$app_id
 Categories=Development;
 EOF
 
-# xz rather than Zed's gzip: about a third smaller.
+# xz rather than Zed's gzip: about a third smaller. At its default level, not -9, which took
+# minutes longer for little.
 archive="target/bundle/agentZ-linux-$arch.tar.xz"
 rm -f "$archive"
-XZ_OPT="-9 -T0" tar -cJf "$archive" -C "$bundle" agentz.app
+XZ_OPT="-T0" tar -cJf "$archive" -C "$bundle" agentz.app
 echo "$archive"
