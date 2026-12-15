@@ -36,6 +36,18 @@ use blocks::BlockInputs;
 /// The servers' block: its heading and five rows before it scrolls.
 const SERVERS_MAX_HEIGHT: Pixels = px(190.);
 
+/// Where the thread panel draws (`design/panels`, topics 1 A and 2 A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelPlacement {
+    /// A column at the thread's right.
+    Docked,
+    /// t3code's card over the conversation's top right, which stays open.
+    Card,
+    /// Over the conversation from the header's button, where neither fits, until a click
+    /// outside.
+    Popover,
+}
+
 impl AgentView {
     /// The changes, terminal and agent options buttons; a chat's agent options alone.
     /// The commands still running in the thread's terminals while its drawer is hidden.
@@ -117,7 +129,7 @@ impl AgentView {
     pub(super) fn render_thread_panel(
         &self,
         is_new_thread: bool,
-        is_floating: bool,
+        placement: PanelPlacement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -129,6 +141,7 @@ impl AgentView {
         let ArrangedBlocks { body, foot, fills } = self.arrange_panel_blocks(&inputs, window, cx);
         let colors = cx.theme().colors();
         let has_body = !body.is_empty();
+        let is_floating = placement != PanelPlacement::Docked;
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
             .w(inspector_width(window.rem_size()))
@@ -164,7 +177,8 @@ impl AgentView {
             .children(self.render_panel_menu());
         Some(if is_floating {
             // Opaque, as the window's background is see-through over a blur and the
-            // conversation would show through.
+            // conversation would show through. The card has t3code's 16 px corners; the
+            // popover keeps its own.
             let mut background = colors.elevated_surface_background;
             background.a = 1.;
             // It fits under the header, whatever is left of the view.
@@ -175,7 +189,13 @@ impl AgentView {
             };
             panel
                 .max_h(max_height)
-                .rounded_xl()
+                .map(|panel| {
+                    if placement == PanelPlacement::Card {
+                        panel.rounded(px(16.))
+                    } else {
+                        panel.rounded_xl()
+                    }
+                })
                 .border_1()
                 .border_color(colors.border)
                 .bg(background)

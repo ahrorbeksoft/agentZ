@@ -1,4 +1,4 @@
-//! Settings › Appearance: the theme, the text size, reduced motion, and the window's
+//! Settings › Appearance: the theme, the panels (`panels.rs`), the text size, reduced motion, and the window's
 //! background and picture.
 
 use gpui::{AnyElement, Context, FontWeight, Window};
@@ -293,6 +293,11 @@ impl SettingsPage {
         );
         vec![
             theme_section,
+            render_section(
+                "Panels",
+                vec![self.render_thread_panel_style_row(window, cx)],
+                cx,
+            ),
             render_section("Text", vec![self.render_text_size_row(cx)], cx),
             render_section("Motion", vec![self.render_reduce_motion_row(cx)], cx),
         ]

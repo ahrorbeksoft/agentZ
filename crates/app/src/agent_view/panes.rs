@@ -14,11 +14,14 @@ use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
 use crate::{OpenInEditor, ToggleTerminalDrawer};
 
-use super::{AgentView, AgentViewEvent, RESIZE_EDGE_SIZE};
+use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH, RESIZE_EDGE_SIZE};
 
 /// The narrowest the conversation gets beside the details card: narrower, the card floats
 /// over the conversation from the header's button instead.
 const MIN_INSPECTOR_CONVERSATION_WIDTH: Pixels = px(560.);
+/// What the conversation's column keeps clear of the card (t3code's
+/// `DETAILS_CARD_CLEARANCE`).
+const CARD_CLEARANCE: Pixels = px(32.);
 
 /// The drawer's top edge, being dragged to resize it.
 pub(super) struct DraggedDrawerEdge;
@@ -76,8 +79,24 @@ impl AgentView {
 
     /// Whether the view is wide enough for the panel beside a conversation of at least
     /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
+    /// As a card, it's whether the conversation keeps that width clear of the card.
     pub(super) fn is_inspector_inline(&self) -> bool {
-        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + inspector_width(self.rem_size))
+        let beside = if self.is_panel_card {
+            card_room(self.rem_size)
+        } else {
+            inspector_width(self.rem_size)
+        };
+        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+    }
+
+    /// How far the conversation's column moves in from the right to stay [`CARD_CLEARANCE`]
+    /// clear of the card: none while the centered column already is.
+    pub(super) fn card_clearance(&self, window: &Window) -> Pixels {
+        card_clearance(
+            self.view_width,
+            MAX_CONTENT_WIDTH,
+            card_room(window.rem_size()),
+        )
     }
 
     /// Whether the panel shows, beside the conversation or over it.
@@ -326,4 +345,33 @@ pub(super) fn open_with(view: WeakEntity<AgentView>) -> OpenWith {
         view.update(cx, |view, cx| view.open_folder_in(editor, cx))
             .log_err();
     })
+}
+
+/// The card's width with its gap from the view's edge and the clearance the conversation keeps
+/// from it.
+fn card_room(rem_size: Pixels) -> Pixels {
+    inspector_width(rem_size) + crate::thread_inspector::INSPECTOR_GAP + CARD_CLEARANCE
+}
+
+/// The right padding that keeps a column of at most `column` px, centered in `view`, `room`
+/// px from the right edge: a centered column already that far in needs none; one that would
+/// come closer moves left, and narrows once it meets the left edge.
+pub(super) fn card_clearance(view: Pixels, column: Pixels, room: Pixels) -> Pixels {
+    (room * 2. - view + column).clamp(px(0.), room)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_column_moves_only_as_far_as_the_card_needs() {
+        let room = px(324.);
+        // Wide: the centered 736 px column is 400 px from the edge already.
+        assert_eq!(card_clearance(px(1536.), px(736.), room), px(0.));
+        // Narrower: it moves left just enough.
+        assert_eq!(card_clearance(px(1300.), px(736.), room), px(84.));
+        // Narrower still: it meets the left edge and narrows, all of the room kept clear.
+        assert_eq!(card_clearance(px(900.), px(736.), room), room);
+    }
 }

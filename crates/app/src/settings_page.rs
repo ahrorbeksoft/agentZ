@@ -36,6 +36,7 @@ mod nav;
 mod network_access;
 mod network_exit;
 mod notifications;
+mod panels;
 mod permissions;
 mod phone;
 mod project_page;

@@ -14,6 +14,7 @@ use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
 use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::panes::DraggedDrawerEdge;
+use super::thread_panel::PanelPlacement;
 use super::{
     AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
     StartSubchat, THREAD_KEY_CONTEXT, ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails,
@@ -57,6 +58,7 @@ impl AgentView {
         // drawer, or where that leaves the conversation too narrow, floats over them
         // (`design/thread-panel`, topics 1 A and 5 A). A full-screen terminal hides it.
         let is_floating = !self.is_inspector_inline();
+        let is_card = self.is_panel_card && !is_floating;
         // A subthread open beside it takes the panel's place, as t3code's side thread takes
         // its right panel's (`design/composer-subthreads`, topic 6 C).
         let side_thread = (!is_drawer_full_screen)
@@ -65,14 +67,28 @@ impl AgentView {
         let panel = (!is_drawer_full_screen && side_thread.is_none() && self.shows_inspector())
             .then(|| {
                 let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
-                self.render_thread_panel(is_new_thread, is_floating, window, cx)
+                let placement = if is_floating {
+                    PanelPlacement::Popover
+                } else if is_card {
+                    PanelPlacement::Card
+                } else {
+                    PanelPlacement::Docked
+                };
+                self.render_thread_panel(is_new_thread, placement, window, cx)
             })
             .flatten();
-        let (docked_panel, floating_panel) = if is_floating {
+        let card_clearance = if is_card && panel.is_some() {
+            self.card_clearance(window)
+        } else {
+            px(0.)
+        };
+        let (docked_panel, floating_panel) = if is_floating || is_card {
             (None, panel)
         } else {
             (panel, None)
         };
+        // Only the popover closes on a click outside; the card stays open.
+        let closes_on_click_outside = is_floating && floating_panel.is_some();
         self.conversation_height = self.list_state.viewport_bounds().size.height;
         let thread = v_flex()
             .relative()
@@ -91,6 +107,8 @@ impl AgentView {
                         .flex_1()
                         .min_h_0()
                         .w_full()
+                        // The column moves left to stay clear of the card.
+                        .pr(card_clearance)
                         .children(self.render_find_bar(cx))
                         .children(self.render_restore_notice(cx))
                         .children((self.renaming && self.is_phone()).then(|| {
@@ -243,8 +261,8 @@ impl AgentView {
             })
             .children(self.render_drawer(cx))
             .children(self.render_message_menu())
-            // A click outside the floating panel closes it.
-            .when(floating_panel.is_some(), |this| {
+            // A click outside the popover closes it.
+            .when(closes_on_click_outside, |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -349,6 +367,11 @@ impl Render for AgentView {
         self.in_mobile_shell = crate::responsive::has_phone_chrome(window);
         self.touch_layout = crate::responsive::is_touch_layout(window);
         self.sync_thinking(cx);
+        self.is_panel_card = crate::app_settings::AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .thread_panel
+            == crate::app_settings::ThreadPanelStyle::Card;
         self.hold_scroll_while_moving();
         let placeholder: SharedString = if self.is_subthread(cx) {
             super::SUBTHREAD_PLACEHOLDER.into()

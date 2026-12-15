@@ -27,7 +27,9 @@ use crate::theme_colors::{
 use crate::usage_view::UsageFilters;
 
 mod dictation;
+mod panels;
 pub use dictation::*;
+pub use panels::*;
 
 const DEFAULT_LIGHT_THEME: &str = "One Light";
 
@@ -348,6 +350,8 @@ pub struct AppSettings {
     pub usage_window: UsageWindow,
     /// Dictation: its shortcut and mode, languages, finish, sounds, microphone and clean-up.
     pub dictation: DictationSettings,
+    /// The thread panel docked or as a card (`design/panels`, topic 2 A).
+    pub thread_panel: ThreadPanelStyle,
     pub play_sound_when_finished: PlaySound,
     /// When a permission request or a question arrives. Always by default, as herdr plays its
     /// request sound: it needs an answer either way.
@@ -421,6 +425,7 @@ impl Default for AppSettings {
             artifact_auto_open: ArtifactAutoOpen::default(),
             usage_window: UsageWindow::default(),
             dictation: DictationSettings::default(),
+            thread_panel: ThreadPanelStyle::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
             play_sound_when_input_needed: PlaySound::Always,
             sound_volume: 1.,

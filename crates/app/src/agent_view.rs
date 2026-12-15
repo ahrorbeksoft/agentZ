@@ -536,6 +536,9 @@ pub struct AgentView {
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
     /// over it, opened from the header's button.
     is_inspector_floating: bool,
+    /// Settings › Appearance › Thread panel is Card: the panel sits over the conversation's
+    /// top right rather than docked beside it (`design/panels`, topic 1 A). Read as it draws.
+    is_panel_card: bool,
     /// A block of the panel being dragged, and its "Choose what to show" menu.
     panel_blocks: thread_panel::PanelBlocksState,
     /// Settings › Threads' "Show thinking", as the rows were laid out with it.
@@ -920,6 +923,7 @@ impl AgentView {
             _inspector_events: Vec::new(),
             is_inspector_open: true,
             is_inspector_floating: false,
+            is_panel_card: false,
             panel_blocks: Default::default(),
             shows_thoughts: crate::app_settings::AppSettingsStore::global(cx)
                 .read(cx)
