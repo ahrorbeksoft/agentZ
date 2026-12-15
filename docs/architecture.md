@@ -5307,7 +5307,17 @@ leaves out): what works, how each was tried, and what's left out and why.
   older grammars compile, and force-includes `tooling/web/wasm-libc.h` for what the headers
   lack (`isdigit`, `wchar_t`, `static_assert`).
 - **Drawing**: WebGPU where the browser has it, else WebGL2 (`gpui_web`'s
-  `initialize_graphics`, through wgpu's `webgl` backend).
+  `initialize_graphics`, through wgpu's `webgl` backend). Text is drawn in the style of the
+  browser's operating system (`gpui_web/src/text_style.rs`): unhinted outlines thickened as
+  CoreGraphics' font smoothing thickens them, blended with the coverage as the alpha, on a
+  Mac, unhinted on iOS, and hinted with DirectWrite-style gamma-corrected blending elsewhere
+  (`gpui_wgpu`'s `GlyphRasterization` and `GlyphBlending`), with LCD subpixel antialiasing
+  only on desktops, which have the panel stripe order it needs. The canvas backing is sized
+  from the device-pixel box the browser reports, or the CSS size times the device pixel ratio
+  when the two disagree, as they do under DevTools' device emulation
+  (`gpui_web/src/canvas_size.rs`). A mouse wheel's notches scroll smoothly over a few frames,
+  as the browser's own pages animate them, while a trackpad's stream is dispatched as it
+  arrives (`gpui_web/src/wheel.rs`).
 - **What it can't do**: keep a server running or download updates (the page is the update),
   reach machines over SSH, or open another computer's files with its apps
   (`design/web-parity.md` lists each, with t3code's own choice).

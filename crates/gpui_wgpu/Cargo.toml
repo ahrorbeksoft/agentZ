@@ -62,3 +62,13 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 [[bench]]
 name = "layout_line"
 harness = false
+
+# The macOS app's own text system and renderer, which `tests/mac_text_parity.rs` and
+# `tests/mac_app_parity.rs` measure the web's against.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_apple = { workspace = true, features = ["font-kit", "test-support"] }
+
+[[test]]
+name = "mac_app_parity"
+required-features = ["test-support"]

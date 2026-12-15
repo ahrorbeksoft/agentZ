@@ -50,6 +50,7 @@ pub struct WebPlatform {
     notifications: WebNotifications,
     /// The page's `online` and `visibilitychange` listeners standing in for the system's wake.
     wake_listeners: RefCell<Vec<EventListenerHandle>>,
+    glyph_blending: gpui_wgpu::GlyphBlending,
 }
 
 /// Gesture feel for the browser, chosen so touch scrolling matches the host
@@ -183,7 +184,19 @@ impl WebPlatform {
         ));
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher.clone());
-        let text_system = Arc::new(WebTextSystem::new("IBM Plex Sans", canvas_font_fallback));
+        // LCD subpixel text needs a desktop panel; coarse pointers are phones and tablets.
+        let coarse_pointer = browser_window
+            .match_media("(pointer: coarse)")
+            .ok()
+            .flatten()
+            .is_some_and(|query| query.matches());
+        let style = crate::text_style::text_style(platform_info.os, coarse_pointer);
+        let glyph_blending = style.blending;
+        let text_system = Arc::new(WebTextSystem::new(
+            "IBM Plex Sans",
+            canvas_font_fallback,
+            style,
+        ));
         let text_system: Arc<dyn PlatformTextSystem> = text_system;
         let active_display: Rc<dyn PlatformDisplay> =
             Rc::new(WebDisplay::new(browser_window.clone()));
@@ -218,6 +231,7 @@ impl WebPlatform {
             _cursor_restore_listeners: cursor_restore_listeners,
             notifications: WebNotifications::default(),
             wake_listeners: RefCell::new(Vec::new()),
+            glyph_blending,
         }
     }
 
@@ -439,6 +453,7 @@ impl Platform for WebPlatform {
             self.browser_window.clone(),
             self.window_lifecycle.clone(),
             self.active_window.clone(),
+            self.glyph_blending,
         );
         match window {
             Ok(window) => {
@@ -630,30 +645,7 @@ impl Platform for WebPlatform {
     }
 
     fn set_cursor_style(&self, style: CursorStyle) {
-        let css_cursor = match style {
-            CursorStyle::Arrow => "default",
-            CursorStyle::IBeam => "text",
-            CursorStyle::Crosshair => "crosshair",
-            CursorStyle::ClosedHand => "grabbing",
-            CursorStyle::OpenHand => "grab",
-            CursorStyle::PointingHand => "pointer",
-            CursorStyle::ResizeLeft | CursorStyle::ResizeRight | CursorStyle::ResizeLeftRight => {
-                "ew-resize"
-            }
-            CursorStyle::ResizeUp | CursorStyle::ResizeDown | CursorStyle::ResizeUpDown => {
-                "ns-resize"
-            }
-            CursorStyle::ResizeUpLeftDownRight => "nesw-resize",
-            CursorStyle::ResizeUpRightDownLeft => "nwse-resize",
-            CursorStyle::ResizeColumn => "col-resize",
-            CursorStyle::ResizeRow => "row-resize",
-            CursorStyle::IBeamCursorForVerticalLayout => "vertical-text",
-            CursorStyle::OperationNotAllowed => "not-allowed",
-            CursorStyle::DragLink => "alias",
-            CursorStyle::DragCopy => "copy",
-            CursorStyle::ContextualMenu => "context-menu",
-            CursorStyle::ZoomIn => "zoom-in",
-        };
+        let css_cursor = crate::cursor::css_cursor(style);
 
         self.last_cursor_css.set(css_cursor);
         if self.cursor_visible.get() {

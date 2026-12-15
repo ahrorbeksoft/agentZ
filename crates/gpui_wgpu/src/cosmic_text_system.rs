@@ -5,9 +5,9 @@ use cosmic_text::{
 };
 use gpui::{
     Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-    FontMetrics, FontRun, GlyphId, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink, Pixels,
-    PlatformTextSystem, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph,
-    ShapedRun, SharedString, Size, TextRenderingMode, point, size,
+    FontMetrics, FontRun, GlyphId, Hsla, IsZero as _, LineLayout, MissingGlyph, MissingGlyphSink,
+    Pixels, PlatformTextSystem, RenderGlyphParams, Rgba, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+    ShapedGlyph, ShapedRun, SharedString, Size, TextRenderingMode, point, size,
 };
 
 use gpui_util::collections::FxHashMap;
@@ -20,6 +20,19 @@ use swash::{
     zeno::{Format, Vector},
 };
 use unicode_segmentation::UnicodeSegmentation;
+
+/// How glyph outlines are rasterized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlyphRasterization {
+    /// Hinted outlines, as GPUI draws text on Linux.
+    #[default]
+    Hinted,
+    /// Unhinted outlines, as CoreText draws them on iOS.
+    Unhinted,
+    /// Unhinted outlines thickened as CoreGraphics' font smoothing thickens them on macOS,
+    /// by `RenderGlyphParams::dilation`.
+    Smoothed,
+}
 
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
 
@@ -59,6 +72,7 @@ struct CosmicTextSystemState {
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+    rasterization: GlyphRasterization,
 }
 
 struct LoadedFont {
@@ -89,6 +103,28 @@ impl FontMatchProperties {
             .weight(self.weight)
             .font_features(self.features.clone())
     }
+}
+
+/// swash's embolden strength (it grows each stem by twice the strength, moving it right and up
+/// by the strength) that comes closest to CoreGraphics' font smoothing at each of GPUI's
+/// dilation levels, fitted on macOS 26 for IBM Plex Sans and Lilex from 11 to 84 pixels per
+/// em (`tests/mac_text_parity.rs`): proportional to the size, up to a limit. CoreGraphics
+/// thickens a glyph evenly to both sides but only upwards from the baseline, so the
+/// horizontal move is undone and the vertical one kept.
+const SMOOTHING_PER_EM: [f32; 5] = [0.0063, 0.0063, 0.0087, 0.0116, 0.0175];
+const MAX_SMOOTHING: f32 = 0.32;
+
+fn smoothing_strength(dilation: u8, ppem: f32) -> f32 {
+    (SMOOTHING_PER_EM[(dilation as usize).min(4)] * ppem).min(MAX_SMOOTHING)
+}
+
+/// The dilation level of text in `color`, as GPUI picks it on macOS: CoreGraphics thickens
+/// glyph strokes more the lighter the text is.
+fn smoothing_dilation(color: Hsla) -> u8 {
+    let rgba: Rgba = color.into();
+    let luminance = 0.2126 * rgba.r + 0.7152 * rgba.g + 0.0722 * rgba.b;
+    let level = ((4.0 * luminance) + 0.5).floor() as i32;
+    level.clamp(0, 4) as u8
 }
 
 impl CosmicTextSystem {
@@ -141,6 +177,7 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            rasterization: GlyphRasterization::default(),
         }))
     }
 
@@ -160,7 +197,17 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            rasterization: GlyphRasterization::default(),
         }))
+    }
+}
+
+impl CosmicTextSystem {
+    /// Sets how glyph outlines are rasterized. The default, `Hinted`, is how GPUI draws text
+    /// on Linux; the web platform picks the style of the browser's operating system instead.
+    pub fn with_glyph_rasterization(self, rasterization: GlyphRasterization) -> Self {
+        self.0.write().rasterization = rasterization;
+        self
     }
 }
 
@@ -280,6 +327,14 @@ impl PlatformTextSystem for CosmicTextSystem {
         _font_size: Pixels,
     ) -> TextRenderingMode {
         TextRenderingMode::Subpixel
+    }
+
+    fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
+        if self.0.read().rasterization == GlyphRasterization::Smoothed {
+            smoothing_dilation(color)
+        } else {
+            0
+        }
     }
 }
 
@@ -521,16 +576,26 @@ impl CosmicTextSystemState {
         let font_ref = loaded_font.font.as_swash();
         let pixel_size = f32::from(params.font_size);
 
+        let rasterization = self.rasterization;
+        // swash's raster offset is in device pixels, so the variant fraction is not divided
+        // by the scale factor, and swash's positive y points up where GPUI's variant y points
+        // down. Font smoothing thickens a glyph evenly to both sides but only upwards from
+        // the baseline, so the horizontal move is undone and the vertical one kept.
+        let strength = if rasterization == GlyphRasterization::Smoothed && !params.is_emoji {
+            smoothing_strength(params.dilation, pixel_size * params.scale_factor)
+        } else {
+            0.0
+        };
         let subpixel_offset = Vector::new(
-            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
-            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
+            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 - strength,
+            -(params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32),
         );
 
         let mut scaler = self
             .swash_scale_context
             .builder(font_ref)
             .size(pixel_size * params.scale_factor)
-            .hint(true)
+            .hint(rasterization == GlyphRasterization::Hinted)
             .build();
 
         let sources: &[Source] = if params.is_emoji {
@@ -544,6 +609,9 @@ impl CosmicTextSystemState {
         };
 
         let mut renderer = Render::new(sources);
+        if strength != 0.0 {
+            renderer.embolden(strength);
+        }
         if params.subpixel_rendering {
             // There seems to be a bug in Swash where the B and R values are swapped.
             renderer
@@ -1949,5 +2017,176 @@ mod tests {
         let covers = |_: FontId, _: char| true;
         let spans = compute_run_spans("anything", 3, 0, primary, &fb, &covers);
         assert!(spans.is_empty());
+    }
+
+    struct Rastered {
+        bounds: Bounds<DevicePixels>,
+        size: gpui::Size<DevicePixels>,
+        bytes: Vec<u8>,
+    }
+
+    fn rasterized(
+        text_system: &CosmicTextSystem,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        variant_x: u8,
+        dilation: u8,
+        scale_factor: f32,
+    ) -> Rastered {
+        let params = RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size: gpui::px(14.0),
+            subpixel_variant: gpui::Point::new(variant_x, 0),
+            scale_factor,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation,
+        };
+        let bounds = text_system
+            .glyph_raster_bounds(&params)
+            .expect("raster bounds");
+        let (size, bytes) = text_system
+            .rasterize_glyph(&params, bounds)
+            .expect("rasterize glyph");
+        Rastered {
+            bounds,
+            size,
+            bytes,
+        }
+    }
+
+    // The coverage sum and the coverage-weighted x-centroid in absolute device pixels: the
+    // bitmap's own placement counts, because a thickened glyph's bitmap grows to the left.
+    fn coverage_and_centroid_x(mask: &Rastered) -> (f64, f64) {
+        let width = mask.size.width.0 as usize;
+        let mut coverage = 0f64;
+        let mut weighted_x = 0f64;
+        for (index, &alpha) in mask.bytes.iter().enumerate() {
+            let x = index % width;
+            coverage += alpha as f64;
+            weighted_x += x as f64 * alpha as f64;
+        }
+        (
+            coverage,
+            f64::from(mask.bounds.origin.x.0) + weighted_x / coverage.max(1.0),
+        )
+    }
+
+    fn plex_system(
+        rasterization: GlyphRasterization,
+    ) -> Result<(CosmicTextSystem, FontId, GlyphId)> {
+        let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans")
+            .with_glyph_rasterization(rasterization);
+        text_system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
+        let font_id = text_system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let glyph_id = text_system
+            .glyph_for_char(font_id, 'l')
+            .expect("'l' in IBM Plex Sans");
+        Ok((text_system, font_id, glyph_id))
+    }
+
+    #[test]
+    fn subpixel_offsets_are_in_device_pixels() -> Result<()> {
+        for scale_factor in [1.0, 2.0] {
+            let (text_system, font_id, glyph_id) = plex_system(GlyphRasterization::Hinted)?;
+            let at_zero = coverage_and_centroid_x(&rasterized(
+                &text_system,
+                font_id,
+                glyph_id,
+                0,
+                0,
+                scale_factor,
+            ));
+            let at_half = coverage_and_centroid_x(&rasterized(
+                &text_system,
+                font_id,
+                glyph_id,
+                SUBPIXEL_VARIANTS_X / 2,
+                0,
+                scale_factor,
+            ));
+            let moved = at_half.1 - at_zero.1;
+            assert!(
+                (moved - 0.5).abs() <= 0.1,
+                "scale {scale_factor}: variant x=2 moved the centroid {moved}, expected 0.5 +/- 0.1"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn smoothed_rasterization_thickens_with_dilation() -> Result<()> {
+        let (smoothed, font_id, _) = plex_system(GlyphRasterization::Smoothed)?;
+        let (unhinted, unhinted_font_id, _) = plex_system(GlyphRasterization::Unhinted)?;
+        let o_smoothed = smoothed
+            .glyph_for_char(font_id, 'o')
+            .expect("'o' in IBM Plex Sans");
+        let o_unhinted = unhinted
+            .glyph_for_char(unhinted_font_id, 'o')
+            .expect("'o' in IBM Plex Sans");
+
+        let plain = coverage_and_centroid_x(&rasterized(
+            &unhinted,
+            unhinted_font_id,
+            o_unhinted,
+            0,
+            0,
+            2.0,
+        ));
+        let smoothed_d0 =
+            coverage_and_centroid_x(&rasterized(&smoothed, font_id, o_smoothed, 0, 0, 2.0));
+        let smoothed_d4 =
+            coverage_and_centroid_x(&rasterized(&smoothed, font_id, o_smoothed, 0, 4, 2.0));
+
+        assert!(
+            smoothed_d0.0 > plain.0 * 1.05,
+            "Smoothed dilation 0 coverage {} vs Unhinted {}",
+            smoothed_d0.0,
+            plain.0
+        );
+        assert!(
+            smoothed_d4.0 > smoothed_d0.0,
+            "Smoothed dilation 4 coverage {} vs dilation 0 {}",
+            smoothed_d4.0,
+            smoothed_d0.0
+        );
+        assert!(
+            (smoothed_d4.1 - plain.1).abs() < 0.12,
+            "Smoothed dilation 4 centroid x {} vs Unhinted {}",
+            smoothed_d4.1,
+            plain.1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn smoothed_text_is_dilated_by_its_luminance() -> Result<()> {
+        let (smoothed, ..) = plex_system(GlyphRasterization::Smoothed)?;
+        let dilation = |hex| smoothed.glyph_dilation_for_color(gpui::rgb(hex).into());
+        assert_eq!(dilation(0x000000), 0);
+        assert_eq!(dilation(0x808080), 2);
+        assert_eq!(dilation(0xffffff), 4);
+
+        let (hinted, ..) = plex_system(GlyphRasterization::Hinted)?;
+        assert_eq!(
+            hinted.glyph_dilation_for_color(gpui::rgb(0xffffff).into()),
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn hinted_rasterization_ignores_dilation() -> Result<()> {
+        let (text_system, font_id, _) = plex_system(GlyphRasterization::Hinted)?;
+        let glyph_id = text_system
+            .glyph_for_char(font_id, 'o')
+            .expect("'o' in IBM Plex Sans");
+        let at_d0 = rasterized(&text_system, font_id, glyph_id, 0, 0, 2.0);
+        let at_d4 = rasterized(&text_system, font_id, glyph_id, 0, 4, 2.0);
+        assert_eq!(at_d0.bounds, at_d4.bounds);
+        assert_eq!(at_d0.size, at_d4.size);
+        assert_eq!(at_d0.bytes, at_d4.bytes);
+        Ok(())
     }
 }

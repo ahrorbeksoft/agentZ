@@ -21,6 +21,7 @@ pub(crate) struct WebTextSystem {
     native: CosmicTextSystem,
     state: RwLock<State>,
     canvas_font_fallback: CanvasFontFallback,
+    style: crate::text_style::TextStyle,
 }
 
 #[derive(Default)]
@@ -58,11 +59,14 @@ impl WebTextSystem {
     pub(crate) fn new(
         system_font_fallback: &str,
         canvas_font_fallback: CanvasFontFallback,
+        style: crate::text_style::TextStyle,
     ) -> Self {
         Self {
-            native: CosmicTextSystem::new_without_system_fonts(system_font_fallback),
+            native: CosmicTextSystem::new_without_system_fonts(system_font_fallback)
+                .with_glyph_rasterization(style.rasterization),
             state: RwLock::new(State::default()),
             canvas_font_fallback,
+            style,
         }
     }
 
@@ -438,6 +442,8 @@ impl PlatformTextSystem for WebTextSystem {
 
     fn recommended_rendering_mode(&self, font_id: FontId, font_size: Pixels) -> TextRenderingMode {
         if self.canvas_font(font_id).is_some() {
+            TextRenderingMode::Grayscale
+        } else if !self.style.subpixel {
             TextRenderingMode::Grayscale
         } else {
             self.native.recommended_rendering_mode(font_id, font_size)

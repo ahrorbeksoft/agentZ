@@ -3256,6 +3256,7 @@ dependencies = [
  "criterion",
  "etagere",
  "gpui",
+ "gpui_apple",
  "gpui_util",
  "image",
  "itertools 0.14.0",
