@@ -289,11 +289,42 @@ fn a_chat_has_no_folder_to_open(cx: &mut TestAppContext) {
     assert!(requests.borrow().is_empty());
 }
 
-/// A file link or mention in a local thread opens in the OS default app instead of forcing
-/// the configured editor; a web link goes to the OS via `open_url`.
+/// Beside the thread, a file link opens the file as a tab of the tabbed panel, at its line
+/// (`design/panels`, topic 6 E); a folder's link and a web link don't.
 #[gpui::test]
-fn a_file_link_opens_in_the_default_app(cx: &mut TestAppContext) {
+fn a_file_link_opens_as_a_tab(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    let opened: Rc<std::cell::RefCell<Vec<(PathBuf, Option<u32>)>>> = Rc::default();
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenFile { path, line } = event {
+                opened.borrow_mut().push((path.clone(), *line));
+            }
+        })
+        .detach();
+    });
+    view.update_in(cx, |view, _, cx| {
+        view.open_link("src/main.rs:12", cx);
+        view.open_link("src/", cx);
+        view.open_link("https://example.com/a.rs", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *opened.borrow(),
+        [(PathBuf::from("/tmp/demo/src/main.rs"), Some(12))]
+    );
+    assert_eq!(cx.opened_path(), Some(PathBuf::from("/tmp/demo/src")));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
+}
+
+/// In a workspace pane, which has no tabbed panel, a file link or mention in a local thread
+/// opens in the OS default app instead of forcing the configured editor; a web link goes to
+/// the OS via `open_url`.
+#[gpui::test]
+fn a_file_link_in_a_pane_opens_in_the_default_app(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    view.update(cx, |view, cx| view.show_in_pane(cx));
     let client = view.read_with(cx, |view, _| view.client.clone());
     let requests = answer_editors(&client, &["zed", "vscode"], cx);
     cx.update(|_, cx| {
@@ -349,7 +380,7 @@ fn a_file_link_opens_in_the_default_app(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a.rs"));
 }
 
-/// A file link in a remote SSH thread opens over SSH in a remote-capable editor (since the
+/// A file link in a remote SSH thread's pane opens over SSH in a remote-capable editor (since the
 /// local OS cannot open remote paths directly), or reports an error when none is installed.
 #[gpui::test]
 fn a_remote_file_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
@@ -358,6 +389,8 @@ fn a_remote_file_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
         client.set_transport_for_test(crate::server_client::Transport::Ssh("devbox1".into()))
     });
     let (view, cx) = open_on(&devbox, 2, cx);
+    // A pane's: beside the thread, the link opens as a tab.
+    view.update(cx, |view, cx| view.show_in_pane(cx));
     let _requests = answer_editors(&mac, &["vscode"], cx);
 
     view.update_in(cx, |view, _, cx| {

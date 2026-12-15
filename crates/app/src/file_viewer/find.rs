@@ -1,0 +1,239 @@
+//! Finding in the viewer (⌘F, as Zed's buffer search: Enter goes to the next match, ⇧Enter to
+//! the one before, Escape closes) and jumping to a line (⌃G, as Zed's Go to Line), in one field
+//! over the lines.
+
+use std::ops::Range;
+
+use gpui::{
+    App, AppContext as _, Context, Entity, Focusable as _, KeyBinding, ScrollStrategy,
+    Subscription, Window,
+};
+use text_input::{TextInput, TextInputEvent};
+use ui::prelude::*;
+
+use super::{FileViewer, Find, GoToLine, LineSelection};
+
+pub(super) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
+
+gpui::actions!(
+    file_viewer,
+    [
+        /// Goes to the next match.
+        FindNext,
+        /// Goes to the match before.
+        FindPrevious,
+        /// Closes the find field.
+        CloseFind,
+    ]
+);
+
+pub(super) fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", FindNext, Some(FIND_KEY_CONTEXT)),
+        KeyBinding::new("shift-enter", FindPrevious, Some(FIND_KEY_CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(FIND_KEY_CONTEXT)),
+    ]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FindMode {
+    Text,
+    Line,
+}
+
+pub(super) struct FindBar {
+    pub mode: FindMode,
+    pub query: Entity<TextInput>,
+    /// Each match's line and its bytes there.
+    pub matches: Vec<(usize, Range<usize>)>,
+    pub current: Option<usize>,
+    _subscription: Subscription,
+}
+
+impl FileViewer {
+    pub(super) fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_find(FindMode::Text, window, cx);
+    }
+
+    pub(super) fn go_to_line_field(
+        &mut self,
+        _: &GoToLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_find(FindMode::Line, window, cx);
+    }
+
+    fn open_find(&mut self, mode: FindMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_preview = false;
+        let placeholder = match mode {
+            FindMode::Text => "Find…",
+            FindMode::Line => "Go to line…",
+        };
+        let reuse = self.find.as_ref().filter(|find| find.mode == mode);
+        let query = match reuse {
+            Some(find) => find.query.clone(),
+            None => {
+                let query = cx.new(|cx| TextInput::new(placeholder, cx));
+                let subscription = cx.subscribe(&query, |this, _, event: &TextInputEvent, cx| {
+                    if matches!(event, TextInputEvent::Changed) {
+                        this.refresh_find(cx);
+                        this.reveal_match(cx);
+                    }
+                });
+                self.find = Some(FindBar {
+                    mode,
+                    query: query.clone(),
+                    matches: Vec::new(),
+                    current: None,
+                    _subscription: subscription,
+                });
+                query
+            }
+        };
+        window.focus(&query.focus_handle(cx), cx);
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_find(
+        &mut self,
+        _: &CloseFind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.find = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub(super) fn find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .find
+            .as_ref()
+            .is_some_and(|find| find.mode == FindMode::Line)
+        {
+            self.jump_to_typed_line(window, cx);
+        } else {
+            self.step_match(true, cx);
+        }
+    }
+
+    pub(super) fn find_previous(
+        &mut self,
+        _: &FindPrevious,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_match(false, cx);
+    }
+
+    fn step_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let count = find.matches.len();
+        if count == 0 {
+            return;
+        }
+        find.current = Some(match find.current {
+            None => 0,
+            Some(current) if forward => (current + 1) % count,
+            Some(current) => (current + count - 1) % count,
+        });
+        self.reveal_match(cx);
+    }
+
+    fn reveal_match(&mut self, cx: &mut Context<Self>) {
+        let Some(line) = self
+            .find
+            .as_ref()
+            .and_then(|find| find.matches.get(find.current?))
+            .map(|(line, _)| *line)
+        else {
+            return;
+        };
+        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    fn jump_to_typed_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let typed = find.query.read(cx).plain_text();
+        let Ok(line) = typed.trim().trim_start_matches(':').parse::<usize>() else {
+            return;
+        };
+        self.find = None;
+        self.go_to_line(line, cx);
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Finds the field's text again, keeping the current match where it can.
+    pub(super) fn refresh_find(&mut self, cx: &mut Context<Self>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        if find.mode == FindMode::Line {
+            return;
+        }
+        let query = find.query.read(cx).plain_text();
+        let matches = find_matches(self.lines(), &query);
+        // The first match at or after the selection, as Zed starts from the cursor.
+        let from = self
+            .selection
+            .map_or(0, |selection: LineSelection| *selection.range().start());
+        let current = matches
+            .iter()
+            .position(|(line, _)| *line >= from)
+            .or((!matches.is_empty()).then_some(0));
+        if let Some(find) = &mut self.find {
+            find.matches = matches;
+            find.current = current;
+        }
+        cx.notify();
+    }
+
+    /// The matches on a line, and which of them is current.
+    pub(super) fn matches_on(&self, line: usize) -> Vec<(Range<usize>, bool)> {
+        let Some(find) = &self.find else {
+            return Vec::new();
+        };
+        let start = find.matches.partition_point(|(at, _)| *at < line);
+        find.matches[start..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, (at, _))| *at == line)
+            .map(|(offset, (_, range))| (range.clone(), find.current == Some(start + offset)))
+            .collect()
+    }
+}
+
+/// Where `query` is in the lines, ignoring ASCII case, each line's matches in order.
+pub(super) fn find_matches(lines: &[SharedString], query: &str) -> Vec<(usize, Range<usize>)> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if query.is_ascii() {
+            let (bytes, needle) = (line.as_bytes(), query.as_bytes());
+            let mut at = 0;
+            while at + needle.len() <= bytes.len() {
+                if bytes[at..at + needle.len()].eq_ignore_ascii_case(needle) {
+                    matches.push((index, at..at + needle.len()));
+                    at += needle.len();
+                } else {
+                    at += 1;
+                }
+            }
+        } else {
+            matches.extend(
+                line.match_indices(query)
+                    .map(|(at, found)| (index, at..at + found.len())),
+            );
+        }
+    }
+    matches
+}

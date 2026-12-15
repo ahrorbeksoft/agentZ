@@ -149,6 +149,7 @@ pub enum Response {
     TerminalMatches(TerminalMatches),
     Directories(DirectoryListing),
     Files(FileListing),
+    FileStatuses(Vec<crate::prompts::FileStatus>),
     SpacePane(PaneLocation),
     AgentIcons(Vec<AgentIcon>),
     MacPermissions(crate::mac_permissions::MacPermissions),

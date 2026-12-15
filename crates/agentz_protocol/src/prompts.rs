@@ -58,6 +58,25 @@ pub struct FileEntry {
     pub is_dir: bool,
 }
 
+/// How git sees a changed file in a thread's folder, for the file explorer's colors
+/// (`design/panels`, topic 13 A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitFileStatus {
+    Modified,
+    Added,
+    Deleted,
+    Untracked,
+    Conflicted,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileStatus {
+    /// Relative to the thread's folder, with `/` between names.
+    pub path: String,
+    pub status: GitFileStatus,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DirectoryListing {
     /// The folder listed, with `~` expanded.

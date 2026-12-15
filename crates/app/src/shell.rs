@@ -47,6 +47,8 @@ mod dictation;
 mod draft_tests;
 mod drafts;
 #[cfg(test)]
+mod file_tabs_tests;
+#[cfg(test)]
 mod go_to_tests;
 mod kept_threads;
 #[cfg(test)]
@@ -250,6 +252,13 @@ pub struct Shell {
     _diff_panel_events: Option<Vec<Subscription>>,
     /// The views of the active thread's thread tabs (`tabbed_panel.rs`).
     panel_views: HashMap<ThreadKey, OpenThread>,
+    /// A file Changes asked to view, opened as the panel next draws.
+    pending_file_open: Option<(crate::machines::MachineId, std::path::PathBuf, Option<u32>)>,
+    /// The viewers of its file tabs (`tabbed_panel/file_tabs.rs`).
+    panel_files: HashMap<
+        crate::tabbed_panel::PanelTab,
+        (Entity<crate::file_viewer::FileViewer>, Subscription),
+    >,
     /// Each group's tab bar, where a dragged tab slides.
     panel_bar_scrolls: HashMap<u64, gpui::ScrollHandle>,
     /// A tab of the tabbed panel being dragged.
@@ -565,6 +574,8 @@ impl Shell {
             pending_draft: Some(DraftLanding::Latest),
             diff_panel: None,
             _diff_panel_events: None,
+            panel_files: HashMap::default(),
+            pending_file_open: None,
             panel_views: HashMap::default(),
             panel_bar_scrolls: HashMap::default(),
             panel_tab_drag: None,

@@ -137,6 +137,27 @@ pub(super) fn render_row(
                 })
                 .child(line_stat(file.additions, file.deletions))
                 // A deleted file is no longer there to open.
+                .when(file.change != FileChange::Deleted, |this| {
+                    let view_panel = panel.clone();
+                    this.child(
+                        // Viewing the file must not also toggle it.
+                        div()
+                            .id(("diff-file-view-wrapper", index))
+                            .debug_selector(move || format!("diff-file-view-{index}"))
+                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .child(
+                                IconButton::new(("diff-file-view", index), IconName::File)
+                                    .icon_size(IconSize::XSmall)
+                                    .icon_color(Color::Muted)
+                                    .tooltip(Tooltip::text("View File"))
+                                    .on_click(move |_, _, cx| {
+                                        view_panel
+                                            .update(cx, |panel, cx| panel.view_file(index, cx))
+                                            .ok();
+                                    }),
+                            ),
+                    )
+                })
                 .when_some(
                     editor.filter(|_| file.change != FileChange::Deleted),
                     |this, editor| {

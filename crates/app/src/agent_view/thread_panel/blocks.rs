@@ -127,6 +127,17 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         render: AgentView::render_servers_block,
     },
     PanelBlock {
+        id: "files",
+        label: "Files",
+        icon: IconName::Folder,
+        group: None,
+        fills: false,
+        is_meter: false,
+        leads_with_icon: true,
+        shown_by_default: true,
+        render: AgentView::render_files_block,
+    },
+    PanelBlock {
         id: "lineage",
         label: "Lineage",
         icon: IconName::ListTree,
@@ -439,7 +450,8 @@ mod tests {
                 "branch",
                 "commit",
                 "changes",
-                "servers"
+                "servers",
+                "files"
             ]
         );
     }
@@ -455,7 +467,7 @@ mod tests {
         let moved = move_block(&order, "usage", "servers", Place::Above);
         assert_eq!(
             &moved[4..8],
-            &["changes", "usage", "servers", "lineage"].map(str::to_string)
+            &["changes", "usage", "servers", "files"].map(str::to_string)
         );
         // Back where it was saves as the default.
         let order = resolve_order(&moved);

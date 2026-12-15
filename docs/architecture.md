@@ -1843,6 +1843,31 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
   `pane_drop_edge`); dividers drag; the focused group has the accent outline. A phone has no
   panel: threads open full screen there, and Changes over the thread.
+- **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
+  with `file_viewer/render.rs` and `find.rs`, `agent_view/files.rs`,
+  `shell/tabbed_panel/file_tabs.rs`; `design/panels`, topics 6 E and 12 to 15; Zed's project
+  panel, t3code's file surface and quote selection): the thread panel's Files block (one more
+  block, after Servers, draggable and hideable as the others) gives the whole panel to the
+  explorer under a "‹ Details" row that goes back, as Escape in an empty field does. Its rows
+  are Zed's project panel's: 24 px, 20 px indents with the theme's faint indent guides, the
+  icon theme's folder and file icons, no chevrons, names in git's colors (modified, added or
+  untracked, deleted, conflicted; a folder takes the strongest inside), from
+  `Request::ListFiles` and `Request::FileStatuses` (`git status --porcelain=v1 -z`, read
+  again each time Files opens). Typing in its field replaces the tree with a flat list ranked
+  as @ ranks files (name matches before path matches), the matched letters marked, the folder
+  dimmed; arrows and Enter open one. A file opens as a `PanelTab::File` tab (its icon and
+  name) in a `FileViewer`: read through the machine's server
+  (`BrowserFilesRequest::ReadFile`), read-only, numbered lines that scroll sideways, read
+  again as the panel's thread ends a turn and when its tab is selected. A click, drag or
+  shift-click selects lines, which ⌘C copies and ⌘L (Add to Prompt) mentions in the panel's
+  thread's composer as `pay.ts:12–16` (`AgentView::mention_lines`: the lines go as text with
+  the file's path from the thread's folder). ⌘F finds (Enter and ⇧Enter step, Escape closes),
+  ⌃G goes to a line, and the toolbar has Read-only, Find and Open in the preferred editor at
+  the line in view. A Markdown file opens as its preview (the chat's markdown), which ⇧⌘V or
+  the eye button turns to its lines; a file that isn't text offers Open in Default App. A
+  file link in the conversation (`AgentView::open_link` emits `OpenFile` with its line) and a
+  Changes file header's View File open the file as a tab too; a workspace pane, which has no
+  panel, opens links as before, and a phone opens them with the system.
 
 ### Agent threads
 
@@ -2967,9 +2992,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   Needs your key on <machine>" until one has been opened. No file manager is listed for it.
   The Changes panel's file headers have the same editor's icon beside Viewed ("Open in VS
   Code"), opening the file at its first change (`DiffFile::first_changed_line`; not for a
-  deleted file), hidden when no editor is found. A file link in a local thread (a sent file
-  mention `[@video.mov](file:///…)`, an agent's `[AUDIT.md](/path/AUDIT.md)`, or a path from
-  the thread's folder, with `:line[:col]` or `#L12`; `FileLink::parse`) opens in the OS default
+  deleted file), hidden when no editor is found. A file link (a sent file mention
+  `[@video.mov](file:///…)`, an agent's `[AUDIT.md](/path/AUDIT.md)`, or a path from the
+  thread's folder, with `:line[:col]` or `#L12`; `FileLink::parse`) opens as a tab of the
+  tabbed panel (Files in Panels). In a workspace pane, a local thread's opens in the OS default
   app (`cx.open_with_system` in `AgentView::open_link`) instead of forcing an editor; on an SSH
   machine it opens in the preferred remote-capable editor at its line, or says it couldn't open
   it when no editor here opens files on another machine.

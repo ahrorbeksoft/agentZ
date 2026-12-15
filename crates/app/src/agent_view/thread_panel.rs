@@ -138,7 +138,17 @@ impl AgentView {
             is_new_thread,
             inspector,
         };
-        let ArrangedBlocks { body, foot, fills } = self.arrange_panel_blocks(&inputs, window, cx);
+        // The explorer, opened from the Files row, has the whole panel.
+        let explorer = self.shown_file_explorer();
+        let is_showing_files = explorer.is_some();
+        let ArrangedBlocks { body, foot, fills } = match explorer {
+            Some(explorer) => ArrangedBlocks {
+                body: vec![div().flex_1().min_h_0().child(explorer).into_any_element()],
+                foot: Vec::new(),
+                fills: true,
+            },
+            None => self.arrange_panel_blocks(&inputs, window, cx),
+        };
         let colors = cx.theme().colors();
         let has_body = !body.is_empty();
         let is_floating = placement != PanelPlacement::Docked;
@@ -193,6 +203,8 @@ impl AgentView {
             };
             panel
                 .max_h(max_height)
+                // The explorer's list has no height of its own to give the card.
+                .when(is_showing_files, |panel| panel.h(max_height))
                 .map(|panel| {
                     if placement == PanelPlacement::Card {
                         panel.rounded(px(16.))

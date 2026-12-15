@@ -33,6 +33,7 @@ mod delegation;
 mod dictation;
 mod drafts;
 mod entries;
+mod files;
 mod find;
 mod forks;
 mod format;
@@ -87,8 +88,10 @@ mod workspace_setup;
 
 pub(crate) use drafts::ComposerDraft;
 use drafts::{UnsentDraft, unsent_prompt};
+pub(crate) use find::found_text;
 pub(crate) use format::{diff_stat, format_elapsed};
 use images::{ComposerImage, HoveredImage};
+pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
 pub(crate) use thread_panel::{ChangeStat, load_change_stat, render_changes_button};
 use timeline::Row;
 use turn_rail::TurnRailHover;
@@ -402,6 +405,12 @@ pub enum AgentViewEvent {
     },
     /// A subthread or subchat opened as a tab: show it in the tabbed panel beside the thread.
     OpenInPanel(ThreadKey),
+    /// A file picked in the explorer, or a link to one: show it as a tab of the tabbed panel,
+    /// at `line` (from 1).
+    OpenFile {
+        path: PathBuf,
+        line: Option<u32>,
+    },
     /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.
     ToggleTerminalTab,
     /// The terminals' Full Screen, as a tab: the panel's.
@@ -536,6 +545,8 @@ pub struct AgentView {
     /// workspace pane, whose header has the thread's controls.
     inspector: Option<Entity<ThreadInspector>>,
     _inspector_events: Vec<Subscription>,
+    /// The panel's file explorer, while it's been opened.
+    file_explorer: files::FilesState,
     /// Whether the panel shows beside the conversation, which the header's button toggles.
     is_inspector_open: bool,
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
@@ -922,6 +933,7 @@ impl AgentView {
             drawn_at_end: true,
             inspector: None,
             _inspector_events: Vec::new(),
+            file_explorer: Default::default(),
             is_inspector_open: true,
             is_inspector_floating: false,
             is_panel_card: false,
@@ -1096,7 +1108,7 @@ impl AgentView {
 /// scroll, else it would scroll away with the content. The rows of the conversation share the
 /// call sites, so each area's handle and scrollbar are kept by `key` (a tool call's has its
 /// id), for as long as the area is drawn.
-fn with_scrollbar(
+pub(crate) fn with_scrollbar(
     scroller: Stateful<Div>,
     wrapper: Div,
     key: String,

@@ -1,12 +1,12 @@
 //! What the panel does to its files: revealing one a tool call's Open asked for, collapsing and
-//! marking them viewed, opening them in an editor, and reverting the changes.
+//! marking them viewed, opening them in the viewer or an editor, and reverting the changes.
 
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::diff::{DiffScope, ThreadDiff};
 use agentz_protocol::editors::Editor;
 use agentz_protocol::{Request, Response};
-use gpui::{Context, PromptLevel, Window};
+use gpui::{App, Context, PromptLevel, Window};
 use ui::prelude::*;
 
 use super::DiffPanel;
@@ -93,6 +93,20 @@ impl DiffPanel {
         cx.notify();
     }
 
+    /// A file of the diff on its machine, and its first change.
+    fn file_place(&self, file: usize, cx: &App) -> Option<(std::path::PathBuf, Option<u32>)> {
+        let file = self.diff.as_ref()?.files.get(file)?;
+        // The diff names files from the repository's root, which is the thread's folder.
+        let path = self
+            .client
+            .read(cx)
+            .projects()
+            .read(cx)
+            .thread_folder(self.thread_id)?
+            .join(&file.path);
+        Some((path, file.first_changed_line()))
+    }
+
     /// Opens the file in the editor, at its first change.
     pub(super) fn open_in_editor(
         &mut self,
@@ -100,21 +114,18 @@ impl DiffPanel {
         editor: &'static Editor,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = self.diff.as_ref().and_then(|diff| diff.files.get(file)) else {
-            return;
-        };
-        let line = file.first_changed_line();
-        let store = self.client.read(cx).projects().clone();
-        // The diff names files from the repository's root, which is the thread's folder.
-        let Some(path) = store
-            .read(cx)
-            .thread_folder(self.thread_id)
-            .map(|folder| folder.join(&file.path))
-        else {
+        let Some((path, line)) = self.file_place(file, cx) else {
             return;
         };
         let machine = self.client.read(cx).machine();
         open_in_editor::open_and_log(machine, &path, editor, line, cx);
+    }
+
+    /// Shows the file as a tab beside Changes, at its first change.
+    pub(super) fn view_file(&mut self, file: usize, cx: &mut Context<Self>) {
+        if let Some((path, line)) = self.file_place(file, cx) {
+            cx.emit(super::DiffPanelEvent::OpenFile { path, line });
+        }
     }
 
     pub(super) fn toggle_all_collapsed(&mut self, cx: &mut Context<Self>) {

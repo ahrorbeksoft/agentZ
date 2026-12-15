@@ -56,7 +56,9 @@ pub use messages::{
     ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse, Event, Response,
     ServerMessage, ServerWelcome, SessionSnapshot,
 };
-pub use prompts::{DirectoryEntry, DirectoryListing, FileEntry, FileListing, PromptPart};
+pub use prompts::{
+    DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus, PromptPart,
+};
 pub use request::{AgentSettingsChange, Request};
 pub use tool_calls::{
     PeerCheckout, PeerCheckouts, PeerMachine, Peers, RelayToolCall, TOOL_TOKEN_VARIABLE,

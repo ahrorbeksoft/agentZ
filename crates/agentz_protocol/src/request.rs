@@ -363,6 +363,9 @@ pub enum Request {
     /// The files and folders of the folder a thread works in, for its composer's @-mentions:
     /// [`Response::Files`].
     ListFiles(ThreadId),
+    /// What git says changed in the folder a thread works in, for its file explorer:
+    /// [`Response::FileStatuses`], none outside git.
+    FileStatuses(ThreadId),
     /// A thread's conversation as a mention of it sends it ([`thread::mentioned_thread`]), for
     /// a message on another machine, which gets it as [`PromptPart::Conversation`]:
     /// [`Response::Conversation`]. A thread whose agent isn't running starts to load it.

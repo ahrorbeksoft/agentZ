@@ -376,6 +376,16 @@ impl AgentView {
             cx.open_url(url);
             return;
         };
+        // Beside the thread, a file opens as a tab of the tabbed panel (`design/panels`, topic
+        // 6 E), as does one from a thread in a tab there. A workspace pane has no panel, and a
+        // folder no viewer.
+        if (!self.is_in_pane || self.is_panel_tab) && !url.trim_end().ends_with('/') {
+            cx.emit(AgentViewEvent::OpenFile {
+                path: link.path,
+                line: link.line,
+            });
+            return;
+        }
         let choices = Choices::of(machine, cx);
         if !choices.is_remote() {
             self.continue_error = None;

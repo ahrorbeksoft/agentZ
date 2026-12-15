@@ -9,7 +9,9 @@ use agent_thread::{Attachments, MessagePart, QueuedMessage};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{ConnectionStatus, mentioned_thread};
-use agentz_protocol::{ConnectionId, FileEntry, FileListing, PromptPart, Response};
+use agentz_protocol::{
+    ConnectionId, FileEntry, FileListing, FileStatus, GitFileStatus, PromptPart, Response,
+};
 use anyhow::{Context as _, Result, anyhow};
 use projects::ThreadId;
 use util::ResultExt as _;
@@ -343,6 +345,62 @@ impl Server {
     }
 }
 
+impl Server {
+    /// What git says changed in the thread's folder (`git status`), for its file explorer.
+    /// Outside git, nothing.
+    pub(super) fn file_statuses(&mut self, client: ClientId, id: u64, thread_id: ThreadId) {
+        let Some(root) = self.projects.thread_folder(thread_id) else {
+            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+        };
+        self.spawn_then(
+            async move {
+                let status = crate::git::git(
+                    &root,
+                    &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                    &[("GIT_OPTIONAL_LOCKS", "0")],
+                )
+                .await;
+                Ok(status
+                    .map(|status| parse_statuses(&status))
+                    .unwrap_or_default())
+            },
+            move |server, statuses| {
+                server.respond(client, id, statuses.map(Response::FileStatuses))
+            },
+        );
+    }
+}
+
+/// `git status --porcelain=v1 -z`: `XY path`, each ended by a NUL, a rename's or copy's old
+/// path after it as one more.
+fn parse_statuses(output: &str) -> Vec<FileStatus> {
+    let mut statuses = Vec::new();
+    let mut fields = output.split('\0');
+    while let Some(field) = fields.next() {
+        let (Some(code), Some(path)) = (field.get(..2), field.get(3..)) else {
+            continue;
+        };
+        let (index, worktree) = (code.as_bytes()[0], code.as_bytes()[1]);
+        if matches!(index, b'R' | b'C') {
+            // The old path.
+            fields.next();
+        }
+        let status = match (index, worktree) {
+            (b'?', b'?') => GitFileStatus::Untracked,
+            (b'!', b'!') => continue,
+            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => GitFileStatus::Conflicted,
+            (b'A', _) => GitFileStatus::Added,
+            (b'D', _) | (_, b'D') => GitFileStatus::Deleted,
+            _ => GitFileStatus::Modified,
+        };
+        statuses.push(FileStatus {
+            path: path.to_string(),
+            status,
+        });
+    }
+    statuses
+}
+
 /// A part of a message, before what it names is read.
 enum UnreadPart {
     Read(MessagePart),
@@ -451,6 +509,26 @@ mod tests {
                 ("src", true),
                 ("src/cart", true),
                 ("src/cart/total.ts", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn git_statuses_name_each_changed_file() {
+        let output = " M src/cart.ts\0A  src/new.ts\0?? notes.md\0R  src/to.ts\0src/from.ts\0 D old.ts\0UU both.ts\0";
+        let statuses: Vec<(String, GitFileStatus)> = parse_statuses(output)
+            .into_iter()
+            .map(|status| (status.path, status.status))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ("src/cart.ts".to_string(), GitFileStatus::Modified),
+                ("src/new.ts".to_string(), GitFileStatus::Added),
+                ("notes.md".to_string(), GitFileStatus::Untracked),
+                ("src/to.ts".to_string(), GitFileStatus::Modified),
+                ("old.ts".to_string(), GitFileStatus::Deleted),
+                ("both.ts".to_string(), GitFileStatus::Conflicted),
             ]
         );
     }

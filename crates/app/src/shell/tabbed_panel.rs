@@ -1,9 +1,11 @@
 //! The tabbed panel beside the Threads view's thread (`design/panels`, topics 6 to 11): the
 //! active thread's tabs (`crate::tabbed_panel`, each thread's own), the views they show (its
-//! changes, and threads, each live with its own composer), and what ⌘D, a subthread opened as a
-//! tab, a group's buttons and a thread dropped on the panel do. `render.rs` draws it, and
-//! `tab_drag.rs` moves a dragged tab along its bar or to another group.
+//! changes, its terminals, files, and threads, each live with its own composer), and what ⌘D,
+//! a subthread opened as a tab, a group's buttons and a thread dropped on the panel do.
+//! `render.rs` draws it, `tab_drag.rs` moves a dragged tab along its bar or to another group,
+//! and `file_tabs.rs` keeps the files' viewers.
 
+mod file_tabs;
 mod render;
 mod tab_drag;
 
@@ -91,6 +93,7 @@ impl Shell {
                         .thread(host, cx)
                         .is_some_and(|thread| thread.terminal.is_some());
             }
+            PanelTab::File { .. } => return tab.file_place().is_none(),
             PanelTab::Thread { .. } => {}
         }
         let Some(key) = tab.thread_key() else {
@@ -200,7 +203,8 @@ impl Shell {
             .unwrap_or_default();
         let before = self.panel_views.len();
         self.panel_views.retain(|key, _| wanted.contains(key));
-        if self.panel_views.len() < before {
+        let dropped_files = self.sync_panel_files(open);
+        if self.panel_views.len() < before || dropped_files {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
         }
@@ -233,6 +237,9 @@ impl Shell {
         if self.panel_tab_drag.is_some() && !cx.has_active_drag() {
             self.panel_tab_drag = None;
         }
+        if let Some((machine, path, line)) = self.pending_file_open.take() {
+            self.open_file_in_panel(machine, &path, line, window, cx);
+        }
         let panel = self.shown_panel(cx);
         // Each group's bar keeps its handle, where a dragged tab finds its tabs.
         let groups = panel
@@ -253,6 +260,12 @@ impl Shell {
                 self.panel_views.insert(key, open_thread);
             }
         }
+        for tab in shown
+            .iter()
+            .filter(|tab| matches!(tab, PanelTab::File { .. }))
+        {
+            self.file_viewer(tab, window, cx);
+        }
         for (key, open_thread) in &self.panel_views {
             if let ThreadView::Terminal(view) = &open_thread.view {
                 let hidden = !shown.contains(&PanelTab::thread(*key));
@@ -269,6 +282,10 @@ impl Shell {
                 PanelTab::Terminal => self
                     .terminal_drawer(cx)
                     .map(|drawer| drawer.focus_handle(cx)),
+                PanelTab::File { .. } => self
+                    .panel_files
+                    .get(&tab)
+                    .map(|(viewer, _)| viewer.focus_handle(cx)),
             };
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
@@ -308,7 +325,7 @@ impl Shell {
         }
     }
 
-    /// The main view's thread, for the panel's New Subchat.
+    /// The main view's thread, for the panel's New Subchat and the lines a file's tab sends.
     fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
         match &self.open_threads.get(&self.active_thread?)?.view {
             ThreadView::Agent(view) => Some(view.clone()),
@@ -328,6 +345,14 @@ impl Shell {
                 cx,
             )
             .flatten();
+        // A file shown again is read again: something else may have written it.
+        if let Some((viewer, _)) = self
+            .focus_panel_tab
+            .as_ref()
+            .and_then(|tab| self.panel_files.get(tab))
+        {
+            viewer.update(cx, |viewer, cx| viewer.reload(cx));
+        }
     }
 
     pub(super) fn close_panel_tab(&mut self, group: u64, index: usize, cx: &mut Context<Self>) {

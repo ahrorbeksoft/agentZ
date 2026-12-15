@@ -288,6 +288,10 @@ impl Shell {
             Some(PanelTab::Terminal) => self
                 .terminal_drawer(cx)
                 .map(|drawer| drawer.into_any_element()),
+            Some(tab @ PanelTab::File { .. }) => self
+                .panel_files
+                .get(tab)
+                .map(|(viewer, _)| viewer.clone().into_any_element()),
             Some(tab) => tab
                 .thread_key()
                 .and_then(|key| self.panel_views.get(&key))
@@ -440,6 +444,22 @@ impl Shell {
         let key = match tab {
             PanelTab::Changes => return plain(IconName::Diff, "Changes"),
             PanelTab::Terminal => return plain(IconName::Terminal, "Terminal"),
+            PanelTab::File { path, .. } => {
+                let path = std::path::Path::new(path);
+                let icon = match crate::tool_calls::file_icon(path, cx) {
+                    Some(icon) => Icon::from_path(icon),
+                    None => Icon::new(IconName::File),
+                };
+                let name = path
+                    .file_name()
+                    .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
+                return (
+                    icon.size(IconSize::Small)
+                        .color(Color::Muted)
+                        .into_any_element(),
+                    SharedString::from(name.into_owned()),
+                );
+            }
             PanelTab::Thread { .. } => match tab.thread_key() {
                 Some(key) => key,
                 None => return plain(IconName::Bot, "Thread"),
@@ -504,6 +524,7 @@ impl Shell {
             PanelTab::Changes => "panel-tab-changes".to_string(),
             PanelTab::Terminal => "panel-tab-terminal".to_string(),
             PanelTab::Thread { machine, thread } => format!("panel-tab-{machine}-{thread}"),
+            PanelTab::File { path, .. } => format!("panel-tab-file-{path}"),
         };
         let dragged = DraggedPanelTab { group, index };
         div()

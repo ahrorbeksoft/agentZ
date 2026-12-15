@@ -61,6 +61,16 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+pub enum DiffPanelEvent {
+    /// A file's View File: show it as a tab of the tabbed panel, at its first change.
+    OpenFile {
+        path: std::path::PathBuf,
+        line: Option<u32>,
+    },
+}
+
+impl gpui::EventEmitter<DiffPanelEvent> for DiffPanel {}
+
 pub struct DiffPanel {
     focus_handle: FocusHandle,
     client: Entity<ServerClient>,

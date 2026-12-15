@@ -7,7 +7,7 @@ use agentz_protocol::diff::DiffScope;
 use gpui::{AppContext as _, Context, Window};
 
 use super::{MainView, Shell};
-use crate::diff_panel::DiffPanel;
+use crate::diff_panel::{DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
 use crate::tabbed_panel::PanelTab;
 
@@ -32,9 +32,21 @@ impl Shell {
             .read(cx)
             .client(key.machine, cx)
             .map(|client| cx.new(|cx| DiffPanel::new(client, key.thread, cx)));
-        self._diff_panel_events = panel
-            .as_ref()
-            .map(|panel| vec![cx.observe(panel, |_, _, cx| cx.notify())]);
+        self._diff_panel_events = panel.as_ref().map(|panel| {
+            vec![
+                cx.observe(panel, |_, _, cx| cx.notify()),
+                // Opened when the panel next draws, where the window is.
+                cx.subscribe(
+                    panel,
+                    move |this, _, event: &DiffPanelEvent, cx| match event {
+                        DiffPanelEvent::OpenFile { path, line } => {
+                            this.pending_file_open = Some((key.machine, path.clone(), *line));
+                            cx.notify();
+                        }
+                    },
+                ),
+            ]
+        });
         self.diff_panel = panel;
     }
 

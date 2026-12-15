@@ -175,6 +175,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::FileStatuses(thread_id),
+            } => self.file_statuses(client, id, thread_id),
+            Input::Request {
+                client,
+                id,
                 request: Request::MentionedThread(thread_id),
             } => self.read_mentioned_thread(client, id, thread_id),
             Input::Request {
@@ -942,6 +947,7 @@ impl Server {
                 Err(anyhow!("using a limit reset is handled separately"))
             }
             Request::ListFiles(_) => Err(anyhow!("listing files is handled separately")),
+            Request::FileStatuses(_) => Err(anyhow!("files' statuses are read separately")),
             Request::MentionedThread(_) => Err(anyhow!("mentioned threads are read separately")),
             Request::ThreadMarkdown(_) => Err(anyhow!("threads' Markdown is read separately")),
             Request::ProjectFavicon(_) => Err(anyhow!("favicons are handled separately")),

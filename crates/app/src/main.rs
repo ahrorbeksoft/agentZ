@@ -27,7 +27,9 @@ mod diff_panel;
 mod discovery;
 mod edge_swipe;
 mod elicitation_card;
+mod file_explorer;
 mod file_urls;
+mod file_viewer;
 mod form_fields;
 mod go_to_picker;
 mod image_assets;
@@ -246,6 +248,8 @@ fn init_for_test(cx: &mut App) {
     spaces_view::init(cx);
     agent_view::init(cx);
     diff_panel::init(cx);
+    file_explorer::init(cx);
+    file_viewer::init(cx);
     sheet_header::init(cx);
     stats_view::init(cx);
     updates::init_for_test(cx);
@@ -413,6 +417,8 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             secret_card::init(cx);
             sidebar::init(cx);
             diff_panel::init(cx);
+            file_explorer::init(cx);
+            file_viewer::init(cx);
             terminal_view::init(cx);
             terminal_thread_view::init(cx);
             settings_page::init(cx);

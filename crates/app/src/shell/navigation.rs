@@ -420,6 +420,9 @@ impl Shell {
                 AgentViewEvent::OpenInPanel(other) => {
                     this.open_in_panel(PanelTab::thread(*other), window, cx)
                 }
+                AgentViewEvent::OpenFile { path, line } => {
+                    this.open_file_in_panel(key.machine, path, *line, window, cx)
+                }
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {

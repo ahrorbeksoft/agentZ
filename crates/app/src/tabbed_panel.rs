@@ -20,6 +20,8 @@ pub enum PanelTab {
     Terminal,
     /// A thread, live, with its composer: a subthread, a side chat or any other.
     Thread { machine: String, thread: u64 },
+    /// A file on a machine, in the viewer (`design/panels`, topics 6 E and 15).
+    File { machine: String, path: String },
 }
 
 impl PanelTab {
@@ -36,7 +38,25 @@ impl PanelTab {
                 machine: MachineId::from_slug(machine)?,
                 thread: ThreadId(*thread),
             }),
-            Self::Changes | Self::Terminal => None,
+            Self::Changes | Self::Terminal | Self::File { .. } => None,
+        }
+    }
+
+    pub fn file(machine: MachineId, path: &std::path::Path) -> Self {
+        Self::File {
+            machine: machine.slug(),
+            path: path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// A file tab's machine and path.
+    pub fn file_place(&self) -> Option<(MachineId, std::path::PathBuf)> {
+        match self {
+            Self::File { machine, path } => Some((
+                MachineId::from_slug(machine)?,
+                std::path::PathBuf::from(path),
+            )),
+            Self::Changes | Self::Terminal | Self::Thread { .. } => None,
         }
     }
 }

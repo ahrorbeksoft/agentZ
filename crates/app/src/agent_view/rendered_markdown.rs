@@ -316,7 +316,7 @@ const CODE_BLOCK_RADIUS: Pixels = px(8.);
 /// `apps/web/src/index.css`): bold text and headings semibold at the full text color, inline
 /// code a size down on a soft fill with no border, code blocks with 8 px corners, and tables at
 /// the body's size with t3code's cell padding (#25251).
-pub(super) fn chat_style(window: &Window, cx: &App) -> MarkdownStyle {
+pub(crate) fn chat_style(window: &Window, cx: &App) -> MarkdownStyle {
     let colors = cx.theme().colors();
     let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
     style.strong.font_weight = Some(FontWeight::SEMIBOLD);

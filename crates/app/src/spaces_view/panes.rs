@@ -170,8 +170,10 @@ impl SpacesView {
                         }
                         // A pane shows its own header, without the thread's project.
                         AgentViewEvent::NewThreadInProject(_) => {}
-                        // A pane has no details card, and no drawer to put in a panel.
+                        // A pane has no details card, no drawer to put in a panel, and no
+                        // panel for files: its links open them as before.
                         AgentViewEvent::OpenChangesAgainstBase
+                        | AgentViewEvent::OpenFile { .. }
                         | AgentViewEvent::ToggleTerminalTab
                         | AgentViewEvent::TerminalTabFullScreen
                         | AgentViewEvent::TerminalTabClosed => {}

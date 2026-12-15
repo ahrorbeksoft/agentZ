@@ -636,7 +636,7 @@ impl AgentView {
 
 /// Text with find's matches in it in the theme's search color, the current one in its active
 /// color, as Zed paints them.
-pub(super) fn found_text(
+pub(crate) fn found_text(
     text: impl Into<SharedString>,
     found: Vec<(Range<usize>, bool)>,
     cx: &App,
