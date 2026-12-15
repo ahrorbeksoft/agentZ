@@ -148,3 +148,30 @@ fn a_sub_pages_crumbs_link_back(cx: &mut TestAppContext) {
     cx.simulate_click(crumb.center(), gpui::Modifiers::none());
     assert!(cx.debug_bounds("agent-row-claude").is_some());
 }
+
+/// With the phone chrome, the pushed header's back control goes up the crumb's one level:
+/// an agent back to Agents, then Agents back to the root list.
+#[gpui::test]
+fn the_phone_back_control_goes_up_one_level(cx: &mut TestAppContext) {
+    let (page, cx) = page_with_an_agent(cx);
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
+    page.update_in(cx, |page, window, cx| page.show_agents(window, cx));
+    cx.run_until_parked();
+
+    let claude = bounds("agent-row-claude", cx);
+    cx.simulate_click(claude.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(agent_page_id(&page, cx).as_deref(), Some("claude"));
+
+    let back = bounds("mobile-settings-back", cx);
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(agent_page_id(&page, cx), None);
+    assert!(cx.debug_bounds("agent-row-claude").is_some());
+    assert!(cx.debug_bounds("mobile-settings-root-header").is_none());
+
+    let back = bounds("mobile-settings-back", cx);
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-settings-root-header").is_some());
+}

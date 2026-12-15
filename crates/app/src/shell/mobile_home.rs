@@ -1,5 +1,5 @@
 //! The phone's pages (`design/mobile-view`, topics 3 B, 4 C, 11 A): each a header and its body
-//! as one piece, so Brief B's edge swipe can slide a page whole. The home body is the sidebar
+//! as one piece, so the edge swipe can slide a page whole. The home body is the sidebar
 //! drawn for a phone (`sidebar/phone_home.rs`); the shell keeps only the waiting banner's data,
 //! pull-to-refresh and the back navigation here.
 
@@ -58,9 +58,7 @@ impl Shell {
         best.map(|(key, _, text)| (key, text))
     }
 
-    /// Reconnects every machine and refreshes lists (mobile pull/tap-to-refresh, topic 14 D).
-    /// Nothing calls it until Brief B's pull-to-refresh gesture hooks in.
-    #[allow(dead_code)]
+    /// Reconnects every machine and refreshes lists (mobile pull-to-refresh, topic 14 D).
     pub(super) fn mobile_refresh_all(&mut self, cx: &mut Context<Self>) {
         let clients = self.machines.read(cx).clients().to_vec();
         for client in clients {
@@ -91,7 +89,7 @@ impl Shell {
     }
 
     /// A phone page: its header and body as one piece, with the attention banner under the
-    /// header, so a later swipe can slide the page whole (topic 3 B).
+    /// header, so the edge swipe slides the page whole (topic 3 B).
     pub(super) fn render_mobile_page(
         &self,
         header: AnyElement,

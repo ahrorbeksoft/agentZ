@@ -36,6 +36,7 @@ mod network_access;
 mod network_exit;
 mod notifications;
 mod permissions;
+mod phone;
 mod project_page;
 mod project_skills;
 mod restart_updates;
@@ -65,6 +66,7 @@ use ui::{ScrollableHandle as _, WithScrollbar as _, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::edge_swipe::EdgeSwipe;
 use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
@@ -291,6 +293,8 @@ pub struct SettingsPage {
     /// Phone layout (`< 640px`): whether a settings section is pushed over the root nav list
     /// (`design/mobile-view`, topic 12 A).
     mobile_detail_open: bool,
+    edge_swipe: EdgeSwipe,
+    mobile_page_back: Option<header::CrumbClick>,
     /// The open project's skills request, kept so it isn't dropped.
     _project_skills_load: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -435,6 +439,8 @@ impl SettingsPage {
             content_scroll_top: ListOffset::default(),
             registry_scroll: UniformListScrollHandle::new(),
             mobile_detail_open: false,
+            edge_swipe: EdgeSwipe::default(),
+            mobile_page_back: None,
             _subscriptions: subscriptions,
         };
         // It opens on General.
@@ -806,7 +812,7 @@ impl Render for SettingsPage {
             (header, content)
         };
         let is_phone = crate::responsive::is_phone(window);
-        h_flex()
+        let page = h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &CloseSettings, _, cx| cx.emit(SettingsPageEvent::Close)))
@@ -822,8 +828,15 @@ impl Render for SettingsPage {
                     .border_1()
                     .border_color(colors.border)
             })
-            .bg(colors.editor_background)
-            .when(!is_phone || !self.mobile_detail_open, |el| {
+            .bg(colors.editor_background);
+        if crate::responsive::has_phone_chrome(window) {
+            page.child(if self.mobile_detail_open {
+                self.render_phone_detail_page(header, content, window, cx)
+            } else {
+                self.render_phone_root_page(window, cx)
+            })
+        } else {
+            page.when(!is_phone || !self.mobile_detail_open, |el| {
                 el.child(self.render_nav(window, cx))
             })
             .when(!is_phone || self.mobile_detail_open, |el| {
@@ -836,6 +849,7 @@ impl Render for SettingsPage {
                         .child(content),
                 )
             })
+        }
     }
 }
 

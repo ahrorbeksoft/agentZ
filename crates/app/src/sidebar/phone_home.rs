@@ -1,10 +1,13 @@
 //! The sidebar drawn as the phone's home screen (`design/mobile-view`, topic 4 C; the mock is
 //! `thread-list-C`): the same threads the desktop's cards show, as flat rows in Needs you,
 //! Running and Recent, behind the phone's own search field. Rows are a wrapper and their
-//! content as separate elements, so Brief B's swipe can slide the content sideways while a
+//! content as separate elements, so the row swipe can slide the content sideways while a
 //! revealed action stays put underneath.
 
-use gpui::{App, Context, FontWeight, SharedString, Window};
+use gpui::{
+    Animation, AnimationExt as _, App, Context, FontWeight, ScrollSource, SharedString, TouchPhase,
+    Window, ease_out_quint,
+};
 use projects::Thread;
 use ui::rems_from_px;
 use ui::{CommonAnimationExt as _, prelude::*};
@@ -15,14 +18,16 @@ use crate::NewThread;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
+use crate::touch_pan::long_press_layer;
 
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
 /// it sits in a section or in the search results.
-struct PhoneRow {
-    key: ThreadKey,
-    thread: Thread,
-    status: Option<ThreadStatus>,
-    typed_draft: bool,
+#[derive(Clone)]
+pub(super) struct PhoneRow {
+    pub(super) key: ThreadKey,
+    pub(super) thread: Thread,
+    pub(super) status: Option<ThreadStatus>,
+    pub(super) typed_draft: bool,
 }
 
 impl Sidebar {
@@ -36,7 +41,7 @@ impl Sidebar {
         let has_query = !query.is_empty();
 
         let body = if has_query {
-            self.render_phone_search_results(cx)
+            self.render_phone_search_results(window, cx)
         } else {
             self.render_phone_sections(window, cx)
         };
@@ -48,9 +53,11 @@ impl Sidebar {
         v_flex()
             .id("mobile-home")
             .debug_selector(|| "mobile-home".into())
+            .relative()
             .size_full()
             .bg(colors.panel_background)
             .child(self.render_phone_search_row(cx))
+            .children(self.render_phone_pull_band(cx))
             .child(div().flex_1().min_h_0().relative().child(body).when_some(
                 undo,
                 |area, notice| {
@@ -66,6 +73,7 @@ impl Sidebar {
                 },
             ))
             .children(self.render_snooze_menu())
+            .children(self.render_phone_thread_menu(window, cx))
             .into_any_element()
     }
 
@@ -148,7 +156,11 @@ impl Sidebar {
     }
 
     /// The search results as one flat list of phone rows, as t3code's flat results are.
-    fn render_phone_search_results(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_phone_search_results(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let results = self.search_results(cx);
         if results.is_empty() {
             return div()
@@ -167,20 +179,24 @@ impl Sidebar {
             .collect();
         let list = rows
             .into_iter()
-            .map(|row| self.render_phone_row(row, cx))
+            .map(|row| self.render_phone_row(row, window, cx))
             .collect::<Vec<_>>();
         div()
             .id("phone-home-scroll")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.phone_home_scroll)
-            .children(list)
+            .child(
+                v_flex()
+                    .w_full()
+                    .on_scroll(cx.listener(Self::phone_list_pan))
+                    .children(list),
+            )
             .into_any_element()
     }
 
     /// The three sections (`thread-list-C`), each only while it has rows.
     fn render_phone_sections(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let _ = window;
         let insets = SafeAreaInsets::current();
 
         // Drafts are the desktop list's too: typed ones first in Recent, then the cards' threads
@@ -251,7 +267,10 @@ impl Sidebar {
                 .into_any_element()
         };
 
-        let mut list = v_flex().w_full().pb(px(24.) + insets.bottom);
+        let mut list = v_flex()
+            .w_full()
+            .pb(px(24.) + insets.bottom)
+            .on_scroll(cx.listener(Self::phone_list_pan));
         if !needs_you.is_empty() {
             list = list.child(heading(
                 format!("Needs you · {}", needs_you.len()).into(),
@@ -259,7 +278,7 @@ impl Sidebar {
                 "phone-section-needs-you",
             ));
             for row in needs_you {
-                list = list.child(self.render_phone_row(row, cx));
+                list = list.child(self.render_phone_row(row, window, cx));
             }
         }
         if !running.is_empty() {
@@ -269,7 +288,7 @@ impl Sidebar {
                 "phone-section-running",
             ));
             for row in running {
-                list = list.child(self.render_phone_row(row, cx));
+                list = list.child(self.render_phone_row(row, window, cx));
             }
         }
         if !recent_rows.is_empty() {
@@ -279,7 +298,7 @@ impl Sidebar {
                 "phone-section-recent",
             ));
             for row in recent_rows {
-                list = list.child(self.render_phone_row(row, cx));
+                list = list.child(self.render_phone_row(row, window, cx));
             }
         }
 
@@ -308,10 +327,110 @@ impl Sidebar {
         })
     }
 
-    /// A flat row (`thread-list-C`): the agent's tile with the thread's status dot, the title
-    /// with what the thread needs at its right, and where it runs under it. Tapping opens the
-    /// thread; there are no hover buttons — Brief B's swipe and long-press carry the actions.
-    fn render_phone_row(&self, row: PhoneRow, cx: &mut Context<Self>) -> AnyElement {
+    /// A flat row (`thread-list-C`), wrapped so a horizontal finger pan can slide its content
+    /// over the Snooze and Archive tiles while a long press hears the row.
+    fn render_phone_row(
+        &self,
+        row: PhoneRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = row.key;
+        let width = window.viewport_size().width;
+        let press_row = row.clone();
+        let content = self.render_phone_row_content(row, false, cx);
+        let swipe = self.phone_row_offset(key);
+        let sidebar = cx.entity().downgrade();
+        let row_element = div()
+            .id(thread_element_id("phone-row", key))
+            .debug_selector(move || format!("phone-row-{}-{}", key.machine.slug(), key.thread.0))
+            .relative()
+            .overflow_hidden()
+            .h(px(68.))
+            .flex_none()
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, _| {
+                if event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started {
+                    this.phone_pan_row = Some(key);
+                }
+            }));
+
+        let row_element = if let Some((offset, snap_from, generation)) = swipe {
+            let positioned = div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(offset)
+                .w(width)
+                .child(content);
+            let positioned = if let Some(from) = snap_from {
+                let distance = offset - from;
+                positioned
+                    .with_animation(
+                        ("phone-row-snap", generation),
+                        Animation::new(super::phone_gestures::ROW_SWIPE_SNAP)
+                            .with_easing(ease_out_quint()),
+                        move |this, delta| this.left(from + distance * delta),
+                    )
+                    .into_any_element()
+            } else {
+                positioned.into_any_element()
+            };
+            row_element
+                .child(self.render_phone_row_actions(key, cx))
+                .child(positioned)
+        } else {
+            row_element.child(content)
+        };
+
+        row_element
+            .child(long_press_layer(move |event, bounds, window, cx| {
+                if event.phase != TouchPhase::Started {
+                    return;
+                }
+                let can_open = sidebar
+                    .read_with(cx, |this, _| {
+                        this.renaming_thread != Some(key)
+                            && this
+                                .phone_row_swipe
+                                .as_ref()
+                                .is_none_or(|swipe| !swipe.open && swipe.offset == px(0.))
+                    })
+                    .unwrap_or(false);
+                if !can_open {
+                    return;
+                }
+                if let Some(entity) = sidebar.upgrade() {
+                    window.capture_long_press(&entity);
+                    window.prevent_default();
+                }
+                let row = press_row.clone();
+                let sidebar = sidebar.clone();
+                window.defer(cx, move |window, cx| {
+                    let builder = sidebar
+                        .update(cx, |this, cx| this.phone_thread_menu_builder(&row, cx))
+                        .ok()
+                        .flatten();
+                    if let Some(builder) = builder {
+                        let menu = builder(window, cx);
+                        sidebar
+                            .update(cx, |this, cx| {
+                                this.finish_phone_thread_menu(row, bounds, menu, window, cx)
+                            })
+                            .ok();
+                    }
+                });
+            }))
+            .into_any_element()
+    }
+
+    /// The row's content. Raised in the long-press menu it has no bottom line and doesn't open
+    /// the thread when tapped.
+    pub(super) fn render_phone_row_content(
+        &self,
+        row: PhoneRow,
+        raised: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let colors = theme.colors();
         let machines = Machines::global(cx);
@@ -417,12 +536,29 @@ impl Sidebar {
             .px_4()
             .gap_3()
             .items_center()
-            .bg(colors.panel_background)
-            .border_b_1()
-            .border_color(colors.border_variant)
+            .bg(if raised {
+                colors.elevated_surface_background
+            } else {
+                colors.panel_background
+            })
+            .when(!raised, |this| {
+                this.border_b_1().border_color(colors.border)
+            })
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SidebarEvent::OpenThread(key));
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if raised {
+                    return;
+                }
+                if this
+                    .phone_row_swipe
+                    .as_ref()
+                    .is_some_and(|swipe| swipe.key == key)
+                {
+                    this.phone_row_swipe = None;
+                    cx.notify();
+                } else {
+                    cx.emit(SidebarEvent::OpenThread(key));
+                }
             }))
             .child(tile)
             .child(
@@ -441,15 +577,7 @@ impl Sidebar {
                     ),
             );
 
-        div()
-            .id(thread_element_id("phone-row", key))
-            .debug_selector(move || format!("phone-row-{}-{}", key.machine.slug(), key.thread.0))
-            .relative()
-            .overflow_hidden()
-            .h(px(68.))
-            .flex_none()
-            .child(content)
-            .into_any_element()
+        content.into_any_element()
     }
 }
 
