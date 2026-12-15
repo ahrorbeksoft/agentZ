@@ -13,11 +13,6 @@
 # runs it alone, from the build cache it saved. Run it by hand (Run workflow) with "dry run" to
 # build everything without publishing.
 name: Release
-# A push names its run by its commit ("Release 0.6.7"); a run by hand says whether it's a dry run.
-run-name: >-
-  ${{ github.event_name == 'workflow_dispatch'
-  && (inputs.dry_run && 'Release (dry run)' || 'Release')
-  || github.event.head_commit.message }}
 
 on:
   push:
@@ -67,6 +62,14 @@ jobs:
             build=true publish=true
           fi
           echo "$tag: released $released, build $build, publish $publish"
+          # Shown on the run's page, where a run by hand says only "Release".
+          if [ "$DRY_RUN" = true ]; then
+            echo "### $tag: dry run, nothing is published" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$publish" = true ]; then
+            echo "### $tag: building and publishing" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### $tag is released already: nothing to do" >> "$GITHUB_STEP_SUMMARY"
+          fi
           {
             echo "tag=$tag"
             echo "build=$build"
