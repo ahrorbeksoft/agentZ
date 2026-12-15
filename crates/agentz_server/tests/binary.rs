@@ -368,7 +368,7 @@ fn updates_to_a_downloaded_release() {
         release
             .requests()
             .iter()
-            .filter(|path| path.as_str() == "/releases/tags/v99.0.0")
+            .filter(|path| path.as_str() == "/releases/download/v99.0.0/SHA256SUMS")
             .count(),
         2
     );

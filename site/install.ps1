@@ -15,7 +15,8 @@
 # it, with that folder on your PATH, as herdr's install.ps1 puts its own. A server running there
 # then restarts into the new binary (`agentz-server update`), continuing its turns.
 #
-# Releases are read from GitHub's API, or from AGENTZ_RELEASES_URL as agentz-server reads them.
+# Releases are read from GitHub's site, as install.sh reads them (its API allows 60 requests an
+# hour), or from AGENTZ_RELEASES_URL as agentz-server reads them.
 
 function Install-AgentZ {
     param([string[]]$Arguments)
@@ -46,19 +47,30 @@ function Install-AgentZ {
     $releases = if ($env:AGENTZ_RELEASES_URL) {
         $env:AGENTZ_RELEASES_URL.TrimEnd("/")
     } else {
-        "https://api.github.com/repos/ahrorbeksoft/agentZ"
+        "https://github.com/ahrorbeksoft/agentZ"
     }
-    $url = if ($env:AGENTZ_VERSION) {
-        "$releases/releases/tags/v$($env:AGENTZ_VERSION.TrimStart('v'))"
+    if ($env:AGENTZ_VERSION) {
+        $version = $env:AGENTZ_VERSION.TrimStart("v")
     } else {
-        "$releases/releases/latest"
+        # releases/latest redirects to the newest release's tag.
+        $url = "$releases/releases/latest"
+        try {
+            $response = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing
+        } catch {
+            Fail "couldn't reach $url ($($_.Exception.Message))"
+        }
+        # Windows PowerShell names where it ended in ResponseUri, PowerShell 7 in RequestMessage.
+        $base = $response.BaseResponse
+        $latest = if ($base.PSObject.Properties["ResponseUri"]) {
+            [string]$base.ResponseUri
+        } else {
+            [string]$base.RequestMessage.RequestUri
+        }
+        if ($latest -notmatch '/releases/tag/v([^/]+)/?$') {
+            Fail "there are no releases yet"
+        }
+        $version = $Matches[1]
     }
-    try {
-        $release = Invoke-RestMethod -Uri $url -Headers @{ Accept = "application/vnd.github+json" }
-    } catch {
-        Fail "couldn't read $url ($($_.Exception.Message))"
-    }
-    $version = ([string]$release.tag_name).TrimStart("v")
     if ($version -notmatch '^[0-9A-Za-z.+-]+$') {
         Fail "`"$version`" isn't a version"
     }
@@ -66,19 +78,8 @@ function Install-AgentZ {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ("agentz-install-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $temporary | Out-Null
     try {
-        function Get-Asset([string]$Name) {
-            $asset = @($release.assets | Where-Object { $_.name -eq $Name }) | Select-Object -First 1
-            if ($null -eq $asset) {
-                return $null
-            }
-            return [string]$asset.browser_download_url
-        }
-
         function Save-Asset([string]$Name) {
-            $assetUrl = Get-Asset $Name
-            if (-not $assetUrl) {
-                Fail "agentZ $version has no $Name"
-            }
+            $assetUrl = "$releases/releases/download/v$version/$Name"
             $path = Join-Path $temporary $Name
             try {
                 Invoke-WebRequest -Uri $assetUrl -OutFile $path -UseBasicParsing

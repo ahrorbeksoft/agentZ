@@ -348,6 +348,7 @@ fn a_development_build_only_shows_its_update(cx: &mut TestAppContext) {
     let release = releases::Release {
         tag: "v9.9.9".into(),
         assets: Vec::new(),
+        checksums: None,
     };
     cx.update(|_, cx| {
         updates.update(cx, |updates, cx| {

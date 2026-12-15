@@ -242,9 +242,12 @@ for the server's designated requirement, so it survives updates as the app's doe
   `agentZ-linux-x86_64.tar.xz` from `tooling/bundle-linux.sh`, on Ubuntu 22.04 for an older
   glibc, and `agentZ-windows-x86_64-setup.exe` from `tooling/bundle-windows.ps1`), and publishes a GitHub release with them, each server as
   `agentz-server-<rust target>.gz`, and `SHA256SUMS`. There's no update server: releases are
-  read from GitHub's API (`https://api.github.com/repos/ahrorbeksoft/agentZ/releases/latest`
-  or `/releases/tags/v<version>`, unauthenticated, as t3code reads them) by the `releases`
-  crate, which the app and the server share, and every server downloaded is checked against
+  read from GitHub's site, as t3code's updater reads them: `releases/latest` redirects to the
+  newest tag, and the release's `SHA256SUMS` names its assets, which download from
+  `releases/download/<tag>/`. GitHub's API (`api.github.com/repos/…`) is only asked when the
+  site fails: unauthenticated, it allows 60 requests an hour for each address, and the update
+  check failed with 403 once they ran out. They're read by the `releases` crate, which the
+  app and the server share, and every server downloaded is checked against
   the release's `SHA256SUMS` before it's unpacked, beside where it goes so the final rename
   never crosses file systems; one the sums don't name, or that doesn't match, is deleted and
   nothing is installed (`design/updates/plan.md`). Remote machines install and update over
@@ -295,7 +298,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   `~/.local/agentz.app` as Zed's script puts Zed: `agentz` linked from `~/.local/bin`, and its
   desktop entry in `~/.local/share/applications` pointing there.
 - **Installing on Windows** (`site/install.ps1`, `irm …/install.ps1 | iex`, or `& ([scriptblock]::Create((irm …/install.ps1))) --server`;
-  herdr's script): reads the release from GitHub's API (or `AGENTZ_RELEASES_URL`, as the
+  herdr's script): reads the release from GitHub's site as `install.sh` does (or `AGENTZ_RELEASES_URL`, as the
   server does, so the tests' fake release serves it), `AGENTZ_VERSION` as `install.sh`, and
   checks the download against `SHA256SUMS`. The app: the setup run with `/VERYSILENT
   /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER` (`/DIR` from `AGENTZ_APP_DIR`), naming where it

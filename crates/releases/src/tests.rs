@@ -16,7 +16,7 @@ fn release_with_server(checksums: Option<String>) -> FakeRelease {
     )
 }
 
-/// The latest release and a given version's are read from GitHub's API; the server is
+/// The latest release and a given version's are read from GitHub's site; the server is
 /// downloaded, checked against `SHA256SUMS`, unpacked over the destination and made runnable.
 #[tokio::test(flavor = "multi_thread")]
 async fn downloads_a_checked_server_from_a_release() -> Result<()> {
@@ -65,10 +65,10 @@ async fn downloads_a_checked_server_from_a_release() -> Result<()> {
         fake.requests(),
         [
             "/releases/latest",
-            "/releases/tags/v9.9.9",
-            "/releases/tags/v1.0.0",
-            "/download/SHA256SUMS",
-            "/download/agentz-server-aarch64-unknown-linux-musl.gz",
+            "/releases/download/v9.9.9/SHA256SUMS",
+            "/releases/download/v9.9.9/SHA256SUMS",
+            "/releases/download/v1.0.0/SHA256SUMS",
+            "/releases/download/v9.9.9/agentz-server-aarch64-unknown-linux-musl.gz",
         ]
     );
     Ok(())
@@ -145,12 +145,37 @@ async fn installs_nothing_that_fails_its_check() -> Result<()> {
             name: "SHA256SUMS".into(),
             url: "http://127.0.0.1:9/SHA256SUMS".into(),
         }],
+        checksums: None,
     };
     let error = download_server(&http, &unreachable, TARGET, &destination, &|_| {})
         .await
         .expect_err("can't be reached");
     assert_eq!(error.step, FailedStep::Download);
     assert_eq!(std::fs::read(&destination)?, b"the old server");
+    Ok(())
+}
+
+/// When the site refuses, as it would once rate limited, the release is read from GitHub's
+/// API, and downloads as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_the_api_when_the_site_refuses() -> Result<()> {
+    let fake = release_with_server(None);
+    fake.refuse_site();
+    let http = ReqwestClient::new();
+    let release = read_release(&http, fake.url(), None).await?;
+    assert_eq!(release.tag, "v9.9.9");
+    let directory = tempfile::tempdir()?;
+    let destination = directory.path().join("agentz-server");
+    download_server(&http, &release, TARGET, &destination, &|_| {}).await?;
+    assert_eq!(std::fs::read(&destination)?, SERVER);
+    assert_eq!(
+        fake.requests()[..2],
+        ["/releases/latest", "/api/releases/latest"]
+    );
+    assert_eq!(
+        api_url(GITHUB_RELEASES_URL),
+        "https://api.github.com/repos/ahrorbeksoft/agentZ"
+    );
     Ok(())
 }
 

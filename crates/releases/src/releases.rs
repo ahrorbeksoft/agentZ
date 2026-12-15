@@ -15,8 +15,10 @@ use http_client::{
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-/// GitHub's API for agentZ's repository, unauthenticated, as t3code reads its releases.
-pub const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/ahrorbeksoft/agentZ";
+/// agentZ's repository on GitHub. Releases are read from the site, as electron-updater reads
+/// t3code's: GitHub's API allows 60 unauthenticated requests an hour for each address, shared
+/// by everything behind it, and the update check failed with 403 once they ran out.
+pub const GITHUB_RELEASES_URL: &str = "https://github.com/ahrorbeksoft/agentZ";
 /// Names another place that answers as [`GITHUB_RELEASES_URL`] does, as tests serve a fake
 /// release from a local server.
 pub const RELEASES_URL_VARIABLE: &str = "AGENTZ_RELEASES_URL";
@@ -32,13 +34,17 @@ pub fn releases_url() -> String {
         .unwrap_or_else(|| GITHUB_RELEASES_URL.to_string())
 }
 
-/// A published release, as GitHub's API describes it.
+/// A published release: its tag and its assets, from its `SHA256SUMS` or GitHub's API.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Release {
     #[serde(rename = "tag_name")]
     pub tag: String,
     #[serde(default)]
     pub assets: Vec<Asset>,
+    /// The release's `SHA256SUMS`, once read for its assets, so a download doesn't read it
+    /// again.
+    #[serde(skip)]
+    pub checksums: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -81,14 +87,125 @@ pub fn server_asset_name(rust_target: &str) -> String {
 }
 
 /// The newest release, or the one of `version`. A draft or prerelease is never the latest.
+/// Read from the site first; GitHub's API, which is rate limited, only when the site fails.
 pub async fn read_release(
     http_client: &dyn HttpClient,
     releases_url: &str,
     version: Option<&str>,
 ) -> Result<Release> {
+    let site_error = match read_release_from_site(http_client, releases_url, version).await {
+        Ok(release) => return Ok(release),
+        Err(error) if error.is::<NoSuchRelease>() => return Err(error),
+        Err(error) => error,
+    };
+    log::warn!("reading agentZ's release from {releases_url}: {site_error:#}; trying the API");
+    read_release_from_api(http_client, &api_url(releases_url), version)
+        .await
+        .map_err(|api_error| anyhow!("{site_error:#}, and from GitHub's API: {api_error:#}"))
+}
+
+/// A version that was never released: a definite answer, which the API isn't asked to repeat.
+#[derive(Debug)]
+struct NoSuchRelease(String);
+
+impl std::fmt::Display for NoSuchRelease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "agentZ has no release {}", self.0)
+    }
+}
+
+impl std::error::Error for NoSuchRelease {}
+
+/// Where GitHub's API serves the repository at `releases_url`: `api.github.com/repos/…` for
+/// GitHub, `<url>/api` for anything else (a test's fake release).
+fn api_url(releases_url: &str) -> String {
+    match releases_url.strip_prefix("https://github.com/") {
+        Some(repository) => format!("https://api.github.com/repos/{repository}"),
+        None => format!("{releases_url}/api"),
+    }
+}
+
+/// The release as the site has it: `releases/latest` redirects to the newest release's tag,
+/// and its `SHA256SUMS` names every asset, which download from `releases/download/<tag>/`.
+async fn read_release_from_site(
+    http_client: &dyn HttpClient,
+    releases_url: &str,
+    version: Option<&str>,
+) -> Result<Release> {
+    let tag = match version {
+        Some(version) => tag(version),
+        None => latest_tag(http_client, releases_url).await?,
+    };
+    let download_url = |name: &str| format!("{releases_url}/releases/download/{tag}/{name}");
+    let checksums_url = download_url(CHECKSUMS_ASSET);
+    let checksums = match download_text(http_client, &checksums_url).await {
+        Ok(checksums) => checksums,
+        Err(error) if version.is_some() && error.is::<NotFound>() => {
+            return Err(NoSuchRelease(tag).into());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut assets: Vec<Asset> = checksums
+        .lines()
+        .filter_map(|line| {
+            let (_, name) = line.split_once(char::is_whitespace)?;
+            let name = name.trim_start();
+            let name = name.strip_prefix('*').unwrap_or(name);
+            (!name.is_empty()).then(|| Asset {
+                name: name.to_string(),
+                url: download_url(name),
+            })
+        })
+        .collect();
+    assets.push(Asset {
+        name: CHECKSUMS_ASSET.to_string(),
+        url: checksums_url,
+    });
+    Ok(Release {
+        tag,
+        assets,
+        checksums: Some(checksums),
+    })
+}
+
+/// The newest release's tag, from where the site's `releases/latest` redirects.
+async fn latest_tag(http_client: &dyn HttpClient, releases_url: &str) -> Result<String> {
+    let url = format!("{releases_url}/releases/latest");
+    let request = Request::builder()
+        .uri(&url)
+        .follow_redirects(RedirectPolicy::NoFollow)
+        .body(AsyncBody::empty())?;
+    let response = http_client
+        .send(request)
+        .await
+        .with_context(|| format!("reading {url}"))?;
+    anyhow::ensure!(
+        response.status().is_redirection(),
+        "reading {url}: {}",
+        response.status()
+    );
+    let location = response
+        .headers()
+        .get(http_client::http::header::LOCATION)
+        .and_then(|location| location.to_str().ok())
+        .with_context(|| format!("reading {url}: it leads nowhere"))?;
+    location
+        .rsplit_once("/releases/tag/")
+        .map(|(_, tag)| tag.trim_end_matches('/'))
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .with_context(|| format!("agentZ has no release yet ({url} leads to {location})"))
+}
+
+/// The release as GitHub's API describes it.
+async fn read_release_from_api(
+    http_client: &dyn HttpClient,
+    api_url: &str,
+    version: Option<&str>,
+) -> Result<Release> {
     let url = match version {
-        Some(version) => format!("{releases_url}/releases/tags/{}", tag(version)),
-        None => format!("{releases_url}/releases/latest"),
+        Some(version) => format!("{api_url}/releases/tags/{}", tag(version)),
+        None => format!("{api_url}/releases/latest"),
     };
     let request = Request::builder()
         .uri(&url)
@@ -102,7 +219,7 @@ pub async fn read_release(
     if response.status() == StatusCode::NOT_FOUND
         && let Some(version) = version
     {
-        anyhow::bail!("agentZ has no release {}", tag(version));
+        return Err(NoSuchRelease(tag(version)).into());
     }
     anyhow::ensure!(
         response.status().is_success(),
@@ -267,12 +384,17 @@ async fn download_checked(
     directory: &Path,
     on_step: &(dyn Fn(DownloadStep) + Send + Sync),
 ) -> Result<tempfile::NamedTempFile, DownloadError> {
-    let checksums = release
-        .asset(CHECKSUMS_ASSET)
-        .map_err(failed(FailedStep::Download))?;
-    let checksums = download_text(http_client, &checksums.url)
-        .await
-        .map_err(failed(FailedStep::Download))?;
+    let checksums = match &release.checksums {
+        Some(checksums) => checksums.clone(),
+        None => {
+            let checksums = release
+                .asset(CHECKSUMS_ASSET)
+                .map_err(failed(FailedStep::Download))?;
+            download_text(http_client, &checksums.url)
+                .await
+                .map_err(failed(FailedStep::Download))?
+        }
+    };
     let expected = checksum(&checksums, name)
         .ok_or_else(|| {
             anyhow!(
@@ -292,9 +414,15 @@ async fn download_checked(
         .with_context(|| format!("downloading {}", asset.url))
         .map_err(failed(FailedStep::Download))?;
     if !response.status().is_success() {
+        // A release read from its sums names assets that weren't uploaded.
+        let error = if response.status() == StatusCode::NOT_FOUND {
+            anyhow!("agentZ {} has no {name}", release.tag)
+        } else {
+            anyhow!("downloading {}: {}", asset.url, response.status())
+        };
         return Err(DownloadError {
             step: FailedStep::Download,
-            error: anyhow!("downloading {}: {}", asset.url, response.status()),
+            error,
         });
     }
     let total = response
@@ -350,11 +478,26 @@ fn async_file(file: &tempfile::NamedTempFile) -> Result<async_fs::File, Download
         .map_err(failed(FailedStep::Install))
 }
 
+/// A download that isn't there, told apart so a release that doesn't exist can say so.
+#[derive(Debug)]
+struct NotFound(String);
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "downloading {}: 404 Not Found", self.0)
+    }
+}
+
+impl std::error::Error for NotFound {}
+
 async fn download_text(http_client: &dyn HttpClient, url: &str) -> Result<String> {
     let mut response = http_client
         .get(url, AsyncBody::empty(), true)
         .await
         .with_context(|| format!("downloading {url}"))?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Err(NotFound(url.to_string()).into());
+    }
     anyhow::ensure!(
         response.status().is_success(),
         "downloading {url}: {}",

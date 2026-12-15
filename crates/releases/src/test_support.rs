@@ -1,5 +1,5 @@
-//! A fake release served over HTTP from this machine, answering as GitHub's API and downloads
-//! do, so tests never reach GitHub.
+//! A fake release served over HTTP from this machine, answering as GitHub's site, downloads
+//! and API (under `/api`) do, so tests never reach GitHub.
 
 #![allow(
     clippy::disallowed_methods,
@@ -20,6 +20,24 @@ pub struct FakeRelease {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
     stopped: Arc<AtomicBool>,
+    site_refuses: Arc<AtomicBool>,
+}
+
+/// An answer: its status, its `Location` when it redirects, and its body.
+struct Answer {
+    status: &'static str,
+    location: Option<String>,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn ok(body: Vec<u8>) -> Self {
+        Self {
+            status: "200 OK",
+            location: None,
+            body,
+        }
+    }
 }
 
 impl FakeRelease {
@@ -37,41 +55,60 @@ impl FakeRelease {
         });
         let mut files: Vec<(String, Vec<u8>)> = assets;
         files.push(("SHA256SUMS".to_string(), checksums.into_bytes()));
+        let tag = format!("v{version}");
+        let download_url = |name: &str| format!("{url}/releases/download/{tag}/{name}");
         let release = serde_json::json!({
-            "tag_name": format!("v{version}"),
+            "tag_name": tag,
             "assets": files
                 .iter()
                 .map(|(name, _)| serde_json::json!({
                     "name": name,
-                    "browser_download_url": format!("{url}/download/{name}"),
+                    "browser_download_url": download_url(name),
                 }))
                 .collect::<Vec<_>>(),
         })
         .to_string()
         .into_bytes();
         let mut routes = vec![
-            ("/releases/latest".to_string(), release.clone()),
-            (format!("/releases/tags/v{version}"), release),
+            (
+                "/releases/latest".to_string(),
+                Answer {
+                    status: "302 Found",
+                    location: Some(format!("{url}/releases/tag/{tag}")),
+                    body: Vec::new(),
+                },
+            ),
+            (
+                "/api/releases/latest".to_string(),
+                Answer::ok(release.clone()),
+            ),
+            (format!("/api/releases/tags/{tag}"), Answer::ok(release)),
         ];
-        routes.extend(
-            files
-                .into_iter()
-                .map(|(name, bytes)| (format!("/download/{name}"), bytes)),
-        );
+        routes.extend(files.into_iter().map(|(name, bytes)| {
+            (
+                format!("/releases/download/{tag}/{name}"),
+                Answer::ok(bytes),
+            )
+        }));
         let routes = Arc::new(routes);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
+        let site_refuses = Arc::new(AtomicBool::new(false));
         listener.set_nonblocking(true).expect("doesn't block");
         std::thread::spawn({
             let requests = requests.clone();
             let stopped = stopped.clone();
+            let site_refuses = site_refuses.clone();
             move || {
                 while !stopped.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let routes = routes.clone();
                             let requests = requests.clone();
-                            std::thread::spawn(move || answer(stream, &routes, &requests));
+                            let site_refuses = site_refuses.load(Ordering::Relaxed);
+                            std::thread::spawn(move || {
+                                answer(stream, &routes, &requests, site_refuses)
+                            });
                         }
                         Err(_) => std::thread::sleep(Duration::from_millis(5)),
                     }
@@ -82,10 +119,16 @@ impl FakeRelease {
             url,
             requests,
             stopped,
+            site_refuses,
         }
     }
 
-    /// What answers as GitHub's API for the repository does.
+    /// Has the site's `releases/latest` answer 403 from now on, so the API is asked instead.
+    pub fn refuse_site(&self) {
+        self.site_refuses.store(true, Ordering::Relaxed);
+    }
+
+    /// What answers as the repository's page on GitHub does.
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -105,7 +148,12 @@ impl Drop for FakeRelease {
     }
 }
 
-fn answer(stream: TcpStream, routes: &[(String, Vec<u8>)], requests: &Mutex<Vec<String>>) {
+fn answer(
+    stream: TcpStream,
+    routes: &[(String, Answer)],
+    requests: &Mutex<Vec<String>>,
+    site_refuses: bool,
+) {
     stream.set_nonblocking(false).ok();
     let mut reader = BufReader::new(&stream);
     let mut request_line = String::new();
@@ -128,13 +176,34 @@ fn answer(stream: TcpStream, routes: &[(String, Vec<u8>)], requests: &Mutex<Vec<
     if let Ok(mut requests) = requests.lock() {
         requests.push(path.clone());
     }
-    let (status, body) = match routes.iter().find(|(route, _)| *route == path) {
-        Some((_, body)) => ("200 OK", body.as_slice()),
-        None => ("404 Not Found", &b"Not Found"[..]),
+    let refused = Answer {
+        status: "403 Forbidden",
+        location: None,
+        body: b"Forbidden".to_vec(),
     };
+    let not_found = Answer {
+        status: "404 Not Found",
+        location: None,
+        body: b"Not Found".to_vec(),
+    };
+    let answer = if site_refuses && path == "/releases/latest" {
+        &refused
+    } else {
+        routes
+            .iter()
+            .find(|(route, _)| *route == path)
+            .map_or(&not_found, |(_, answer)| answer)
+    };
+    let body = answer.body.as_slice();
+    let location = answer
+        .location
+        .as_ref()
+        .map(|location| format!("Location: {location}\r\n"))
+        .unwrap_or_default();
     let mut stream = &stream;
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        answer.status,
         body.len()
     );
     stream
