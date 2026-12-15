@@ -86,12 +86,13 @@ fn dictation_settings(
 fn dictation_rows_write_their_settings(cx: &mut TestAppContext) {
     let models = tempfile::tempdir().expect("temporary directory");
     let (page, cx) = open_dictation(models.path(), cx);
-    // The nav lists Dictation only where the app can record.
+    // Every app can record, so the nav lists Dictation everywhere; only the Mac's and the
+    // browser's ask for the microphone.
+    assert!(cx.debug_bounds("settings-nav-dictation").is_some());
     assert_eq!(
-        cx.debug_bounds("settings-nav-dictation").is_some(),
+        cx.debug_bounds("dictation-microphone-granted").is_some(),
         cfg!(target_os = "macos")
     );
-    assert!(cx.debug_bounds("dictation-microphone-granted").is_some());
 
     click_dropdown_item("dictation-finish", "Send it", cx);
     assert_eq!(dictation_settings(&page, cx).finish, DictationFinish::Send);

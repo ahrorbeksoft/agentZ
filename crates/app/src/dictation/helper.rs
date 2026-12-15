@@ -2,6 +2,8 @@
 //! macOS): finding it beside the app, asking it once for the microphones and their permission,
 //! and running a recording with it, whose JSON lines arrive as [`HelperEvent`]s and go on to
 //! the session as [`SourceEvent`]s. The helper only records; the app recognizes its audio.
+//! Linux and Windows record through cpal ([`super::microphone`]), unless a test gives them a
+//! fake helper.
 
 use std::path::Path;
 use std::process::Stdio;

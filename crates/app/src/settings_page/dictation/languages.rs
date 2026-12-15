@@ -94,8 +94,10 @@ impl SettingsPage {
             vec![auto_detect],
             if cfg!(target_family = "wasm") {
                 "Speech is recognized in this browser with Telegram's tinyasr models, kept by the browser."
-            } else {
+            } else if cfg!(target_os = "macos") {
                 "Speech is recognized on this Mac with Telegram's tinyasr models."
+            } else {
+                "Speech is recognized on this computer with Telegram's tinyasr models."
             },
             cx,
         )];

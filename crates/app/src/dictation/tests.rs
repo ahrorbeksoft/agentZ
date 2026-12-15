@@ -410,3 +410,41 @@ fn a_helper_that_stops_without_a_word_is_an_error() {
         ));
     });
 }
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_microphone_is_resampled_to_16_khz_across_blocks() {
+    use super::microphone::Resampler;
+
+    // 48 kHz takes every third sample, wherever the blocks split.
+    let ramp: Vec<f32> = (0..96).map(|sample| sample as f32).collect();
+    let mut resampler = Resampler::new(48_000.);
+    let mut output = resampler.push(&ramp[..50]);
+    output.extend(resampler.push(&ramp[50..]));
+    let expected: Vec<f32> = (0..32).map(|sample| (sample * 3) as f32 - 1.).collect();
+    assert_eq!(output[1..], expected[1..]);
+    assert_eq!(output.len(), 32);
+
+    // 44.1 kHz interpolates between samples, at 16,000 of them a second.
+    let mut resampler = Resampler::new(44_100.);
+    let second = vec![0.5; 44_100];
+    let total: usize = second
+        .chunks(441)
+        .map(|block| resampler.push(block).len())
+        .sum();
+    // 44,100 / 16,000 isn't exact in binary, so the last sample may fall either side.
+    assert!((15_999..=16_001).contains(&total), "{total}");
+    assert!(resampler.push(&[]).is_empty());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn the_microphones_level_fills_with_speech() {
+    use super::microphone::level;
+
+    assert_eq!(level(&[]), 0.);
+    assert_eq!(level(&[0.; 160]), 0.);
+    assert_eq!(level(&[1.; 160]), 1.);
+    let quiet = level(&[0.01; 160]);
+    assert!((quiet - 0.16).abs() < 0.001, "{quiet}");
+}

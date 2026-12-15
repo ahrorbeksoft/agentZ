@@ -83,6 +83,13 @@ smol.workspace = true
 speech = { workspace = true, features = ["native"] }
 tokio = { workspace = true, features = ["fs", "process", "time"] }
 
+# Dictation's microphone on Linux and Windows (`dictation/microphone.rs`), opened as Zed's
+# `audio` crate opens it; the Mac records with its helper and the browser by itself. The system's
+# languages stand in for the keyboard's there.
+[target.'cfg(all(not(target_os = "macos"), not(target_family = "wasm")))'.dependencies]
+cpal.workspace = true
+sys-locale.workspace = true
+
 # The web app (design/network-access, "The browser"): GPUI's web platform, single-threaded so
 # the page needs no cross-origin isolation, and the browser's storage.
 [target.'cfg(target_family = "wasm")'.dependencies]

@@ -63,12 +63,10 @@ pub(super) struct ProjectPage {
     pub(super) project: Project,
 }
 
-/// Whether the page is listed here: Permissions is macOS's alone, and Dictation the Mac's and
-/// the browser's, which can record.
+/// Whether the page is listed here: Permissions is macOS's alone.
 pub(super) fn is_listed(section: Section) -> bool {
     match section {
         Section::Permissions => cfg!(target_os = "macos"),
-        Section::Dictation => cfg!(any(target_os = "macos", target_family = "wasm")),
         _ => true,
     }
 }

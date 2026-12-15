@@ -198,7 +198,7 @@ Your threads and settings stay in `~/Library/Application Support/agentZ/` on a M
 Needs Rust (the version in `rust-toolchain.toml` installs itself through rustup). On Linux, also a
 C toolchain and the libraries GPUI builds against; on Debian and Ubuntu: `build-essential cmake
 clang libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev
-libzstd-dev`.
+libzstd-dev libasound2-dev`.
 
 ```sh
 cargo build                       # the app (target/debug/agentz) and agentz-server

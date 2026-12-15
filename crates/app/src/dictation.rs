@@ -1,7 +1,7 @@
 //! Dictation in the composer (`design/dictation-2`): recording the microphone and knowing
-//! whether the app can. The desktop app records with its helper, `agentz-dictation`
-//! ([`helper`], macOS only), and the web app with the browser's microphone ([`web`]); both
-//! hand the session the same [`SourceEvent`]s. The app recognizes the audio with tinyasr
+//! whether the app can. The Mac app records with its helper, `agentz-dictation` ([`helper`]),
+//! the Linux and Windows apps through cpal ([`microphone`]), and the web app with the
+//! browser's microphone ([`web`]); each hands the session the same [`SourceEvent`]s. The app recognizes the audio with tinyasr
 //! ([`models`]: on its own threads natively, in a worker in the browser), the app-wide
 //! [`session`] puts the words in the composer ([`insertion`]), and [`cleanup`] has a CLI tidy
 //! them. The composer's side is `agent_view/dictation.rs`.
@@ -10,6 +10,8 @@ pub mod cleanup;
 #[cfg(not(target_family = "wasm"))]
 pub mod helper;
 pub mod insertion;
+#[cfg(all(not(target_os = "macos"), not(target_family = "wasm")))]
+pub mod microphone;
 pub mod models;
 pub mod session;
 #[cfg(test)]
@@ -19,6 +21,8 @@ mod web;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(target_family = "wasm"))]
+use anyhow::Context as _;
 use anyhow::Result;
 use futures::channel::mpsc::UnboundedSender;
 #[cfg(not(target_family = "wasm"))]
@@ -149,37 +153,63 @@ pub enum ErrorAction {
 /// A recording under way. Dropping it cancels it.
 pub struct Recording {
     #[cfg(not(target_family = "wasm"))]
-    input: helper::HelperInput,
+    input: NativeInput,
     #[cfg(target_family = "wasm")]
     recording: web::WebRecording,
+}
+
+/// The desktop app's recorder: the helper on a Mac (and in tests, which fake it), the
+/// microphone through cpal elsewhere.
+#[cfg(not(target_family = "wasm"))]
+enum NativeInput {
+    Helper(helper::HelperInput),
+    #[cfg(not(target_os = "macos"))]
+    Microphone(microphone::MicrophoneInput),
 }
 
 impl Recording {
     /// The microphone goes off once what it heard is sent.
     pub fn stop(&mut self, cx: &App) {
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(write) = self.input.send("stop") {
-            cx.background_spawn(write).detach();
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = cx;
-            self.recording.stop();
-        }
+        self.send(Command::Stop, cx);
     }
 
     /// The microphone goes off at once.
     pub fn cancel(&mut self, cx: &App) {
+        self.send(Command::Cancel, cx);
+    }
+
+    fn send(&mut self, command: Command, cx: &App) {
         #[cfg(not(target_family = "wasm"))]
-        if let Some(cancel) = self.input.send("cancel") {
-            cx.background_spawn(cancel).detach();
+        match &mut self.input {
+            NativeInput::Helper(input) => {
+                let word = match command {
+                    Command::Stop => "stop",
+                    Command::Cancel => "cancel",
+                };
+                if let Some(write) = input.send(word) {
+                    cx.background_spawn(write).detach();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            NativeInput::Microphone(input) => match command {
+                Command::Stop => input.stop(),
+                Command::Cancel => input.cancel(),
+            },
         }
         #[cfg(target_family = "wasm")]
         {
             let _ = cx;
-            self.recording.cancel();
+            match command {
+                Command::Stop => self.recording.stop(),
+                Command::Cancel => self.recording.cancel(),
+            }
         }
     }
+}
+
+enum Command {
+    Stop,
+    Cancel,
 }
 
 /// Records from `microphone` (`None` for the automatic choice); what it tells goes to
@@ -191,9 +221,17 @@ pub fn record(
 ) -> Result<Recording> {
     #[cfg(not(target_family = "wasm"))]
     {
-        let helper = self::helper_path(cx).ok_or_else(|| anyhow::anyhow!("no dictation helper"))?;
-        let options = helper::ListenOptions { microphone };
-        let input = helper::record(&helper, &options, events, cx.background_executor().clone())?;
+        let input = match self::helper_path(cx) {
+            Some(helper) => {
+                let options = helper::ListenOptions { microphone };
+                let executor = cx.background_executor().clone();
+                NativeInput::Helper(helper::record(&helper, &options, events, executor)?)
+            }
+            #[cfg(target_os = "macos")]
+            None => anyhow::bail!("no dictation helper"),
+            #[cfg(not(target_os = "macos"))]
+            None => NativeInput::Microphone(microphone::record(microphone, events)?),
+        };
         Ok(Recording { input })
     }
     #[cfg(target_family = "wasm")]
@@ -269,7 +307,7 @@ pub(crate) fn note_permission_error(code: ErrorCode, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Where the helper is, once [`init`] found it.
+/// Where the helper is, once [`init`] found it (only the Mac app has one; tests give one too).
 #[cfg(not(target_family = "wasm"))]
 pub fn helper_path(cx: &App) -> Option<std::path::PathBuf> {
     cx.try_global::<DictationSupport>()
@@ -323,7 +361,37 @@ pub fn init(cx: &mut App) {
         .detach();
     }
     #[cfg(all(not(target_os = "macos"), not(target_family = "wasm")))]
-    set_support(Support::Unavailable, cx);
+    probe_microphones(cx);
+}
+
+/// Linux and Windows record in the app, so dictation is there wherever cpal finds the audio
+/// system; whether a microphone is plugged in shows once it starts.
+#[cfg(all(not(target_os = "macos"), not(target_family = "wasm")))]
+fn probe_microphones(cx: &mut App) {
+    // A test's app has no audio system to ask; tests set the support they need.
+    if cfg!(test) {
+        set_support(Support::Unavailable, cx);
+        return;
+    }
+    let probe = cx.background_spawn(async { microphone::probe() });
+    cx.spawn(async move |cx| {
+        let probed = probe.await;
+        cx.update(|cx| match probed {
+            Ok(inventory) => {
+                cx.set_global(DictationSupport {
+                    support: Support::Available,
+                    helper: None,
+                    inventory,
+                });
+                cx.refresh_windows();
+            }
+            Err(error) => {
+                log::info!("dictation is unavailable: {error:#}");
+                set_support(Support::Unavailable, cx);
+            }
+        })
+    })
+    .detach();
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -357,16 +425,27 @@ pub(crate) fn probed(inventory: Inventory, cx: &mut App) {
 pub(crate) fn probe_again(cx: &mut App) {
     #[cfg(not(target_family = "wasm"))]
     {
-        let Some(helper) = helper_path(cx) else {
-            return;
-        };
         let executor = cx.background_executor().clone();
-        cx.spawn(
-            async move |cx| match helper::probe(&helper, executor).await {
-                Ok(inventory) => cx.update(|cx| probed(inventory, cx)),
-                Err(error) => log::info!("couldn't ask the dictation helper again: {error:#}"),
-            },
-        )
+        let probe = match helper_path(cx) {
+            Some(helper) => cx.background_spawn(async move {
+                helper::probe(&helper, executor)
+                    .await
+                    .context("asking the dictation helper again")
+            }),
+            #[cfg(target_os = "macos")]
+            None => return,
+            // A test's app has no audio system to ask.
+            #[cfg(not(target_os = "macos"))]
+            None if cfg!(test) => return,
+            #[cfg(not(target_os = "macos"))]
+            None => cx.background_spawn(async {
+                microphone::probe().context("listing the microphones again")
+            }),
+        };
+        cx.spawn(async move |cx| match probe.await {
+            Ok(inventory) => cx.update(|cx| probed(inventory, cx)),
+            Err(error) => log::info!("{error:#}"),
+        })
         .detach();
     }
     #[cfg(target_family = "wasm")]

@@ -25,7 +25,7 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-          libx11-xcb-dev libfontconfig-dev libzstd-dev
+          libx11-xcb-dev libfontconfig-dev libzstd-dev libasound2-dev
     - name: Install Rust
       shell: bash
       run: |

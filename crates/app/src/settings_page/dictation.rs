@@ -193,6 +193,10 @@ impl SettingsPage {
             cx,
         ));
         sections.push(self.render_dictation_cleanup(&settings, window, cx));
+        // Linux doesn't ask apps for the microphone, and Windows' switch has no answer to read.
+        if !cfg!(any(target_os = "macos", target_family = "wasm")) {
+            return sections;
+        }
         sections.push(render_section(
             "Permission",
             vec![render_row(
@@ -430,8 +434,10 @@ impl SettingsPage {
             "Microphone",
             if cfg!(target_family = "wasm") {
                 "Automatic uses the browser's default input."
-            } else {
+            } else if cfg!(target_os = "macos") {
                 "Automatic follows the system input, avoiding a Bluetooth microphone when another input is there."
+            } else {
+                "Automatic uses the system's default input."
             },
             div()
                 .debug_selector(|| "dictation-microphone".to_string())

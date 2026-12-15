@@ -1754,19 +1754,27 @@ touch device), the shell shows its own chrome and the thread view its compact la
 
 ### Dictation
 
-Voice input in the composer (`design/dictation-2`), on macOS and in the web app, follows
+Voice input in the composer (`design/dictation-2`), in every app (macOS, Linux, Windows and the
+web), follows
 t3code's composer UX, Dictator's microphone handling and Telegram Android's recognition:
 Telegram's own tinyasr (speech) and tinylid (which language) run in the app, as Telegram's
 `DictationRecognizer` runs them. It comes from Ovoz (`~/projects/dictation`), without what
 works in other apps. Nothing of it runs in the server but clean-up.
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
-  `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
+  `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
   compiled by `crates/app/build.rs` as `agentz-dictation` beside the app) only records: it
   has the microphone, its permission, the device choice and the level meter, and streams
   16 kHz mono audio as JSON lines, with the keyboard's languages first. It relaunches itself
-  disclaimed so its embedded microphone usage description is the one macOS checks. In the
-  browser, `getUserMedia` records and the page resamples to 16 kHz.
+  disclaimed so its embedded microphone usage description is the one macOS checks. On Linux
+  and Windows the app records itself through cpal, opened as Zed's `audio` crate opens it
+  (ALSA on Linux, so building needs `libasound2-dev`; WASAPI on Windows), on a thread of its
+  own: mixed to mono and resampled to 16 kHz as the browser does, sent ten times a second with
+  its level, with the system's languages (`sys-locale`) in place of the keyboard's. Neither
+  asks apps for the microphone, so Settings › Dictation has no Permission section there, and
+  a missing or refused microphone shows as "Mic failed" with cpal's reason. Tests that set a
+  helper record with it there too, so the composer's tests run everywhere. In the browser,
+  `getUserMedia` records and the page resamples to 16 kHz.
 - **Recognition** (`crates/speech`): `dictation.rs` is Telegram's live dictation on its own
   threads (`dictation-asr`, at most four recognizer threads on the performance cores, and
   `dictation-lid`), behind the `native` feature. `step.rs` is the same dictation driven one
