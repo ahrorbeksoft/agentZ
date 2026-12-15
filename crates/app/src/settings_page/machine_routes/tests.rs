@@ -71,6 +71,7 @@ fn machines(devbox_id: Option<&str>, cx: &mut App) -> (Entity<ServerClient>, Ent
                     enabled: true,
                     machine_id: devbox_id.map(Into::into),
                     addresses: Vec::new(),
+                    ..MachineProfile::default()
                 }]
             },
             cx,
@@ -90,7 +91,7 @@ fn open_machines(cx: &mut TestAppContext) -> (Entity<SettingsPage>, &mut VisualT
 }
 
 #[gpui::test]
-fn a_machine_row_names_its_route_and_lists_every_route_on_hover(cx: &mut TestAppContext) {
+fn a_machine_row_names_its_route_and_opens_its_routes(cx: &mut TestAppContext) {
     let (_, devbox) = cx.update(|cx| machines(None, cx));
     devbox.update(cx, |client, cx| {
         client.set_routes_for_test(
@@ -126,19 +127,90 @@ fn a_machine_row_names_its_route_and_lists_every_route_on_hover(cx: &mut TestApp
     assert_eq!(round_trip_text(Duration::from_micros(300)), "<1 ms");
 
     let (_, cx) = open_machines(cx);
-    let line = cx
-        .debug_bounds("machine-route-remote-1")
-        .expect("devbox1's line names its route");
-    // This Mac has only its socket, so nothing to hover.
-    assert!(cx.debug_bounds("machine-route-local").is_none());
-    assert!(cx.debug_bounds("machine-routes").is_none());
-    cx.simulate_mouse_move(line.center(), None, gpui::Modifiers::none());
-    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(cx.debug_bounds("machine-route-remote-1").is_some());
+    // This Mac has only its socket, so no routes to open.
+    assert!(cx.debug_bounds("machine-routes-button-local").is_none());
+    assert!(cx.debug_bounds("machine-routes-list-1").is_none());
+    let button = cx
+        .debug_bounds("machine-routes-button-remote-1")
+        .expect("devbox1's line ends with its routes");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("machine-routes").is_some(),
-        "hovering lists every route"
+    assert!(cx.debug_bounds("machine-routes-list-1").is_some());
+    assert!(cx.debug_bounds("machine-1-route-0").is_some());
+    assert!(cx.debug_bounds("machine-1-route-1").is_some());
+    assert!(cx.debug_bounds("machine-routes-foot-1").is_some());
+    // It stays open until closed.
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("machine-routes-list-1").is_none());
+}
+
+#[gpui::test]
+fn a_route_is_held_or_switched_off_from_its_line(cx: &mut TestAppContext) {
+    let (_, devbox) = cx.update(|cx| machines(None, cx));
+    devbox.update(cx, |client, cx| {
+        client.set_routes_for_test(
+            vec![FoundRoute {
+                route: this_network(),
+                fingerprint: "ab".repeat(32),
+            }],
+            Some(this_network()),
+            vec![(this_network(), true, Some(Duration::from_millis(3)))],
+            cx,
+        )
+    });
+    let (_, cx) = open_machines(cx);
+    let button = cx
+        .debug_bounds("machine-routes-button-remote-1")
+        .expect("routes button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let profile = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| AppSettingsStore::global(cx).read(cx).settings().machines[0].clone())
+    };
+
+    // Use Only This on SSH holds the machine on it.
+    let pin = cx.debug_bounds("machine-1-route-1-pin").expect("SSH's pin");
+    cx.simulate_click(pin.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        profile(cx).pinned_route.map(|route| route.kind),
+        Some(RouteKind::Ssh)
     );
+    let pinned = devbox.read_with(cx, |client, _| {
+        client
+            .routes()
+            .into_iter()
+            .map(|status| status.is_pinned)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(pinned, [false, true]);
+    // A pin is the machine's own: its list says so, and Reset follows every machine again.
+    assert!(devbox.read_with(cx, |client, _| client.has_own_route_order()));
+
+    // Switching this network off keeps it listed, off.
+    let switch = cx
+        .debug_bounds("machine-1-route-0-switch")
+        .expect("this network's switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        profile(cx)
+            .routes_off
+            .iter()
+            .map(|route| route.kind)
+            .collect::<Vec<_>>(),
+        [RouteKind::ThisNetwork]
+    );
+    let off = devbox.read_with(cx, |client, _| {
+        client
+            .routes()
+            .into_iter()
+            .map(|status| status.is_off)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(off, [true, false]);
 }
 
 #[gpui::test]

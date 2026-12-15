@@ -69,8 +69,7 @@ impl Machines {
                 }
             };
             client.update(cx, |client, _| {
-                client.set_machine_id(profile.machine_id.clone());
-                client.set_saved_addresses(&profile.addresses);
+                client.set_machine_id(profile.machine_id.clone())
             });
         }
         // Saved order, after this Mac.
@@ -92,8 +91,60 @@ impl Machines {
         self.sync_found(cx);
     }
 
+    /// Gives each machine its routes' settings from its profile: where it was paired and
+    /// learned, its order, the route held and those switched off (`design/connections`).
+    fn sync_route_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        let route_order = settings.route_order.clone();
+        let profiles = settings.machines.clone();
+        for client in self.clients.clone() {
+            let MachineId::Remote(id) = client.read(cx).machine() else {
+                continue;
+            };
+            if let Some(profile) = profiles.iter().find(|profile| profile.id == id) {
+                client.update(cx, |client, cx| {
+                    client.set_route_settings(profile, &route_order, cx)
+                });
+            }
+        }
+    }
+
+    /// Keeps where a machine's server said it listens as its learned routes
+    /// (`design/connections`, topic 7 D), less where it was paired.
+    pub(super) fn keep_learned_addresses(
+        &mut self,
+        machine: MachineId,
+        addresses: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let MachineId::Remote(id) = machine else {
+            return;
+        };
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            let Some(profile) = store.settings().machines.iter().find(|p| p.id == id) else {
+                return;
+            };
+            let learned: Vec<String> = addresses
+                .into_iter()
+                .filter(|address| !profile.addresses.contains(address))
+                .collect();
+            if profile.learned_addresses == learned {
+                return;
+            }
+            store.update(
+                |settings| {
+                    if let Some(profile) = settings.machines.iter_mut().find(|p| p.id == id) {
+                        profile.learned_addresses = learned;
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
     /// What each server is told of the app's state, as it changes and as it connects.
     pub(super) fn sync_servers(&mut self, cx: &mut Context<Self>) {
+        self.sync_route_settings(cx);
         self.sync_peers(cx);
         self.sync_shared_settings(cx);
         self.sync_page_theme(cx);

@@ -263,6 +263,10 @@ pub struct SettingsPage {
     search: search::SearchState,
     /// Machines whose server is being updated, so a second click doesn't restart it midway.
     updating: HashSet<MachineId>,
+    /// Machines whose routes are open under their row in Settings › Machines.
+    open_routes: HashSet<MachineId>,
+    /// Machines whose route changes show under their routes.
+    open_route_logs: HashSet<MachineId>,
     /// This Mac's boot service, General's Keep running.
     keep_running: crate::boot_service::KeepRunning,
     /// This computer's terminals' shell, General's Shell (on Windows).
@@ -420,6 +424,8 @@ impl SettingsPage {
             search_input,
             search: search::SearchState::default(),
             updating: Default::default(),
+            open_routes: Default::default(),
+            open_route_logs: Default::default(),
             keep_running: Default::default(),
             shell: Default::default(),
             agents_page: AgentsPage::Installed,

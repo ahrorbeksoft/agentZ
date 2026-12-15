@@ -51,6 +51,7 @@ mod bare_update;
 mod connection;
 mod machine_load;
 pub(crate) mod network;
+mod route_control;
 mod routes;
 #[cfg(not(target_family = "wasm"))]
 mod server_binary;
@@ -64,7 +65,7 @@ use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use network::{keep_token, this_mac_name};
-pub use routes::{FoundRoute, RouteStatus, route_icon, route_mark};
+pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
 use session_state::panes;
@@ -173,6 +174,9 @@ pub enum ServerClientEvent {
     },
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,
+    /// Where the machine's server said it listens, to keep as its routes
+    /// (`design/connections`, topic 7 D).
+    LearnedAddresses(Vec<String>),
 }
 
 pub struct ServerClient {
@@ -755,7 +759,7 @@ impl ServerClient {
         }
         // Home again after the Mac slept elsewhere: a better route may answer now.
         if let Some(probe_now) = &self.routes.probe_now {
-            probe_now.unbounded_send(()).ok();
+            probe_now.unbounded_send(false).ok();
         }
         if let Some(retry_now) = self.retry_now.take() {
             retry_now.send(Retry::Woke).ok();

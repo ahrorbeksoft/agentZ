@@ -4,6 +4,8 @@
 //! on a lower one, the app tries the higher ones again now and then, and moves up to the first
 //! that connects. What connects is the caller's: here is only the order and the deadlines.
 //! A browser reaches a machine at the one address it paired with, so it takes only the types.
+//! The order is the user's (design/connections, topics 3 C and 4 B): a default for every
+//! machine, which a machine's own replaces; [`ordered_by`] sorts by it.
 
 #[cfg(not(target_family = "wasm"))]
 use std::future::Future;
@@ -12,8 +14,11 @@ use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use anyhow::{Result, anyhow};
 
-/// How a route reaches the machine, in the order they're tried.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// How a route reaches the machine, in the order they're tried by default.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum RouteKind {
     /// The server's socket, on this machine.
     Local,
@@ -25,6 +30,15 @@ pub enum RouteKind {
 }
 
 impl RouteKind {
+    /// The order every machine's routes are tried in until it's changed. The socket isn't in
+    /// it: it's this Mac's only route.
+    pub const DEFAULT_ORDER: [RouteKind; 4] = [
+        RouteKind::ThisNetwork,
+        RouteKind::Tailscale,
+        RouteKind::Relay,
+        RouteKind::Ssh,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             RouteKind::Local => "Local",
@@ -76,13 +90,40 @@ impl Route {
     }
 }
 
-/// The routes in the order they're tried, each address once.
-pub fn ordered(mut routes: Vec<Route>) -> Vec<Route> {
+/// The routes in the default order, each address once.
+pub fn ordered(routes: Vec<Route>) -> Vec<Route> {
+    ordered_by(routes, &RouteKind::DEFAULT_ORDER)
+}
+
+/// The routes with their kinds in `order` (kinds it leaves out after, in the default order;
+/// the socket always first), each address once.
+pub fn ordered_by(mut routes: Vec<Route>, order: &[RouteKind]) -> Vec<Route> {
+    let rank = |kind: RouteKind| -> (usize, RouteKind) {
+        if kind == RouteKind::Local {
+            return (0, kind);
+        }
+        let position = order
+            .iter()
+            .position(|ordered| *ordered == kind)
+            .unwrap_or(order.len());
+        (1 + position, kind)
+    };
     // Stable, so routes of a kind keep the order they were found in.
-    routes.sort_by_key(|route| route.kind);
+    routes.sort_by_key(|route| rank(route.kind));
     let mut seen = std::collections::HashSet::new();
     routes.retain(|route| seen.insert((route.kind, route.address.clone())));
     routes
+}
+
+/// An order with every kind once: `order`'s first, then the rest in the default order.
+pub fn complete_order(order: &[RouteKind]) -> Vec<RouteKind> {
+    let mut complete: Vec<RouteKind> = Vec::new();
+    for kind in order.iter().chain(RouteKind::DEFAULT_ORDER.iter()) {
+        if *kind != RouteKind::Local && !complete.contains(kind) {
+            complete.push(*kind);
+        }
+    }
+    complete
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -205,6 +246,27 @@ mod tests {
                 RouteKind::Tailscale,
                 RouteKind::Relay,
                 RouteKind::Ssh,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chosen_order_puts_ssh_first() {
+        let kinds: Vec<RouteKind> = ordered_by(routes(), &[RouteKind::Ssh, RouteKind::Tailscale])
+            .into_iter()
+            .map(|route| route.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [RouteKind::Ssh, RouteKind::Tailscale, RouteKind::ThisNetwork]
+        );
+        assert_eq!(
+            complete_order(&[RouteKind::Ssh, RouteKind::Ssh]),
+            [
+                RouteKind::Ssh,
+                RouteKind::ThisNetwork,
+                RouteKind::Tailscale,
+                RouteKind::Relay,
             ]
         );
     }

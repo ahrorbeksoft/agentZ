@@ -10,7 +10,7 @@ mod native;
 use std::time::Duration;
 
 use agentz_client::Connection;
-use agentz_client::routes::Route;
+use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
 use agentz_protocol::{Event, Request, Response};
@@ -65,6 +65,7 @@ impl ServerClient {
         self.network.reconnected();
         self.send_network_watch(cx);
         self.ask_for_device_token(cx);
+        self.learn_routes(cx);
         self.refresh_editors(cx);
         let threads: Vec<_> = self
             .threads
@@ -293,6 +294,20 @@ impl ServerClient {
     }
 }
 
+/// A ping that's answered within [`PING_TIMEOUT`], or not.
+fn ping_within(connection: &Connection, cx: &mut AsyncApp) -> Fuse<LocalBoxFuture<'static, bool>> {
+    let answer = connection.request(Request::Ping);
+    let timeout = cx.background_executor().timer(PING_TIMEOUT);
+    async move {
+        futures::select_biased! {
+            answer = answer.fuse() => answer.is_ok(),
+            _ = timeout.fuse() => false,
+        }
+    }
+    .boxed_local()
+    .fuse()
+}
+
 /// How often, while connected, the round trip is measured and the routes above the one in
 /// use are tried (t3code moves back up as a route answers).
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
@@ -308,12 +323,24 @@ pub(super) struct Connected {
     pub(super) install_over: Option<InstallOver>,
 }
 
+/// What one route did when tried while connected.
+pub(super) struct ProbeNote {
+    pub(super) route: Route,
+    pub(super) answers: bool,
+    pub(super) round_trip: Option<Duration>,
+    pub(super) failure: Option<super::routes::RouteFailure>,
+}
+
 /// What trying the routes again while connected found.
 pub(super) struct Probe {
-    pub(super) notes: Vec<(Route, bool, Option<Duration>)>,
+    pub(super) notes: Vec<ProbeNote>,
     /// A higher route that connected, to move to.
     pub(super) moved: Option<Connected>,
 }
+
+/// How often the route in use is pinged, so one that stalls is left within ten seconds
+/// (`design/connections`, topic 5 A; herdr's health check).
+const HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) async fn maintain_connection(
     this: WeakEntity<ServerClient>,
@@ -370,8 +397,14 @@ pub(super) async fn maintain_connection(
                 if this
                     .update(cx, |this, cx| {
                         this.check_connection = Some(check_connection);
-                        this.routes.in_use = Some(route.clone());
-                        this.note_route(&route, true, None, cx);
+                        let before = this.routes.in_use.replace(route.clone());
+                        this.routes.prefer_answered = false;
+                        this.routes.dropped_at = None;
+                        this.note_route(&route, true, None, None, cx);
+                        if before.as_ref() != Some(&route) && route.kind != RouteKind::Local {
+                            let text = this.connected_over_text(&route);
+                            this.note_route_change(text, cx);
+                        }
                         this.connected(connection.clone(), is_outdated, cx)
                     })
                     .is_err()
@@ -391,8 +424,9 @@ pub(super) async fn maintain_connection(
                 }
                 let mut ping: Fuse<LocalBoxFuture<'static, bool>> = Fuse::terminated();
                 // The first measures the round trip at once.
-                let mut probing = connector.probe(&this, &connection, &route, cx);
+                let mut probing = connector.probe(&this, &connection, &route, false, cx);
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
+                let mut health_timer = cx.background_executor().timer(HEALTH_INTERVAL).fuse();
                 let status = loop {
                     // The ping's answer arrives through the events, so they're taken meanwhile.
                     futures::select_biased! {
@@ -407,17 +441,14 @@ pub(super) async fn maintain_connection(
                                 return;
                             }
                         }
-                        _ = check_requests.next() => {
-                            let answer = connection.request(Request::Ping);
-                            let timeout = cx.background_executor().timer(PING_TIMEOUT);
-                            ping = async move {
-                                futures::select_biased! {
-                                    answer = answer.fuse() => answer.is_ok(),
-                                    _ = timeout.fuse() => false,
-                                }
+                        _ = health_timer => {
+                            health_timer = cx.background_executor().timer(HEALTH_INTERVAL).fuse();
+                            if ping.is_terminated() {
+                                ping = ping_within(&connection, cx);
                             }
-                            .boxed_local()
-                            .fuse();
+                        }
+                        _ = check_requests.next() => {
+                            ping = ping_within(&connection, cx);
                         }
                         answered = ping => {
                             if !answered {
@@ -425,28 +456,46 @@ pub(super) async fn maintain_connection(
                                 break "agentz-server stopped answering";
                             }
                         }
-                        _ = probe_requests.next() => {
+                        full = probe_requests.next() => {
                             if probing.is_terminated() {
-                                probing = connector.probe(&this, &connection, &route, cx);
+                                let full = full.unwrap_or(false);
+                                probing = connector.probe(&this, &connection, &route, full, cx);
                             }
                         }
                         _ = probe_timer => {
                             probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                             if probing.is_terminated() {
-                                probing = connector.probe(&this, &connection, &route, cx);
+                                probing = connector.probe(&this, &connection, &route, false, cx);
                             }
                         }
                         probe = probing => {
+                            let left = route.clone();
                             let applied = this.update(cx, |this, cx| {
-                                for (route, answers, round_trip) in &probe.notes {
-                                    this.note_route(route, *answers, *round_trip, cx);
+                                for note in probe.notes {
+                                    this.note_route(
+                                        &note.route,
+                                        note.answers,
+                                        note.round_trip,
+                                        note.failure,
+                                        cx,
+                                    );
+                                }
+                                if let Some(better) = &probe.moved {
+                                    this.note_route_change(
+                                        format!(
+                                            "moved to {} {} from {}",
+                                            better.route.kind.label(),
+                                            better.route.shown,
+                                            left.kind.label()
+                                        ),
+                                        cx,
+                                    );
                                 }
                             });
                             if applied.is_err() {
                                 return;
                             }
                             if let Some(better) = probe.moved {
-                                log::info!("moving to {} {}", better.route.kind.label(), better.route.shown);
                                 connection.close();
                                 moved = Some(better);
                                 break "moved to a better route";
@@ -464,7 +513,27 @@ pub(super) async fn maintain_connection(
                 {
                     delay = min_delay;
                 }
-                MachineStatus::Reconnecting(status.into())
+                // A drop is tried again at once, over the routes that answered the last
+                // check first (`design/connections`, topic 5 A); Reconnect starts from the
+                // top of the order.
+                let asked = this
+                    .update(cx, |this, cx| this.dropped(&route, status, cx))
+                    .unwrap_or(true);
+                let status = MachineStatus::Reconnecting(status.into());
+                if !asked {
+                    // No backoff: the quiet while it switches covers this attempt.
+                    if this
+                        .update(cx, |this, cx| {
+                            this.disconnected(status.clone(), cx);
+                            this.status = MachineStatus::Connecting;
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                status
             }
             Err(status) => status,
         };

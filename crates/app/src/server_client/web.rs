@@ -87,8 +87,14 @@ impl Connector {
                     }));
                 }
                 Err(error) => {
-                    this.update(cx, |this, cx| this.note_route(&route, false, None, cx))
-                        .ok()?;
+                    let failure = super::routes::RouteFailure {
+                        reason: format!("{error:#}"),
+                        needs_pairing: error.downcast_ref::<Refused>().is_some(),
+                    };
+                    this.update(cx, |this, cx| {
+                        this.note_route(&route, false, None, Some(failure), cx)
+                    })
+                    .ok()?;
                     last_error = Some(error);
                 }
             }
@@ -104,6 +110,7 @@ impl Connector {
         _: &WeakEntity<ServerClient>,
         _: &Connection,
         _: &Route,
+        _: bool,
         _: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
         Fuse::terminated()

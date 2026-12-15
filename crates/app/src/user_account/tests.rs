@@ -57,6 +57,7 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
         machine_id: Some("mid-devbox".into()),
         addresses: vec!["devbox1.tail123.ts.net:7400".into()],
         enabled: true,
+        ..MachineProfile::default()
     };
     let proton = MachineProfile {
         id: 2,
@@ -65,6 +66,7 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
         machine_id: Some("mid-proton".into()),
         addresses: vec!["proton.tail123.ts.net:7400".into()],
         enabled: true,
+        ..MachineProfile::default()
     };
     let removed_old = MachineProfile {
         id: 3,
@@ -73,6 +75,7 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
         machine_id: Some("mid-old".into()),
         addresses: vec![],
         enabled: true,
+        ..MachineProfile::default()
     };
 
     let mut local_tokens = BTreeMap::new();
@@ -210,6 +213,7 @@ fn detects_meaningful_local_state_for_first_sign_in_prompt() {
         machine_id: Some("mid-mac".into()),
         addresses: vec!["mac.tail.ts.net".into()],
         enabled: true,
+        ..MachineProfile::default()
     };
     settings.machines.push(mac.clone());
     let matching_remote = VaultPayload {
@@ -237,6 +241,7 @@ fn detects_meaningful_local_state_for_first_sign_in_prompt() {
         machine_id: Some("mid-devbox".into()),
         addresses: vec![],
         enabled: true,
+        ..MachineProfile::default()
     });
     assert!(needs_first_sync_choice(&settings, &matching_remote, None));
 }
@@ -386,6 +391,7 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
                         machine_id: Some("mid-1".into()),
                         addresses: vec![],
                         enabled: true,
+                        ..MachineProfile::default()
                     });
                 },
                 cx,
@@ -426,6 +432,7 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
                         machine_id: Some("mid-2".into()),
                         addresses: vec![],
                         enabled: true,
+                        ..MachineProfile::default()
                     }];
                 },
                 cx,

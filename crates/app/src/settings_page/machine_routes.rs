@@ -1,6 +1,6 @@
 //! Settings › Machines' routes and Found (design/network-access, round topics 1 A and 2 A):
 //! a machine's line names the route it's connected over and its round trip ("This network
-//! 192.168.1.40 · 3 ms"), hovering it lists every route with whether it answers, and Found
+//! 192.168.1.40 · 3 ms"), its routes open under its row ([`list`], `design/connections`), and Found
 //! lists the servers seen on this network or the tailnet that aren't added, each with where,
 //! its version and Add, which pairs with a code.
 
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use agentz_client::routes::{Route, RouteKind};
 use gpui::{AnyElement, App, Context, Entity};
-use ui::{Tooltip, prelude::*};
+use ui::prelude::*;
 
 use super::rows::{render_row_description, render_rows, render_section_title};
 use super::{SettingsPage, SettingsPageEvent};
@@ -87,7 +87,8 @@ pub(super) fn shown_route(routes: &[RouteStatus]) -> Option<&RouteStatus> {
         .or_else(|| routes.first())
 }
 
-/// The machine's route in its line, with every route listed on hover.
+/// The machine's route in its line; every route is listed under the row once "4 routes" is
+/// clicked (`design/connections`, topic 1 A).
 pub(super) fn render_route_part(
     machine: MachineId,
     client: Option<&Entity<ServerClient>>,
@@ -98,42 +99,55 @@ pub(super) fn render_route_part(
     let round_trip = shown
         .round_trip
         .filter(|_| shown.in_use && shown.route.kind != RouteKind::Local);
-    let line = render_route(&shown.route, round_trip, None, Color::Muted, cx);
-    if routes.len() < 2 {
-        return Some(line);
-    }
     let slug = machine.slug();
     Some(
         div()
-            .id(SharedString::from(format!("machine-route-{slug}")))
             .debug_selector(move || format!("machine-route-{slug}"))
             .flex_none()
-            .child(line)
-            .tooltip(Tooltip::element(move |_, cx| {
-                v_flex()
-                    .debug_selector(|| "machine-routes".into())
-                    .gap_1()
-                    .children(routes.iter().map(|status| {
-                        let color = if status.in_use {
-                            Color::Default
-                        } else {
-                            Color::Muted
-                        };
-                        render_route(
-                            &status.route,
-                            status.round_trip.filter(|_| status.answers == Some(true)),
-                            status.answers,
-                            color,
-                            cx,
-                        )
-                    }))
-                    .into_any_element()
-            }))
+            .child(render_route(
+                &shown.route,
+                round_trip,
+                None,
+                Color::Muted,
+                cx,
+            ))
             .into_any_element(),
     )
 }
 
 impl SettingsPage {
+    /// Pair with the machine's code on a route this Mac has no token for, while it's offline
+    /// (`design/connections`, topic 10 B): asks who answers there, then pairs as Found's Add
+    /// does.
+    fn pair_with_code(&mut self, route: Route, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let address = route.address.clone();
+            let probe = reqwest_client::runtime()
+                .spawn(async move { agentz_client::network::probe(&address, None).await });
+            cx.spawn(async move |this, cx| {
+                let (identity, fingerprint) = probe.await??;
+                this.update(cx, |_, cx| {
+                    cx.emit(SettingsPageEvent::PairMachine(FoundMachine {
+                        identity,
+                        fingerprint,
+                        routes: vec![route],
+                    }))
+                })
+            })
+            .detach_and_log_err(cx);
+        }
+        // A browser pairs only from Add Machine.
+        #[cfg(target_family = "wasm")]
+        {
+            log::warn!(
+                "pairing at {} needs Add Machine in a browser",
+                route.address
+            );
+            cx.notify();
+        }
+    }
+
     /// Found: the servers seen that aren't added, with a note under them; nothing while none
     /// are.
     pub(super) fn render_found(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -241,5 +255,7 @@ impl SettingsPage {
     }
 }
 
+mod list;
+mod order;
 #[cfg(test)]
 mod tests;

@@ -173,6 +173,12 @@ impl AgentView {
     }
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
+        // While the machine switches routes, Send waits for it (`design/connections`, 6 A).
+        if !self.is_archived && self.client.read(cx).is_switching() {
+            self.send_when_connected = true;
+            cx.notify();
+            return;
+        }
         if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }

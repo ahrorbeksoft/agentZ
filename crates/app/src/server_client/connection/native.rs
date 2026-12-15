@@ -22,10 +22,33 @@ use ui::SharedString;
 use util::ResultExt as _;
 
 use super::super::network::{keep_token, load_tokens};
-use super::super::routes::ConnectionPlan;
+use super::super::routes::{ConnectionPlan, RouteFailure};
 use super::super::server_binary::{remote_server_binary, server_binary};
 use super::super::{MachineStatus, PING_TIMEOUT, ServerClient, VERSION};
-use super::{Connected, Probe};
+use super::{Connected, Probe, ProbeNote};
+
+/// A network route this Mac has no token for: Pair fixes it (`design/connections` 10 B).
+#[derive(Debug)]
+struct NotPaired;
+
+impl std::fmt::Display for NotPaired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("this Mac isn't paired with it")
+    }
+}
+
+impl std::error::Error for NotPaired {}
+
+/// What a route's line says of an error: the error itself, as the log has it.
+pub(in crate::server_client) fn failure_of(error: &anyhow::Error) -> RouteFailure {
+    RouteFailure {
+        reason: format!("{error:#}"),
+        needs_pairing: error.chain().any(|cause| cause.is::<NotPaired>()),
+    }
+}
+
+/// How long checking SSH below the route in use may take (Check Now).
+const SSH_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Where a network route's server is installed: its machine's SSH.
 pub(in crate::server_client) type InstallOver = Ssh;
@@ -103,7 +126,7 @@ impl Connector {
                             this.label,
                             routes[*index].kind.label()
                         );
-                        this.note_route(&routes[*index], false, None, cx);
+                        this.note_route(&routes[*index], false, None, Some(failure_of(error)), cx);
                     }
                 })
                 .ok()?;
@@ -118,11 +141,13 @@ impl Connector {
         })
     }
 
+    /// `full` checks SSH below the route in use too (Check Now).
     pub(in crate::server_client) fn probe(
         &self,
         this: &WeakEntity<ServerClient>,
         connection: &Connection,
         in_use: &Route,
+        full: bool,
         cx: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
         start_probe(
@@ -131,6 +156,7 @@ impl Connector {
             connection,
             in_use,
             &self.http_client,
+            full,
             cx,
         )
     }
@@ -282,7 +308,7 @@ async fn connect_relay(
     let kept = plan
         .token
         .as_ref()
-        .context("this Mac isn't paired with it")?;
+        .ok_or_else(|| anyhow::Error::new(NotPaired))?;
     agentz_client::network_ws::connect_relay(
         runtime,
         &route.address,
@@ -313,7 +339,7 @@ async fn connect_network(
         (None, RouteKind::Tailscale) => Credential::Tailnet {
             name: plan.name.clone(),
         },
-        (None, _) => anyhow::bail!("this Mac isn't paired with it"),
+        (None, _) => return Err(anyhow::Error::new(NotPaired)),
     };
     let connected = agentz_client::network::connect_route(
         runtime,
@@ -341,13 +367,16 @@ async fn connect_network(
 }
 
 /// Measures the round trip over the route in use, tries the routes above it (the first that
-/// connects is moved to), and checks the network routes below it.
+/// connects is moved to), and checks the network routes below it, and with `full` SSH too.
+/// A route in use that's no longer to be tried (switched off, or another held) has every
+/// route tried, so the connection leaves it.
 fn start_probe(
     this: &WeakEntity<ServerClient>,
     runtime: &tokio::runtime::Handle,
     connection: &Connection,
     in_use: &Route,
     http_client: &Arc<dyn HttpClient>,
+    full: bool,
     cx: &mut AsyncApp,
 ) -> Fuse<LocalBoxFuture<'static, Probe>> {
     let plan = this
@@ -364,14 +393,23 @@ fn start_probe(
             answer = ping.fuse() => answer.is_ok(),
             _ = timeout.fuse() => false,
         };
-        let mut notes = vec![(
-            in_use.clone(),
-            answered,
-            answered.then(|| started.elapsed()),
-        )];
-        let Some(current) = plan.routes.iter().position(|route| *route == in_use) else {
-            return Probe { notes, moved: None };
-        };
+        let mut notes = vec![ProbeNote {
+            route: in_use.clone(),
+            answers: answered,
+            round_trip: answered.then(|| started.elapsed()),
+            failure: (!answered).then(|| RouteFailure {
+                reason: format!(
+                    "didn't answer a ping within {} seconds",
+                    PING_TIMEOUT.as_secs()
+                ),
+                needs_pairing: false,
+            }),
+        }];
+        let current = plan
+            .routes
+            .iter()
+            .position(|route| *route == in_use)
+            .unwrap_or(plan.routes.len());
         let tried = runtime
             .spawn(async move {
                 let plan = with_token(plan);
@@ -386,29 +424,23 @@ fn start_probe(
                     )
                 })
                 .await;
-                let mut notes: Vec<(Route, bool, Option<Duration>)> = attempt
+                let mut notes: Vec<ProbeNote> = attempt
                     .failures
                     .iter()
-                    .map(|(index, _)| (plan.routes[*index].clone(), false, None))
+                    .map(|(index, error)| ProbeNote {
+                        route: plan.routes[*index].clone(),
+                        answers: false,
+                        round_trip: None,
+                        failure: Some(failure_of(error)),
+                    })
                     .collect();
-                for route in plan.routes[current + 1..]
-                    .iter()
-                    .filter(|route| route.kind.is_network())
-                {
-                    let fingerprint = plan.fingerprint(route);
-                    let started = Instant::now();
-                    let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
-                    let answered = tokio::time::timeout(
-                        deadline,
-                        agentz_client::network::probe(&route.address, fingerprint.as_deref()),
-                    )
-                    .await
-                    .is_ok_and(|probed| {
-                        probed.is_ok_and(|(identity, _)| {
-                            plan.machine_id.as_deref() == Some(identity.machine_id.as_str())
-                        })
-                    });
-                    notes.push((route.clone(), answered, answered.then(|| started.elapsed())));
+                let below = plan.routes.get(current + 1..).unwrap_or_default();
+                for route in below {
+                    if route.kind.is_network() {
+                        notes.push(check_network_route(&plan, route).await);
+                    } else if full && route.kind == RouteKind::Ssh {
+                        notes.push(check_ssh_route(route).await);
+                    }
                 }
                 (attempt.connected.map(|(_, connected)| connected), notes)
             })
@@ -426,6 +458,66 @@ fn start_probe(
     }
     .boxed_local()
     .fuse()
+}
+
+/// Asks a network route who answers there, without connecting.
+async fn check_network_route(plan: &ConnectionPlan, route: &Route) -> ProbeNote {
+    let fingerprint = plan.fingerprint(route);
+    let started = Instant::now();
+    let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
+    let probed = tokio::time::timeout(
+        deadline,
+        agentz_client::network::probe(&route.address, fingerprint.as_deref()),
+    )
+    .await;
+    let failure = match probed {
+        Err(_) => Some(format!(
+            "didn't answer within {} seconds",
+            deadline.as_secs()
+        )),
+        Ok(Err(error)) => Some(format!("{error:#}")),
+        Ok(Ok((identity, _))) if plan.machine_id.as_deref() != Some(&identity.machine_id) => {
+            Some("another machine answers there".to_string())
+        }
+        Ok(Ok(_)) => None,
+    };
+    // Answering isn't enough without a token: Pair fixes that.
+    let needs_pairing = failure.is_none() && plan.token.is_none();
+    ProbeNote {
+        route: route.clone(),
+        answers: failure.is_none() && !needs_pairing,
+        round_trip: failure.is_none().then(|| started.elapsed()),
+        failure: if needs_pairing {
+            Some(failure_of(&anyhow::Error::new(NotPaired)))
+        } else {
+            failure.map(|reason| RouteFailure {
+                reason,
+                needs_pairing: false,
+            })
+        },
+    }
+}
+
+/// Logs in over SSH and back, without connecting.
+async fn check_ssh_route(route: &Route) -> ProbeNote {
+    let started = Instant::now();
+    let checked = match Ssh::new(&route.address) {
+        Ok(ssh) => tokio::time::timeout(SSH_CHECK_TIMEOUT, async move { ssh.run("true").await })
+            .await
+            .unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(
+                    "didn't answer within {} seconds",
+                    SSH_CHECK_TIMEOUT.as_secs()
+                ))
+            }),
+        Err(error) => Err(error),
+    };
+    ProbeNote {
+        route: route.clone(),
+        answers: checked.is_ok(),
+        round_trip: checked.is_ok().then(|| started.elapsed()),
+        failure: checked.err().map(|error| failure_of(&error)),
+    }
 }
 
 /// On a network route, installs the server over SSH as connecting over SSH would, then tells
@@ -460,7 +552,7 @@ fn install_over_ssh(
             this.upload_progress = None;
             match installed {
                 Ok(Ok(hash)) => {
-                    this.note_route(&route, true, None, cx);
+                    this.note_route(&route, true, None, None, cx);
                     let is_outdated = running_build.as_deref() != Some(hash.as_str());
                     if this.is_outdated != is_outdated {
                         this.is_outdated = is_outdated;
@@ -468,7 +560,11 @@ fn install_over_ssh(
                 }
                 Ok(Err(error)) => {
                     log::warn!("installing the server over SSH: {error}");
-                    this.note_route(&route, false, None, cx);
+                    let failure = RouteFailure {
+                        reason: error.to_string(),
+                        needs_pairing: false,
+                    };
+                    this.note_route(&route, false, None, Some(failure), cx);
                 }
                 Err(error) => log::error!("installing the server over SSH ended: {error}"),
             }

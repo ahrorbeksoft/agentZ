@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::models::FavoriteModel;
 use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
@@ -220,7 +221,7 @@ impl PlaySound {
 
 /// A machine reached over SSH (herdr's saved endpoints). No secrets: authentication stays with
 /// OpenSSH.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineProfile {
     pub id: u64,
     /// The name shown for it. Empty shows the target.
@@ -239,6 +240,40 @@ pub struct MachineProfile {
     /// Where it was paired over the network (`host:port`), tried when nothing finds it there.
     #[serde(default)]
     pub addresses: Vec<String>,
+    /// Where its server said it also listens, learned while connected (`design/connections`,
+    /// topic 7 D): this network's addresses, its tailnet name, its relay host.
+    #[serde(default)]
+    pub learned_addresses: Vec<String>,
+    /// Its own route order, once its routes were reordered (topic 4 B); `None` follows
+    /// [`AppSettings::route_order`].
+    #[serde(default)]
+    pub route_order: Option<Vec<RouteKind>>,
+    /// The one route it's held on (topic 3 C, Use Only This); the others aren't tried.
+    #[serde(default)]
+    pub pinned_route: Option<SavedRoute>,
+    /// Routes switched off (topic 8 B): listed, dimmed and never tried.
+    #[serde(default)]
+    pub routes_off: Vec<SavedRoute>,
+}
+
+/// A route as a machine's settings name it: its kind and what's connected to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SavedRoute {
+    pub kind: RouteKind,
+    pub address: String,
+}
+
+impl SavedRoute {
+    pub fn of(route: &Route) -> Self {
+        Self {
+            kind: route.kind,
+            address: route.address.clone(),
+        }
+    }
+
+    pub fn is(&self, route: &Route) -> bool {
+        self.kind == route.kind && self.address == route.address
+    }
 }
 
 impl MachineProfile {
@@ -345,6 +380,9 @@ pub struct AppSettings {
     pub usage_filters: UsageFilters,
     /// The Stats sheet's range, Cost or Tokens, and the machines and agents it shows.
     pub stats_filters: StatsFilters,
+    /// The order every machine's routes are tried in, unless a machine has its own
+    /// (`design/connections`, topic 4 B).
+    pub route_order: Vec<RouteKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -391,6 +429,7 @@ impl Default for AppSettings {
             thread_panel_parts: Default::default(),
             usage_filters: UsageFilters::default(),
             stats_filters: StatsFilters::default(),
+            route_order: RouteKind::DEFAULT_ORDER.to_vec(),
         }
     }
 }
@@ -411,6 +450,7 @@ impl AppSettings {
             enabled: true,
             machine_id: None,
             addresses: Vec::new(),
+            ..MachineProfile::default()
         });
         // A machine added now takes Shared's, as it would have from the start.
         *self.shared.sharing_mut(MachineId::Remote(id)) = MachineSharing::following();
@@ -762,6 +802,7 @@ mod tests {
                     enabled: true,
                     machine_id: None,
                     addresses: Vec::new(),
+                    ..MachineProfile::default()
                 },
                 MachineProfile {
                     id: 2,
@@ -770,6 +811,7 @@ mod tests {
                     enabled: false,
                     machine_id: None,
                     addresses: Vec::new(),
+                    ..MachineProfile::default()
                 },
             ]
         );

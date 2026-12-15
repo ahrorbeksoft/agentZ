@@ -95,15 +95,20 @@ impl ServerClient {
             .in_use
             .as_ref()
             .is_some_and(|route| route.kind == RouteKind::Ssh);
-        if !over_ssh {
-            return;
+        if over_ssh {
+            self.issue_device_token(cx).detach_and_log_err(cx);
         }
+    }
+
+    /// Asks the machine, over the connection there is, for a device token for this Mac and
+    /// keeps it: pairing with no code (`design/connections`, topic 10 B).
+    pub(super) fn issue_device_token(&self, cx: &mut Context<Self>) -> gpui::Task<Result<()>> {
         let Some(machine_id) = self
             .connection
             .as_ref()
             .map(|connection| connection.welcome().machine.id.clone())
         else {
-            return;
+            return gpui::Task::ready(Err(anyhow!("it isn't connected")));
         };
         let name = this_mac_name();
         cx.spawn(async move |this, cx| {
@@ -128,7 +133,6 @@ impl ServerClient {
             cx.background_spawn(async move { keep_token(&machine_id, grant, current) })
                 .await
         })
-        .detach_and_log_err(cx);
     }
 }
 

@@ -102,7 +102,10 @@ impl AgentView {
         // steers (the user's word of December 12, 2026, in place of design/model-picker-3
         // topic 7 A's "Steer ↵" pill beside Stop).
         let can_send = !(is_editor_empty || has_failed || needs_login);
-        let tooltip = if needs_login {
+        let tooltip = if self.send_when_connected {
+            // Sent once the machine is back on another route (`design/connections` 6 A).
+            "Sending Once Connected…"
+        } else if needs_login {
             "Log In to Send"
         } else if is_editor_empty {
             "Type to Send"

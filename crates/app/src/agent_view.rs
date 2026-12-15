@@ -556,6 +556,9 @@ pub struct AgentView {
     uploads: HashMap<ChipId, Task<()>>,
     /// The message was sent while files were still on their way, so it goes once they're there.
     send_after_uploads: bool,
+    /// Send was pressed while the machine was switching routes: the message goes once it's
+    /// back, or stays in the composer if it shows as offline (`design/connections`, 6 A).
+    send_when_connected: bool,
     /// The composer's images marked up, by their chips. The marks are drawn into a copy of
     /// each only as the message is sent, so they stay editable until then.
     marked_chips: HashMap<ChipId, MarkedImage>,
@@ -788,8 +791,16 @@ impl AgentView {
                 cx.notify();
             }),
             // Whether messages can be sent follows the machine's connection.
-            cx.observe(&client, |this, _, cx| {
+            cx.observe(&client, |this, client, cx| {
                 this.load_subthread_changes(cx);
+                if this.send_when_connected {
+                    if client.read(cx).is_online() {
+                        this.send_when_connected = false;
+                        this.send_message(cx);
+                    } else if client.read(cx).shows_offline() {
+                        this.send_when_connected = false;
+                    }
+                }
                 cx.notify();
             }),
         ];
@@ -914,6 +925,7 @@ impl AgentView {
             mentions: HashMap::default(),
             uploads: HashMap::default(),
             send_after_uploads: false,
+            send_when_connected: false,
             marked_chips: HashMap::default(),
             attachment_error: None,
             hovered_image: None,

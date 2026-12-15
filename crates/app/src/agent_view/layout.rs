@@ -231,7 +231,9 @@ impl AgentView {
                                 this.children(self.render_read_only_bar(cx))
                             } else if self.is_archived {
                                 this.child(self.render_archived_notice(cx))
-                            } else if !self.client.read(cx).is_online() {
+                            } else if self.client.read(cx).shows_offline() {
+                                // Quiet for five seconds while another route is tried
+                                // (`design/connections`, topic 6 A).
                                 this.child(self.render_offline_notice(cx))
                             } else {
                                 this.child(self.render_thread_composer(window, cx))

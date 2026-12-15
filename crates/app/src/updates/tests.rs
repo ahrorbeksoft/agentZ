@@ -82,6 +82,7 @@ fn open_shell(
                             enabled: true,
                             machine_id: None,
                             addresses: Vec::new(),
+                            ..MachineProfile::default()
                         },
                         MachineProfile {
                             id: 2,
@@ -90,6 +91,7 @@ fn open_shell(
                             enabled: false,
                             machine_id: None,
                             addresses: Vec::new(),
+                            ..MachineProfile::default()
                         },
                     ]
                 },

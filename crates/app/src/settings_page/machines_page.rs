@@ -173,7 +173,11 @@ impl SettingsPage {
                 .iter()
                 .map(|profile| self.render_machine_row(Some(profile), cx)),
         );
-        let mut sections = vec![render_section("Machines", rows, cx)];
+        let mut sections = Vec::new();
+        if !profiles.is_empty() {
+            sections.push(self.render_route_order(cx));
+        }
+        sections.push(render_section("Machines", rows, cx));
         sections.extend(self.render_found(cx));
         sections
     }
@@ -188,8 +192,35 @@ impl SettingsPage {
             .filter(|client| client.read(cx).needs_update())
             .cloned()
             .collect();
+        let remote: Vec<Entity<ServerClient>> = self
+            .machines
+            .read(cx)
+            .clients()
+            .into_iter()
+            .filter(|client| client.read(cx).machine() != MachineId::Local)
+            .cloned()
+            .collect();
         let actions = h_flex()
             .gap_1()
+            .when(!remote.is_empty(), |actions| {
+                actions.child(
+                    Button::new("machines-check-all", "Check All")
+                        .style(ButtonStyle::Subtle)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .start_icon(
+                            Icon::new(IconName::RotateCw)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .tooltip(Tooltip::text("Try every machine's routes now"))
+                        .on_click(move |_, _, cx| {
+                            for client in &remote {
+                                client.update(cx, |client, _| client.check_routes());
+                            }
+                        }),
+                )
+            })
             .when(!updatable.is_empty(), |actions| {
                 actions.child(
                     Button::new("machines-update-all", "Update All")
@@ -315,15 +346,22 @@ impl SettingsPage {
                     ),
                 )
         });
+        // Retry Now while offline; Reconnect while connected, from the top of the order
+        // (`design/connections`, topic 10 E). This Mac's socket has nothing to switch to.
         let retry_button = client
             .clone()
-            .filter(|client| !client.read(cx).is_online() && !needs_update)
+            .filter(|client| !needs_update && (profile.is_some() || !client.read(cx).is_online()))
             .map(|client| {
+                let tooltip = if client.read(cx).is_online() {
+                    "Reconnect"
+                } else {
+                    "Retry Now"
+                };
                 IconButton::new(element_id("retry"), IconName::RotateCw)
                     .icon_size(IconSize::Small)
                     .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text("Retry Now"))
-                    .on_click(move |_, _, cx| client.update(cx, |client, _| client.retry()))
+                    .tooltip(Tooltip::text(tooltip))
+                    .on_click(move |_, _, cx| client.update(cx, |client, cx| client.reconnect(cx)))
             });
         let restart_button = (profile.is_none() && is_online).then(|| {
             IconButton::new(element_id("restart"), IconName::ArrowCircle)
@@ -358,6 +396,17 @@ impl SettingsPage {
                     this.confirm_remove_machine(id, name.clone(), window, cx)
                 }))
         });
+        // "4 routes", which opens the machine's routes under its row (topic 1 A).
+        let route_count = client
+            .as_ref()
+            .filter(|_| profile.is_some())
+            .map_or(0, |client| client.read(cx).routes().len());
+        let routes_button =
+            (route_count > 0).then(|| self.render_routes_button(machine, route_count, cx));
+        let routes_list = profile
+            .zip(client.as_ref())
+            .filter(|_| self.open_routes.contains(&machine))
+            .map(|(profile, client)| self.render_routes_list(profile.id, client, cx));
         let icon_picker = PopoverMenu::new(element_id("icon"))
             .menu(move |window, cx| {
                 let client = client.clone();
@@ -371,53 +420,56 @@ impl SettingsPage {
             )
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
-        h_flex()
-            .debug_selector(|| format!("machine-row-{id_suffix}"))
+        let row =
+            h_flex()
+                .debug_selector(|| format!("machine-row-{id_suffix}"))
+                .gap_3()
+                .child(icon_picker)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(label).truncate())
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap_1()
+                                .children(route)
+                                .child(
+                                    Label::new(subtitle)
+                                        .size(LabelSize::Small)
+                                        .color(if is_error { Color::Error } else { Color::Muted })
+                                        .truncate(),
+                                )
+                                .children(warning.map(|warning| {
+                                    Label::new(format!(" · {warning}"))
+                                        .size(LabelSize::Small)
+                                        .color(Color::Warning)
+                                        .truncate()
+                                }))
+                                .children(routes_button),
+                        )
+                        .children(hint.map(|hint| {
+                            Label::new(hint).size(LabelSize::Small).color(Color::Muted)
+                        })),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .children(update_button)
+                        .children(retry_button)
+                        .children(restart_button)
+                        .children(edit_button)
+                        .children(remove_button)
+                        .children(switch),
+                );
+        v_flex()
             .px_4()
             .py_2p5()
-            .gap_3()
             .when(!is_enabled, |row| row.opacity(0.6))
-            .child(icon_picker)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Label::new(label).truncate())
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_1()
-                            .children(route)
-                            .child(
-                                Label::new(subtitle)
-                                    .size(LabelSize::Small)
-                                    .color(if is_error { Color::Error } else { Color::Muted })
-                                    .truncate(),
-                            )
-                            .children(warning.map(|warning| {
-                                Label::new(format!(" · {warning}"))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Warning)
-                                    .truncate()
-                            })),
-                    )
-                    .children(
-                        hint.map(|hint| {
-                            Label::new(hint).size(LabelSize::Small).color(Color::Muted)
-                        }),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .children(update_button)
-                    .children(retry_button)
-                    .children(restart_button)
-                    .children(edit_button)
-                    .children(remove_button)
-                    .children(switch),
-            )
+            .child(row)
+            .children(routes_list)
             .into_any_element()
     }
 

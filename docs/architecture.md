@@ -5232,8 +5232,31 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   added over SSH that's on a network route still has its server installed and updated over
   SSH, in the background. A machine added by pairing (Found) has no SSH target
   (`Transport::Network`). Settings › Machines' line names the route in use and its round
-  trip ("This network · 192.168.1.40 · 3 ms · Connected"), and hovering it lists every route
-  with its round trip or "Not reachable" (`settings_page/machine_routes.rs`).
+  trip ("This network · 192.168.1.40 · 3 ms · Connected"), then "4 routes", which opens the
+  machine's routes under its row (`settings_page/machine_routes.rs`).
+- **Connection controls** (`design/connections`; `settings_page/machine_routes/list.rs` and
+  `order.rs`, `server_client/route_control.rs`): the routes list (1 A) has one line per route
+  in the order tried: its kind, address and where it came from (found automatically, paired,
+  learned), In use, its round trip or Not reachable, Not paired, Not tried or Off, and under it
+  the reason as the log has it with when it was tried (2 A; `RouteFailure`, a `NotPaired` error
+  marks a missing token). Its grip drags the kind to a new place, which gives the machine an
+  order of its own; Settings › Machines' Route order row (For every machine) is the order
+  every other machine follows (`AppSettings::route_order`, `MachineProfile::route_order`;
+  `agentz_client::routes::ordered_by`; 3 C, 4 B). Use Only This holds a machine on one route
+  (`pinned_route`, the others dimmed and never tried) and counts as its own order, with Reset;
+  a switch turns a route off (`routes_off`, 8 B). Once connected, the app asks the server's
+  network status and keeps where it listens (this network's addresses, its tailnet address,
+  its relay host) as learned routes (`learned_addresses`, 7 D). The route in use is pinged
+  every 5 seconds and left after 10 without an answer; a drop is tried again at once, over
+  the routes that answered the last check first (5 A), and for five seconds the thread shows
+  nothing: its composer stays, and Send waits for the connection (`is_switching`,
+  `AgentView::send_when_connected`, 6 A). Under the list: Check Now (every route now, SSH
+  below the one in use included; Check All in the page's header), Reconnect (also the row's
+  retry button while connected: closes the connection and starts from the top of the
+  order), Route Changes (the last 20, kept while the app runs; 10 A, E, D), and Pair on a
+  route this Mac has no token for: connected another way it asks the server for a token
+  (`IssueDeviceToken`), offline it pairs with the machine's code (10 B). Nothing outside
+  Settings shows routes (9 E).
 - **Route mark** (topic 5 C; `Machines::route_mark`): beside a machine's name in New
   Thread's machine picker (`project_copies.rs`) and the thread's details
   (`thread_inspector.rs`): Wi-Fi for this network, the network mark for Tailscale, a terminal

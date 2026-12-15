@@ -206,5 +206,6 @@ fn upsert_relay_profile(
         enabled: true,
         machine_id: Some(machine_id.to_string()),
         addresses: vec![hostname.to_string()],
+        ..MachineProfile::default()
     });
 }

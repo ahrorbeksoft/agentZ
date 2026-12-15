@@ -503,6 +503,9 @@ impl Machines {
                         from,
                     } => this.app_call(client, *call_id, call.clone(), from.clone(), cx),
                     ServerClientEvent::ActivityChanged => {}
+                    ServerClientEvent::LearnedAddresses(addresses) => {
+                        this.keep_learned_addresses(machine, addresses.clone(), cx)
+                    }
                     ServerClientEvent::PaneNeedsAttention(pane, status) => {
                         cx.emit(MachinesEvent::PaneNeedsAttention(
                             PaneKey {

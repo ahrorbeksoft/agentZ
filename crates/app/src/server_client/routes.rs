@@ -3,18 +3,26 @@
 //! come from what Bonjour and the tailnet found for the machine's id, and from where it was
 //! paired; each is tried with the device token kept for the machine, pinning the certificate
 //! it was given with. What each route did when last tried shows in the machine's row.
+//! The user's controls (`design/connections`): the order, a route held with Use Only and
+//! routes switched off come from the machine's profile; learned routes are where its server
+//! said it listens. What each did when last tried, and why it failed, shows in its routes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use agentz_client::routes::{Route, RouteKind, ordered};
+use agentz_client::routes::{Route, RouteKind, ordered_by};
 use futures::channel::mpsc;
 use gpui::Context;
+use web_time::{Instant, SystemTime};
 
 use super::network::{KeptToken, this_mac_name};
 use super::{ServerClient, Transport};
+use crate::app_settings::{MachineProfile, SavedRoute};
 
-/// What's known of one route, for the machine's row and its hover.
+/// How many of a machine's route changes are kept (topic 10 D).
+const KEPT_ROUTE_CHANGES: usize = 20;
+
+/// What's known of one route, for the machine's routes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteStatus {
     pub route: Route,
@@ -22,6 +30,49 @@ pub struct RouteStatus {
     pub answers: Option<bool>,
     pub round_trip: Option<Duration>,
     pub in_use: bool,
+    /// Why it didn't answer, as the log says it (topic 2 A).
+    pub reason: Option<String>,
+    /// When it was last tried.
+    pub tried_at: Option<SystemTime>,
+    /// This Mac has no token for it (topic 10 B): Pair fixes it.
+    pub needs_pairing: bool,
+    pub source: RouteSource,
+    /// Switched off (topic 8 B): never tried.
+    pub is_off: bool,
+    /// Held with Use Only This (topic 3 C).
+    pub is_pinned: bool,
+}
+
+/// Where a route came from, which its line names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteSource {
+    /// This Mac's own socket.
+    Local,
+    /// The SSH target typed in Edit Machine.
+    Typed,
+    /// Found on this network or the tailnet.
+    Found,
+    /// Where it was paired.
+    Paired,
+    /// Where its server said it listens, while connected.
+    Learned,
+}
+
+/// What a route did when last tried.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RouteNote {
+    pub(super) answers: bool,
+    pub(super) round_trip: Option<Duration>,
+    pub(super) reason: Option<String>,
+    pub(super) needs_pairing: bool,
+    pub(super) tried_at: SystemTime,
+}
+
+/// One change of the route a machine is reached over (topic 10 D).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RouteChange {
+    pub at: SystemTime,
+    pub text: String,
 }
 
 /// A route found on the network for the machine, with the certificate its server announced.
@@ -38,12 +89,28 @@ pub(super) struct RouteState {
     found: Vec<FoundRoute>,
     /// Where it was paired, from its profile.
     saved: Vec<Route>,
+    /// Where its server said it listens, from its profile.
+    learned: Vec<Route>,
     /// The id its server reports, from its profile or its welcome.
     machine_id: Option<String>,
-    statuses: HashMap<Route, (bool, Option<Duration>)>,
+    statuses: HashMap<Route, RouteNote>,
     pub(super) in_use: Option<Route>,
-    /// Has the connection try the higher routes now.
-    pub(super) probe_now: Option<mpsc::UnboundedSender<()>>,
+    /// Has the connection try the higher routes now; `true` checks every route (Check Now).
+    pub(super) probe_now: Option<mpsc::UnboundedSender<bool>>,
+    /// The kinds in the order they're tried: the machine's own, or every machine's.
+    order: Vec<RouteKind>,
+    /// The machine has an order of its own.
+    pub(super) has_own_order: bool,
+    pinned: Option<SavedRoute>,
+    off: Vec<SavedRoute>,
+    /// The last route changes, the newest last.
+    pub(super) changes: VecDeque<RouteChange>,
+    /// When the route in use dropped, for the quiet while it switches (topic 6 A).
+    pub(super) dropped_at: Option<Instant>,
+    /// The next attempt tries the routes that answered the last check first (topic 5 A).
+    pub(super) prefer_answered: bool,
+    /// Reconnect closed the connection (topic 10 E).
+    pub(super) reconnect_asked: bool,
 }
 
 /// What one attempt at connecting takes: the routes in order, and what lets the app in on the
@@ -75,6 +142,14 @@ impl ConnectionPlan {
             .map(str::to_string)
             .or_else(|| self.fingerprints.get(&route.address).cloned())
     }
+}
+
+/// Why a route didn't answer, for its line.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RouteFailure {
+    pub(super) reason: String,
+    /// This Mac has no token for the machine.
+    pub(super) needs_pairing: bool,
 }
 
 /// A route of a network address kept in a profile: Tailscale's for a tailnet address,
@@ -135,21 +210,111 @@ impl ServerClient {
         self.all_routes()
             .into_iter()
             .map(|route| {
-                let (answers, round_trip) = self
-                    .routes
-                    .statuses
-                    .get(&route)
-                    .map_or((None, None), |(answers, round_trip)| {
-                        (Some(*answers), *round_trip)
-                    });
+                let note = self.routes.statuses.get(&route);
                 RouteStatus {
                     in_use: self.routes.in_use.as_ref() == Some(&route) && self.is_online(),
+                    answers: note.map(|note| note.answers),
+                    round_trip: note.and_then(|note| note.round_trip),
+                    reason: note.and_then(|note| note.reason.clone()),
+                    tried_at: note.map(|note| note.tried_at),
+                    needs_pairing: note.is_some_and(|note| note.needs_pairing),
+                    source: self.route_source(&route),
+                    is_off: self.routes.off.iter().any(|off| off.is(&route)),
+                    is_pinned: self
+                        .routes
+                        .pinned
+                        .as_ref()
+                        .is_some_and(|pinned| pinned.is(&route)),
                     route,
-                    answers,
-                    round_trip,
                 }
             })
             .collect()
+    }
+
+    fn route_source(&self, route: &Route) -> RouteSource {
+        match route.kind {
+            RouteKind::Local => RouteSource::Local,
+            RouteKind::Ssh => RouteSource::Typed,
+            _ if self.routes.found.iter().any(|found| found.route == *route) => RouteSource::Found,
+            _ if self.routes.saved.contains(route) => RouteSource::Paired,
+            _ => RouteSource::Learned,
+        }
+    }
+
+    /// The kinds in the order this machine's routes are tried.
+    pub fn route_order(&self) -> &[RouteKind] {
+        &self.routes.order
+    }
+
+    /// Whether the machine has an order of its own, or a route held, rather than following
+    /// every machine's order.
+    pub fn has_own_route_order(&self) -> bool {
+        self.routes.has_own_order
+    }
+
+    /// The last route changes, the newest first.
+    pub fn route_changes(&self) -> Vec<RouteChange> {
+        self.routes.changes.iter().rev().cloned().collect()
+    }
+
+    pub(super) fn note_route_change(&mut self, text: String, cx: &mut Context<Self>) {
+        log::info!("{}: {text}", self.label);
+        self.routes.changes.push_back(RouteChange {
+            at: SystemTime::now(),
+            text,
+        });
+        while self.routes.changes.len() > KEPT_ROUTE_CHANGES {
+            self.routes.changes.pop_front();
+        }
+        cx.notify();
+    }
+
+    /// Follows the machine's profile: where it was paired and learned, its order, the route
+    /// it's held on and those switched off. A change that leaves the route in use behind, or
+    /// puts another above it, has the connection try the routes again now.
+    pub(crate) fn set_route_settings(
+        &mut self,
+        profile: &MachineProfile,
+        default_order: &[RouteKind],
+        cx: &mut Context<Self>,
+    ) {
+        let saved: Vec<Route> = profile
+            .addresses
+            .iter()
+            .map(|address| saved_route(address))
+            .collect();
+        let learned: Vec<Route> = profile
+            .learned_addresses
+            .iter()
+            .map(|address| saved_route(address))
+            .collect();
+        let order = agentz_client::routes::complete_order(
+            profile.route_order.as_deref().unwrap_or(default_order),
+        );
+        // Held on one route, it's off the order every machine follows too (topic 4 B).
+        let has_own_order = profile.route_order.is_some() || profile.pinned_route.is_some();
+        let changed = saved != self.routes.saved
+            || learned != self.routes.learned
+            || order != self.routes.order
+            || has_own_order != self.routes.has_own_order
+            || profile.pinned_route != self.routes.pinned
+            || profile.routes_off != self.routes.off;
+        if !changed {
+            return;
+        }
+        let plan_before = self.connection_plan().routes;
+        self.routes.saved = saved;
+        self.routes.learned = learned;
+        self.routes.order = order;
+        self.routes.has_own_order = has_own_order;
+        self.routes.pinned = profile.pinned_route.clone();
+        self.routes.off = profile.routes_off.clone();
+        if self.connection_plan().routes != plan_before
+            && let Some(probe_now) = &self.routes.probe_now
+        {
+            probe_now.unbounded_send(false).ok();
+        }
+        cx.notify();
     }
 
     /// The route the connection runs over, while connected.
@@ -171,14 +336,6 @@ impl ServerClient {
         }
     }
 
-    /// The addresses the machine was paired at.
-    pub(crate) fn set_saved_addresses(&mut self, addresses: &[String]) {
-        self.routes.saved = addresses
-            .iter()
-            .map(|address| saved_route(address))
-            .collect();
-    }
-
     /// The routes found on the network for the machine. One above the route in use is tried
     /// at once, so the app moves up by itself (you come home).
     pub(crate) fn set_found_routes(&mut self, found: Vec<FoundRoute>, cx: &mut Context<Self>) {
@@ -193,7 +350,7 @@ impl ServerClient {
             .iter()
             .any(|found| in_use.is_none_or(|in_use| found.route.kind < in_use));
         if higher && let Some(probe_now) = &self.routes.probe_now {
-            probe_now.unbounded_send(()).ok();
+            probe_now.unbounded_send(false).ok();
         }
         cx.notify();
     }
@@ -209,13 +366,44 @@ impl ServerClient {
         }
         routes.extend(self.routes.found.iter().map(|found| found.route.clone()));
         routes.extend(self.routes.saved.iter().cloned());
-        ordered(routes)
+        routes.extend(self.routes.learned.iter().cloned());
+        if self.routes.order.is_empty() {
+            return agentz_client::routes::ordered(routes);
+        }
+        ordered_by(routes, &self.routes.order)
+    }
+
+    /// The routes an attempt tries, in order: the one held, else every one not switched
+    /// off, those that answered the last check first right after a drop (topic 5 A).
+    fn routes_to_try(&self) -> Vec<Route> {
+        let routes = self.all_routes();
+        if let Some(pinned) = &self.routes.pinned {
+            let held = routes
+                .iter()
+                .find(|route| pinned.is(route))
+                .cloned()
+                .unwrap_or_else(|| Route::new(pinned.kind, &pinned.address, &pinned.address));
+            return vec![held];
+        }
+        let mut routes: Vec<Route> = routes
+            .into_iter()
+            .filter(|route| !self.routes.off.iter().any(|off| off.is(route)))
+            .collect();
+        if self.routes.prefer_answered {
+            routes.sort_by_key(|route| {
+                self.routes
+                    .statuses
+                    .get(route)
+                    .is_none_or(|note| !note.answers)
+            });
+        }
+        routes
     }
 
     /// What the next attempt tries; the token is read from its file by the attempt.
     pub(super) fn connection_plan(&self) -> ConnectionPlan {
         ConnectionPlan {
-            routes: self.all_routes(),
+            routes: self.routes_to_try(),
             machine_id: self.machine_id(),
             fingerprints: self
                 .routes
@@ -228,26 +416,37 @@ impl ServerClient {
         }
     }
 
+    /// Notes what a route did: whether it answered, its round trip, and why not.
     pub(super) fn note_route(
         &mut self,
         route: &Route,
         answers: bool,
         round_trip: Option<Duration>,
+        failure: Option<RouteFailure>,
         cx: &mut Context<Self>,
     ) {
         let round_trip = round_trip.or_else(|| {
             self.routes
                 .statuses
                 .get(route)
-                .and_then(|(_, kept)| *kept)
+                .and_then(|note| note.round_trip)
                 .filter(|_| answers)
         });
-        if self.routes.statuses.get(route) != Some(&(answers, round_trip)) {
-            self.routes
-                .statuses
-                .insert(route.clone(), (answers, round_trip));
-            cx.notify();
-        }
+        let (reason, needs_pairing) = match failure {
+            Some(failure) if !answers => (Some(failure.reason), failure.needs_pairing),
+            _ => (None, false),
+        };
+        self.routes.statuses.insert(
+            route.clone(),
+            RouteNote {
+                answers,
+                round_trip,
+                reason,
+                needs_pairing,
+                tried_at: SystemTime::now(),
+            },
+        );
+        cx.notify();
     }
 
     #[cfg(test)]
@@ -261,7 +460,16 @@ impl ServerClient {
         self.routes.found = found;
         self.routes.in_use = in_use;
         for (route, answers, round_trip) in statuses {
-            self.routes.statuses.insert(route, (answers, round_trip));
+            self.routes.statuses.insert(
+                route,
+                RouteNote {
+                    answers,
+                    round_trip,
+                    reason: None,
+                    needs_pairing: false,
+                    tried_at: SystemTime::now(),
+                },
+            );
         }
         cx.notify();
     }
