@@ -595,6 +595,28 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_pages.rs`,
+  `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
+  `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
+  shows one phone page at a time. Agents' home is the sidebar drawn as Needs you / Running /
+  Recent behind the phone search; opening a thread pushes it under its own back header, and
+  Workspaces uses the same two-row header. The list is the route `/` and a
+  pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
+  swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
+  over the phone's list. Touch gestures follow GPUI's touch scrolls through
+  `TouchPan`, which ignores wheel scrolls and the momentum after a finger lifts. A horizontal
+  pan from the left edge (`EdgeSwipe`) slides the pushed page over the dimmed page underneath
+  and settles back or closed; it backs out of a thread (and of Settings' pushed pages). On
+  the phone home a horizontal pan reveals a row's Snooze and Archive tiles or archives on a
+  full swipe through the same undoable archive path, a downward pull at the top refreshes every
+  machine (`SidebarEvent::Refresh`, `Shell::mobile_refresh_all`), and a long press raises the
+  row over a scrim with the thread's unchanged menu. Workspaces shows one pane at a time with
+  pane dots and a sideways pane swipe; its New Workspace picker has an invisible phone anchor
+  under the header's + since the desktop sidebar isn't drawn. Settings' phone root is grouped
+  cards with an account card when an account store exists; pushed pages have a chevron back
+  control, a centered crumb title and the same edge swipe. A narrow native window keeps the
+  desktop chrome (`desktop_chrome_for_test` in tests), including the older narrow settings and
+  pane pill switcher.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
   search), then the Workspaces view's and the app's, filtered by command or key as you type.
