@@ -326,6 +326,12 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.button == MouseButton::Left {
+            // The platform's keyboard-on-tap heuristics can't tell a tap meant typing once
+            // the focus-taking click is default-prevented (the web's, always, is); asking
+            // is the control's job, a no-op where there is no software keyboard.
+            window.request_virtual_keyboard();
+        }
         if event.button == MouseButton::Left && self.offers_placeholder_at(event.position) {
             window.focus(&self.focus_handle, cx);
             cx.emit(TextInputEvent::PlaceholderClicked);
@@ -340,9 +346,7 @@ impl TextInput {
                 self.move_to(offset, cx);
             }
             window.focus(&self.focus_handle, cx);
-            if self.is_multi_line() {
-                cx.emit(TextInputEvent::ContextMenu(event.position));
-            }
+            self.open_edit_menu(event.position, false, window, cx);
             return;
         }
         self.is_selecting = true;
@@ -600,7 +604,7 @@ impl TextInput {
     }
 
     /// The content offset closest to a point, which may be inside a chip.
-    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+    pub(super) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         if self.content.is_empty() {
             return 0;
         }
@@ -620,7 +624,10 @@ impl TextInput {
         self.content_offset(layout.index_for_position(local))
     }
 
-    fn chip_at_position(&self, position: Point<Pixels>) -> Option<(ChipId, Bounds<Pixels>)> {
+    pub(super) fn chip_at_position(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(ChipId, Bounds<Pixels>)> {
         self.layout.as_ref().and_then(|layout| {
             layout
                 .chip_bounds
@@ -632,7 +639,7 @@ impl TextInput {
 
     /// Drags the selection's head to `offset`, by what the click that started it selected, as
     /// Zed's editor's `update_selection` does.
-    fn extend_selection(&mut self, offset: usize, cx: &mut Context<Self>) {
+    pub(super) fn extend_selection(&mut self, offset: usize, cx: &mut Context<Self>) {
         let (head, original) = match &self.select_mode {
             SelectMode::Character => {
                 self.select_to(offset, cx);
@@ -671,7 +678,7 @@ impl TextInput {
     }
 
     /// Selects from `tail` to `head`, where the cursor ends up.
-    fn select_between(&mut self, tail: usize, head: usize, cx: &mut Context<Self>) {
+    pub(super) fn select_between(&mut self, tail: usize, head: usize, cx: &mut Context<Self>) {
         if head < tail {
             self.selected_range = head..tail;
             self.selection_reversed = true;

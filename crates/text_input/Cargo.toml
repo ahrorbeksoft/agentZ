@@ -18,6 +18,7 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 theme.workspace = true
+ui.workspace = true
 unicode-segmentation.workspace = true
 web-time.workspace = true
 

@@ -8290,6 +8290,7 @@ dependencies = [
  "serde",
  "serde_json",
  "theme",
+ "ui",
  "unicode-segmentation",
  "web-time",
 ]

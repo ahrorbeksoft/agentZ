@@ -1,3 +1,4 @@
+mod context_menu;
 pub mod html;
 mod language;
 mod mermaid;
@@ -5,6 +6,7 @@ pub mod parser;
 mod path_range;
 mod selection;
 
+pub use crate::context_menu::ContextMenuRequest;
 use crate::language::LanguageName;
 pub use crate::language::LanguageRegistry;
 use base64::Engine as _;
@@ -1956,6 +1958,7 @@ pub struct MarkdownElement {
     code_span_link: Option<CodeSpanLinkCallback>,
     on_source_click: Option<SourceClickCallback>,
     on_checkbox_toggle: Option<CheckboxToggleCallback>,
+    on_context_menu: Option<context_menu::ContextMenuHandler>,
     on_mermaid_zoom: Option<MermaidZoomCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
     image_renderer: Option<ImageRenderer>,
@@ -1984,6 +1987,7 @@ impl MarkdownElement {
             code_span_link: None,
             on_source_click: None,
             on_checkbox_toggle: None,
+            on_context_menu: None,
             on_mermaid_zoom: None,
             image_resolver: None,
             image_renderer: None,
@@ -2756,6 +2760,7 @@ impl MarkdownElement {
                 }
             }
         });
+        self.paint_context_menu_listeners(hitbox, rendered_text, window, cx);
     }
 
     fn autoscroll(
