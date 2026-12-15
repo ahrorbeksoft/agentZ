@@ -1,0 +1,139 @@
+{
+  "topics": {
+    "card": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "switch": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "handles": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "fit": {
+      "pick": "B",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "remember": {
+      "pick": "B",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "B": "default one, but both are saved in the device doesn't move to another device",
+        "A": "lets make this an optional one"
+      },
+      "note": "",
+      "also": [
+        "A"
+      ]
+    },
+    "kinds": {
+      "pick": null,
+      "picks": [
+        "B",
+        "A",
+        "C",
+        "D",
+        "E",
+        "F"
+      ],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "drag": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "groups": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "explorer": {
+      "pick": null,
+      "picks": [],
+      "none": true,
+      "comments": {},
+      "note": "i want File Explorer button somewhere (draggable like other items, and it opens, and shows the file exploerer in the agent panel (as a hole with back button or soething somehwere)",
+      "also": []
+    },
+    "tree": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "viewer": {
+      "pick": "B",
+      "picks": [],
+      "none": false,
+      "comments": {
+        "B": "plus markdown preview (if md, and preview by default)"
+      },
+      "note": "",
+      "also": []
+    },
+    "open": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "tabbar": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "owner": {
+      "pick": "A",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    },
+    "search": {
+      "pick": "D",
+      "picks": [],
+      "none": false,
+      "comments": {},
+      "note": "",
+      "also": []
+    }
+  },
+  "updated": "2026-12-15T14:57:26.553Z"
+}
