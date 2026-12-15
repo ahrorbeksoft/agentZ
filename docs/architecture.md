@@ -2541,11 +2541,16 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
   spaces become one space, as t3code's truncated rows show a multi-line command, and a
   command's `\`-newline continuations too); a spinner while it runs, "Failed" when it fails
-  ("Stopped" or "Denied", dim, when the turn was stopped or the user said no to it), a chevron on hover. Every row starts closed and a click opens it into a card
-  (Zed's tool call card: the row its header, the output its body), up to 24 rems tall, with
-  the input as JSON behind a small "Input" line at its end (Zed's "View Raw Input"), left out
-  for commands, edits and calls with an image; long lines stay on one line and scroll
-  sideways. A call awaiting permission stays open. Every
+  (marks at its end, icons with their words on hover: a red ✕ with the exit code when it
+  failed, a warning for grep's or diff's code 1, Stop when the turn's stop cut it off, a
+  slash when a command printed nothing; "Denied", dim, when the user said no to it), a
+  chevron on hover only when there's something to open. Every row starts closed and a click
+  opens a block under it, at its words (`design/tool-calls-4`, card C), up to 24 rems tall;
+  long lines stay on one line and scroll sideways. Right-click opens the row's menu: Copy
+  Command, and What the Agent Sent, which shows the ACP messages the agent sent of the call
+  at the block's foot, with Copy (`ToolCall::sent`, kept by `agent_thread/src/tool_calls/
+  sent.rs`, strings cut at 2,000 bytes, the first and latest kept past 24 KB; a call from
+  before has its input only). A call awaiting permission stays open. Every
   tool's text shows as it was printed, in the buffer font with no colors (`as_code_block`,
   which finds the fence's length by jumping between backticks: a long thread's outputs add up
   to megabytes, fenced as its view opens):
@@ -2651,7 +2656,23 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   file has its file type's icon, as Zed's edit cards), and its `content` and `locations`. A
   command reads "Ran"/"Running" and the command (a title that starts with one of those
   verbs, as Devin's "Ran grep" and "Ran python3, grep" do, shows as given), an edit "Edited" and its path (with +2 −2), and
-  anything else its title. agentZ parses no agent's own titles, tool names or output.
+  anything else its title. agentZ parses no agent's own titles or output, but reads what
+  ACP's `_meta` says plainly (`agent_thread/src/tool_calls/sent.rs`): the tool's name
+  (Claude Agent's `claudeCode.toolName`, Devin's `cognition.ai/inferenceToolName`), the
+  folder it ran in (`cognition.ai/cwd`), the exit code (`terminal_exit`, Antigravity's
+  `rawOutput.exit_code`), and, with the client's `terminal_output` capability as Zed asks,
+  Claude Agent's live output (`terminal_output`), shown as it comes until the real output
+  arrives. Commands (`tool_calls/commands.rs`, `design/tool-calls-3` topics 1 to 10): the
+  row says what the agent said it does when it sends a `description` (Claude Agent) or
+  summary (Antigravity), or "Ran" and the command's first line, with "+N lines" for a script
+  and, dimmer, where it ran out of a leading `cd` or an `ssh` wrapper ("in agentz-3e59b2",
+  "on devin-linux"); a title with no command in its input keeps its own phrasing. Reading,
+  stopping or typing into a running command (Devin's get_output, kill_shell, write_shell)
+  joins the last command's block instead of a row of its own; hooks show only when they
+  failed, and calls dropped before they ran don't show. Devin's sed read is "Read path"
+  with its lines. A read doesn't open (only an image or a failed read's error does): a click
+  opens the file at its line. Links a tool gave back (`resource_link`) are lines under its
+  output, as Zed draws them.
   agentZ's own tools (`ToolCallKind::Own`) are known by a title that is one of their names, or
   that names the `agentz` server with one (`tool_calls::titles::own_tool_in_title`: `agentz___…`,
   `mcp__agentz__…`, "agentz/…", "(agentz MCP Server)", `agentz_…`), and get the agentZ mark and
@@ -2672,15 +2693,17 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
 - **Opening a tool call** (`agent_view/tool_call.rs`'s `render_tool_call`, `render_tool_output`,
   `agent_view/tool_call_details.rs`; picked in
   `design/tool-calls-2/`): a row opens to its content as ACP gives it: text in the code font,
-  the agent's terminals, images, and its input behind Input. An edit of one file opens to its
+  the agent's terminals and images. An edit of one file opens to its
   diff, and its row, which already has the path and +2 −2, has Open once opened
   (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path,
   +2 −2 and Open) over each diff. Open shows the file in the diff panel
   (`AgentViewEvent::OpenDiffFile`, `DiffPanel::reveal_file`). Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
-  its locations). A command opens to Zed's terminal card: the folder it ran in, how long it
-  took, its exit code if it failed, Stop while it runs in agentZ's terminal, Copy, and a dashed
-  red border when it failed. A plan to approve (a `switch_mode` call with text) shows open, as
+  its locations). A command opens to `$ command` (a script numbered in a gutter), its output
+  without the agent's fences and "Exit code" lines, what later calls read from it or typed
+  into it, any images, and a foot with the exit code when it failed and Stop while it runs
+  in agentZ's terminal (`agent_view/tool_call_block.rs`, `design/tool-calls-4` command-output
+  B); its block is edged in red when it failed. A plan to approve (a `switch_mode` call with text) shows open, as
   markdown in a "Plan" card over the agent's choices; once answered it folds to "Approved the
   plan", and the change of mode it made (`ToolCall::mode_switch`, noted by
   `AgentThread::note_mode_switch`) is a line under it, "Plan → Default". A call the turn's

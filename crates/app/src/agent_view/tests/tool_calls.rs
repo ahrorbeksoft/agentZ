@@ -130,9 +130,10 @@ fn a_tool_call_is_a_row_that_opens_to_its_output(cx: &mut TestAppContext) {
     });
 }
 
-/// An opened row shows its output, with its input behind "Input" at the end.
+/// An opened row shows its output; what the agent sent is on the row's menu, and shows at
+/// the block's foot without closing it (`design/tool-calls-4`, raw A).
 #[gpui::test]
-fn an_opened_tool_call_keeps_its_input_behind_a_line(cx: &mut TestAppContext) {
+fn what_the_agent_sent_shows_under_an_opened_call(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -157,14 +158,13 @@ fn an_opened_tool_call_keeps_its_input_behind_a_line(cx: &mut TestAppContext) {
     cx.run_until_parked();
     settle_motion(cx);
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
-    let input = cx
-        .debug_bounds("tool-call-input-1")
-        .expect("the input's line");
-    assert!(cx.debug_bounds("tool-call-input-json-1").is_none());
-    cx.simulate_click(input.center(), gpui::Modifiers::none());
+    assert!(cx.debug_bounds("tool-call-sent-1").is_none());
+    view.update(cx, |view, cx| {
+        view.toggle_sent(1, acp::ToolCallId::new("github___create_issue"), cx)
+    });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("tool-call-input-json-1").is_some());
-    // Opening the input leaves the row open.
+    settle_motion(cx);
+    assert!(cx.debug_bounds("tool-call-sent-1").is_some());
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
 }
 
@@ -191,8 +191,8 @@ fn agentzs_tools_open_what_they_made(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-open-1").is_some());
 }
 
-/// agentZ's tools say what came of them after their sentence, and open to it in words,
-/// with the JSON behind "Input" (`design/agentz-tools`, topics 2 and 4).
+/// agentZ's tools say what came of them after their sentence, and open to it in words
+/// (`design/agentz-tools`, topics 2 and 4), with no JSON until it's asked for.
 #[gpui::test]
 fn agentzs_tools_say_what_came_back_in_words(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -225,10 +225,8 @@ fn agentzs_tools_say_what_came_back_in_words(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     click("tool-call-row-1", cx);
-    let words = cx.debug_bounds("tool-call-words-1").expect("the words");
-    let input = cx.debug_bounds("tool-call-input-1").expect("Input");
-    assert!(words.bottom() <= input.top());
-    assert!(cx.debug_bounds("tool-call-input-json-1").is_none());
+    assert!(cx.debug_bounds("tool-call-words-1").is_some());
+    assert!(cx.debug_bounds("tool-call-sent-1").is_none());
 }
 
 fn completed_call(id: &str, title: &str, kind: acp::ToolKind, output: Option<&str>) -> ToolCall {
@@ -374,8 +372,8 @@ fn a_folded_turn_opens_to_its_runs_and_their_calls(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("agent-message-3").is_some());
 }
 
-/// An opened command is Zed's terminal card: its folder, how long it took and its exit
-/// code in the header, in place of "Failed".
+/// A failed command's row ends in its mark, and opens to `$ command`, its output and the
+/// exit code at the foot (`design/tool-calls-4`, command-output B).
 #[gpui::test]
 fn an_opened_command_is_a_terminal_card(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -401,10 +399,10 @@ fn an_opened_command_is_a_terminal_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-status-1").is_some());
     click("tool-call-row-1", cx);
     assert!(cx.debug_bounds("tool-call-card-1").is_some());
-    assert!(cx.debug_bounds("tool-call-folder-1").is_some());
-    assert!(cx.debug_bounds("tool-call-time-1").is_some());
-    assert!(cx.debug_bounds("tool-call-exit-1").is_some());
-    assert!(cx.debug_bounds("tool-call-status-1").is_none());
+    let command = cx.debug_bounds("tool-call-command-1").expect("the command");
+    let exit = cx.debug_bounds("tool-call-exit-1").expect("the exit code");
+    assert!(command.bottom() <= exit.top());
+    assert!(cx.debug_bounds("tool-call-status-1").is_some());
 }
 
 #[test]
@@ -539,7 +537,7 @@ fn a_command_says_what_it_did_once(cx: &mut TestAppContext) {
     );
     assert_eq!(
         line("Read lines 110-240 in ./crates/app/lib.rs", Completed, cx),
-        "Read lines 110-240 in crates/app/lib.rs"
+        "Read crates/app/lib.rs lines 110–240"
     );
     // An abbreviated binary title ("Ran git") expands to its full `raw_input.command`.
     let expanded = view.read_with(cx, |view, cx| {
@@ -557,10 +555,10 @@ fn a_command_says_what_it_did_once(cx: &mut TestAppContext) {
     assert_eq!(expanded, "Ran git status && git log -n 5");
 }
 
-/// Opening a tool call that has no output shows its input JSON right away instead of a blank
-/// card containing only a collapsed "Input" toggle.
+/// A search that sent no results doesn't open to a blank card: it has no chevron, says so
+/// on its row, and clicking it opens nothing (`design/tool-calls-4`, empty A).
 #[gpui::test]
-fn a_tool_call_without_output_opens_directly_to_its_input(cx: &mut TestAppContext) {
+fn a_tool_call_without_output_doesnt_open(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let mut search = ToolCall::new(
@@ -581,14 +579,12 @@ fn a_tool_call_without_output_opens_directly_to_its_input(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     open_work(&view, cx);
+    assert!(cx.debug_bounds("tool-call-chevron-1").is_none());
     let row = cx.debug_bounds("tool-call-row-1").expect("the search row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     settle_motion(cx);
-    assert!(
-        cx.debug_bounds("tool-call-input-json-1").is_some(),
-        "input JSON should be expanded immediately when output is empty"
-    );
+    assert!(cx.debug_bounds("tool-call-card-1").is_none());
 }
 
 /// A long diff line is wider than its card and scrolls sideways inside it, while a vertical

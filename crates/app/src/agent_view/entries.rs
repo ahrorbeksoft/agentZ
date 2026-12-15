@@ -321,7 +321,20 @@ impl AgentView {
                     }
                     let is_markdown =
                         is_plan(tool_call) || matches!(kind, ToolCallKind::Subagent(_));
+                    // A command's output as printed, without each agent's wrapping.
+                    let is_command = matches!(
+                        tool_call.kind,
+                        agent_client_protocol::v1::schema::ToolKind::Execute
+                    ) && !is_markdown
+                        && crate::tool_calls::commands::read_lines(tool_call).is_none();
                     for (part, text) in tool_call.text.iter().enumerate() {
+                        let cleaned;
+                        let text = if is_command {
+                            cleaned = crate::tool_calls::commands::output(text);
+                            &cleaned
+                        } else {
+                            text
+                        };
                         let text = if is_markdown {
                             Cow::Borrowed(text.as_str())
                         } else if tool_call.is_running() {

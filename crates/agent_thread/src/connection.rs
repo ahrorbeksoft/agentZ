@@ -304,10 +304,12 @@ pub(crate) fn client_capabilities(
         .subagents(acp::SubagentCapabilities::new())
         // Plans by id (`plan_update` and `plan_removed`), as Zed takes them.
         .plan(acp::PlanCapabilities::new())
-        .meta(acp::Meta::from_iter([(
-            "terminal-auth".to_string(),
-            true.into(),
-        )]))
+        // `terminal_output` has Claude Agent stream a command's output and exit code as it
+        // runs (`_meta.terminal_output` and `terminal_exit` on its updates), as Zed asks.
+        .meta(acp::Meta::from_iter([
+            ("terminal-auth".to_string(), true.into()),
+            ("terminal_output".to_string(), true.into()),
+        ]))
 }
 
 pub(crate) type Transport = agent_client_protocol::Lines<

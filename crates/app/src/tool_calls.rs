@@ -14,6 +14,7 @@ use serde_json::Value;
 use theme::{GlobalTheme, IconTheme};
 use util::paths::PathExt as _;
 
+pub mod commands;
 mod own_results;
 mod row_parts;
 mod sentence;
@@ -420,7 +421,7 @@ pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
 /// Where a command ran, when its input says.
 pub fn command_folder(tool_call: &ToolCall) -> Option<String> {
     let input = raw_input(tool_call)?;
-    ["cwd", "workdir", "working_directory", "dir"]
+    ["cwd", "Cwd", "workdir", "working_directory", "dir"]
         .iter()
         .find_map(|key| text_in(input.get(*key)))
 }

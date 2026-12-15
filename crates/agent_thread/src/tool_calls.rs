@@ -6,10 +6,14 @@ use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
-use agentz_protocol::thread::{ConnectionStatus, Entry, FileDiff, ImageSize, PlanItem, ToolCall};
+use agentz_protocol::thread::{
+    ConnectionStatus, Entry, FileDiff, ImageSize, PlanItem, ToolCall, ToolLink,
+};
 
 use crate::message_parts::{mention_link, path_name};
 use crate::{AgentThread, error_message};
+
+mod sent;
 
 /// Maximum tail of `rawOutput` text kept on a tool call so huge outputs stay bounded
 /// (mirrors t3code's `boundToolCallRawOutput`).
@@ -53,6 +57,7 @@ impl AgentThread {
         ) {
             return;
         }
+        let message = sent::sent_json("tool_call", &tool_call);
         let title = normalized_title(tool_call.title, tool_call.meta.as_ref());
         let mut entry = ToolCall {
             raw_input: tool_call.raw_input.as_ref().and_then(raw_input_text),
@@ -66,6 +71,11 @@ impl AgentThread {
         set_locations(&mut entry, tool_call.locations);
         self.tool_content(tool_call.content).apply_to(&mut entry);
         apply_raw_output(&mut entry, tool_call.raw_output.as_ref());
+        sent::read_meta(
+            &mut entry,
+            tool_call.meta.as_ref(),
+            tool_call.raw_output.as_ref(),
+        );
         self.attach_read_image(&mut entry, tool_call.raw_input.as_ref());
         number_diffs(&mut entry);
         let empty_raw_input = tool_call.raw_input.as_ref().is_some_and(is_empty_object);
@@ -88,10 +98,16 @@ impl AgentThread {
             entry.mode_switch = existing.mode_switch.take();
             entry.stopped = existing.stopped;
             entry.can_cancel = existing.can_cancel;
+            entry.tool_name = entry.tool_name.or(existing.tool_name.take());
+            entry.folder = entry.folder.or(existing.folder.take());
+            entry.exit_code = entry.exit_code.or(existing.exit_code);
+            entry.sent = std::mem::take(&mut existing.sent);
+            sent::keep_sent(&mut entry, message);
             note_end(&mut entry);
             *existing = entry;
         } else {
             entry.started_at = live.then(SystemTime::now);
+            sent::keep_sent(&mut entry, message);
             note_end(&mut entry);
             self.push_entry(Entry::ToolCall(entry));
         }
@@ -108,13 +124,15 @@ impl AgentThread {
         }
         let can_cancel = cancelable(update.meta.as_ref());
         let meta_title = inference_tool_name(update.meta.as_ref()).map(str::to_string);
+        let message = sent::sent_json("tool_call_update", &update);
+        let meta = update.meta;
         let fields = update.fields;
         // Read before the tool call is borrowed to change, as it keeps the images.
         let content = fields.content.map(|content| self.tool_content(content));
         let raw_output = fields.raw_output;
         let raw_input_value = fields.raw_input;
         let Some(existing) = self.tool_call_mut(&update.tool_call_id) else {
-            let title = normalized_title(fields.title.unwrap_or_default(), update.meta.as_ref());
+            let title = normalized_title(fields.title.unwrap_or_default(), meta.as_ref());
             let mut entry = ToolCall {
                 raw_input: raw_input_value.as_ref().and_then(raw_input_text),
                 ..ToolCall::new(
@@ -129,6 +147,8 @@ impl AgentThread {
                 content.apply_to(&mut entry);
             }
             apply_raw_output(&mut entry, raw_output.as_ref());
+            sent::read_meta(&mut entry, meta.as_ref(), raw_output.as_ref());
+            sent::keep_sent(&mut entry, message);
             self.attach_read_image(&mut entry, raw_input_value.as_ref());
             entry.can_cancel = can_cancel.unwrap_or(false);
             number_diffs(&mut entry);
@@ -172,6 +192,8 @@ impl AgentThread {
             existing.raw_input = raw_input_text(raw_input);
         }
         apply_raw_output(existing, raw_output.as_ref());
+        sent::read_meta(existing, meta.as_ref(), raw_output.as_ref());
+        sent::keep_sent(existing, message);
         if let Some(can_cancel) = can_cancel {
             existing.can_cancel = can_cancel;
         }
@@ -248,6 +270,13 @@ impl AgentThread {
                             tool_content.images.push(id);
                             tool_content.image_sizes.push(size);
                         }
+                    }
+                    // Devin's preview of a command (`tool://preview`) is the command again.
+                    acp::ContentBlock::ResourceLink(link) if !link.uri.starts_with("tool://") => {
+                        tool_content.links.push(ToolLink {
+                            name: link.title.clone().unwrap_or(link.name),
+                            uri: link.uri,
+                        });
                     }
                     _ => {}
                 },
@@ -684,6 +713,7 @@ struct ToolContent {
     terminals: Vec<String>,
     images: Vec<AttachmentId>,
     image_sizes: Vec<Option<ImageSize>>,
+    links: Vec<ToolLink>,
 }
 
 impl ToolContent {
@@ -694,5 +724,6 @@ impl ToolContent {
         tool_call.terminals = self.terminals;
         tool_call.images = self.images;
         tool_call.image_sizes = self.image_sizes;
+        tool_call.links = self.links;
     }
 }

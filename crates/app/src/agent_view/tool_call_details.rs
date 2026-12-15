@@ -1,20 +1,16 @@
-//! What a tool call opens to beyond its output: a file edit's diff, a command's details,
-//! and a plan's card.
+//! What a tool call opens to beyond its output: a file edit's diff and a plan's card.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agentz_protocol::thread::{DiffLineKind, FileDiff, ToolCall};
-use gpui::{AnyElement, Context, Entity, Pixels, Window};
+use gpui::{AnyElement, Context, Pixels, Window};
 use markdown::MarkdownElement;
-use ui::{CopyButton, ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*};
 
-use crate::project_switcher::compact_path;
-use crate::terminal_entity::Terminal;
 use crate::tool_calls;
 
-use super::format::{diff_stat, format_duration, format_elapsed};
+use super::format::diff_stat;
 use super::rendered_markdown::prose_style;
-use super::tool_call::command_text;
 use super::work_groups::work_row_color;
 use super::{AgentView, AgentViewEvent, with_scrollbar};
 
@@ -187,85 +183,6 @@ impl AgentView {
                 cx,
             ))
             .into_any_element()
-    }
-
-    /// An opened command's header, after the command: the folder it ran in, how long it took,
-    /// its exit code if it failed, Stop while it runs in agentZ's terminal, and Copy, as Zed's
-    /// terminal card has.
-    pub(super) fn render_command_details(
-        &self,
-        index: usize,
-        tool_call: &ToolCall,
-        terminals: &[Entity<Terminal>],
-        exit_code: Option<i64>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let colors = cx.theme().colors();
-        let dim = |text: String, name: &'static str| {
-            div()
-                .flex_none()
-                .debug_selector(move || format!("tool-call-{name}-{index}"))
-                .text_size(rems_from_px(12_f32))
-                .text_color(colors.text_placeholder)
-                .child(text)
-                .into_any_element()
-        };
-        let mut details = Vec::new();
-        let folder = tool_calls::command_folder(tool_call)
-            .map(PathBuf::from)
-            .or_else(|| self.store.read(cx).thread_folder(self.thread_id));
-        details.extend(folder.map(|folder| dim(compact_path(&folder), "folder")));
-        let is_running = tool_call.is_running();
-        let time = if is_running {
-            tool_call
-                .started_at
-                .and_then(|started_at| crate::clock::now().duration_since(started_at).ok())
-                .map(format_elapsed)
-        } else {
-            tool_call.duration.map(format_duration)
-        };
-        details.extend(time.map(|time| dim(time, "time")));
-        if let Some(code) = exit_code.filter(|code| *code != 0) {
-            details.push(
-                div()
-                    .flex_none()
-                    .debug_selector(move || format!("tool-call-exit-{index}"))
-                    .child(
-                        Label::new(format!("Exit code {code}"))
-                            .size(LabelSize::Small)
-                            .color(Color::Error),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if is_running
-            && terminals
-                .iter()
-                .any(|terminal| !terminal.read(cx).has_exited())
-        {
-            let terminals = terminals.to_vec();
-            details.push(
-                Button::new(("tool-call-stop", index), "Stop")
-                    .label_size(LabelSize::Small)
-                    .start_icon(Icon::new(IconName::Stop).size(IconSize::XSmall))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        // Ctrl-C, as a terminal stops what runs in it.
-                        for terminal in &terminals {
-                            terminal.update(cx, |terminal, cx| terminal.write(vec![0x03], cx));
-                        }
-                    })
-                    .into_any_element(),
-            );
-        }
-        let command = command_text(tool_call);
-        details.push(
-            CopyButton::new(("tool-call-copy", index), command)
-                .icon_size(IconSize::XSmall)
-                .tooltip_label("Copy Command")
-                .into_any_element(),
-        );
-        details
     }
 
     /// A plan the agent asks to approve, as a card with "Plan" at its top and the plan drawn

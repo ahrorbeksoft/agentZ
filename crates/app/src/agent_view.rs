@@ -76,6 +76,7 @@ pub(crate) mod subthreads;
 mod thread_panel;
 mod timeline;
 mod tool_call;
+mod tool_call_block;
 mod tool_call_details;
 mod tool_call_label;
 mod turn_marks;
@@ -372,6 +373,9 @@ const RAW_INPUT_PART: usize = usize::MAX;
 /// The [`MarkdownKey`] part holding the summary of the first subthread a `delegate_task` or
 /// `delegate_tasks` call started, or a task notice announced ([`summary_part`]).
 const SUMMARY_PART: usize = usize::MAX - 1;
+/// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
+/// to see it.
+const SENT_PART: usize = usize::MAX - 2;
 
 /// The [`MarkdownKey`] part holding the summary of a call's or a notice's subthread, by its
 /// place among them.
@@ -514,8 +518,8 @@ pub struct AgentView {
     /// are measured again once they're there, since their size wasn't known. Markdown draws
     /// its images after the view has rendered, so it's shared with it.
     loading_images: Rc<RefCell<HashMap<(usize, ImagePlace), ImageSource>>>,
-    /// Tool calls whose input the user opened under their output.
-    expanded_tool_inputs: HashSet<acp::ToolCallId>,
+    /// The tool calls showing what their agent sent (their row's menu).
+    shown_sent: HashSet<acp::ToolCallId>,
     /// The conversation's rows ([`timeline::lay_out`]), which the list draws.
     rows: Vec<Row>,
     /// The row each entry is drawn in, or folded under.
@@ -919,7 +923,7 @@ impl AgentView {
             tool_diff_stats: HashMap::default(),
             toggled_tool_calls: HashSet::default(),
             loading_images: Rc::default(),
-            expanded_tool_inputs: HashSet::default(),
+            shown_sent: HashSet::default(),
             rows: Vec::new(),
             entry_rows: Vec::new(),
             opened_turns: HashSet::default(),

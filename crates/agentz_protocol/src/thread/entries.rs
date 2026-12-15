@@ -142,6 +142,33 @@ pub struct ToolCall {
     /// mode.
     #[serde(default)]
     pub mode_switch: Option<ModeSwitch>,
+    /// The agent's own name for the tool, when it says: Claude Agent's
+    /// `_meta.claudeCode.toolName` ("Bash"), Devin's `cognition.ai/inferenceToolName` ("exec").
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    /// The folder a command ran in, when the agent says apart from the command (Devin's
+    /// `cognition.ai/cwd`).
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// How a command ended, when the agent says apart from its output: Devin's
+    /// `terminal_exit`, Claude Agent's on its terminal output, Antigravity's `rawOutput`.
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    /// Files and pages the tool gave back as links (ACP's `resource_link`).
+    #[serde(default)]
+    pub links: Vec<ToolLink>,
+    /// What the agent sent of the call, each message as JSON, first to last, bounded
+    /// ([`ToolCall::SENT_LIMIT`]): for "What the Agent Sent".
+    #[serde(default)]
+    pub sent: Vec<String>,
+}
+
+/// A file or page a tool gave back as a link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolLink {
+    pub uri: String,
+    /// Its name, as the tool gave it.
+    pub name: String,
 }
 
 /// An image's size in pixels and in bytes.
@@ -220,8 +247,17 @@ impl ToolCall {
             stopped: false,
             mode_switch: None,
             can_cancel: false,
+            tool_name: None,
+            folder: None,
+            exit_code: None,
+            links: Vec::new(),
+            sent: Vec::new(),
         }
     }
+
+    /// The most of what the agent sent kept on a call, in bytes: a call's first messages and
+    /// its last, each cut short, so a long command's output doesn't grow the transcript.
+    pub const SENT_LIMIT: usize = 24 * 1024;
 
     /// Whether it still runs: the agent hasn't ended it, and the turn wasn't stopped.
     pub fn is_running(&self) -> bool {

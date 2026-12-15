@@ -12,27 +12,12 @@ fn running(id: &str) -> Entry {
 }
 
 fn call(id: &str) -> Entry {
-    Entry::ToolCall(ToolCall {
-        id: acp::ToolCallId::new(id),
-        title: format!("Read {id}"),
-        kind: acp::ToolKind::Read,
-        status: acp::ToolCallStatus::Completed,
-        text: Vec::new(),
-        diffs: Vec::new(),
-        locations: Vec::new(),
-        location_lines: Vec::new(),
-        raw_input: None,
-        terminals: Vec::new(),
-        images: Vec::new(),
-        image_sizes: Vec::new(),
-        started_at: None,
-        duration: None,
-        subthread: None,
-        answer: None,
-        stopped: false,
-        can_cancel: false,
-        mode_switch: None,
-    })
+    Entry::ToolCall(ToolCall::new(
+        acp::ToolCallId::new(id),
+        format!("Read {id}"),
+        acp::ToolKind::Read,
+        acp::ToolCallStatus::Completed,
+    ))
 }
 
 fn lay_out_entries(

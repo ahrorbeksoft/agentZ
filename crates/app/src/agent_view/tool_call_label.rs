@@ -1,24 +1,24 @@
-//! How a tool call reads in a line: its kind, its input, and the sentence that names
-//! what it does, with what's styled in it.
+//! How a tool call reads in a line: its kind and the sentence that names what it does, with
+//! what's styled in it.
 
 use std::ops::Range;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{ToolAnswer, ToolCall};
-use gpui::{AnyElement, App, Context, Window, canvas};
+use gpui::{AnyElement, App, canvas};
 use projects::ThreadId;
 use ui::prelude::*;
 
 use crate::thread_find::FindTarget;
 use crate::tool_calls::{
-    self, ActionLabel, CallState, LabelPart, Sentence, SubjectStyle, ToolCallKind,
+    self, ActionLabel, CallState, LabelPart, Sentence, SubjectStyle, ToolCallKind, commands,
 };
 
+use super::AgentView;
 use super::find::{found_text, scroll_bounds_at_top};
 use super::format::one_line;
-use super::tool_call::{command_text, tool_output_style};
+use super::tool_call::command_text;
 use super::work_groups::work_row_color;
-use super::{AgentView, RAW_INPUT_PART};
 
 impl AgentView {
     /// What the tool call is, and for one of agentZ's tools, what it did, naming the threads it
@@ -49,76 +49,6 @@ impl AgentView {
             _ => None,
         };
         (kind, sentence)
-    }
-
-    /// The "Input" line at the end of an opened tool call, opening to its input as JSON.
-    pub(super) fn render_tool_input(
-        &self,
-        index: usize,
-        tool_call_id: &acp::ToolCallId,
-        default_open: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let is_expanded = default_open ^ self.expanded_tool_inputs.contains(tool_call_id);
-        let toggle = {
-            let tool_call_id = tool_call_id.clone();
-            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                this.hold_scroll_for_toggle();
-                if !this.expanded_tool_inputs.remove(&tool_call_id) {
-                    this.expanded_tool_inputs.insert(tool_call_id.clone());
-                }
-                cx.notify();
-            })
-        };
-        let input = is_expanded
-            .then(|| {
-                self.markdown(
-                    (index, RAW_INPUT_PART),
-                    tool_output_style(true, window, cx),
-                    cx,
-                )
-            })
-            .flatten()
-            .map(|markdown| {
-                div()
-                    .debug_selector(move || format!("tool-call-input-json-{index}"))
-                    .text_xs()
-                    .child(markdown)
-            });
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex().child(
-                    h_flex()
-                        .id(("tool-call-input", index))
-                        .debug_selector(move || format!("tool-call-input-{index}"))
-                        .h(px(20.))
-                        .px_0p5()
-                        .gap_1()
-                        .rounded_xs()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(cx.theme().colors().element_hover))
-                        .on_click(toggle)
-                        .child(
-                            Label::new("Input")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted)
-                                .buffer_font(cx),
-                        )
-                        .child(
-                            Icon::new(if is_expanded {
-                                IconName::ChevronUp
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                        ),
-                ),
-            )
-            .children(input)
-            .into_any_element()
     }
 
     /// What the tool call did: "Ran" and the command in the code font, "Edited" and the file,
@@ -218,7 +148,9 @@ impl AgentView {
                 }
             }
             _ => {
-                if tool_call.diffs.len() <= 1
+                if let Some(label) = command_label(tool_call, folder.as_deref()) {
+                    label
+                } else if tool_call.diffs.len() <= 1
                     && let Some(label) = tool_calls::plain_label(tool_call, folder.as_deref())
                 {
                     label
@@ -291,6 +223,18 @@ impl AgentView {
                 }
             }
         };
+        // A search whose results the agent didn't send says so (design/tool-calls-4, topic 7).
+        let mut line = line;
+        if matches!(tool_call.kind, acp::ToolKind::Search)
+            && !tool_call.is_running()
+            && tool_call.text.is_empty()
+            && tool_call.locations.len() <= 1
+        {
+            line.detail = Some(match line.detail.take() {
+                Some(detail) => format!("{detail} · results not sent"),
+                None => "results not sent".to_string(),
+            });
+        }
         // As drawn: names, paths and titles on one line.
         ActionLabel {
             parts: line
@@ -306,6 +250,58 @@ impl AgentView {
             detail: line.detail,
         }
     }
+}
+
+/// A command's line, the same for every agent (design/tool-calls-3, topics 1 to 3): what the
+/// agent said it does, or "Ran" and its first line in the code font; then dimmer, how many
+/// lines more and where it ran. Devin's sed read is a read, and a failed hook says so.
+fn command_label(tool_call: &ToolCall, folder: Option<&std::path::Path>) -> Option<ActionLabel> {
+    let running = tool_call.is_running();
+    if let Some(event) = commands::hook_event(tool_call) {
+        return Some(ActionLabel {
+            parts: vec![
+                LabelPart::Words("Hook".to_string()),
+                LabelPart::Code(event),
+                LabelPart::Words(if running { "running" } else { "failed" }.to_string()),
+            ],
+            detail: None,
+        });
+    }
+    if let Some((path, range)) = commands::read_lines(tool_call) {
+        return Some(ActionLabel {
+            parts: vec![
+                LabelPart::Words(if running { "Reading" } else { "Read" }.to_string()),
+                LabelPart::Code(tool_calls::display_path(&path, folder)),
+            ],
+            detail: Some(range),
+        });
+    }
+    // A command only in the title keeps the title's own phrasing (`tool_call_line`).
+    let command = commands::command(tool_call, folder)
+        .filter(|command| command.from_input || command.description.is_some())?;
+    let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
+    let parts = match &command.description {
+        Some(description) => vec![LabelPart::Name(description.clone())],
+        None => vec![
+            LabelPart::Words(
+                if running {
+                    "Running"
+                } else if denied {
+                    "Run"
+                } else {
+                    "Ran"
+                }
+                .to_string(),
+            ),
+            LabelPart::Code(command.first_line().to_string()),
+        ],
+    };
+    let more = (command.more_lines() > 0).then(|| format!("+{} lines", command.more_lines()));
+    let detail: Vec<String> = more.into_iter().chain(command.place).collect();
+    Some(ActionLabel {
+        parts,
+        detail: (!detail.is_empty()).then(|| detail.join(" ")),
+    })
 }
 
 /// The verbs agentZ puts before a command, which an agent's own title may start with.

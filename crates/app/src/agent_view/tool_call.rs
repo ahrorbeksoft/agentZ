@@ -9,10 +9,11 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{FileDiff, ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, Context, Entity, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
+use ui::{CommonAnimationExt as _, ScrollAxes, Tooltip, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
 use crate::terminal_entity::Terminal;
+use crate::tool_calls::commands;
 use crate::tool_calls::{
     self, CallState, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState, ToolCallKind,
 };
@@ -20,6 +21,7 @@ use crate::tool_calls::{
 use super::format::{diff_stat, format_duration, one_line};
 use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
+use super::tool_call_block::{self, LaterUse};
 use super::work_groups::{row_time, work_row_color};
 use super::{AgentView, AgentViewEvent, with_scrollbar};
 
@@ -60,6 +62,12 @@ impl AgentView {
         {
             return card;
         }
+        // A call that joins another's row, or makes none: a hook that ran fine, a call dropped
+        // before it ran, reading or stopping a command left running (design/tool-calls-3,
+        // topics 6, 8 and 9).
+        if !needs_confirmation && commands::joined(tool_call).is_some() {
+            return div().into_any_element();
+        }
         let is_running = tool_call.is_running();
         let denied = !is_running && tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
         let is_plan = is_plan(tool_call);
@@ -73,14 +81,61 @@ impl AgentView {
         let is_stopped =
             tool_call.stopped && !matches!(tool_call.status, acp::ToolCallStatus::Completed);
         let failed = did_fail(tool_call);
-        let is_execute = matches!(tool_call.kind, acp::ToolKind::Execute);
         let (kind, sentence) = self.tool_call_kind(tool_call, cx);
-        let has_content = !tool_call.text.is_empty()
-            || !tool_call.diffs.is_empty()
-            || !tool_call.terminals.is_empty()
-            || !tool_call.images.is_empty()
-            || tool_call.raw_input.is_some();
+        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        let command = commands::command(tool_call, folder.as_deref());
+        let later = if command.is_some() {
+            self.later_use(index, cx)
+        } else {
+            LaterUse::default()
+        };
+        let terminals: Vec<Entity<Terminal>> = tool_call
+            .terminals
+            .iter()
+            .filter_map(|terminal_id| self.tool_terminals.get(terminal_id))
+            .map(|view| view.read(cx).terminal().clone())
+            .collect();
+        let exit = command.as_ref().and_then(|_| {
+            terminals
+                .iter()
+                .find_map(|terminal| terminal.read(cx).frame()?.exited.as_ref()?.code)
+                .and_then(|code| i32::try_from(code).ok())
+                .or_else(|| commands::exit_code(tool_call))
+        });
+        let is_read = matches!(tool_call.kind, acp::ToolKind::Read)
+            || commands::read_lines(tool_call).is_some();
+        let has_output = tool_call
+            .text
+            .iter()
+            .any(|text| !commands::output(text).trim().is_empty())
+            || !later.outputs.is_empty()
+            || !later.typed.is_empty();
+        let has_terminal = !terminals.is_empty();
+        let no_output = command.is_some() && !is_running && !has_output && !has_terminal;
+        let shows_sent = self.shown_sent.contains(&tool_call.id);
+        // Reads don't open, only an image does; a call with nothing to show has no chevron
+        // (design/tool-calls-4, topics 6 and 7).
+        let has_content = shows_sent
+            || if is_read {
+                !tool_call.images.is_empty() || (failed && !tool_call.text.is_empty())
+            } else if let Some(command) = &command {
+                is_running
+                    || has_output
+                    || has_terminal
+                    || command.more_lines() > 0
+                    || !tool_call.images.is_empty()
+            } else {
+                !tool_call.text.is_empty()
+                    || !tool_call.diffs.is_empty()
+                    || has_terminal
+                    || !tool_call.images.is_empty()
+                    || !tool_call.links.is_empty()
+            };
         let is_openable = has_content && !needs_confirmation;
+        // A read that doesn't open opens its file at the line it started at.
+        let read_target = (is_read && !is_openable)
+            .then(|| read_target(tool_call, folder.as_deref()))
+            .flatten();
         let is_open = needs_confirmation || self.toggled_tool_calls.contains(&tool_call.id);
         let motion_key = tool_call_motion_key(&tool_call.id);
         // Closing, its details stay while they shrink away.
@@ -103,30 +158,24 @@ impl AgentView {
                     },
                 )
             });
-        let terminals: Vec<Entity<Terminal>> = tool_call
-            .terminals
-            .iter()
-            .filter_map(|terminal_id| self.tool_terminals.get(terminal_id))
-            .map(|view| view.read(cx).terminal().clone())
-            .collect();
-        let exit_code = terminals
-            .iter()
-            .find_map(|terminal| terminal.read(cx).frame()?.exited.as_ref()?.code)
-            .map(i64::from)
-            .or_else(|| tool_calls::exit_code(tool_call).map(i64::from));
-        let exited_badly = exit_code.is_some_and(|code| code != 0);
 
-        let output = if shows_details && has_content && !is_plan {
-            self.render_tool_output(index, tool_call, &kind, window, cx)
-        } else {
+        let mut output = if !shows_details || is_plan || !has_content {
             Vec::new()
+        } else if let Some(command) = &command {
+            self.render_command_block(
+                index, tool_call, command, &later, &terminals, exit, window, cx,
+            )
+        } else {
+            self.render_tool_output(index, tool_call, &kind, window, cx)
         };
+        if shows_details && !is_plan {
+            output.extend(self.render_links(index, &tool_call.links, folder.as_deref(), cx));
+            output.extend(self.render_sent(index, tool_call, window, cx));
+        }
         let plan = (is_plan && shows_details)
             .then(|| self.render_plan_card(index, tool_call, window, cx))
             .flatten();
         let buttons = self.render_permission_buttons(index, &tool_call.id, !is_plan, cx);
-        let is_card = !is_plan && (!output.is_empty() || buttons.is_some());
-        let is_command_card = is_card && is_execute;
 
         let row_group = SharedString::from(format!("tool-call-row-{index}"));
         let toggle = {
@@ -139,6 +188,21 @@ impl AgentView {
                 }
                 this.note_toggle(motion_key.clone(), closing, Some(index), cx);
                 cx.notify();
+            })
+        };
+        let open_menu = {
+            let tool_call_id = tool_call.id.clone();
+            let typed = command.as_ref().map(|command| command.typed.clone());
+            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.deploy_tool_call_menu(
+                    index,
+                    tool_call_id.clone(),
+                    typed.clone(),
+                    event.position,
+                    window,
+                    cx,
+                );
             })
         };
         let opens = sentence.as_ref().and_then(|sentence| sentence.opens);
@@ -159,25 +223,24 @@ impl AgentView {
             _ => None,
         };
         let stat = (added + removed > 0).then(|| diff_stat(added, removed).into_any_element());
-        // An opened command's header says its exit code in place of "Failed".
-        let status = if is_running {
-            None
-        } else if denied {
-            Some(("Denied", Color::Muted))
-        } else if is_stopped {
-            Some(("Stopped", Color::Muted))
-        } else {
-            None
-        };
-        // t3code marks a failed call with a red ✕; an opened command's header says its exit
-        // code instead.
-        let failed_mark =
-            !is_running && !denied && !is_stopped && failed && !(is_command_card && exited_badly);
-        let command_details = if is_command_card {
-            self.render_command_details(index, tool_call, &terminals, exit_code, cx)
-        } else {
+        let status = (!is_running && denied).then_some(("Denied", Color::Muted));
+        let marks = if is_running || denied {
             Vec::new()
+        } else {
+            tool_call_block::marks(
+                tool_call,
+                command.as_ref(),
+                exit,
+                failed,
+                is_stopped || later.stopped,
+                no_output,
+            )
         };
+        let failed_block = command.is_some()
+            && marks
+                .iter()
+                .any(|mark| matches!(mark, tool_call_block::Mark::Failed(_)));
+        let marks = self.render_marks(index, &marks);
         let diff_open = is_open
             .then(|| single_diff_in_row(tool_call, &kind))
             .flatten()
@@ -187,18 +250,26 @@ impl AgentView {
             .id(("tool-call-row", index))
             .debug_selector(|| format!("tool-call-row-{index}"))
             .group(row_group.clone())
-            .min_h(if is_card && self.is_phone() {
-                px(42.)
-            } else {
-                self.work_row_height()
-            })
+            .min_h(self.work_row_height())
             .gap_1p5()
             .px_0p5()
-            .when(!is_card, |this| this.rounded_md())
+            .rounded_md()
+            .on_mouse_down(gpui::MouseButton::Right, open_menu)
             .when(is_openable, |this| {
                 this.cursor_pointer()
                     .hover(|style| style.bg(colors.ghost_element_hover))
                     .on_click(toggle)
+            })
+            .when_some(read_target, |this, (path, line)| {
+                this.cursor_pointer()
+                    .hover(|style| style.bg(colors.ghost_element_hover))
+                    .tooltip(Tooltip::text("Open File"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(AgentViewEvent::OpenFile {
+                            path: path.clone(),
+                            line,
+                        });
+                    }))
             })
             .child(
                 h_flex()
@@ -307,7 +378,6 @@ impl AgentView {
                         ),
                 )
             })
-            .children(command_details)
             .when(is_running, |this| {
                 this.child(
                     Icon::new(IconName::LoadCircle)
@@ -324,18 +394,7 @@ impl AgentView {
                         .child(Label::new(word).size(LabelSize::Small).color(color)),
                 )
             })
-            .when(failed_mark, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("tool-call-status-{index}"))
-                        .child(
-                            Icon::new(IconName::Close)
-                                .size(IconSize::XSmall)
-                                .color(Color::Error),
-                        ),
-                )
-            })
+            .children(marks)
             .children(
                 (!self.is_touch())
                     .then_some(tool_call.started_at)
@@ -375,77 +434,50 @@ impl AgentView {
                 _ => None,
             });
 
-        let border = Self::tool_card_border_color(cx);
-        let content = if is_card {
-            // Images are as tall as they may be already, so their card shows them whole.
+        // The row stays a row; what it opens to is a block of its own under it, at its words
+        // (design/tool-calls-4, topic 3 C). A failed command's block is edged in red.
+        let block = (!output.is_empty()).then(|| {
+            // Images are as tall as they may be already, so their block shows them whole.
             let has_images = !tool_call.images.is_empty();
-            let body = (!output.is_empty()).then(|| {
-                let terminal_background = cx.theme().colors().terminal_background;
-                with_scrollbar(
-                    v_flex()
-                        .id(("tool-call-output", index))
-                        .debug_selector(|| format!("tool-call-output-{index}"))
-                        .when(!has_images, |this| this.max_h(rems(24.)))
-                        .overflow_y_scroll()
-                        .children(output),
-                    div()
-                        .border_t_1()
-                        .border_color(border)
-                        .when(is_execute, |this| this.bg(terminal_background)),
-                    format!("tool-call-output-{}", tool_call.id),
-                    ScrollAxes::Vertical,
-                    window,
-                    cx,
-                )
-            });
+            let border = Self::tool_card_border_color(cx);
             let colors = cx.theme().colors();
-            // A command that failed gets Zed's dashed red border.
-            let is_failed_command = is_command_card && (failed || exited_badly);
-            // The border sits just outside the row, so its header stays where the closed row
-            // was and nothing moves as it opens.
-            v_flex()
-                .debug_selector(|| format!("tool-call-card-{index}"))
-                .mt(-px(1.))
-                .mx(-px(1.))
-                .mb_1()
-                .when(!self.is_phone(), |this| this.rounded_md())
-                .when(self.is_phone(), |this| this.rounded(px(10.)))
-                .border_1()
-                .map(|this| {
-                    if is_failed_command {
-                        this.border_dashed()
-                            .border_color(cx.theme().status().error.opacity(0.6))
+            with_scrollbar(
+                v_flex()
+                    .id(("tool-call-output", index))
+                    .debug_selector(|| format!("tool-call-output-{index}"))
+                    .when(!has_images, |this| this.max_h(rems(24.)))
+                    .overflow_y_scroll()
+                    .children(output),
+                div()
+                    .debug_selector(|| format!("tool-call-card-{index}"))
+                    .mt_0p5()
+                    .mb_1()
+                    .when(!self.is_phone(), |this| this.rounded_md())
+                    .when(self.is_phone(), |this| this.rounded(px(10.)))
+                    .border_1()
+                    .border_color(if failed_block {
+                        cx.theme().status().error.opacity(0.45)
                     } else {
-                        this.border_color(border)
-                    }
-                })
-                .bg(colors.editor_background)
-                .overflow_hidden()
-                .child(
-                    v_flex()
-                        .bg(Self::tool_card_header_bg(cx))
-                        .child(row)
-                        .children(answer_line),
-                )
-                .child(animated_height(
-                    ("tool-call-motion", index),
-                    motion,
-                    v_flex().children(body).children(buttons),
-                ))
-                .into_any_element()
-        } else {
-            v_flex()
-                .child(row)
-                .children(answer_line)
-                .child(animated_height(
-                    ("tool-call-motion", index),
-                    motion,
-                    v_flex()
-                        .children(plan)
-                        .children(buttons.map(|buttons| div().ml(px(30.)).child(buttons))),
-                ))
-                .into_any_element()
-        };
+                        border
+                    })
+                    .bg(colors.editor_background)
+                    .overflow_hidden(),
+                format!("tool-call-output-{}", tool_call.id),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            )
+        });
+        let content = v_flex()
+            .child(row)
+            .children(answer_line)
+            .child(animated_height(
+                ("tool-call-motion", index),
+                motion,
+                v_flex()
+                    .children(plan)
+                    .child(v_flex().ml(px(30.)).children(block).children(buttons)),
+            ));
         v_flex()
             .mx_5()
             .child(content)
@@ -471,7 +503,6 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let is_execute = matches!(tool_call.kind, acp::ToolKind::Execute);
-        let is_edit = matches!(tool_call.kind, acp::ToolKind::Edit) || !tool_call.diffs.is_empty();
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         // agentZ's own tools say what came back in words; one that failed says why, as printed.
         let own_view = match kind {
@@ -533,20 +564,6 @@ impl AgentView {
                     .px(px(10.))
                     .py(px(6.))
                     .child(self.render_tool_image(index, tool_call, image_index, window, cx))
-                    .into_any_element(),
-            );
-        }
-        // As in Zed, a tool call with an image shows only the image. When there is no output at
-        // all, open directly to its input JSON instead of a blank box with collapsed "Input".
-        let only_input = output.is_empty();
-        let shows_input =
-            !is_execute && !is_edit && tool_call.images.is_empty() && tool_call.raw_input.is_some();
-        if shows_input {
-            output.push(
-                div()
-                    .px(px(10.))
-                    .py_1()
-                    .child(self.render_tool_input(index, &tool_call.id, only_input, window, cx))
                     .into_any_element(),
             );
         }
@@ -713,6 +730,23 @@ fn single_diff_in_row<'a>(tool_call: &'a ToolCall, kind: &ToolCallKind) -> Optio
     }
 }
 
+/// The file a read is of and the line it started at, for its row to open: its one place,
+/// the path in its input, or Devin's sed read's, from the thread's folder.
+fn read_target(
+    tool_call: &ToolCall,
+    folder: Option<&Path>,
+) -> Option<(std::path::PathBuf, Option<u32>)> {
+    let path = tool_calls::file_path(tool_call)
+        .or_else(|| commands::read_lines(tool_call).map(|(path, _)| path.into()))?;
+    let path = match (path.is_relative(), tool_call.folder.as_deref(), folder) {
+        (true, Some(cwd), _) => Path::new(cwd).join(path),
+        (true, None, Some(folder)) => folder.join(path),
+        _ => path,
+    };
+    let line = tool_call.location_lines.first().copied().flatten();
+    Some((path, line))
+}
+
 /// A plan the agent asks to approve, as Claude Agent's ExitPlanMode is: a change of mode
 /// showing the plan, which is markdown.
 pub(super) fn is_plan(tool_call: &ToolCall) -> bool {
@@ -815,7 +849,7 @@ pub(super) fn named_tool_call(tool_call: &ToolCall, needs_confirmation: bool) ->
 
 /// What a tool printed, in its card: in the code font, each line on one line and the block
 /// scrolling sideways, as Zed's code blocks do, reaching the card's edges.
-fn card_output_style(is_execute: bool, window: &Window, cx: &App) -> MarkdownStyle {
+pub(super) fn card_output_style(is_execute: bool, window: &Window, cx: &App) -> MarkdownStyle {
     let mut style = tool_output_style(is_execute, window, cx);
     let length = |pixels: f32| {
         Some(gpui::DefiniteLength::Absolute(

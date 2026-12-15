@@ -539,11 +539,16 @@ fn a_tool_calls_output_scrolls_with_its_scrollbar(cx: &mut TestAppContext) {
         .expect("the tool call's row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    // What the agent sent ends the output, and scrolls with it.
+    view.update(cx, |view, cx| {
+        view.toggle_sent(1, acp::ToolCallId::new("call-1"), cx)
+    });
+    cx.run_until_parked();
     settle_motion(cx);
     let input_top = |cx: &mut VisualTestContext| {
         f32::from(
-            cx.debug_bounds("tool-call-input-1")
-                .expect("the Input line")
+            cx.debug_bounds("tool-call-sent-1")
+                .expect("what the agent sent")
                 .top(),
         )
     };

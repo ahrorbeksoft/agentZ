@@ -698,6 +698,8 @@ fn run_tests_call(
     let mut entry = work("run-1", acp::ToolKind::Execute, None);
     if let Entry::ToolCall(tool_call) = &mut entry {
         tool_call.title = "npm test".into();
+        // What it printed, so a finished run has no "no output" mark.
+        tool_call.text = vec!["PASS".into()];
         tool_call.status = status;
         tool_call.answer = answer.map(ToolAnswer::Chose);
     }

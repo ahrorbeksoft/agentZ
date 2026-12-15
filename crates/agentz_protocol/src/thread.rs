@@ -19,7 +19,7 @@ pub use elicitation::{
 };
 pub use entries::{
     BackgroundTask, BackgroundTaskKind, Compaction, Entry, ImageSize, KeyedPlan, ModeSwitch,
-    PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
+    PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall, ToolLink,
 };
 pub use file_diff::{DiffLineKind, FileDiff};
 pub use handoff::{
