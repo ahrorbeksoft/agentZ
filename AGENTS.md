@@ -483,8 +483,10 @@ From Zed's guidelines, which this code follows:
   both on a Mac (`crates/gpui_wgpu/tests/mac_app_parity.rs`); `design/ui-polish/web-rendering`
   has the measurements and a capture harness for Linux and Chrome on the Mac box.
 - **Headless Chrome isn't a display.** `Emulation.setDeviceMetricsOverride`'s scale raises
-  `devicePixelRatio` but not the device-pixel box, so start Chrome with
-  `--force-device-scale-factor` for a true HiDPI capture. On the Linux boxes it has no WebGPU
+  `devicePixelRatio` but not the device-pixel box a real display reports. The page sizes its
+  canvas by the ratio then (`gpui_web/src/canvas_size.rs`; before, an emulated phone at
+  ratio 3 drew three times too large), but for what a device really reports start Chrome
+  with `--force-device-scale-factor`. On the Linux boxes it has no WebGPU
   (WebGL2 on SwiftShader, which needs `--enable-unsafe-swiftshader`, and so no LCD text); on
   the Mac box it has WebGPU on Metal. Its synthetic wheel events always say `wheelDeltaY`
   ±120, whatever the delta.

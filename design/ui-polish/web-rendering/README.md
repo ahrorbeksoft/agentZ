@@ -39,7 +39,7 @@ and renderer, drawing the app's fonts, sizes and colors, but not the app's scree
 | Subpixel or grayscale antialiasing | With WebGPU's dual-source blending (Chrome on a Mac has it) the page drew LCD subpixel text; the macOS app draws grayscale. On phones it would too, where panels have no RGB stripes. | Grayscale on Macs, iOS and touch devices; LCD only on desktop Linux and Windows browsers that can blend it, as the Linux app does. |
 | Glyph positions at scales above 1 | A bug in the shared rasterizer: the subpixel offset was divided by the scale factor, though swash takes it in device pixels. At 2x a glyph laid out half a pixel over moved 0.22 px, so letter spacing was uneven on HiDPI, in the Linux app too. | Fixed for the web and the Linux app. |
 | Baseline, line height, letter spacing | The same. The web's layout (cosmic-text) puts every line where CoreText puts it: the closest whole-pixel alignment of the two pictures is no move at all. | — |
-| devicePixelRatio, canvas size against CSS size | Right on real displays: the canvas backing is the browser's device-pixel box (1280×800 CSS drew 1920×1200 at 1.5x and 2560×1600 at 2x). Under DevTools' device emulation the browser reports the CSS size as that box, so an emulated phone drew at 1x and was stretched. | A box that disagrees with CSS size × ratio by more than a pixel isn't believed (`canvas_size.rs`). |
+| devicePixelRatio, canvas size against CSS size | Right where the ratio is the display's own: the canvas backing is the browser's device-pixel box (1280×800 CSS drew 1920×1200 at 1.5x and 2560×1600 at 2x, 390×660 drew 1170×1980 at 3x). Under DevTools' device emulation the browser raises the ratio but reports the CSS size as that box, so an emulated phone at ratio 3 was laid out a third as wide and drawn three times too large, cut off, with taps landing elsewhere (below). | A box that disagrees with CSS size × ratio by more than a pixel isn't believed (`canvas_size.rs`). |
 | Icons and SVG | The same rasterizer (resvg) and positions: on Linux the page's icons are the app's to within one level of 255. On a Mac only their blending differed (above). | Fixed with the blending. |
 | Colors, alpha blending | The same values on Linux (backgrounds, borders, fills and icons to within one level of 255), and between Metal and the web's renderer on the Mac box. | — |
 | Shadows, corner radii, borders | The same: without its text, the test view drawn by the web's renderer and by Metal is the same picture, with no pixel differing (1x and 2x, dark and light), and the page's popover, shadow and corners are the Linux app's. | — |
@@ -62,6 +62,30 @@ Not changed, and why:
   display to look at.
 - **Android and Windows.** No app to compare with; they keep the Linux style (Windows with
   LCD text where the browser can).
+
+## Ratio 3 on a phone: emulation, not phones
+
+Two other subthreads saw the page about three times too large at Chrome's phone emulation
+(390×660, ratio 3; `design/ui-polish/touch/dpr3-zoom.png`), cut off, with taps missing, and
+asked whether real phones, which are ratio 3, have it too. They don't: it was the emulation,
+and the change above already covers it. `tools/dpr3-probe.js` in headless Chrome 159, on a
+build without the change and on this one:
+
+| | `devicePixelRatio` | Device-pixel box the browser reports | Canvas before | Canvas after |
+| --- | --- | --- | --- | --- |
+| Emulated ratio 3 (`Emulation.setDeviceMetricsOverride`) | 3 | 390×660, the CSS size | 390×660: laid out 130×220, drawn at 3x | 1170×1980 |
+| A real ratio of 3 (`--force-device-scale-factor=3`) | 3 | 1170×1980 | 1170×1980 | 1170×1980 |
+
+The page took its size in device pixels from the box and its scale from the ratio. A display
+whose ratio really is 3 reports a box three times the CSS size, so the two agree; the
+emulation raises the ratio alone. Safari, which reports no box, always had CSS size × ratio.
+With the change the page draws the same under emulation as at a real ratio of 3, and a tap
+lands where it's aimed:
+
+![](img/crops/dpr3-canvas.png)
+![](img/crops/dpr3-tap.png)
+
+A real phone wasn't used: the real ratio here is desktop Chrome told its display is 3x.
 
 ## The numbers
 
@@ -174,7 +198,8 @@ unhinted at embolden strengths 0, 0.1, 0.2, 0.3 and 0.4. IBM Plex Sans, 14 px.
   `seed-data.js`, `tls_server.py`; `WEBCAP_HOST_MAC=1` has the page believe it's in a Mac's
   browser); `tools/teardown.sh [box]` stops what it started. `tools/mac-matrix.sh` captures the
   page in Chrome on the Mac box (`mac-capture.sh`, `mac-capture.js`, `mac-pairdump.js`).
-  `tools/wheel-check.js` measures a wheel notch.
+  `tools/wheel-check.js` measures a wheel notch, and `tools/dpr3-probe.js` reads the canvas
+  size at ratio 3, emulated and real.
 - `python3 tools/make-crops.py` cuts the crops. Only the 1x captures are kept here, so it
   skips the crops whose captures are gone.
 - On a Mac with a GPU: `cargo test -p gpui_wgpu --features test-support --test
