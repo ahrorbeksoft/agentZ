@@ -5676,7 +5676,11 @@ leaves out): what works, how each was tried, and what's left out and why.
   and cross-fades it out once GPUI's canvas paints, while `sw.js` and Cache Storage cache the
   immutable assets and decompressed WASM module across refreshes.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. `.github/workflows/web.yml`
+  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. The 1lc.uz zone's
+  "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
+  microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
+  allows; a rule after it, for agent.1lc.uz only, sets `microphone=(self)`. That's in
+  Cloudflare, not `_headers`, whose headers the zone's rule would overwrite. `.github/workflows/web.yml`
   publishes it after each GitHub release (the release workflow calls it) or when run by hand,
   with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, so the page changes
   along with the servers it talks to.
