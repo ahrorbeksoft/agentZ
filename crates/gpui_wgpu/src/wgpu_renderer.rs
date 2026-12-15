@@ -269,6 +269,7 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    glyph_blending: GlyphBlending,
 }
 
 impl WgpuRenderer {
@@ -283,6 +284,15 @@ impl WgpuRenderer {
         match &mut self.state {
             RendererState::Ready { core, .. } | RendererState::Unconfigured { core } => Some(core),
             RendererState::Released => None,
+        }
+    }
+
+    /// Sets how glyph and icon coverage becomes alpha, live: the next frame's
+    /// `GammaParams` upload uses it.
+    pub fn set_glyph_blending(&mut self, blending: GlyphBlending) {
+        self.glyph_blending = blending;
+        if let Some(core) = self.core_mut() {
+            core.rendering_params = RenderingParameters::for_blending(blending);
         }
     }
 
@@ -522,6 +532,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            glyph_blending: GlyphBlending::default(),
         })
     }
 }
@@ -2251,6 +2262,7 @@ impl WgpuRenderer {
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;
+        let glyph_blending = self.glyph_blending;
         *self = Self::new_internal(
             Some(gpu_context.clone()),
             context,
@@ -2261,6 +2273,7 @@ impl WgpuRenderer {
             self.atlas.clone(),
         )?;
         self.set_subpixel_layout(is_bgr);
+        self.set_glyph_blending(glyph_blending);
 
         log::info!("GPU recovery complete");
         Ok(())
@@ -2520,6 +2533,11 @@ impl QueryPool {
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 impl WgpuHeadlessRenderer {
+    /// Sets how glyph and icon coverage becomes alpha, as `WgpuRenderer::set_glyph_blending`.
+    pub fn set_glyph_blending(&mut self, blending: GlyphBlending) {
+        self.core.rendering_params = RenderingParameters::for_blending(blending);
+    }
+
     pub fn new() -> anyhow::Result<Self> {
         let (context, target_format) = WgpuContext::new_headless()?;
         // The device may be shared with earlier renderers; observe only errors raised from
@@ -2824,6 +2842,16 @@ fn create_surface(
     }
 }
 
+/// How glyph and icon coverage becomes alpha.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlyphBlending {
+    /// Gamma-corrected with enhanced contrast, as DirectWrite blends text.
+    #[default]
+    GammaCorrected,
+    /// The coverage as the alpha, as GPUI's Metal renderer blends text.
+    Linear,
+}
+
 struct RenderingParameters {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
@@ -2831,6 +2859,19 @@ struct RenderingParameters {
 }
 
 impl RenderingParameters {
+    fn for_blending(blending: GlyphBlending) -> Self {
+        match blending {
+            GlyphBlending::GammaCorrected => Self::new(),
+            // With zero ratios and contrasts the shader's `enhance_contrast` and
+            // `apply_alpha_correction` are identities, so the coverage is the alpha.
+            GlyphBlending::Linear => Self {
+                gamma_ratios: [0.0; 4],
+                grayscale_enhanced_contrast: 0.0,
+                subpixel_enhanced_contrast: 0.0,
+            },
+        }
+    }
+
     fn new() -> Self {
         use std::env;
 
@@ -3254,5 +3295,16 @@ mod tests {
                 33.0_f32.to_bits(),
             ]
         );
+    }
+
+    #[test]
+    fn glyph_blending_rendering_parameters() {
+        let linear = RenderingParameters::for_blending(GlyphBlending::Linear);
+        assert_eq!(linear.gamma_ratios, [0.0; 4]);
+        assert_eq!(linear.grayscale_enhanced_contrast, 0.0);
+        assert_eq!(linear.subpixel_enhanced_contrast, 0.0);
+
+        let corrected = RenderingParameters::for_blending(GlyphBlending::GammaCorrected);
+        assert!(corrected.gamma_ratios.iter().any(|ratio| *ratio != 0.0));
     }
 }

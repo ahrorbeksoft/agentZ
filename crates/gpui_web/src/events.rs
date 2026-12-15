@@ -5,8 +5,7 @@ use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, GestureTuning,
     Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId,
-    TouchPhase, point, px,
+    Pixels, PlatformInput, Point, TouchEvent, TouchId, TouchPhase, point, px,
 };
 use wasm_bindgen::prelude::*;
 
@@ -212,7 +211,7 @@ impl WebWindowInner {
         EventListenerHandle::add(self.ime_mirror.event_target(), event_name, handler)
     }
 
-    fn listen_non_passive(
+    pub(crate) fn listen_non_passive(
         self: &Rc<Self>,
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
@@ -220,7 +219,7 @@ impl WebWindowInner {
         EventListenerHandle::add_non_passive(self.canvas.as_ref(), event_name, handler)
     }
 
-    fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
+    pub(crate) fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
         self.with_callback(|callbacks| &mut callbacks.input, |callback| callback(input))
     }
 
@@ -645,41 +644,6 @@ impl WebWindowInner {
                 |callbacks| &mut callbacks.hover_status_change,
                 |callback| callback(false),
             );
-        })
-    }
-
-    fn register_wheel(self: &Rc<Self>) -> EventListenerHandle {
-        let this = Rc::clone(self);
-        self.listen_non_passive("wheel", move |event: JsValue| {
-            let event: web_sys::WheelEvent = event.unchecked_into();
-            event.prevent_default();
-
-            let mouse_event: &web_sys::MouseEvent = event.as_ref();
-            let position = mouse_position_in_element(mouse_event);
-            let modifiers = modifiers_from_wheel_event(mouse_event, this.is_mac);
-
-            let delta_mode = event.delta_mode();
-            let delta = if delta_mode == 1 {
-                ScrollDelta::Lines(point(-event.delta_x() as f32, -event.delta_y() as f32))
-            } else {
-                ScrollDelta::Pixels(point(
-                    px(-event.delta_x() as f32),
-                    px(-event.delta_y() as f32),
-                ))
-            };
-
-            {
-                let mut current_state = this.state.borrow_mut();
-                current_state.modifiers = modifiers;
-            }
-
-            this.dispatch_input(PlatformInput::Scroll(ScrollEvent {
-                position,
-                delta,
-                modifiers,
-                touch_phase: TouchPhase::Moved,
-                source: ScrollSource::Pointer,
-            }));
         })
     }
 
@@ -1331,7 +1295,7 @@ fn modifiers_from_mouse_event(event: &web_sys::PointerEvent, _is_mac: bool) -> M
     }
 }
 
-fn modifiers_from_wheel_event(event: &web_sys::MouseEvent, _is_mac: bool) -> Modifiers {
+pub(crate) fn modifiers_from_wheel_event(event: &web_sys::MouseEvent, _is_mac: bool) -> Modifiers {
     Modifiers {
         control: event.ctrl_key(),
         alt: event.alt_key(),
@@ -1540,7 +1504,7 @@ fn predicted_pointer_position(
     ))
 }
 
-fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
+pub(crate) fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
     // offset_x/offset_y give position relative to the target element's padding edge
     point(px(event.offset_x() as f32), px(event.offset_y() as f32))
 }

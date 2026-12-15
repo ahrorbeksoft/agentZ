@@ -89,6 +89,9 @@ pub(crate) struct WebWindowInner {
     pending_physical_size: Cell<Option<(u32, u32)>>,
     raf_id: Cell<Option<i32>>,
     raf_function: RefCell<Option<js_sys::Function>>,
+    pub(crate) wheel_animation: RefCell<crate::wheel::WheelAnimation>,
+    pub(crate) wheel_target: Cell<(Point<Pixels>, Modifiers)>,
+    pub(crate) wheel_last_step_ms: Cell<f64>,
 }
 
 pub struct WebWindow {
@@ -151,6 +154,7 @@ impl WebWindow {
         browser_window: web_sys::Window,
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
+        glyph_blending: gpui_wgpu::GlyphBlending,
     ) -> anyhow::Result<Self> {
         let document = browser_window
             .document()
@@ -169,7 +173,8 @@ impl WebWindow {
             transparent: false,
             preferred_present_mode: None,
         };
-        let renderer = WgpuRenderer::new_from_surface(context, surface, renderer_config)?;
+        let mut renderer = WgpuRenderer::new_from_surface(context, surface, renderer_config)?;
+        renderer.set_glyph_blending(glyph_blending);
 
         let touch_input = browser_window
             .match_media("(pointer: coarse)")
@@ -229,6 +234,9 @@ impl WebWindow {
             pending_physical_size: Cell::new(None),
             raf_id: Cell::new(None),
             raf_function: RefCell::new(None),
+            wheel_animation: RefCell::new(crate::wheel::WheelAnimation::new()),
+            wheel_target: Cell::new((Point::default(), Modifiers::default())),
+            wheel_last_step_ms: Cell::new(0.0),
         });
 
         let raf_closure = inner.create_raf_closure();
@@ -291,26 +299,24 @@ impl WebWindow {
             let dpr = inner.browser_window.device_pixel_ratio();
             let dpr_f32 = dpr as f32;
 
-            let (physical_width, physical_height, logical_width, logical_height) =
-                if inner.has_device_pixel_support {
-                    let size: web_sys::ResizeObserverSize = entry
-                        .device_pixel_content_box_size()
-                        .get(0)
-                        .unchecked_into();
-                    let pw = size.inline_size() as u32;
-                    let ph = size.block_size() as u32;
-                    let lw = pw as f64 / dpr;
-                    let lh = ph as f64 / dpr;
-                    (pw, ph, lw as f32, lh as f32)
-                } else {
-                    // Safari fallback: use contentRect (always CSS px).
-                    let rect = entry.content_rect();
-                    let lw = rect.width() as f32;
-                    let lh = rect.height() as f32;
-                    let pw = (lw as f64 * dpr).round() as u32;
-                    let ph = (lh as f64 * dpr).round() as u32;
-                    (pw, ph, lw, lh)
-                };
+            // The entry's `content_rect` is the CSS size in both branches.
+            let rect = entry.content_rect();
+            let css_size = (rect.width(), rect.height());
+            let device_pixel_box = if inner.has_device_pixel_support {
+                let size: web_sys::ResizeObserverSize = entry
+                    .device_pixel_content_box_size()
+                    .get(0)
+                    .unchecked_into();
+                Some((size.inline_size(), size.block_size()))
+            } else {
+                // Safari has no device-pixel box; the ratio decides there.
+                None
+            };
+            let (physical_width, physical_height) =
+                crate::canvas_size::physical_size(device_pixel_box, css_size, dpr);
+            let logical_width = physical_width as f64 / dpr;
+            let logical_height = physical_height as f64 / dpr;
+            let (logical_width, logical_height) = (logical_width as f32, logical_height as f32);
 
             let scale_changed = inner.notify_scale.replace(false);
             let prev = inner.last_physical_size.get();
@@ -456,6 +462,7 @@ impl WebWindowInner {
             // (e.g. views invalidated during draw) schedule the next request
             // instead of being swallowed.
             this.raf_id.set(None);
+            this.step_wheel_animation();
             this.with_callback(
                 |callbacks| &mut callbacks.request_frame,
                 |callback| {
