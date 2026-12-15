@@ -1,3 +1,4 @@
+use crate::drawable_provider::{Drawable, DrawableProvider};
 use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
@@ -120,6 +121,8 @@ impl InstanceBufferPool {
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
+    /// agentZ's: fetches the layer's drawables off the main thread (`drawable_provider.rs`).
+    drawable_provider: Option<DrawableProvider>,
     is_apple_gpu: bool,
     is_unified_memory: bool,
     presents_with_transaction: bool,
@@ -386,9 +389,15 @@ impl MetalRenderer {
         // SAFETY: The successful create call transfers ownership of this non-null cache.
         let core_video_texture_cache = unsafe { CFRetained::from_raw(cache) };
 
+        // Only a macOS window retries a skipped present on its next display tick.
+        let drawable_provider = layer
+            .as_ref()
+            .filter(|_| cfg!(target_os = "macos"))
+            .and_then(DrawableProvider::start);
         Ok(Self {
             device,
             layer,
+            drawable_provider,
             presents_with_transaction: false,
             is_apple_gpu,
             is_unified_memory,
@@ -445,6 +454,10 @@ impl MetalRenderer {
         if let Some(layer) = &self.layer {
             layer.setDrawableSize(CGSize::new(size.width.0 as f64, size.height.0 as f64));
         }
+        // A drawable fetched before this resize has the old size.
+        if let Some(provider) = &self.drawable_provider {
+            provider.discard();
+        }
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
@@ -458,14 +471,27 @@ impl MetalRenderer {
         // nothing to do
     }
 
-    pub fn draw(&mut self, scene: &Scene) {
+    /// agentZ's: the drawable the helper thread fetched ahead, unless a resize made its
+    /// texture stale (the layer's size is set in whole pixels, so the comparison is exact).
+    fn take_drawable(&self, layer: &CAMetalLayer) -> Option<Drawable> {
+        let drawable = self.drawable_provider.as_ref()?.take()?;
+        let size = layer.drawableSize();
+        let texture = drawable.texture();
+        (texture.width() as f64 == size.width && texture.height() as f64 == size.height)
+            .then_some(drawable)
+    }
+
+    /// Renders the scene into the next drawable and presents it. Returns false when no
+    /// drawable was ready and the frame was skipped (agentZ's `drawable_provider.rs`); the
+    /// window presents it on its next display tick.
+    pub fn draw(&mut self, scene: &Scene) -> bool {
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {
                 log::error!(
                     "draw() called on headless renderer - use render_scene_to_image() instead"
                 );
-                return;
+                return false;
             }
         };
         // Native views sit beneath the layer, so it can only be opaque, and
@@ -475,12 +501,24 @@ impl MetalRenderer {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
         }
-        let Some(drawable) = layer.nextDrawable() else {
-            log::error!(
-                "failed to retrieve next drawable, drawable size: {:?}",
-                layer.drawableSize()
-            );
-            return;
+        // AppKit's transaction-backed redraws (activation, `displayLayer`) must present inside
+        // the transaction, so they keep waiting on the pool, as does a renderer whose helper
+        // couldn't start. Any other frame skips rather than wait out an exhausted pool on the
+        // main thread.
+        let wait_for_pool = self.presents_with_transaction || self.drawable_provider.is_none();
+        let drawable = match self.take_drawable(&layer) {
+            Some(drawable) => drawable,
+            None if wait_for_pool => {
+                let Some(drawable) = layer.nextDrawable() else {
+                    log::error!(
+                        "failed to retrieve next drawable, drawable size: {:?}",
+                        layer.drawableSize()
+                    );
+                    return false;
+                };
+                drawable
+            }
+            None => return false,
         };
         // The drawable was sized when the layer handed it out, which can be
         // before a resize the layer has since taken.
@@ -494,7 +532,7 @@ impl MetalRenderer {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
                 log::error!("failed to render: {error:#}");
-                return;
+                return false;
             }
         };
 
@@ -506,6 +544,7 @@ impl MetalRenderer {
             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
             command_buffer.commit();
         }
+        true
     }
 
     fn render_frame(

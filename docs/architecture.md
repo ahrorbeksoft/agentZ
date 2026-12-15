@@ -134,6 +134,12 @@ dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Sp
 of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
 as it presents the last frame again, with no render (`controls::tests`), and `SpinnerLabel` and
 `LoadingLabel` render only when their glyph or dots change.
+`gpui_apple`'s `MetalRenderer` fetches drawables on a helper thread (`drawable_provider.rs`) on
+macOS, and the macOS window draws again on the next frame when no drawable was ready
+(`present_skipped`): waiting for one on the main thread stalled scrolling whenever a full-screen
+window's direct scan-out held every drawable for a frame (it eased while the screen was being
+recorded, which turns scan-out off). Keep both when syncing the Zed crates; a sync on
+December 8, 2026 dropped them.
 `markdown`'s `MarkdownElement::image_renderer` lets the thread draw markdown images its own way,
 and `MarkdownStyle::link_chip` draws chosen links as chips (see Images).
 `MarkdownStyle::strong` styles bold text (Zed's is always `FontWeight::BOLD`), for the

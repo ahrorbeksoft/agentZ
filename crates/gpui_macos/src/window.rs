@@ -711,6 +711,10 @@ struct MacWindowState {
     select_previous_tab_callback: Option<Box<dyn FnMut()>>,
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
+    /// agentZ's: the last present found no drawable ready and was skipped, so the next
+    /// display tick must present even if nothing changed (`gpui_apple`'s
+    /// `drawable_provider.rs`).
+    present_skipped: bool,
     closed: Arc<AtomicBool>,
     accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
     // The parent window if this window is a sheet (Dialog kind)
@@ -1225,6 +1229,7 @@ impl MacWindow {
                     select_previous_tab_callback: None,
                     toggle_tab_bar_callback: None,
                     activated_least_once: false,
+                    present_skipped: false,
                     closed: Arc::new(AtomicBool::new(false)),
                     accesskit_adapter: None,
                     sheet_parent: None,
@@ -2257,7 +2262,7 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
-        this.renderer.draw(scene);
+        this.present_skipped = !this.renderer.draw(scene);
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
@@ -3757,8 +3762,10 @@ extern "C" fn step(view: *mut c_void) {
             (None, FrameRequestSource::NativeCallback),
             |(at, source)| (Some(at), source),
         );
+        let require_presentation = lock.present_skipped;
         drop(lock);
         callback(RequestFrameOptions {
+            require_presentation,
             signal_at,
             signal_source,
             ..Default::default()
@@ -3778,9 +3785,11 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    let require_presentation = lock.present_skipped;
     drop(lock);
     frames.begin_frame();
     callback(RequestFrameOptions {
+        require_presentation,
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
         ..Default::default()
