@@ -96,6 +96,10 @@ and §4 aren't built, and §5 is partly built. This round is the gap the user no
 - **Fix:** Have `with_accent` set `info`, `info_background` (the accent at about 12–15%) and
   `info_border` from the accent. Check the switch's selected label reads brighter than the
   other side.
+- **Fixed (December 15):** `with_accent` sets `info_background` (the accent at 16%) and
+  `info_border`, so primary buttons and the switch's selected side tint with the accent; `info`
+  itself stays the theme's. The switch's selected label is the full text color and the other
+  side muted (`ui`'s `ToggleButtonGroup`).
 
 ### R4. §5 Thread: the bottom stack has three different widths (seen, S)
 - **Decided:** "740 px reading column … generous 16 px-radius floating composer".
@@ -143,6 +147,10 @@ and §4 aren't built, and §5 is partly built. This round is the gap the user no
   - Give the Usage empty state Zed's centered empty-state layout: an icon, a title and a
     line on what reports limits.
   - Fix the stale comment and docs.
+- **Fixed in part (December 15):** the title bar dims with the sheet (the dim takes no mouse, so
+  the bar still drags the window), and a tooltip waiting to show doesn't open once something
+  covers its element (`Window::is_hovered_within`). Still open: the empty Usage sheet, the stale
+  sizes in the comment and docs, and the Stats nits.
 
 ### R7. §2 Settings › Appearance: the Accent row's description is squeezed into a column (seen, S)
 - **Now:** The five accent pills take the row's control slot, so "Personalize active
@@ -159,6 +167,9 @@ and §4 aren't built, and §5 is partly built. This round is the gap the user no
 - **Fix:** Put the pills on their own line under the title and description, as the surface
   tiles are. Use one header style for the three sub-blocks, and keep tiles one width (four
   columns, two of them empty on Light).
+- **Fixed in part (December 15):** the pills are on their own line under the description
+  (`render_stacked_row`), and dark and light tiles share one width. Still open: the sub-header
+  style and the 13 px tile names.
 
 ### R8. §1 Neutral Dark values: met, with two small leftovers (code, S)
 - The curated JSON has every decided value (`assets/themes/curated/agentz.json`; the
@@ -240,6 +251,7 @@ one dead hint, menu consistency and a few raw values.
 - **Now:** The footer reads "↩ Open   Ctrl-↩ Open Another" (`img/workspaces-new-picker.png`;
   `crates/app/src/new_space_picker.rs:448-458`). Nothing binds that key.
 - **Fix:** Remove the second hint.
+- **Fixed (December 15):** the hint is gone.
 
 ### W2. Menus in the same view are built three ways (seen, S)
 - The workspace row menu has icons on every entry (`img/workspaces-row-menu.png`;
@@ -361,6 +373,9 @@ one dead hint, menu consistency and a few raw values.
     (`references/zed/crates/ui_prompt/src/ui_prompt.rs:20-27`).
 - **Fix:** Call `cx.set_prompt_builder` with a renderer that draws `confirm_dialog`'s frame,
   on Linux and the web at least, as Zed does. That makes every alert the "common one".
+- **Fixed (December 15):** `crates/app/src/themed_prompt.rs` is the prompt builder off macOS:
+  `confirm_dialog`'s frame over a dimmed window, Enter for the first answer, Escape for Cancel
+  (or a lone OK), and nothing behind it takes clicks.
 
 ### PT2. §3/§4 Wording was changed without a decision (code, S)
 - **Decided:** "Move to Agents"; the alert's line "Threads in the Agents list belong to a
@@ -370,6 +385,10 @@ one dead hint, menu consistency and a few raw values.
   wasn't the user's word. The switch still says "Agents"
   (`crates/app/src/shell/title_bar.rs:155`).
 - **Fix:** Restore the decided wording, or ask the user if the list's name changed.
+- **Settled (December 15):** the user's word is that the list is called Threads. The switch
+  reads Threads | Workspaces, the menus "Move to Threads" and "Open in Threads", the alerts
+  "Threads in the Threads list belong to a project." and "Its threads stay in the Threads
+  list.", and the docs and comments say the Threads view.
 
 ### PT3. Met (code)
 - §1/§2 rows like Archived, remembered and closed.
@@ -476,6 +495,9 @@ one dead hint, menu consistency and a few raw values.
 - **Fix:** Add the Queued group with Next/#N, count queued in the heading, and update the
   test. Raise the headings to the app's group-header size (C2), and drop or shorten the
   "Subagent" tag so titles get the width.
+- **Fixed in part (December 15):** Queued is its own group after Running, its rows marked Next,
+  #2 and so on, and the heading counts both ("Lineage · 4 running · 2 queued"). Still open: the
+  headings' size and the "Subagent" tag.
 
 ### P2. §15 Restart Server… asks twice on the background-update path (code, S)
 - **Now:** The alert "Couldn't hand over to the new server" is right. Its Restart Server…
@@ -485,6 +507,9 @@ one dead hint, menu consistency and a few raw values.
   (`crates/app/src/confirm_dialog.rs:486`), even for this Warning.
 - **Fix:** Drop the second prompt; the alert already says what stops. Tint the tile by
   severity.
+- **Fixed in part (December 15):** Restart Server restarts directly on both paths
+  (`updates/run.rs` and Settings › Machines), and the button lost its ellipsis. Still open: the
+  icon tile's tint.
 
 ### P3. Met (code; §7 seen)
 - §1/§2 the settings sheet with a 226 px list, "Search settings…", "No Results" and Reset
@@ -527,6 +552,8 @@ one dead hint, menu consistency and a few raw values.
   notifications remain. Ask the user. Either restore it or fix the docs that still describe
   it (`docs/architecture.md:144`, `:1667`, `:3919`, `:4202`, `:5304`). With app-redesign R1
   it would sit in the sidebar head.
+- **Fixed (December 15):** `docs/architecture.md` no longer describes the Waiting list or its
+  title-bar button.
 
 ### X3. §6/§7 The diff panel header is 10–11 px throughout (seen, S)
 - **Now:** "Alt-↓ next", "0/1 viewed", "Added +1 −0", "Viewed" and "Against main" are 10–11 px
@@ -709,6 +736,7 @@ See `img/app-redesign-light-welcome.png` and `img/workspaces-empty.png`.
    `window.prompt` confirms are GPUI's white fallback box: unthemed, Escape doesn't close it,
    and clicks reach the app behind it. Set a prompt builder that draws `confirm_dialog`'s
    frame, as Zed's `ui_prompt` does.
+   **Fixed (December 15).**
 2. **Build app-redesign §4's chrome (R1, L).** Remove the 40 px title bar and the second 36 px
    header. Make the sidebar full height with toggle and New Thread at the top and Workspaces /
    Usage & Stats / Settings at the foot, under one 50 px pane header.
@@ -717,6 +745,7 @@ See `img/app-redesign-light-welcome.png` and `img/workspaces-empty.png`.
 4. **Fix the accent (R3, S).** A non-blue accent gives navy fills under accent text, and the
    selected Agents | Workspaces side reads dimmer than the other. Derive `info*` from the
    accent.
+   **Fixed (December 15).**
 5. **One width for the thread's bottom stack (R4, S).** The composer (736), plan strip (712)
    and cards/text (696) step in three times.
 6. **Restore code-block colors, or confirm they were dropped (X1, L).**
@@ -730,17 +759,25 @@ See `img/app-redesign-light-welcome.png` and `img/workspaces-empty.png`.
 10. **Reply prose and your bubble per §5 (R5, S).** 15 px at 1.62, no 90% fade, and an
     `element_background` bubble at the mock's padding.
 11. **Lineage: Running, then Queued, at a readable size (P1, M).**
+    **Fixed in part (December 15):** the Queued group; the size is still open.
 12. **Settings › Appearance's Accent row (R7, S).** Put the pills on their own line, use the
     same sub-header style, and give the surface tiles equal widths.
+    **Fixed in part (December 15):** the pills' own line and the tiles' widths; the sub-header
+    style is still open.
 13. **Empty states (R6, W5, S).** The bare one-line Usage sheet, and the two sidebars'
     different empty styles. Also dim the title bar and drop tooltips under the sheet's
     backdrop.
+    **Fixed in part (December 15):** the title bar's dim and the tooltips; the empty states are
+    still open.
 14. **The workspace row drag as picked (D1, M).** The place dimmed (lighter than the mock)
     and the target shaded, instead of option C's hidden place and sliding rows.
 15. **Small wording and dead hints (W1, PT2, N2, OE2, P2, S).** Drop "Ctrl-↩ Open Another".
     Restore "Move to Agents" and "Threads in the Agents list…". Change "a soft click" to
     "a soft tap". Use "Open in…". Drop the second Restart prompt.
+    **Fixed in part (December 15):** "Ctrl-↩ Open Another" and the second Restart prompt are
+    gone, and the list is Threads everywhere (the user's word); "a soft tap" and "Open in…" are
+    still open.
 
-Questions for the user before building: X1 (code colors), X2 (the Waiting list), A1 (the
-window background), NW1 (the Start from origin default), D2 (the drag delay) and PT2 (Agents
-or Threads).
+Questions for the user before building: X1 (code colors), A1 (the window background), NW1
+(the Start from origin default) and D2 (the drag delay). X2 (the Waiting list) and PT2 (Agents
+or Threads) are answered: the docs no longer describe the list, and the list is Threads.

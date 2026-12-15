@@ -55,6 +55,8 @@ mismatch below.
      25 px tall (y 196–220), so rows are 28 px apart and the Projects list never scrolls.
      `img/settings-3-general.png`.
    - Fix: add `.flex_none()` to nav items and headings so the list scrolls instead. Size: S.
+   - **Fixed (December 15):** nav rows and headings are `flex_none`, so rows keep their 32 px
+     and the list scrolls.
 
 2. **An agent's page has a second, off-scale title under the breadcrumb (seen).**
    - Decided: "A sub-page adds its crumb: Settings › Agents › Claude Agent".
@@ -427,6 +429,8 @@ Effective spec:
    - `img/usage-3-limits-sheet.png`, `img/usage-panel-2-popover.png`,
      `img/accounts-account-tab-list.png`.
    - Fix: route every bar through the panel's `meter::tone_fill` and `bar_track`. Size: S.
+   - **Fixed (December 15):** `UsageTone::hsla` is the rows' text color while there's room, and
+     the sheet's cards and Settings' table take `bar_track`, so every bar matches the panel's.
 
 2. **The panel's usage block and Machine load don't line up (seen).**
    - Decided: 2 A, "the same as Machine load's muted bars, so the foot reads as one block".
@@ -549,6 +553,9 @@ Most of these were superseded by the rounds above. What's left:
    - `img/skills-sharing-github-error.png`.
    - Fix: raise or stream the limit for tree listings, and word the error as "The repository is
      too large to list". Size: S–M.
+   - **Fixed in part (December 15):** the listing reads each `SKILL.md` up to the file limit, so
+     one over the 100 KB skill limit is left out instead of failing the repository. The error's
+     wording is unchanged.
 
 2. **Importing an agent's skill immediately warns about it (seen).**
    - Decided (1 C): "Import copies the checked ones in. Nothing is shown afterwards."
@@ -557,6 +564,8 @@ Most of these were superseded by the rounds above. What's left:
      (`settings_page/skills.rs:579-598`). `img/skills-sharing-after-import.png`.
    - Fix: when the agent's own copy is the import's source, replace it with agentZ's link (or
      treat it as the same skill), and show no warning. Size: M.
+   - **Fixed (December 15):** an agent's own copy with the same `SKILL.md` counts as the same
+     skill, not a skip (`agentz_server/src/skills.rs`), so nothing warns after an import.
 
 3. **The Repository field in Add from GitHub has no frame (seen).**
    - Decided (8 A): a labelled, framed, mono field with a hint.
@@ -582,6 +591,8 @@ Most of these were superseded by the rounds above. What's left:
      in, where the sibling cards are 20 (`agent_view/notices.rs:403-450`).
      `img/skills-sharing-made-skill-notice.png`.
    - Fix: the neutral rounded card the secret and setup cards use. Size: S.
+   - **Fixed (December 15):** the setup and secret cards' neutral frame, 20 px in, with a book
+     icon, a 14 px title and a 12 px muted line.
 
 6. **The Import from Agents dialog is 10–12 px (seen).**
    - Decided: rows 28 px, name 14, description 12, group label 11.
@@ -680,6 +691,8 @@ when needed, and the missing-variable warning.
    - Decided (1 A): "The tool's row stays hidden while the card shows, as a question's does."
    - Now: "Asking for Cloudflare API token" sits above the card. `img/secrets-card.png`.
    - Fix: hide the request's row while its card is open. Size: S.
+   - **Fixed (December 15):** neither the row nor the turn's live step shows while the card
+     waits.
 
 2. **The answered line is blue and hidden in the fold (seen).**
    - Decided (5 B): a green check, "Saved", "kept until …", and an outlined "Delete now".
@@ -687,6 +700,8 @@ when needed, and the missing-variable warning.
      (`secret_card/outcome.rs:44-87`). It also folds into "Worked for 25s" with the turn, so
      it's out of sight unless the fold is opened. `img/secrets-answered.png`.
    - Size: S.
+   - **Fixed in part (December 15):** the Saved check is green. Still open: the outlined Delete
+     now, and the line folding with the turn.
 
 3. **Card details (seen).**
    - Decided: a 13 px medium title, "Open dash.cloudflare.com" as a 22 px button with the icon
@@ -721,11 +736,15 @@ No mismatches. Topics 7–9, 12 B and 13 were replaced by later rounds.
    - `img/agent-control-everything-confirm-card.png`,
      `img/agent-control-everything-allowed.png`.
    - Size: S (the icons per line are M: they're in the protocol).
+   - **Fixed in part (December 15):** the shield is amber and "You allowed it" has a green
+     check. Still open: the dismiss button at the left, and the icons per line.
 
 2. **The cards' buttons come in two sizes (code).**
    - Now: Confirm uses Filled 22 px (`kinds.rs:243-263`). The login, MCP and pairing cards use
      28 px `ActionButton` (`:266-336`).
    - Fix: the thread-callouts 3 D Filled 22 px everywhere. Size: S.
+   - **Fixed (December 15):** every setup card's buttons are the 22 px `Button`, the primary
+     Filled.
 
 3. **The Activity row shows ids, not names (seen).**
    - Decided (14 C): a subtitle "What agents changed in agentZ when you asked them, on all your
@@ -740,6 +759,9 @@ No mismatches. Topics 7–9, 12 B and 13 were replaced by later rounds.
    - `img/agent-control-everything-activity-row.png`.
    - Fix: map the agent id to its name and the machine to its label, and follow the mock's
      layout. Size: S.
+   - **Fixed in part (December 15):** the row names the agent as its machine's registry does and
+     the machine by its label in agentZ. Still open: the mock's subtitle, section title and time
+     column.
 
 4. **No "Waiting for you" on the tool row (code).**
    - Decided (1 C, 7 D): "Logging in Codex · Waiting for you" in amber while the card is open.
@@ -772,6 +794,10 @@ Built as picked: the Confirm card's title, lines and "You asked:", Deny / Allow 
        menu, the diff panel and spaces.
    - `img/network-access-restart-prompt-linux.png`.
    - Fix: register a themed prompt builder once, as Zed's `ui_prompt` does. Size: M.
+   - **Fixed (December 15):** `themed_prompt.rs` is the prompt builder where the platform has no
+     alert (Linux, Windows, the web): `confirm_dialog`'s frame over a dimmed window, Enter for
+     the first answer, Escape for Cancel, and nothing behind it takes clicks. macOS keeps its
+     native alert.
 
 2. **Raw backticks in Sharing and Machines (seen).**
    - Now:
@@ -781,6 +807,7 @@ Built as picked: the Confirm card's title, lines and "You asked:", Deny / Allow 
      - `boot_service.rs:52-53`
    - `img/network-access-sharing.png`.
    - Fix: render code spans in the buffer font, or drop the backticks. Size: S.
+   - **Fixed (December 15):** the backticks are gone from those labels.
 
 3. **Sharing's sections don't follow 4 B (seen).**
    - Decided (4 B): "Network access", then "Who can connect" with **Pair a Device…** (QR icon)
@@ -902,11 +929,14 @@ Terminals › Shell.
 
 1. **Settings nav rows squeezed to 25 px:** `flex_none` on nav items so the list scrolls
    (settings-3; `settings_page/nav.rs:294`). S.
+   **Fixed (December 15).**
 2. **Linux confirmations are an unthemed white box:** a themed prompt builder for all 26
    `window.prompt` calls (network-access, settings-projects; `machines_page.rs:28`). M.
+   **Fixed (December 15).**
 3. **Usage bars drawn three ways:** one healthy color and track from the panel's meters in the
    sheet, timeline and Settings' Account tab (usage-3 / usage-panel-2;
    `usage_limits/model_limits.rs:207`, `usage_limits.rs:361`). S.
+   **Fixed (December 15).**
 4. **10 px text across Settings:** sweep `XSmall` to `Small`. It's in Storage details, account
    table heads and plan lines, login method descriptions, Import from Agents, GitHub hints,
    skill update and conflict lines, MCP notes and the network exit description (settings-3
@@ -914,27 +944,36 @@ Terminals › Shell.
 5. **Add from GitHub fails on `anthropics/skills`** with "git printed more than it could
    need": raise the limit, and word the error plainly (skills-sharing;
    `agentz_server/src/skills/github.rs:127`). S–M.
+   **Fixed in part (December 15):** the listing works; the error's wording is unchanged.
 6. **Importing an agent's skill shows a "keeps that one" warning at once:** no warning when the
    agent's copy is the import's source (skills-sharing 1 C; `settings_page/skills.rs:579`). M.
+   **Fixed (December 15).**
 7. **One account card, four text schemes:** one `card_row` at 14/12 for Network exit, Limit,
    Synced to and Copy settings (accounts / account-sync; `network_exit.rs:145`,
    `account_limits.rs:242`, `account_sync.rs:158`). M.
 8. **Raw backticks in Sharing, Machines and Keep running labels:** a code span or none
    (network-access; `network_access.rs:228`, `tailscale.rs:80`). S.
+   **Fixed (December 15):** dropped.
 9. **Sentences as section titles on Skills and MCP, and "No global skills installed.":** short
    titles, a muted note and one empty pattern (skills-sharing, mcp-auth; `skills.rs:112`,
    `mcp_servers.rs:163`). S.
 10. **Setup cards:** dismiss at the left, amber shield, green "You allowed it", one 22 px button
     size (agent-control-everything; `setup_card/kinds.rs:241`, `setup_card.rs:253, 297`). S.
+    **Fixed in part (December 15):** the colors and the one button size; the dismiss button is
+    still at the right.
 11. **The made-skill notice is a blue ⓘ Callout strip:** the neutral rounded card with a book
     icon (skills-sharing 2 B; `agent_view/notices.rs:403`). S.
+    **Fixed (December 15).**
 12. **Storage looks unlike the rest of Settings:** section-style group headings, 16 px row
     insets and 12 px details (storage; `settings_page/storage.rs:436, 478, 496`). S.
 13. **The Activity row shows `mock` and `devin-box`:** the agent's name and the machine's label,
     plus the mock's title and subtitle (agent-control-everything;
     `settings_page/activity.rs:153`). S.
+    **Fixed in part (December 15):** the names; the mock's title and subtitle are still open.
 14. **The secret card's tool row shows while it waits:** hide it, as decided (secrets 1 A).
     Also a green Saved check and an outlined Delete now (`secret_card/outcome.rs:44`). S.
+    **Fixed in part (December 15):** the row is hidden and the Saved check is green; Delete now
+    is still borderless.
 15. **"Use shared settings" sits mid-section, and no "Set on" for General, Threads, Subthreads
     or Artifacts:** a first-row switch and the notes (settings-2 2 B/C; `general.rs:56, 169`). M.
 
