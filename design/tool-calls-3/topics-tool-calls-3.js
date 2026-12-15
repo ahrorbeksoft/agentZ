@@ -228,3 +228,63 @@ TOPICS.push({
       mock: () => tframe(stack(row(I('z-ts'), verb('Read') + subj('crates/app/src/tool_calls.rs') + dim('lines 120–260'), { hover: true, trailing: openButton() })), 54) },
   ],
 });
+
+// Opening a row --------------------------------------------------------------------------------
+const SECTION_OPEN = 'Opening a row';
+const numbered = (start, lines) => lines.map((line, index) => `${start + index}\t${line}`);
+const SRC = ['impl AgentView {', '    /// Whether the composer can offer another agent', '    pub(super) fn can_switch(&self, cx: &App) -> bool {', '        self.thread.read(cx).is_idle()', '    }'];
+
+// 11. Reads, the same for every agent -----------------------------------------------------------
+TOPICS.push({
+  id: 'reads-everywhere', section: SECTION_OPEN, title: 'A read opens the same way for every agent', rec: 'A',
+  now: 'A read opens to whatever the agent sent, as printed, so it looks different for each agent. Claude Agent sends the lines with its numbers in the text (“95⇥self.project_copies…”). Antigravity sends “Showing lines 1-43 of 43” and then “1: …” before each line, or for a long file “Partial read (lines 1-800 of 3652). Showing bytes 0-46080…”. Devin’s read sends only “280 lines” (1,558 of its 1,942 text reads) or an image’s size, “1280x800”, never the lines; and when Devin reads with sed, its row is “Read lines 20-45 in …” and opens to the bare lines in a command’s card. Older Antigravity reads (“Running view_file”) open to nothing but their JSON. In October each of these opened to one file view with the numbers in a gutter; that was removed on December 8 with the move to the new ACP SDK (commit 4c8f5efb), with most of tool-calls-2’s per-agent handling.',
+  issues: ['Four looks for one kind of tool.', 'Line numbers are part of the text in two formats, and copy with it.', 'Devin’s reads open to “280 lines”, which says nothing.'],
+  options: [
+    { key: 'A', name: 'One file view; nothing to open when nothing came', from: 'agentZ (October’s build of tool-calls-2’s pick), Zed’s editor',
+      desc: 'Every read opens to the same file view: a header with the path, the lines it got and how many (“lines 1–800 of 3,652, cut at 45 KB” for Antigravity’s partial reads), then the lines with numbers in a gutter: Claude Agent’s and Antigravity’s own numbers taken out of the text, the others numbered from where the read started. Devin’s sed reads become reads. A read that got no lines (Devin’s “280 lines”) has no chevron: the row says “Read app.rs · 280 lines” and that’s all.',
+      good: 'A read looks the same whoever made it, and never opens to nothing.', cost: 'Each agent’s format has to be known; an unknown one shows as text.',
+      mock: () => tframe(stack(row(I('z-ts'), verb('Read') + subj('crates/app/src/agent_view/who_answers.rs') + dim('lines 20–24'), { hover: true, open: true }), out(fileView(SRC.map((line) => hl(line)), { icon: 'z-ts', title: 'who_answers.rs', meta: 'lines 20–24 of 180', numbers: 20, buttons: true })), row(I('z-ts'), verb('Read') + subj('crates/app/src/app.rs') + dim('280 lines'))), 220) },
+    { key: 'B', name: 'A, and Devin’s lines from the file', from: 'new',
+      desc: 'As A, but a read the agent sent no lines for opens to those lines from the file as it is now, with “From the file now: it may have changed since” over them, dim.',
+      good: 'Every read can be looked at.', cost: 'What’s shown may not be what the agent saw; the file must be on the thread’s machine.',
+      mock: () => tframe(stack(row(I('z-ts'), verb('Read') + subj('crates/app/src/app.rs') + dim('280 lines'), { hover: true, open: true }), out(`<div style="font-size:11px;color:var(--ph)">From the file now: it may have changed since</div>` + fileView(SRC.map((line) => hl(line)), { icon: 'z-ts', title: 'app.rs', meta: 'lines 1–5 of 280', numbers: 1, buttons: true }))), 200) },
+    { key: 'C', name: 'Reads don’t open', from: 'agentZ (tool-calls-2’s first pick), Zed',
+      desc: 'As tool-calls-2 first picked: a read is a row only, with the path and the lines it got (or how many) after it. No agent’s read opens.',
+      good: 'Simplest and the same for all.', cost: 'You can’t see what the agent got.',
+      mock: () => tframe(stack(row(I('z-ts'), verb('Read') + subj('who_answers.rs') + dim('lines 20–45')), row(I('z-ts'), verb('Read') + subj('app.rs') + dim('280 lines')), row(I('z-ts'), verb('Read') + subj('CLAUDE.md') + dim('1 line'))), 104) },
+  ],
+});
+
+// 12. Rows that open to nothing ----------------------------------------------------------------
+TOPICS.push({
+  id: 'empty-open', section: SECTION_OPEN, title: 'Rows that open to nothing, or only to JSON', rec: 'A',
+  now: 'A row has a chevron whenever the call has text, a diff, a terminal, an image or its input, but a command never shows its input. So a command that printed nothing (808 of Claude Agent’s, 289 of Devin’s, about 100 of Antigravity’s) and an Antigravity edit with no diff (“Running edit_file”, 61) have a chevron and open to nothing. Tools that send back nothing open to their input as a JSON block only: Devin’s “Read shell” (2,230, {"shell_id": "7941f6", "timeout": 1000}), its grep and find (it never sends their results), skills (“Invoked skill design-board”), Antigravity’s web searches, manage_task and update_steps.',
+  issues: ['Clicking a chevron and getting nothing.', 'A JSON block is what most opened “other” rows show.'],
+  options: [
+    { key: 'A', name: 'Open only to something; say “no output”', from: 't3code (“No output.”), new',
+      desc: 'A row opens only when there’s output to show. A command that printed nothing ends in “no output”, dim, and has no chevron. A tool that sent back nothing shows its input in the row instead, short (“shell 7941f6”, “Regex::new\\( in crates/app/src”), with no chevron.',
+      good: 'A chevron always means something is there.', cost: 'The input JSON of such calls is only in the raw view (next topic).',
+      mock: () => tframe(stack(row(TERM, verb('Ran') + code('git merge --no-edit FETCH_HEAD'), { trailing: dim('no output') }), row(I('z-search'), verb('Searched for') + code('Regex::new\\(') + dim('in crates/app/src · results not sent')), row(I('z-book'), verb('Used the') + subj('design-board') + verb('skill'))), 104) },
+    { key: 'B', name: 'Open to “No output.” and the input as lines', from: 't3code (its inspector)',
+      desc: 'Every row opens. An empty command shows “No output.” in its card; a call with only input shows it as name–value lines, as t3code shows a call’s arguments, not JSON.',
+      good: 'Everything can be opened the same way.', cost: 'Many clicks for nothing much.',
+      mock: () => tframe(stack(row(I('z-search'), verb('Searched for') + code('Regex::new\\('), { hover: true, open: true }), out(`<div style="font:12px/18px ${MONO};color:var(--mu)"><span style="color:var(--ph)">query</span>  Regex::new\\(<br><span style="color:var(--ph)">path</span>   crates/app/src</div>`), row(TERM, verb('Ran') + code('git merge --no-edit FETCH_HEAD'), { hover: true, open: true }), out(card('git merge --no-edit FETCH_HEAD', ['No output.'], { time: '0.3s' }))), 220) },
+  ],
+});
+
+// 13. Seeing what the agent sent ----------------------------------------------------------------
+TOPICS.push({
+  id: 'raw', section: SECTION_OPEN, title: 'Seeing exactly what an agent sent', rec: 'B',
+  now: 'agentZ keeps what it made of a tool call, not what the agent sent. Its kind, raw output, metadata (the tool’s real name, Devin’s folder and exit code, Claude Agent’s description), links and each update are gone once drawn; only the input shows, as “Input”. To find any of this out, the agent’s session had to be loaded again by hand, outside the app.',
+  issues: ['A row that looks wrong can’t be checked against what the agent sent.', 'Bugs like these are found only by chance.'],
+  options: [
+    { key: 'A', name: '“Raw” on each row', from: 'Zed (View Raw Input), new',
+      desc: 'A row’s menu (right-click) has “Show what the agent sent”: a panel tab with that call’s every ACP message, its first and each update, as JSON, beside what agentZ made of it (kind, title, what it shows).',
+      good: 'One click from a wrong row to its cause.', cost: 'The server keeps each call’s messages, which takes space in long threads.',
+      mock: () => tframe(stack(row(I('z-ts'), verb('Read') + subj('app.rs') + dim('280 lines'), { hover: true }), `<div style="margin:2px 0 0 40px;width:240px;border:1px solid var(--b);border-radius:6px;background:var(--ed);padding:4px;font-size:12px;color:var(--t)"><div style="padding:4px 8px">Copy path</div><div style="padding:4px 8px;background:var(--hov);border-radius:4px">Show what the agent sent</div></div>`), 130) },
+    { key: 'B', name: 'An ACP log for the thread', from: 'Zed (dev: Open ACP Logs)',
+      desc: 'A thread’s menu has “ACP Log”: a panel tab listing every message between agentZ and the agent, newest last (requests, answers, updates, the agent’s stderr), each opening to its JSON, with a filter. A row’s menu jumps to its tool call’s messages there.',
+      good: 'Everything, the way Zed shows it; also for problems that aren’t tool calls.', cost: 'A tab of JSON most people never open.',
+      mock: () => tframe(`<div style="border:1px solid var(--b);border-radius:6px;background:var(--ed);font:12px/20px ${MONO};color:var(--t);padding:6px 10px">${['← notification  session/update  tool_call  toolu_01GY… “Read app.rs”', '← notification  session/update  tool_call_update  completed', '→ request  session/prompt  #42', '← stderr  [claude-agent-acp] …'].map((t, i) => `<div style="${i === 0 ? 'background:var(--hov);border-radius:4px;' : ''}padding:0 4px">${escHtml(t)}</div>`).join('')}</div>`, 120) },
+  ],
+});

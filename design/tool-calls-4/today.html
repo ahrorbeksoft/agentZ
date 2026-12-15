@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Today: tool calls as agentZ draws them now</title>
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="tool-calls-4.css">
+<style>body{margin:0;background:#23262d} .m .r{display:flex;align-items:center;gap:6px;min-height:24px;padding:0 4px 0 2px;border-radius:6px;color:var(--row);font-size:13px;cursor:pointer} .m .r:hover{background:var(--hov)} .m .r .ri{width:24px;display:inline-flex;justify-content:center;flex:none} .m .r .lab{display:flex;gap:5px;align-items:center;min-width:0;flex:1}</style>
+</head>
+<body>
+<script src="../board/mock.js"></script>
+<script src="data.js"></script>
+<script src="model.js"></script>
+<script src="draw.js"></script>
+<script>const TOPICS = [];</script>
+<script src="topics-3-screens.js"></script>
+<script src="today.js"></script>
+<script>todayPage(); addEventListener('hashchange', todayPage);</script>
+</body>
+</html>

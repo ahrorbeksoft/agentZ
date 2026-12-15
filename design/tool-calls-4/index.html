@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tool calls, from your sessions · Design Board</title>
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="tool-calls-4.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="tool-calls-4" data-title="Tool calls, from your sessions" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script src="data.js"></script>
+<script src="model.js"></script>
+<script src="draw.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>Every mock here is drawn from <b>your own sessions</b>: the calls Claude Agent, Devin and Antigravity really sent over ACP (loaded again from this Mac, no prompts sent), not made-up examples. Each mock shows the three agents side by side, so you see how one choice looks on each.</p>
+<p><b>Start with the components.</b> Each is a part every call is drawn with: the row, how it says it failed, what holds an opened call, a file’s lines, a command’s output. What you pick there is used in every topic after it, and in the last section, where whole real runs and every kind of call are drawn with all your picks together. Change a component later and those update.</p>
+<p>Click a mock to open it full size: there, click rows to open and close them, as in the app; 1–9 flip between options in place, and holding Space shows Today. Your picks from tool-calls-3 (descriptions as rows, the place out of the command, exit codes, scripts by their first line, commands left running joined to their command, links, hidden hooks and dropped calls, clicking a path) are applied everywhere.</p>
+<p>The data (<code>data.js</code>) stays on this Mac: <code>make_data.py</code> makes it and git ignores it.</p>`;
+window.ROUND_SOURCES = 'Options say where they come from: <b>Zed</b>, <b>t3code</b>, today’s agentZ, or <b>new</b>.';
+</script>
+<script src="topics-1-components.js"></script>
+<script src="topics-2-behavior.js"></script>
+<script src="topics-3-screens.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+/* tool-calls-4: a thread's tool calls in One Dark at the app's sizes (rows 24 px, row text 13 px,
+   output 12 px on 17 px lines). The component options add their own CSS on top. */
+.m { --row: #8b909c; --bright: #c8ccd4; --head: #33373f; --add: rgba(39,166,87,.22); --rem: rgba(224,108,118,.2); }
+.m .thread { background: var(--panel); padding: 12px 18px 16px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.m .cols { display: flex; gap: 14px; align-items: flex-start; background: #23262d; padding: 14px; }
+.m .ah { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--mu); padding: 2px 2px 8px; letter-spacing: .02em; }
+.m .glyph { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.m .glyph.claude { background: #d97757; } .m .glyph.devin { background: #4f8df5; } .m .glyph.antigravity { background: linear-gradient(135deg,#4285f4,#34a853 50%,#fbbc05); }
+.m .cat { font-size: 11px; color: var(--ph); margin: 10px 0 2px 2px; text-transform: uppercase; letter-spacing: .06em; }
+.m .cat:first-child { margin-top: 0; }
+.m .none-cell { font-size: 12px; color: var(--faint); padding: 4px 2px 4px 32px; font-style: italic; }
+
+.m .tc { flex: none; }
+.m .grp > .grp-body { display: none; } .m .grp.open > .grp-body { display: block; }
+.m .tc .tc-body { display: none; }
+.m .tc.open .tc-body { display: block; }
+.m .tc [data-chev] { visibility: hidden; }
+.m .tc:hover [data-chev], .m .tc.open [data-chev] { visibility: visible; }
+.m .tc .chev-up { display: none; } .m .tc.open .chev-up { display: inline-flex; } .m .tc.open .chev-down { display: none; }
+.m .trunc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.m .mono-t { font: 12px/1.4 Lilex, 'IBM Plex Mono', 'SF Mono', Menlo, monospace; }
+.m .dim { color: var(--ph); }
+.m .stat { font-size: 12px; flex: none; } .m .stat .ok { color: #a1c181; font-weight: 400; } .m .stat .del { color: #d07277; font-weight: 400; }
+.m .open-link { font-size: 12px; color: var(--ac); display: inline-flex; gap: 3px; align-items: center; flex: none; }
+
+/* What opens */
+.m .printed { font: 12px/17px Lilex, 'IBM Plex Mono', Menlo, monospace; color: var(--t); white-space: pre; overflow: hidden; padding: 8px 10px; background: var(--ed); max-height: 384px; }
+.m .dv { background: var(--ed); border-top: 1px solid var(--bv); }
+.m .dv:first-child { border-top: 0; }
+.m .dv-head { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; background: var(--head); color: var(--mu); font-size: 12px; }
+.m .dv-hunk { font: 12px/18px Lilex, 'IBM Plex Mono', Menlo, monospace; padding: 4px 0; }
+.m .dv-gap { font-size: 11px; color: var(--ph); padding: 0 10px; background: rgba(116,173,232,.06); }
+.m .dl { display: flex; white-space: pre; color: var(--t); } .m .dl.add { background: var(--add); } .m .dl.rem { background: var(--rem); }
+.m .dl .ln { width: 34px; flex: none; text-align: right; padding-right: 6px; color: #5d636f; }
+.m .dl .sg { width: 14px; flex: none; text-align: center; color: var(--mu); }
+.m .dl .tx { overflow: hidden; }
+.m .links { display: flex; flex-direction: column; gap: 2px; margin: 6px 10px 8px; padding-left: 10px; border-left: 1px solid var(--b); }
+.m .links .lk { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--mu); min-width: 0; }
+.m .img-ph { margin: 8px 10px; max-width: 300px; border-radius: 6px; background: repeating-linear-gradient(45deg,#30343c 0 10px,#2c3037 10px 20px); display: grid; place-items: center; border: 1px solid var(--bv); }
+.m .img-ph span { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--mu); background: rgba(40,44,51,.85); padding: 3px 8px; border-radius: 5px; }
+.m .kv { font: 12px/18px Lilex, 'IBM Plex Mono', Menlo, monospace; padding: 6px 10px; color: var(--t); background: var(--ed); }
+.m .kv b { font-weight: 400; color: var(--ph); display: inline-block; min-width: 72px; }
+
+/* Code colors (One Dark) */
+.m .c-kw { color: #b477cf; } .m .c-str { color: #a1c181; } .m .c-num { color: #bf956a; } .m .c-com { color: #5d636f; } .m .c-fn { color: #73ade9; } .m .c-ty { color: #6eb4bf; } .m .c-pun { color: #acb2be; }
+
+/* The raw view */
+.m .json { font: 11.5px/16px Lilex, 'IBM Plex Mono', Menlo, monospace; white-space: pre-wrap; word-break: break-all; color: var(--t); }
+.m .json .k { color: #d07277; } .m .json .s { color: #a1c181; } .m .json .n { color: #bf956a; }
+.m .vnote { font-size: 10.5px; color: var(--faint); margin: 6px 0 1px 32px; }
