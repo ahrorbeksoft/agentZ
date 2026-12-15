@@ -179,7 +179,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ matrix.name }}
-          path: target/${{ matrix.target }}/release/${{ matrix.binary }}
+          # The Mac app's dictation helper, which crates/app/build.rs builds beside it, goes
+          # with it; elsewhere that path matches nothing.
+          path: |
+            target/${{ matrix.target }}/release/${{ matrix.binary }}
+            target/${{ matrix.target }}/release/agentz-dictation
           if-no-files-found: error
 
   package:
@@ -227,7 +231,7 @@ jobs:
       - name: Make the downloads runnable
         if: runner.os != 'Windows'
         # Artifacts lose their modes on the way between jobs.
-        run: chmod 755 ${{ matrix.app-folder }}/agentz target/remote-servers/agentz-server-*
+        run: chmod 755 ${{ matrix.app-folder }}/agentz* target/remote-servers/agentz-server-*
       # Signed with agentZ's certificate (tooling/make-signing-identity.sh), so macOS keeps the
       # app's privacy grants across updates; bundle-mac.sh fails without it.
       - name: Bundle the Mac app
