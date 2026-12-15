@@ -1,7 +1,14 @@
 // Caches immutable content-hashed web app assets (JS, fonts, icon) so refreshes load
 // without re-downloading them, and cleans up older caches after a new deploy.
 const CACHE = "agentz-assets-__BUILD_HASH__";
-const IMMUTABLE_PATHS = new Set(["/__AGENTZ_JS__", "/__AGENTZ_WASM__", "/icon.svg"]);
+const IMMUTABLE_PATHS = new Set([
+  "/__AGENTZ_JS__",
+  "/__AGENTZ_WASM__",
+  "/icon.svg",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
+]);
 
 self.addEventListener("install", () => {
   self.skipWaiting();

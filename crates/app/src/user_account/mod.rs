@@ -6,7 +6,11 @@ pub(crate) mod crypto;
 mod store;
 pub(crate) mod vault;
 
+#[cfg(test)]
+pub(crate) use api::AccountApi;
 pub(crate) use api::DeviceSession;
+#[cfg(test)]
+pub(crate) use store::init_with_client;
 pub(crate) use store::{FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, init};
 pub(crate) use vault::is_self_machine;
 

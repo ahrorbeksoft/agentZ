@@ -61,19 +61,19 @@ pub(crate) fn render_header_bar(
         .child(h_flex().flex_none().gap_1().children(actions).child(close))
 }
 
-type CrumbClick = Rc<dyn Fn(&mut SettingsPage, &mut Window, &mut Context<SettingsPage>)>;
+pub(super) type CrumbClick = Rc<dyn Fn(&mut SettingsPage, &mut Window, &mut Context<SettingsPage>)>;
 
 /// A page in the breadcrumb, and how to go back to it once a sub-page is open.
-struct Crumb {
-    label: SharedString,
-    link: Option<(SharedString, CrumbClick)>,
+pub(super) struct Crumb {
+    pub(super) label: SharedString,
+    pub(super) link: Option<(SharedString, CrumbClick)>,
 }
 
 /// What the open page puts in the bar: its crumbs after "Settings", and its actions.
 #[derive(Default)]
 pub(super) struct PageHeader {
-    crumbs: Vec<Crumb>,
-    actions: Vec<AnyElement>,
+    pub(super) crumbs: Vec<Crumb>,
+    pub(super) actions: Vec<AnyElement>,
 }
 
 impl PageHeader {

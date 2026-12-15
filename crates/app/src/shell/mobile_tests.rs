@@ -119,6 +119,37 @@ fn phone_settings_opens_root_list_and_pushes_section_page(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn phone_settings_shows_the_account_card_with_an_account_store(cx: &mut TestAppContext) {
+    let _ = init_shell_with_thread(cx);
+    cx.update(|cx| {
+        let http = http_client::FakeHttpClient::create(|_| async {
+            Ok(http_client::Response::builder()
+                .status(404)
+                .body(http_client::AsyncBody::empty())?)
+        });
+        crate::user_account::init_with_client(
+            crate::user_account::AccountApi::with_base_url(http, "https://agent.1lc.uz"),
+            cx,
+        );
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_settings(&OpenSettings, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("settings-account-card").is_some());
+    let account = cx
+        .debug_bounds("settings-nav-account")
+        .expect("the account card keeps the Account row's selector");
+    cx.simulate_click(account.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mobile-settings-back").is_some());
+}
+
+#[gpui::test]
 fn desktop_viewport_keeps_desktop_header_and_layout(cx: &mut TestAppContext) {
     let _ = init_shell_with_thread(cx);
     let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));

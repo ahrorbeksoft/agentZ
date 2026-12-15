@@ -23,7 +23,7 @@ impl Sidebar {
 
     /// t3code's search results: every matching thread, active, then shells, then Workspaces
     /// threads, then archived, in one list.
-    fn search_results(&self, cx: &App) -> Rc<Vec<(MachineId, Thread)>> {
+    pub(super) fn search_results(&self, cx: &App) -> Rc<Vec<(MachineId, Thread)>> {
         let query = self.search_query(cx);
         if let Some((revision, cached_query, results)) = &*self.search_results_cache.borrow()
             && *revision == self.threads_data_revision
@@ -63,7 +63,7 @@ impl Sidebar {
     }
 
     /// Opening a result ends the search, as in t3code.
-    fn open_search_result(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
+    pub(super) fn open_search_result(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| search.set_text("", cx));
         cx.emit(SidebarEvent::OpenThread(thread_id));
     }

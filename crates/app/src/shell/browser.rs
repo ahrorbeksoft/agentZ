@@ -4,7 +4,7 @@
 
 use gpui::{Context, Window};
 
-use super::{MainView, Shell, ThreadView, UsageSheet};
+use super::{MainView, Shell, ThreadView};
 use crate::web_routes::Route;
 use crate::web_transfer::Transfer;
 
@@ -182,42 +182,6 @@ impl Shell {
         .detach();
     }
 
-    /// What the address bar names now.
-    fn route(&self) -> Route {
-        if self.settings_page.is_some() {
-            Route::Settings
-        } else if let Some((sheet, _)) = &self.usage_sheet {
-            match sheet {
-                UsageSheet::Usage(_) => Route::Usage,
-                UsageSheet::Stats(_) => Route::Stats,
-            }
-        } else if self.view == MainView::Workspaces {
-            Route::Workspaces
-        } else {
-            self.active_thread.map_or(Route::Home, Route::Thread)
-        }
-    }
-
-    fn show_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-        match route {
-            Route::Thread(thread) => self.open_thread(thread, window, cx),
-            Route::Workspaces => self.set_view(MainView::Workspaces, window, cx),
-            Route::Settings => self.open_settings(&crate::OpenSettings, window, cx),
-            Route::Usage => self.open_usage(&crate::OpenUsage, window, cx),
-            Route::Stats => self.open_stats(&crate::OpenStats, window, cx),
-            Route::Home => {
-                if self.settings_page.is_some() {
-                    self.close_settings(window, cx);
-                }
-                if self.usage_sheet.is_some() {
-                    self.close_usage_sheet(window, cx);
-                }
-                self.set_view(MainView::Agents, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
     /// Whether the shell is still waiting to open the route the browser page loaded at.
     pub(super) fn has_pending_browser_route(&self) -> bool {
         history::has_pending_route()
@@ -226,7 +190,7 @@ impl Shell {
     /// Called as the shell draws: opens the thread the page was opened at once it's there,
     /// and otherwise puts what's shown in the address bar, as a new entry of the history.
     pub(super) fn sync_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let route = self.route();
+        let route = self.current_route(window);
         if let Some(pending) = history::OPENED_AT.with(|opened| *opened.borrow()) {
             match pending {
                 history::PendingRoute::Applying(_) => return,
@@ -270,19 +234,7 @@ impl Shell {
         history::mark_ready();
         let path = route.path();
         let previous = history::SHOWN.with(|shown| shown.borrow().clone());
-        let title = match route {
-            Route::Thread(thread) => self.thread(thread, cx).map_or_else(
-                || "agentZ".to_string(),
-                |thread| format!("{} · agentZ", thread.title),
-            ),
-            Route::Workspaces => "Workspaces · agentZ".to_string(),
-            Route::Settings => "Settings · agentZ".to_string(),
-            Route::Usage => "Usage · agentZ".to_string(),
-            Route::Stats => "Stats · agentZ".to_string(),
-            Route::Home => "agentZ".to_string(),
-        };
-        // A thread's title comes once its first message is answered.
-        history::show_title(&title);
+        history::show_title(&self.route_title(route, cx));
         let replace_next = history::REPLACE_NEXT.with(|replace| replace.replace(false));
         if previous.as_deref() == Some(path.as_str()) {
             return;

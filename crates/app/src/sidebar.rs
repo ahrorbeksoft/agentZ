@@ -29,6 +29,12 @@ mod focus_tests;
 #[cfg(test)]
 mod menu_tests;
 mod parts;
+mod phone_gestures;
+#[cfg(test)]
+mod phone_gestures_tests;
+mod phone_home;
+#[cfg(test)]
+mod phone_home_tests;
 mod search;
 mod selection;
 mod selection_menu;
@@ -52,6 +58,7 @@ mod undo;
 #[cfg(test)]
 mod view_tests;
 
+use crate::touch_pan::TouchPan;
 use card_motion::CardMotion;
 pub(crate) use details::{
     ThreadDetails, details_card, details_row, render_card_popover, render_details_popover,
@@ -63,6 +70,7 @@ pub(crate) use parts::{
     render_folder_icon, render_sidebar_foot, render_status_dot, render_status_pill,
     repository_branch, thread_agent_icon, with_regenerate_title,
 };
+use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
 use selection::CardSelection;
 use snoozing::SnoozeMenu;
 use subthreads_menu::SubthreadsMenu;
@@ -119,6 +127,8 @@ pub fn init(cx: &mut App) {
 
 pub enum SidebarEvent {
     OpenThread(ThreadKey),
+    /// Pull-to-refresh on the phone home: reconnect every machine and refresh account state.
+    Refresh,
     OpenProjectSettings(ProjectKey),
     /// The snooze menu's Custom…, which asks for how long, for one thread or those selected.
     CustomSnooze(Vec<ThreadKey>),
@@ -212,6 +222,13 @@ pub struct Sidebar {
     /// none when something else was drawn in its place or the user opened or closed a group:
     /// its next change then appears at once.
     card_motion_scope: Option<(Scope, bool)>,
+    /// The phone home list's scroll, which pull-to-refresh reads.
+    phone_home_scroll: gpui::ScrollHandle,
+    phone_pan: TouchPan,
+    phone_pan_row: Option<ThreadKey>,
+    phone_row_swipe: Option<PhoneRowSwipe>,
+    phone_pull: PhonePull,
+    phone_thread_menu: Option<PhoneThreadMenu>,
     /// The cards selected with ⌘-click or ⇧-click.
     selection: CardSelection,
     /// Whether the cards show their ⌘1–⌘9 keys, with ⌘ held for a moment.
@@ -296,6 +313,12 @@ impl Sidebar {
             archived_top: Rc::default(),
             card_motion: CardMotion::default(),
             card_motion_scope: None,
+            phone_home_scroll: gpui::ScrollHandle::new(),
+            phone_pan: TouchPan::default(),
+            phone_pan_row: None,
+            phone_row_swipe: None,
+            phone_pull: PhonePull::default(),
+            phone_thread_menu: None,
             selection: CardSelection::default(),
             jump_hints_shown: false,
             jump_hint_cards: Vec::new(),
@@ -329,6 +352,17 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phone = crate::responsive::has_phone_chrome(window);
+        // The field's offer names what it searches at the width it's drawn: the phone's
+        // "Search threads", the desktop's shorter one.
+        let placeholder = if phone { "Search threads" } else { "Search…" };
+        if self.search.read(cx).placeholder() != placeholder {
+            self.search
+                .update(cx, |search, cx| search.set_placeholder(placeholder, cx));
+        }
+        if phone {
+            return self.render_phone_home(window, cx);
+        }
         let colors = cx.theme().colors();
         let border = colors.border;
         let panel_background = colors.panel_background;
@@ -367,7 +401,8 @@ impl Render for Sidebar {
             .children(self.render_raised_thread(cx))
             .children(self.render_snooze_menu())
             .children(self.render_subthreads_menu())
-            .children(self.render_undo_notice(cx))
+            .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot("sidebar-foot", cx))
+            .into_any_element()
     }
 }

@@ -30,7 +30,7 @@ use gpui::{
     MouseButton, ScrollHandle, Subscription, Task, Window, actions,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{PopoverMenuHandle, prelude::*};
+use ui::{PopoverMenu, PopoverMenuHandle, prelude::*};
 
 use crate::agent_view::{AgentView, ComposerDraft};
 use crate::app_settings::AppSettingsStore;
@@ -40,6 +40,7 @@ use crate::new_space_picker::NewSpacePicker;
 use crate::save_layout_modal::LayoutPane;
 use crate::terminal_entity;
 use crate::terminal_view::TerminalView;
+use crate::touch_pan::TouchPan;
 use crate::worktree_modal::WorktreeModalMode;
 
 use pane_drag::{DroppedPaneTree, PaneDrag, same_shape};
@@ -312,6 +313,8 @@ pub struct SpacesView {
     recent_spaces: Vec<SpaceKey>,
     /// Whether the sidebar is open as a drawer in a narrow desktop window.
     sidebar_drawer_open: bool,
+    /// A horizontal finger pan across the phone's one-pane workspace page.
+    pane_pan: TouchPan,
     /// The row whose counts are under the mouse, which show a tooltip instead of the details.
     hovered_contents: Option<SpaceKey>,
     is_visible: bool,
@@ -374,6 +377,7 @@ impl SpacesView {
             collapsed_groups: HashSet::default(),
             recent_spaces: Vec::new(),
             sidebar_drawer_open: false,
+            pane_pan: TouchPan::default(),
             hovered_contents: None,
             is_visible: false,
             _subscriptions: subscriptions,
@@ -777,6 +781,13 @@ impl Render for SpacesView {
         let active_space = self.active_space.and_then(|key| self.space(key, cx));
         let has_space = active_space.is_some();
         let is_in_git = active_space.as_ref().and_then(worktree_source).is_some();
+        let phone_new_workspace = crate::responsive::has_phone_chrome(window).then(|| {
+            PopoverMenu::new("phone-new-workspace")
+                .with_handle(self.new_space_handle.clone())
+                .menu(self.new_workspace_menu(cx))
+                .anchor(gpui::Anchor::TopRight)
+                .offset(gpui::point(px(0.), px(4.)))
+        });
         h_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -871,6 +882,15 @@ impl Render for SpacesView {
                     .bg(main_background)
                     .child(main),
             )
+            .children(phone_new_workspace.map(|menu| {
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .size(px(0.))
+                    .child(menu)
+                    .into_any_element()
+            }))
             .when(
                 crate::responsive::is_narrow_desktop(window) && self.sidebar_drawer_open,
                 |view| {

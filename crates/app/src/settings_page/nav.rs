@@ -14,7 +14,7 @@ use crate::machines::{MachineId, ProjectKey};
 use crate::project_info::render_project_icon;
 
 /// The pages before the projects', under their headings.
-const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
+pub(super) const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
     (
         "agentZ",
         &[
@@ -55,16 +55,45 @@ const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
 ];
 
 /// A project's entry: one per project, however many copies it combines.
-struct ProjectPage {
-    title: SharedString,
-    section: Section,
-    machine: MachineId,
-    project: Project,
+pub(super) struct ProjectPage {
+    pub(super) title: SharedString,
+    pub(super) section: Section,
+    pub(super) machine: MachineId,
+    pub(super) project: Project,
 }
 
 /// Whether the page is listed here: Permissions is macOS's alone.
-fn is_listed(section: Section) -> bool {
+pub(super) fn is_listed(section: Section) -> bool {
     !matches!(section, Section::Permissions) || cfg!(target_os = "macos")
+}
+
+/// The stable element id each settings page's row keeps across layouts.
+pub(super) fn settings_nav_id(section: Section) -> SharedString {
+    match section {
+        Section::General => SharedString::from("settings-nav-general"),
+        Section::Account => "settings-nav-account".into(),
+        Section::Appearance => "settings-nav-appearance".into(),
+        Section::Notifications => "settings-nav-notifications".into(),
+        Section::Permissions => "settings-nav-permissions".into(),
+        Section::Threads => "settings-nav-threads".into(),
+        Section::Subthreads => "settings-nav-subthreads".into(),
+        Section::ThreadTitles => "settings-nav-thread-titles".into(),
+        Section::Artifacts => "settings-nav-artifacts".into(),
+        Section::Agents => "settings-nav-agents".into(),
+        Section::Skills => "settings-nav-skills".into(),
+        Section::Instructions => "settings-nav-instructions".into(),
+        Section::McpServers => "settings-nav-mcp-servers".into(),
+        Section::Activity => "settings-nav-activity".into(),
+        Section::Machines => "settings-nav-machines".into(),
+        Section::Sharing => "settings-nav-sharing".into(),
+        Section::Storage => "settings-nav-storage".into(),
+        Section::Project(key) => format!(
+            "settings-nav-project-{}-{}",
+            key.machine.slug(),
+            key.project.0
+        )
+        .into(),
+    }
 }
 
 impl SettingsPage {
@@ -100,7 +129,7 @@ impl SettingsPage {
 
     /// Each project's entry: it opens on the copy shown, or else on the sidebar's first (This
     /// Mac's).
-    fn project_pages(&self, cx: &App) -> Vec<ProjectPage> {
+    pub(super) fn project_pages(&self, cx: &App) -> Vec<ProjectPage> {
         let machines = self.machines.read(cx);
         machines
             .project_groups(cx)
@@ -249,31 +278,7 @@ impl SettingsPage {
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let is_selected = self.section == section;
-        let id = match section {
-            Section::General => SharedString::from("settings-nav-general"),
-            Section::Account => "settings-nav-account".into(),
-            Section::Appearance => "settings-nav-appearance".into(),
-            Section::Notifications => "settings-nav-notifications".into(),
-            Section::Permissions => "settings-nav-permissions".into(),
-            Section::Threads => "settings-nav-threads".into(),
-            Section::Subthreads => "settings-nav-subthreads".into(),
-            Section::ThreadTitles => "settings-nav-thread-titles".into(),
-            Section::Artifacts => "settings-nav-artifacts".into(),
-            Section::Agents => "settings-nav-agents".into(),
-            Section::Skills => "settings-nav-skills".into(),
-            Section::Instructions => "settings-nav-instructions".into(),
-            Section::McpServers => "settings-nav-mcp-servers".into(),
-            Section::Activity => "settings-nav-activity".into(),
-            Section::Machines => "settings-nav-machines".into(),
-            Section::Sharing => "settings-nav-sharing".into(),
-            Section::Storage => "settings-nav-storage".into(),
-            Section::Project(key) => format!(
-                "settings-nav-project-{}-{}",
-                key.machine.slug(),
-                key.project.0
-            )
-            .into(),
-        };
+        let id = settings_nav_id(section);
         // t3code's settings nav (`SettingsSidebarNav`, `sidebarMenuButtonVariants`): pages in
         // the sidebar's muted text, the open one and the hovered one in full text, 10 px in, with
         // t3code's control radius.

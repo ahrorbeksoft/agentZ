@@ -166,7 +166,7 @@ impl SettingsPage {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let now = SystemTime::now();
+        let now = crate::clock::now();
         let mut rows: Vec<AnyElement> = self
             .activity
             .entries

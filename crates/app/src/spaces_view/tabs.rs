@@ -6,8 +6,8 @@ use web_time::Instant;
 use agentz_protocol::layout::TileLayout;
 use agentz_protocol::spaces::{Space, Tab, TabId};
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, DragMoveEvent, ElementId, Window, anchored,
-    deferred,
+    AnyElement, App, Axis, BoxShadow, ClickEvent, Context, DragMoveEvent, ElementId, ScrollEvent,
+    ScrollSource, Window, anchored, deferred,
 };
 use ui::{
     ContextMenu, PopoverMenu, Tab as TabItem, TabBar, TabPosition, Tooltip, prelude::*,
@@ -22,6 +22,7 @@ use super::{
 };
 use crate::app_settings::AppSettingsStore;
 use crate::sidebar::render_status_dot;
+use crate::touch_pan::PanStep;
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::{GoTo, ShowShortcuts, ToggleCommandPalette};
 
@@ -45,8 +46,10 @@ impl SpacesView {
             self.ensure_view(key, &pane.content, cx);
         }
         let is_phone = crate::responsive::is_phone(window);
+        let phone_chrome = crate::responsive::has_phone_chrome(window);
         let focused = self.layouts.get(&tab_key).map(TileLayout::focused);
-        // On phones, show one pane at a time with a compact pane switcher bar (`design/mobile-view`, topic 14 E).
+        // On phones, show one pane at a time (`design/mobile-view`, topic 14 E): the web app's
+        // phone chrome has dots and a swipe, a narrow desktop window keeps its pill switcher.
         let zoomed_pane = focused
             .filter(|_| (is_phone || self.zoomed.contains(&tab_key)) && tab.panes.len() > 1)
             .and_then(|pane| tab.pane(pane))
@@ -55,12 +58,13 @@ impl SpacesView {
                     .then(|| tab.panes.first())
                     .flatten()
             });
-        let mobile_pane_switcher = (is_phone && tab.panes.len() > 1).then(|| {
+        let mobile_pane_switcher = (is_phone && !phone_chrome && tab.panes.len() > 1).then(|| {
             let active_id = zoomed_pane.map(|p| p.id);
             let border = cx.theme().colors().border;
             let surface = cx.theme().colors().surface_background;
             h_flex()
                 .id("mobile-pane-switcher")
+                .debug_selector(|| "mobile-pane-switcher".into())
                 .w_full()
                 .px_2()
                 .py_1()
@@ -90,6 +94,34 @@ impl SpacesView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.focus_pane(pane_key, window, cx);
                         }))
+                }))
+        });
+        let mobile_pane_dots = (phone_chrome && tab.panes.len() > 1).then(|| {
+            let active_id = zoomed_pane.map(|pane| pane.id);
+            let colors = cx.theme().colors();
+            h_flex()
+                .debug_selector(|| "mobile-pane-dots".into())
+                .w_full()
+                .h(px(16.))
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap_1p5()
+                .children(tab.panes.iter().map(|pane| {
+                    if Some(pane.id) == active_id {
+                        div()
+                            .w(px(14.))
+                            .h(px(5.))
+                            .rounded_full()
+                            .bg(colors.text_accent)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .size(px(5.))
+                            .rounded_full()
+                            .bg(colors.text_placeholder.opacity(0.6))
+                            .into_any_element()
+                    }
                 }))
         });
         let pane_drag = self.pane_drag.as_ref().filter(|drag| drag.tab == tab_key);
@@ -124,11 +156,18 @@ impl SpacesView {
             .h_full()
             .child(self.render_tab_bar(space_key, &space, tab_key.tab, window, cx))
             .children(mobile_pane_switcher)
+            .children(mobile_pane_dots)
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .on_scroll({
+                        let panes = tab.panes.iter().map(|pane| pane.id).collect::<Vec<_>>();
+                        cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                            this.phone_pane_pan(event, &panes, tab_key, window, cx);
+                        })
+                    })
                     .on_drag_move(cx.listener(
                         move |this, event: &DragMoveEvent<DraggedPane>, _, cx| {
                             if event.drag(cx).tab != tab_key {
@@ -153,6 +192,56 @@ impl SpacesView {
                     .children(carried_pane),
             )
             .into_any_element()
+    }
+
+    /// The phone workspace's pane swipe: sideways travel past the threshold shows the next or
+    /// previous pane in the tab's order, without wrapping.
+    fn phone_pane_pan(
+        &mut self,
+        event: &ScrollEvent,
+        panes: &[agentz_protocol::layout::PaneId],
+        tab_key: TabKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.source != ScrollSource::Touch || !crate::responsive::has_phone_chrome(window) {
+            return;
+        }
+        let Some(step) = self.pane_pan.step(event) else {
+            return;
+        };
+        if self.pane_pan.axis() != Some(Axis::Horizontal) {
+            return;
+        }
+        cx.stop_propagation();
+        let PanStep::Released { .. } = step else {
+            return;
+        };
+        let travel = self.pane_pan.travel().x;
+        let Some(shown) = self.layouts.get(&tab_key) else {
+            return;
+        };
+        let current = panes
+            .iter()
+            .position(|pane| *pane == shown.focused())
+            .unwrap_or(0);
+        let next = if travel < px(-60.) {
+            current.checked_add(1).filter(|index| *index < panes.len())
+        } else if travel > px(60.) {
+            current.checked_sub(1)
+        } else {
+            None
+        };
+        if let Some(index) = next {
+            self.focus_pane(
+                PaneKey {
+                    machine: tab_key.machine,
+                    pane: panes[index],
+                },
+                window,
+                cx,
+            );
+        }
     }
 
     /// Zed's Welcome page Get Started, for this view: the keys that open a workspace or go to

@@ -1,0 +1,137 @@
+//! The phone home's sections, rows and search, headless (`design/mobile-view` topic 4 C,
+//! the `thread-list-C` mock): Needs you, Running and Recent in order, rows flat at phone
+//! width, and none of it on the desktop.
+
+use gpui::{Modifiers, TestAppContext, VisualContext as _, size};
+use projects::ProjectsSnapshot;
+
+use super::view_tests::{bounds, new_sidebar, pinned, show_snapshot, thread};
+use crate::machines::{MachineId, ThreadKey};
+use projects::ThreadId;
+
+fn phone(cx: &mut gpui::VisualTestContext) {
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+}
+
+use gpui::px;
+
+#[gpui::test]
+fn sections_stack_in_order_and_a_row_tap_opens_its_thread(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    // Thread 1 works, thread 2 is blocked on a permission, the rest are at rest.
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                thread(1, false, None),
+                thread(2, false, None),
+                thread(3, false, None),
+                pinned(thread(4, false, None), "a"),
+            ],
+            working_threads: vec![ThreadId(1)],
+            blocked_threads: vec![ThreadId(2)],
+            ..Default::default()
+        },
+        cx,
+    );
+    phone(cx);
+
+    for selector in [
+        "phone-section-needs-you",
+        "phone-section-running",
+        "phone-section-recent",
+    ] {
+        bounds(cx, selector);
+    }
+    let needs_you = bounds(cx, "phone-section-needs-you");
+    let running = bounds(cx, "phone-section-running");
+    let recent = bounds(cx, "phone-section-recent");
+    assert!(needs_you.top() < running.top(), "Needs you above Running");
+    assert!(running.top() < recent.top(), "Running above Recent");
+
+    // The blocked thread's row sits inside Needs you, the working one inside Running.
+    let blocked_row = bounds(cx, "phone-row-local-2");
+    assert!(blocked_row.top() >= needs_you.bottom());
+    assert!(blocked_row.top() < running.top());
+    let working_row = bounds(cx, "phone-row-local-1");
+    assert!(working_row.top() >= running.bottom());
+    assert!(working_row.top() < recent.top());
+    // A thread at rest is Recent.
+    let plain_row = bounds(cx, "phone-row-local-3");
+    assert!(plain_row.top() >= recent.bottom());
+
+    // Tapping a row emits OpenThread for it.
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let opened_in = opened.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&sidebar, move |_, event: &super::SidebarEvent, _| {
+            if let super::SidebarEvent::OpenThread(key) = event {
+                opened_in.borrow_mut().push(*key);
+            }
+        })
+        .detach();
+    });
+    cx.simulate_click(blocked_row.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        opened.borrow().as_slice(),
+        [ThreadKey {
+            machine: MachineId::Local,
+            thread: ThreadId(2),
+        }]
+    );
+}
+
+#[gpui::test]
+fn phone_search_leaves_only_matching_rows(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), thread(2, false, None)],
+            ..Default::default()
+        },
+        cx,
+    );
+    phone(cx);
+    assert!(cx.debug_bounds("phone-row-local-1").is_some());
+    assert!(cx.debug_bounds("phone-row-local-2").is_some());
+
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.search.update(cx, |search, cx| {
+            search.set_text("Thread 1", cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-row-local-1").is_some());
+    assert!(cx.debug_bounds("phone-row-local-2").is_none());
+
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.search.update(cx, |search, cx| {
+            search.set_text("nothing matches this", cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-row-local-1").is_none());
+}
+
+#[gpui::test]
+fn desktop_width_has_no_phone_home(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None)],
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.simulate_window_resize(cx.window_handle(), size(px(1280.), px(800.)));
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("mobile-home").is_none());
+    assert!(cx.debug_bounds("phone-search").is_none());
+    assert!(cx.debug_bounds("phone-section-recent").is_none());
+    assert!(cx.debug_bounds("sidebar-search").is_some());
+}

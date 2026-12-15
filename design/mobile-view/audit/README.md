@@ -87,6 +87,11 @@ At 320 px the code block in a message is cut off with no way to scroll it. An X1
    picker.
    ![](img/phone-workspaces-dead-new.png)
    ![](img/web-desktop-new-workspace-works.png)
+   - **Fixed** (December 15, 2026): the picker's popover lived in the Workspaces sidebar's
+     header, which a phone doesn't draw. The phone's Workspaces page now has its own anchor
+     for it, so the header's + and this row open it. Seen:
+     `design/ui-polish/navigation/audit-6-new-workspace.after.png` (the header's +; the empty
+     page's row is covered by a test only).
 7. **Keyboard hints on touch:** ⌥⇧A and ⌥⇧X on the inline approval, "⏎ to submit" on
    questions, and Go To, Command Palette and Shortcuts rows with their shortcuts on the empty
    Workspaces page (6). Topic 16 B: no keyboard hints on touch.
@@ -108,6 +113,13 @@ At 320 px the code block in a message is cut off with no way to scroll it. An X1
     on a phone, opened a new blank thread (`/remote-1/3`, `/remote-1/4`) rather than the list
     or the last thread.
     ![](img/phone-list-stale-url.png)
+    - **Fixed on phones** (December 15, 2026): the list is the phone's landing and its own
+      route. Going back (the header's chevron, the edge swipe, the browser's Back) closes the
+      thread, and the URL is `/` and the title `agentZ` again; no draft opens over the list, so
+      reloading or switching Threads and Workspaces starts no thread (7 threads before and
+      after two reloads). Seen: `design/ui-polish/navigation/gestures-A.after-2.png`,
+      `audit-11-reload.after.png`. **Left as is on desktop:** with no thread open, the desktop
+      still lands on a new draft, as the native app does.
 12. **Enter on a phone** neither sent the prompt nor added a line (sent through CDP's key
     events, so possibly emulation only; check on a real phone).
     ![](img/phone-enter-not-sent.png)

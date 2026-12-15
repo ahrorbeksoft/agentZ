@@ -20,6 +20,7 @@ use crate::artifacts_list::ArtifactsList;
 use crate::confirm_dialog::ConfirmDialog;
 use crate::diagnostics;
 use crate::diff_panel::{DiffPanel, UndoRevert};
+use crate::edge_swipe::EdgeSwipe;
 use crate::go_to_picker::Place;
 use crate::new_thread_modal::NewThreadModal;
 use crate::project_switcher::ProjectSwitcher;
@@ -48,7 +49,13 @@ mod go_to_tests;
 mod kept_threads;
 #[cfg(test)]
 mod kept_threads_tests;
+#[cfg(test)]
+mod mobile_gesture_tests;
+mod mobile_header;
 mod mobile_home;
+mod mobile_pages;
+#[cfg(test)]
+mod mobile_route_tests;
 #[cfg(test)]
 mod mobile_tests;
 mod mobile_thread_header;
@@ -63,6 +70,7 @@ mod model_menu_tests;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
+mod routes;
 #[cfg(test)]
 mod settings_sheet_tests;
 mod sheets;
@@ -236,8 +244,8 @@ pub struct Shell {
     should_move_window: bool,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
-    /// Phone left-edge swipe-back gesture origin (`design/mobile-view`, topic 14 A).
-    mobile_edge_swipe_start: Option<gpui::Point<Pixels>>,
+    /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
+    edge_swipe: EdgeSwipe,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: tablet portrait,
     /// or a narrow desktop window.
     tablet_drawer_open: bool,
@@ -327,6 +335,7 @@ impl Shell {
                     .is_some_and(|thread_id| !is_live(thread_id));
                 if closed_active_thread {
                     this.active_thread = None;
+                    this.mobile_showing_thread = false;
                     // Deferred: the change may have come from the sidebar itself.
                     let sidebar = this.sidebar.clone();
                     cx.defer(move |cx| {
@@ -355,6 +364,10 @@ impl Shell {
                     let next = project.and_then(|project| this.latest_thread_in(project, cx));
                     cx.defer_in(window, move |this, window, cx| {
                         if this.active_thread.is_some() {
+                            return;
+                        }
+                        // On the phone the list is the landing: nothing else opens over it.
+                        if crate::responsive::has_phone_chrome(window) {
                             return;
                         }
                         match next.filter(|_| this.shows_agents()) {
@@ -429,6 +442,7 @@ impl Shell {
                     this.open_custom_snooze(threads.clone(), window, cx)
                 }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
+                SidebarEvent::Refresh => this.mobile_refresh_all(cx),
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {
@@ -506,7 +520,7 @@ impl Shell {
             _diff_panel_events: None,
             should_move_window: false,
             mobile_showing_thread: false,
-            mobile_edge_swipe_start: None,
+            edge_swipe: EdgeSwipe::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
         }
@@ -807,59 +821,35 @@ impl Render for Shell {
             .text_color(text_color)
             .font_ui(cx)
             .text_ui(cx)
-            .child(self.render_title_bar(window, cx))
+            .when(!is_phone_shell, |shell| {
+                shell.child(self.render_title_bar(window, cx))
+            })
             .when(shows_workspaces, |shell| {
-                shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
+                if is_phone_shell {
+                    // Workspaces' page is its header and the spaces view; no attention banner
+                    // (its threads' waiting state counts in the header's switcher instead).
+                    shell.child(
+                        v_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.render_mobile_two_row_header(cx))
+                            .child(div().flex_1().min_h_0().child(self.spaces_view.clone())),
+                    )
+                } else {
+                    shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
+                }
             })
             .when(!shows_workspaces, |shell| {
                 let is_phone_chrome = crate::responsive::has_phone_chrome(window);
                 let is_touch = crate::responsive::is_touch_layout(window);
 
                 if is_phone_chrome {
-                    // Phone (< 640px): one pane at a time (`design/mobile-view`, topics 2 A & 4 C),
-                    // with left-edge swipe back from a pushed thread (topic 14 A).
-                    let content = if !self.mobile_showing_thread {
-                        self.render_mobile_home(window, cx)
-                    } else if let Some(panel) = diff_panel {
-                        div()
-                            .debug_selector(|| "diff-panel".into())
-                            .size_full()
-                            .child(panel)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .id("mobile-thread-pane")
-                            .size_full()
-                            .bg(main_background)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                    if event.position.x <= px(28.) {
-                                        this.mobile_edge_swipe_start = Some(event.position);
-                                    } else {
-                                        this.mobile_edge_swipe_start = None;
-                                    }
-                                }),
-                            )
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
-                                    if let Some(start) = this.mobile_edge_swipe_start.take() {
-                                        let dx = event.position.x - start.x;
-                                        let dy = (event.position.y - start.y).abs();
-                                        if dx >= px(56.) && dx > dy * 1.5 {
-                                            this.mobile_go_back(window, cx);
-                                        }
-                                    }
-                                }),
-                            )
-                            .map(|main| match active_view {
-                                Some(view) => main.child(view.into_any_element()),
-                                None => main.children(no_thread),
-                            })
-                            .into_any_element()
-                    };
-                    return shell.child(div().flex_1().min_h_0().w_full().child(content));
+                    return shell.child(self.render_mobile_agents_page(
+                        main_background,
+                        window,
+                        cx,
+                    ));
                 }
 
                 let show_sidebar_drawer = sidebar_is_drawer && self.tablet_drawer_open;
