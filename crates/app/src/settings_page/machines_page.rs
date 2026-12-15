@@ -4,6 +4,8 @@
 
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
+#[cfg(target_family = "wasm")]
+use util::ResultExt as _;
 
 use agentz_client::routes::{Route, RouteKind};
 
