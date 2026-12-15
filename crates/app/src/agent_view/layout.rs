@@ -393,8 +393,10 @@ impl Render for AgentView {
 
         let parent = self.parent(cx);
         let is_subthread = self.is_subthread(cx);
-        let is_drawer_full_screen =
-            self.drawer_full_screen && self.is_drawer_open && self.drawer.is_some();
+        let is_drawer_full_screen = self.drawer_full_screen
+            && self.is_drawer_open
+            && self.drawer.is_some()
+            && !self.is_terminal_in_panel;
         // A thread that never had a session has no history to load, so it shows the new
         // thread screen while its agent starts too, and so does a draft (but a fork's), which
         // has had nothing sent: one made in another's place, with another agent, takes its

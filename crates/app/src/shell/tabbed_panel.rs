@@ -65,8 +65,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<R> {
         let key = self.panel_thread()?;
+        let was_shown = self.shown_panel(cx).is_some();
         let result = PanelLayouts::update_tabs(key, update, cx);
         self.sync_panel(cx);
+        if was_shown && self.shown_panel(cx).is_none() {
+            self.refocus_after_panel_close = true;
+        }
         Some(result)
     }
 
@@ -78,8 +82,16 @@ impl Shell {
     /// Whether a tab no longer belongs in `host`'s panel: its thread was deleted (as its
     /// machine says once it has loaded), or it's `host` itself.
     fn is_gone(&self, host: ThreadKey, tab: &PanelTab, cx: &App) -> bool {
-        if *tab == PanelTab::Changes {
-            return !self.has_changes(host, cx);
+        match tab {
+            PanelTab::Changes => return !self.has_changes(host, cx),
+            // A chat's folder is never shown, and a terminal thread is a terminal already.
+            PanelTab::Terminal => {
+                return !self.has_changes(host, cx)
+                    || self
+                        .thread(host, cx)
+                        .is_some_and(|thread| thread.terminal.is_some());
+            }
+            PanelTab::Thread { .. } => {}
         }
         let Some(key) = tab.thread_key() else {
             return true;
@@ -132,7 +144,7 @@ impl Shell {
         let Some(host) = self.panel_thread() else {
             return;
         };
-        if tab == PanelTab::Changes && !self.has_changes(host, cx) {
+        if self.is_gone(host, &tab, cx) {
             return;
         }
         self.update_panel(|tabs| tabs.open(tab.clone()), cx);
@@ -192,6 +204,17 @@ impl Shell {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
         }
+        // The terminals' tab, open or not, has the drawer.
+        let terminal_host = panel
+            .as_ref()
+            .filter(|(_, tabs)| tabs.find(&PanelTab::Terminal).is_some())
+            .map(|(key, _)| *key);
+        for (key, open_thread) in &self.open_threads {
+            if let ThreadView::Agent(view) = &open_thread.view {
+                let in_panel = terminal_host == Some(*key);
+                view.update(cx, |view, cx| view.set_terminal_in_panel(in_panel, cx));
+            }
+        }
         let shows_changes = open
             .filter(|(_, tabs)| tabs.shows(&PanelTab::Changes))
             .map(|(key, _)| *key);
@@ -237,19 +260,51 @@ impl Shell {
             }
         }
         if let Some(tab) = self.focus_panel_tab.take() {
-            let focus = match tab.thread_key() {
-                Some(key) => self
-                    .panel_views
-                    .get(&key)
+            let focus = match &tab {
+                PanelTab::Thread { .. } => tab
+                    .thread_key()
+                    .and_then(|key| self.panel_views.get(&key))
                     .map(|open_thread| open_thread.view.focus_handle(cx)),
-                None => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
+                PanelTab::Changes => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
+                PanelTab::Terminal => self
+                    .terminal_drawer(cx)
+                    .map(|drawer| drawer.focus_handle(cx)),
             };
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
             }
         }
-        if std::mem::take(&mut self.refocus_after_panel_close) && window.focused(cx).is_none() {
+        // Focus was in what closed (the last frame drew it), went with its view, or is on
+        // something no longer drawn at all, where no key would reach the shell.
+        if std::mem::take(&mut self.refocus_after_panel_close)
+            && (window.focused(cx).is_none()
+                || !self.focus_handle.contains_focused(window, cx)
+                || (self.shown_panel(cx).is_none()
+                    && self.panel_focus.contains_focused(window, cx)))
+        {
             self.focus_main(window, cx);
+        }
+    }
+
+    /// The terminals the Terminal tab shows: the main view's drawer.
+    pub(super) fn terminal_drawer(
+        &self,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::terminal_drawer::TerminalDrawer>> {
+        self.active_agent_view()?.read(cx).terminal_drawer()
+    }
+
+    /// ⌘J with the terminals in the panel: their tab shows, focused, or the panel hides.
+    pub(super) fn toggle_terminal_tab(&mut self, cx: &mut Context<Self>) {
+        let shows = self.update_panel(
+            |tabs| {
+                tabs.toggle(PanelTab::Terminal);
+                tabs.shows(&PanelTab::Terminal)
+            },
+            cx,
+        );
+        if shows == Some(true) {
+            self.focus_panel_tab = Some(PanelTab::Terminal);
         }
     }
 

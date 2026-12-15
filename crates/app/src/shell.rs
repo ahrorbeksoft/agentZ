@@ -258,8 +258,11 @@ pub struct Shell {
     is_thread_held: bool,
     /// A tab just opened, which takes focus once its view is made.
     focus_panel_tab: Option<crate::tabbed_panel::PanelTab>,
-    /// A tab's view closed, and focus goes back to the thread if it had it.
+    /// A tab's view closed, or the panel hid, and focus goes back to the thread if it was
+    /// there.
     refocus_after_panel_close: bool,
+    /// The tabbed panel's, which holds focus while anything in it has it.
+    panel_focus: FocusHandle,
     should_move_window: bool,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
@@ -568,6 +571,7 @@ impl Shell {
             is_thread_held: false,
             focus_panel_tab: None,
             refocus_after_panel_close: false,
+            panel_focus: cx.focus_handle(),
             should_move_window: false,
             mobile_showing_thread: false,
             edge_swipe: EdgeSwipe::default(),

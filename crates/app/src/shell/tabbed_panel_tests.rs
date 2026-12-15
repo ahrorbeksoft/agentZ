@@ -232,3 +232,37 @@ fn a_tab_slides_along_its_bar(cx: &mut TestAppContext) {
         .unwrap_or_default();
     assert_eq!(order, [PanelTab::thread(key(6)), PanelTab::Changes]);
 }
+
+/// The thread's terminals move into the panel as a tab, where ⌘J then goes, and back under
+/// the conversation once the tab closes.
+#[gpui::test]
+fn the_terminals_move_into_a_tab_and_back(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    open_tab(&shell, PanelTab::Terminal, cx);
+    assert!(cx.debug_bounds("panel-tab-terminal").is_some());
+    let in_panel = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| shell.terminal_drawer(cx).is_some())
+    };
+    assert!(in_panel(&shell, cx));
+
+    // ⌘J hides the panel at its tab, and shows it again.
+    cx.dispatch_action(crate::ToggleTerminalDrawer);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
+    shell.update_in(cx, |shell, window, cx| {
+        // Focus went back to the thread, whose composer isn't drawn without its agent.
+        assert!(!shell.panel_focus.contains_focused(window, cx));
+        window.focus(&shell.focus_handle, cx);
+    });
+    cx.dispatch_action(crate::ToggleTerminalDrawer);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-tab-terminal").is_some());
+
+    click("panel-close-1", cx);
+    shell.update(cx, |shell, cx| {
+        shell.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
+    });
+    cx.run_until_parked();
+    assert!(!in_panel(&shell, cx));
+}

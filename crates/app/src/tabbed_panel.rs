@@ -16,6 +16,8 @@ use crate::machines::{MachineId, ThreadKey};
 pub enum PanelTab {
     /// The thread's changes (today's Changes panel).
     Changes,
+    /// The thread's terminals: its drawer, moved into the panel.
+    Terminal,
     /// A thread, live, with its composer: a subthread, a side chat or any other.
     Thread { machine: String, thread: u64 },
 }
@@ -34,7 +36,7 @@ impl PanelTab {
                 machine: MachineId::from_slug(machine)?,
                 thread: ThreadId(*thread),
             }),
-            Self::Changes => None,
+            Self::Changes | Self::Terminal => None,
         }
     }
 }

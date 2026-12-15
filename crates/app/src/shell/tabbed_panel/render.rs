@@ -13,7 +13,6 @@ use web_time::Instant;
 
 use super::super::{Shell, ThreadView};
 use super::tab_drag::DraggedPanelTab;
-use crate::ToggleDiff;
 use crate::agent_view::RESIZE_EDGE_SIZE;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
@@ -21,6 +20,7 @@ use crate::project_store::ThreadStatus;
 use crate::sidebar::{DraggedThread, render_status_dot};
 use crate::subthread_rows::{render_agent_avatar, thread_agent_icon};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
+use crate::{ToggleDiff, ToggleTerminalDrawer};
 
 /// The space between two groups, which drags to share it out.
 const DIVIDER_SIZE: Pixels = px(5.);
@@ -77,6 +77,7 @@ impl Shell {
         };
         div()
             .debug_selector(|| "tabbed-panel".into())
+            .track_focus(&self.panel_focus)
             .relative()
             .map(|this| {
                 if placement.is_full_screen {
@@ -284,6 +285,9 @@ impl Shell {
                 .diff_panel
                 .clone()
                 .map(|panel| panel.into_any_element()),
+            Some(PanelTab::Terminal) => self
+                .terminal_drawer(cx)
+                .map(|drawer| drawer.into_any_element()),
             Some(tab) => tab
                 .thread_key()
                 .and_then(|key| self.panel_views.get(&key))
@@ -424,14 +428,22 @@ impl Shell {
 
     /// The tab's icon and title: Changes, or the thread's agent with its state, and its title.
     fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> (AnyElement, SharedString) {
-        let Some(key) = tab.thread_key() else {
-            return (
-                Icon::new(IconName::Diff)
+        let plain = |icon: IconName, title: &'static str| {
+            (
+                Icon::new(icon)
                     .size(IconSize::Small)
                     .color(Color::Muted)
                     .into_any_element(),
-                "Changes".into(),
-            );
+                SharedString::from(title),
+            )
+        };
+        let key = match tab {
+            PanelTab::Changes => return plain(IconName::Diff, "Changes"),
+            PanelTab::Terminal => return plain(IconName::Terminal, "Terminal"),
+            PanelTab::Thread { .. } => match tab.thread_key() {
+                Some(key) => key,
+                None => return plain(IconName::Bot, "Thread"),
+            },
         };
         let thread = self.thread(key, cx);
         let status = self.panel_thread_status(key, cx);
@@ -490,6 +502,7 @@ impl Shell {
         let id = format!("panel-tab-{group}-{index}");
         let selector = match tab {
             PanelTab::Changes => "panel-tab-changes".to_string(),
+            PanelTab::Terminal => "panel-tab-terminal".to_string(),
             PanelTab::Thread { machine, thread } => format!("panel-tab-{machine}-{thread}"),
         };
         let dragged = DraggedPanelTab { group, index };
@@ -720,6 +733,16 @@ impl Shell {
                                     .ok();
                                 }
                             };
+                            let terminal = {
+                                let this = this.clone();
+                                move |window: &mut Window, cx: &mut App| {
+                                    this.update(cx, |this, cx| {
+                                        this.focus_panel_group(id, cx);
+                                        this.open_in_panel(PanelTab::Terminal, window, cx)
+                                    })
+                                    .ok();
+                                }
+                            };
                             let subchat = {
                                 let this = this.clone();
                                 move |_: &mut Window, cx: &mut App| {
@@ -730,8 +753,14 @@ impl Shell {
                                     .ok();
                                 }
                             };
+                            // A chat has neither changes nor a folder for terminals.
                             menu.when(has_changes, |menu| {
                                 menu.entry("Changes", Some(Box::new(ToggleDiff)), changes)
+                                    .entry(
+                                        "Terminal",
+                                        Some(Box::new(ToggleTerminalDrawer)),
+                                        terminal,
+                                    )
                             })
                             .when(can_subchat, |menu| menu.entry("New Subchat", None, subchat))
                         }))

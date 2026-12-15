@@ -420,6 +420,11 @@ impl Shell {
                 AgentViewEvent::OpenInPanel(other) => {
                     this.open_in_panel(PanelTab::thread(*other), window, cx)
                 }
+                AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
+                AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
+                AgentViewEvent::TerminalTabClosed => {
+                    this.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
+                }
                 AgentViewEvent::OpenDiffFile(path) => {
                     this.open_diff_file(key, path.clone(), window, cx)
                 }

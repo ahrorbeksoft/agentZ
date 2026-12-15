@@ -1825,15 +1825,18 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   tab is open, ⌘D and the thread panel's Changes row open or select it, or close the panel
   when it shows) and threads, each a live `AgentView` with its own composer
   (`show_in_panel_tab`): subthreads and subchats opened as tabs (`agent_view/open_subthread.rs`
-  emits `OpenInPanel`; a new `/btw` subchat too), and any thread whose sidebar card is dropped
-  on it. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
+  emits `OpenInPanel`; a new `/btw` subchat too), any thread whose sidebar card is dropped
+  on it, and Terminal (topic 6 F): the thread's drawer moves into the panel as a tab
+  (`AgentView::set_terminal_in_panel`), ⌘J then shows or hides its tab, and once the tab
+  closes the drawer is under the conversation again. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
   "Open beside", or, closed, a 240 px outline at the window's right edge does; it covers what's
   under it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
   goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
   (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
   agent icon with its running dot and state dot, its title, × on the selected one and on
-  hover; tabs slide along the bar when dragged, `SlideDrag`) and +, (Changes, New Subchat),
+  hover; tabs slide along the bar when dragged, `SlideDrag`) and + (Changes, Terminal, New
+  Subchat),
   Split Right, Split Down (the selected tab to a new group beside), Zoom with several groups,
   Full Screen while there's room beside the thread, and Close (the group with its tabs, or the
   last group hides the panel, keeping its tabs). A tab dragged off its bar goes into another

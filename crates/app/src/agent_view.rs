@@ -402,6 +402,12 @@ pub enum AgentViewEvent {
     },
     /// A subthread or subchat opened as a tab: show it in the tabbed panel beside the thread.
     OpenInPanel(ThreadKey),
+    /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.
+    ToggleTerminalTab,
+    /// The terminals' Full Screen, as a tab: the panel's.
+    TerminalTabFullScreen,
+    /// The terminals' last one closed, as a tab: the tab closes.
+    TerminalTabClosed,
     /// Manage Models…, from the model picker: the agent's Models tab on the thread's machine.
     OpenAgentModels {
         agent_id: AgentId,
@@ -621,6 +627,8 @@ pub struct AgentView {
     drawer_height: Pixels,
     /// The drawer fills the thread's area.
     drawer_full_screen: bool,
+    /// The drawer is a tab of the tabbed panel, not under the conversation.
+    is_terminal_in_panel: bool,
     /// The terminals the agent runs its commands in, by the ids it got, shown in their tool
     /// calls.
     tool_terminals: HashMap<String, Entity<TerminalView>>,
@@ -965,6 +973,7 @@ impl AgentView {
             is_drawer_open: false,
             drawer_height: DRAWER_HEIGHT,
             drawer_full_screen: false,
+            is_terminal_in_panel: false,
             tool_terminals: HashMap::default(),
             login,
             login_dialog: None,

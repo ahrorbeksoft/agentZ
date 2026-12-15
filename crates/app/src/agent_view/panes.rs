@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, DragMoveEvent, Focusable, Pixels, WeakEntity, Window};
+use gpui::{
+    AnyElement, App, Context, DragMoveEvent, Entity, Focusable, Pixels, WeakEntity, Window,
+};
 use ui::prelude::*;
 use util::ResultExt as _;
 
@@ -226,38 +228,17 @@ impl AgentView {
         if self.is_chat(cx) && !self.is_drawer_open {
             return;
         }
+        // In the tabbed panel, ⌘J is its tab's.
+        if self.is_terminal_in_panel {
+            cx.emit(AgentViewEvent::ToggleTerminalTab);
+            return;
+        }
         if self.is_drawer_open {
             self.is_drawer_open = false;
             self.drawer_full_screen = false;
             window.focus(&self.focus_handle(cx), cx);
         } else {
-            let drawer = match &self.drawer {
-                Some((drawer, _)) => drawer.clone(),
-                None => {
-                    let client = self.client.clone();
-                    let thread_id = self.thread_id;
-                    let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
-                    let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
-                        TerminalDrawerEvent::ToggleFullScreen => {
-                            this.drawer_full_screen = !this.drawer_full_screen;
-                            let is_full_screen = this.drawer_full_screen;
-                            drawer.update(cx, |drawer, cx| {
-                                drawer.set_full_screen(is_full_screen, cx)
-                            });
-                            cx.notify();
-                        }
-                        // Its last terminal closed, so the drawer does too.
-                        TerminalDrawerEvent::Empty => {
-                            this.drawer = None;
-                            this.is_drawer_open = false;
-                            this.drawer_full_screen = false;
-                            cx.notify();
-                        }
-                    });
-                    self.drawer = Some((drawer.clone(), events));
-                    drawer
-                }
-            };
+            let drawer = self.ensure_drawer(cx);
             self.is_drawer_open = true;
             window.focus(&drawer.focus_handle(cx), cx);
         }
@@ -266,6 +247,67 @@ impl AgentView {
             drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
         }
         cx.notify();
+    }
+
+    /// The thread's terminals, made the first time they're asked for.
+    fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
+        if let Some((drawer, _)) = &self.drawer {
+            return drawer.clone();
+        }
+        let client = self.client.clone();
+        let thread_id = self.thread_id;
+        let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
+        let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
+            // As a tab, its Full Screen is the panel's.
+            TerminalDrawerEvent::ToggleFullScreen if this.is_terminal_in_panel => {
+                cx.emit(AgentViewEvent::TerminalTabFullScreen)
+            }
+            TerminalDrawerEvent::ToggleFullScreen => {
+                this.drawer_full_screen = !this.drawer_full_screen;
+                let is_full_screen = this.drawer_full_screen;
+                drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
+                cx.notify();
+            }
+            // Its last terminal closed, so the drawer, or its tab, does too.
+            TerminalDrawerEvent::Empty => {
+                this.drawer = None;
+                this.is_drawer_open = false;
+                this.drawer_full_screen = false;
+                if this.is_terminal_in_panel {
+                    cx.emit(AgentViewEvent::TerminalTabClosed);
+                }
+                cx.notify();
+            }
+        });
+        self.drawer = Some((drawer.clone(), events));
+        drawer
+    }
+
+    /// The thread's terminals as a tab of the tabbed panel (`design/panels`, topic 6 F): the
+    /// drawer moves into the panel, and ⌘J goes to its tab there, until the tab closes and
+    /// the drawer is under the conversation again, closed.
+    pub(crate) fn set_terminal_in_panel(&mut self, in_panel: bool, cx: &mut Context<Self>) {
+        if self.is_terminal_in_panel == in_panel {
+            return;
+        }
+        self.is_terminal_in_panel = in_panel;
+        self.is_drawer_open = false;
+        self.drawer_full_screen = false;
+        if in_panel {
+            self.ensure_drawer(cx);
+        }
+        if let Some((drawer, _)) = &self.drawer {
+            drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
+        }
+        cx.notify();
+    }
+
+    /// The terminals the panel's Terminal tab shows.
+    pub(crate) fn terminal_drawer(&self) -> Option<Entity<TerminalDrawer>> {
+        self.drawer
+            .as_ref()
+            .filter(|_| self.is_terminal_in_panel)
+            .map(|(drawer, _)| drawer.clone())
     }
 
     /// The thread's folder and its machine, which Open in Editor opens. A chat's folder is
@@ -370,7 +412,10 @@ impl AgentView {
     /// The header's Open in Editor, before the changes (`design/open-in-editor`, topic 1A).
     /// The drawer under the conversation, or filling the thread's area.
     pub(super) fn render_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (drawer, _) = self.drawer.as_ref().filter(|_| self.is_drawer_open)?;
+        let (drawer, _) = self
+            .drawer
+            .as_ref()
+            .filter(|_| self.is_drawer_open && !self.is_terminal_in_panel)?;
         let colors = cx.theme().colors();
         let is_full_screen = self.drawer_full_screen;
         // The top edge drags to resize, as t3code's does.
