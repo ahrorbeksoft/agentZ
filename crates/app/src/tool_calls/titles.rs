@@ -5,6 +5,7 @@ use std::path::Path;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::mcp_servers::AGENTZ_SERVER_NAME;
+use agentz_protocol::setup::catalog_wording;
 use agentz_protocol::thread::ToolCall;
 use serde_json::Value;
 
@@ -43,6 +44,14 @@ impl ProxiedMcpCall {
         }
         own_tool_in(&self.tool)
     }
+
+    /// The catalog tool it reached, when it's one on agentZ's server.
+    pub(super) fn catalog_tool(&self) -> Option<String> {
+        if !self.server.eq_ignore_ascii_case(AGENTZ_SERVER_NAME) {
+            return None;
+        }
+        tool_in(&self.tool, &catalog_tool_named)
+    }
 }
 
 /// Whether the title is one Antigravity gives a `call_mcp_tool` call: the proxy's name, as
@@ -70,9 +79,25 @@ fn antigravity_tool_name(title: &str) -> Option<&str> {
 /// mcp_agentz_delegate_task?"). ACP gives no tool name, and only agentZ's own tool names count,
 /// so the match can be loose.
 pub(super) fn own_tool_in_title(title: &str) -> Option<OwnTool> {
+    tool_in_title(title, OwnTool::named)
+}
+
+/// One of agentZ's setup catalog's tools (`agentz_workspace_remove`, …) by a title naming
+/// it, as a Claude caller is given them as ordinary tools rather than through
+/// `agentz_tool_call`.
+pub(super) fn catalog_tool_in_title(title: &str) -> Option<String> {
+    tool_in_title(title, catalog_tool_named)
+}
+
+fn catalog_tool_named(name: &str) -> Option<String> {
+    catalog_wording(name).map(|_| name.to_string())
+}
+
+/// A tool `named` knows in a title, however an agent names agentZ's tools.
+fn tool_in_title<T>(title: &str, named: impl Fn(&str) -> Option<T>) -> Option<T> {
     let title = title.trim();
     let title = antigravity_tool_name(title).unwrap_or(title);
-    if let Some(tool) = OwnTool::named(title) {
+    if let Some(tool) = named(title) {
         return Some(tool);
     }
     if !title.to_ascii_lowercase().contains(AGENTZ_SERVER_NAME) {
@@ -82,13 +107,17 @@ pub(super) fn own_tool_in_title(title: &str) -> Option<OwnTool> {
         .split(|character: char| {
             !(character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.'))
         })
-        .find_map(own_tool_in)
+        .find_map(|word| tool_in(word, &named))
+}
+
+fn own_tool_in(word: &str) -> Option<OwnTool> {
+    tool_in(word, &OwnTool::named)
 }
 
 /// agentZ's tool in one word of a title: bare, or after the server's name and a separator
 /// (`agentz_<tool>`, `mcp__agentz__<tool>`).
-fn own_tool_in(word: &str) -> Option<OwnTool> {
-    if let Some(tool) = OwnTool::named(word) {
+fn tool_in<T>(word: &str, named: &impl Fn(&str) -> Option<T>) -> Option<T> {
+    if let Some(tool) = named(word) {
         return Some(tool);
     }
     let lowered = word.to_ascii_lowercase();
@@ -102,7 +131,7 @@ fn own_tool_in(word: &str) -> Option<OwnTool> {
     if !(1..=3).contains(&separators) {
         return None;
     }
-    OwnTool::named(tool)
+    named(tool)
 }
 
 /// A plain call's line when its title is only its tool's name, as Antigravity titles its own

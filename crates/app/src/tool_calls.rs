@@ -15,6 +15,7 @@ use theme::{GlobalTheme, IconTheme};
 use util::paths::PathExt as _;
 
 pub mod commands;
+mod json_words;
 mod own_results;
 mod row_parts;
 mod sentence;
@@ -25,7 +26,7 @@ pub use row_parts::{
     SubjectStyle, ThreadLine, ThreadState,
 };
 pub use titles::plain_label;
-use titles::{ProxiedMcpCall, is_mcp_proxy_title, own_tool_in_title};
+use titles::{ProxiedMcpCall, catalog_tool_in_title, is_mcp_proxy_title, own_tool_in_title};
 
 /// What a tool call is, for its row.
 pub enum ToolCallKind {
@@ -48,23 +49,35 @@ impl ToolCallKind {
         }
         let output = || tool_call.text.iter().find_map(|text| json_in(text));
         // A proxied call's title names the proxy, so its input alone says which tool it is.
+        // A catalog tool called by its own name reads as `agentz_tool_call` naming it.
+        let catalog_call = |name: String, arguments: Value| Self::Own {
+            tool: OwnTool::ToolCall,
+            arguments: serde_json::json!({"name": name, "arguments": arguments}),
+            output: output(),
+        };
         if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
-            return match proxied.own_tool() {
-                Some(tool) => Self::Own {
+            if let Some(tool) = proxied.own_tool() {
+                return Self::Own {
                     tool,
                     arguments: proxied.arguments,
                     output: output(),
-                },
+                };
+            }
+            return match proxied.catalog_tool() {
+                Some(name) => catalog_call(name, proxied.arguments),
                 None => Self::Plain,
             };
         }
-        let Some(tool) = own_tool_in_title(&tool_call.title) else {
-            return Self::Plain;
-        };
-        Self::Own {
-            tool,
-            arguments: tool_arguments(raw_input(tool_call)),
-            output: output(),
+        if let Some(tool) = own_tool_in_title(&tool_call.title) {
+            return Self::Own {
+                tool,
+                arguments: tool_arguments(raw_input(tool_call)),
+                output: output(),
+            };
+        }
+        match catalog_tool_in_title(&tool_call.title) {
+            Some(name) => catalog_call(name, tool_arguments(raw_input(tool_call))),
+            None => Self::Plain,
         }
     }
 
@@ -100,8 +113,11 @@ impl ToolCallKind {
 /// names a proxy, without reading what it gave back.
 pub fn own_tool_named_in(tool_call: &ToolCall) -> Option<OwnTool> {
     match ProxiedMcpCall::of(tool_call) {
-        Some(proxied) => proxied.own_tool(),
-        None => own_tool_in_title(&tool_call.title),
+        Some(proxied) => proxied
+            .own_tool()
+            .or_else(|| proxied.catalog_tool().map(|_| OwnTool::ToolCall)),
+        None => own_tool_in_title(&tool_call.title)
+            .or_else(|| catalog_tool_in_title(&tool_call.title).map(|_| OwnTool::ToolCall)),
     }
 }
 

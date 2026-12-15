@@ -1013,3 +1013,43 @@ fn catalog_calls_say_what_they_changed() {
         "Called an agentZ tool: agentz_nothing"
     );
 }
+
+/// A catalog tool called by its own name, as a Claude caller is given them, reads as one
+/// called through `agentz_tool_call`, and opens to its answer in words.
+#[test]
+fn catalog_tools_called_by_name_say_what_they_did() {
+    let titles = |_: ThreadId| None;
+    for title in [
+        "agentz_workspace_remove",
+        "mcp__agentz__agentz_workspace_remove",
+        "agentz: agentz_workspace_remove",
+    ] {
+        let call = tool_call(
+            title,
+            Some(json!({"path": "/tmp/demo-agentz-1"})),
+            Some(r#"{"removed": true, "path": "/tmp/demo-agentz-1"}"#),
+        );
+        let ToolCallKind::Own {
+            tool,
+            arguments,
+            output,
+        } = ToolCallKind::of(&call)
+        else {
+            panic!("{title} is agentZ's");
+        };
+        assert_eq!(tool, OwnTool::ToolCall, "{title}");
+        assert_eq!(arguments["name"], "agentz_workspace_remove");
+        assert_eq!(arguments["arguments"]["path"], "/tmp/demo-agentz-1");
+        let done = tool.sentence(&arguments, output.as_ref(), CallState::Done, &titles);
+        assert!(
+            !sentence_text(&done).starts_with("Called an agentZ tool"),
+            "{title}: {}",
+            sentence_text(&done)
+        );
+        let output = output.expect("its answer");
+        assert!(!tool.view(&arguments, &output).is_empty());
+    }
+    // A tool of another server isn't agentZ's.
+    let other = tool_call("github: create_issue", None, None);
+    assert!(matches!(ToolCallKind::of(&other), ToolCallKind::Plain));
+}

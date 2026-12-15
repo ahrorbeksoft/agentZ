@@ -113,6 +113,17 @@ impl AgentView {
         let has_terminal = !terminals.is_empty();
         let no_output = command.is_some() && !is_running && !has_output && !has_terminal;
         let shows_sent = self.shown_sent.contains(&tool_call.id);
+        // One of agentZ's tools that only did something has nothing to open to.
+        let says_nothing_back = match &kind {
+            ToolCallKind::Own {
+                tool,
+                arguments,
+                output: Some(output),
+            } if CallState::of_call(tool_call) == CallState::Done => {
+                tool.view(arguments, output).is_empty()
+            }
+            _ => false,
+        };
         // Reads don't open, only an image does; a call with nothing to show has no chevron
         // (design/tool-calls-4, topics 6 and 7).
         let has_content = shows_sent
@@ -125,7 +136,7 @@ impl AgentView {
                     || command.more_lines() > 0
                     || !tool_call.images.is_empty()
             } else {
-                !tool_call.text.is_empty()
+                (!tool_call.text.is_empty() && !says_nothing_back)
                     || !tool_call.diffs.is_empty()
                     || has_terminal
                     || !tool_call.images.is_empty()
@@ -492,8 +503,8 @@ impl AgentView {
 
     /// What an opened tool call shows in its card, each part reaching the card's edges: an
     /// edit's diffs, a new or deleted file's lines, a search's matches, a web search's pages, a
-    /// command's terminal, or else what the tool sent back, as printed. "Input" at its end opens
-    /// the JSON the agent passed, as Zed's "View Raw Input" does.
+    /// command's terminal, or else what the tool sent back, as printed; agentZ's own tools
+    /// in words.
     fn render_tool_output(
         &self,
         index: usize,

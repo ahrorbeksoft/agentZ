@@ -205,8 +205,29 @@ impl OwnTool {
     /// What an opened row shows of what came back, in words (`design/agentz-tools`, topic 4):
     /// threads one a line with their agent, model, status and when; what a command or a
     /// terminal printed, as printed; a workspace in a sentence and its folder; each agent with
-    /// its models. Empty when there's nothing to say beyond the input.
+    /// its models. A tool with no view of its own, or an answer its view doesn't know, reads
+    /// as its fields in words (`json_words`), never as JSON. Empty for those that only did
+    /// something, and for the publishes and secret requests whose card says it all.
     pub fn view(self, arguments: &Value, output: &Value) -> Vec<OwnPart> {
+        let parts = self.own_view(arguments, output);
+        let says_nothing = matches!(
+            self,
+            Self::DocumentPublish
+                | Self::DesignPublish
+                | Self::RequestSecret
+                | Self::PendingRequest
+                | Self::ThreadUpdate
+                | Self::ThreadOrganize
+                | Self::TaskCancel
+                | Self::TerminalSend
+        );
+        if parts.is_empty() && !says_nothing {
+            return super::json_words::parts(output);
+        }
+        parts
+    }
+
+    fn own_view(self, arguments: &Value, output: &Value) -> Vec<OwnPart> {
         let threads = |key: &str| -> Vec<OwnPart> {
             output
                 .get(key)
@@ -454,7 +475,7 @@ impl OwnTool {
                     Some(OwnPart::Line(spans))
                 })
                 .collect(),
-            // The wrapped tool's answer is its own shape; the raw output stays.
+            // The wrapped tool's answer is its own shape, read in words.
             Self::ToolCall => Vec::new(),
             // The card carries everything a publish has to show.
             Self::DocumentPublish | Self::DesignPublish => Vec::new(),

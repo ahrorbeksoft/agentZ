@@ -2680,8 +2680,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   `Sentence::object`). Opened, it shows what came back in words (`OwnTool::view`,
   `render_own_view`): threads one a line with a dot for their state, agent, model, status and
   when; a command's or terminal's output as printed, in the code font; a workspace in a
-  sentence and its folder; each agent with its models; a thread's changed files with +/−. The
-  JSON stays behind Input. Their titles come from
+  sentence and its folder; each agent with its models; a thread's changed files with +/−. An
+  answer a tool has no view for reads as its fields in words (`tool_calls/json_words.rs`: a
+  line each, its name dim, lists an item a line by their names), never as JSON; tools that
+  only did something open to nothing. The setup catalog's tools, which a Claude caller is
+  given as ordinary tools, read by their own names as if called through `agentz_tool_call`
+  (`titles::catalog_tool_in_title`), in the catalog's wording ("Removed the checkout …"). Their titles come from
   `agentz_protocol::mcp_servers::AGENTZ_TOOLS`, which a server test keeps equal to its
   definitions.
 - **Opening a tool call** (`agent_view/tool_call.rs`'s `render_tool_call`, `render_tool_output`,
