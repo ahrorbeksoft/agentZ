@@ -1,7 +1,7 @@
 # What only Windows compiles, for every push to main and every pull request while the Windows
 # port lands: the portable crates' tests there, and that the server and the app compile. ci.yml
 # checks the rest on Linux. Caches are saved from main only; pull requests read them.
-name: Windows CI
+name: CI (Windows)
 
 on:
   push:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   checks:
-    name: Portable crates, server and app
+    name: Check and test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

@@ -13,6 +13,11 @@
 # runs it alone, from the build cache it saved. Run it by hand (Run workflow) with "dry run" to
 # build everything without publishing.
 name: Release
+# A push names its run by its commit ("Release 0.6.7"); a run by hand says whether it's a dry run.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && (inputs.dry_run && 'Release (dry run)' || 'Release')
+  || github.event.head_commit.message }}
 
 on:
   push:
@@ -37,7 +42,7 @@ env:
 
 jobs:
   version:
-    name: Version
+    name: Check version
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -69,18 +74,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   servers:
-    name: Server (${{ matrix.target }})
+    name: Build server · ${{ matrix.platform }}
     needs: version
     if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15 }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { platform: Linux x64, target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { platform: Linux ARM64, target: aarch64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { platform: macOS Apple silicon, target: aarch64-apple-darwin, os: macos-15 }
+          - { platform: macOS Intel, target: x86_64-apple-darwin, os: macos-15 }
+          - { platform: Windows x64, target: x86_64-pc-windows-msvc, os: windows-latest }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -105,18 +110,34 @@ jobs:
           if-no-files-found: error
 
   apps:
-    name: App (${{ matrix.name }})
+    name: Build app · ${{ matrix.platform }}
     needs: version
     if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-aarch64, os: macos-15, target: aarch64-apple-darwin, binary: agentz }
-          - { name: macos-x86_64, os: macos-15, target: x86_64-apple-darwin, binary: agentz }
+          - name: macos-aarch64
+            platform: macOS Apple silicon
+            os: macos-15
+            target: aarch64-apple-darwin
+            binary: agentz
+          - name: macos-x86_64
+            platform: macOS Intel
+            os: macos-15
+            target: x86_64-apple-darwin
+            binary: agentz
           # The oldest Ubuntu runner, so the app runs where glibc is older too.
-          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, binary: agentz }
-          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, binary: agentz.exe }
+          - name: linux-x86_64
+            platform: Linux x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            binary: agentz
+          - name: windows-x86_64
+            platform: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            binary: agentz.exe
     runs-on: ${{ matrix.os }}
     env:
       # A published app updates itself from this release (crates/app/src/server_client.rs).
@@ -145,25 +166,29 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Package (${{ matrix.name }})
+    name: Package app · ${{ matrix.platform }}
     needs: [version, servers, apps]
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macos-aarch64
+            platform: macOS Apple silicon
             os: macos-15
             server: aarch64-apple-darwin
             app-folder: target/aarch64-apple-darwin/release
           - name: macos-x86_64
+            platform: macOS Intel
             os: macos-15
             server: x86_64-apple-darwin
             app-folder: target/x86_64-apple-darwin/release
           - name: linux-x86_64
+            platform: Linux x64
             os: ubuntu-24.04
             server: x86_64-unknown-linux-musl
             app-folder: target/release
           - name: windows-x86_64
+            platform: Windows x64
             os: windows-latest
             server: x86_64-pc-windows-msvc
             app-folder: target/x86_64-pc-windows-msvc/release
@@ -222,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   web-build:
-    name: Web app build
+    name: Build web app
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -241,7 +266,7 @@ jobs:
           include-hidden-files: true
 
   release:
-    name: GitHub release
+    name: Publish GitHub release
     needs: [version, servers, package]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
@@ -284,7 +309,7 @@ jobs:
             agentZ-* agentz-server-*.gz SHA256SUMS
 
   web-publish:
-    name: Web app publish
+    name: Publish web app
     # After the release, so agent.1lc.uz changes along with the servers it talks to: they share
     # one protocol, with nothing kept for older versions.
     needs: [release, web-build]

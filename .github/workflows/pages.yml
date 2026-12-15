@@ -1,5 +1,5 @@
 # Publishes site/ (the landing page and install.sh) to https://ahrorbeksoft.github.io/agentZ/.
-name: Site
+name: Publish site
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy
+    name: Publish to GitHub Pages
     runs-on: ubuntu-24.04
     environment:
       name: github-pages

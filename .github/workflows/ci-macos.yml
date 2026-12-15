@@ -2,7 +2,7 @@
 # (Metal, AppKit, the system prompt), with clippy over AGENTS.md's Check list and the tests,
 # which run some of it. ci.yml checks the rest on Linux. Caches are saved from main only; pull
 # requests read them.
-name: macOS CI
+name: CI (macOS)
 
 on:
   push:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   checks:
-    name: Clippy and tests
+    name: Check and test
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7

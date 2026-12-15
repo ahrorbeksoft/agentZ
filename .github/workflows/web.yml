@@ -1,7 +1,7 @@
 # Publishes main's web app and accounts Worker to agent.1lc.uz (site/web/wrangler.jsonc), by
 # hand (`gh workflow run web.yml`). A release publishes its own after the GitHub release
 # (release.yml). Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
-name: Web app
+name: Publish web app
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ env:
 
 jobs:
   publish:
-    name: Publish to agent.1lc.uz
+    name: Build and publish to agent.1lc.uz
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
