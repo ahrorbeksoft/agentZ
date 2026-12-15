@@ -243,8 +243,10 @@ for the server's designated requirement, so it survives updates as the app's doe
   shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
   the web app). Build caches are saved from main only, even from a failed job.
 - **Releases** (`.github/workflows/release.yml`): pushing a new workspace version in
-  `Cargo.toml` to main (one for the app and `agentz-server`, which the Machines settings show
-  side by side) releases it, and the workflow makes its `v<version>` tag. It runs on main
+  `Cargo.toml` to main with its tag (`git push origin main v<version>`; one version for the
+  app and `agentz-server`, which the Machines settings show side by side) releases it. The tag
+  is pushed rather than made by the workflow, whose token GitHub refused a release that made a
+  tag on commits changing workflow files. It runs on main
   rather than on the tag so its build caches carry over to the next release, as GitHub keeps
   a tag's caches to that tag. Every server, app and the web app build at once in jobs of their
   own, the bundle scripts then only put each app together (`AGENTZ_PREBUILT`), and a failed

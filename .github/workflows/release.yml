@@ -1,7 +1,9 @@
 # Publishes a release when main's Cargo.toml has a version with no release yet: bump the
-# workspace's version, push it to main, and this builds it and makes its tag, v<version>. It runs
-# on main, not on a tag, so its build caches carry over to the next release (GitHub keeps a tag's
-# caches to that tag). The release has an app per platform, each with only its own server (a DMG
+# workspace's version and push it to main with its tag, `git push origin main v<version>`. The
+# tag is pushed, not made here: GitHub refused this workflow's token a release that made a tag on
+# commits changing workflow files (403 "Resource not accessible by integration"), and accepts
+# one on a tag that's there. It runs on main, not on the tag, so its build caches carry over to
+# the next release (GitHub keeps a tag's caches to that tag). The release has an app per platform, each with only its own server (a DMG
 # per kind of Mac, the x86_64 Linux app as .tar.xz, the x86_64 Windows setup .exe), every
 # platform's server as agentz-server-<rust target>.gz, which the apps download for machines they
 # reach over SSH and servers for `update --latest`, and SHA256SUMS, which site/install.sh,
@@ -54,6 +56,18 @@ jobs:
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           tag="v$version"
           if gh release view "$tag" > /dev/null 2>&1; then released=true; else released=false; fi
+          # A release goes on the tag pushed with its version, at this very commit, found now
+          # rather than after half an hour of building.
+          if [ "$released" = false ] && [ "$DRY_RUN" != true ]; then
+            git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag" || {
+              echo "::error::push the tag with the version: git tag $tag && git push origin $tag"
+              exit 1
+            }
+            if [ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag isn't at $GITHUB_SHA, the commit being released"
+              exit 1
+            fi
+          fi
           if [ "$DRY_RUN" = true ]; then
             build=true publish=false
           elif [ "$released" = true ]; then
@@ -307,7 +321,7 @@ jobs:
           notes=../docs/releases/$TAG.md
           if [ -f "$notes" ]; then notes_args="--notes-file $notes"; else notes_args=--generate-notes; fi
           # shellcheck disable=SC2086
-          gh release create "$TAG" --target "$GITHUB_SHA" $notes_args \
+          gh release create "$TAG" --verify-tag $notes_args \
             --title "agentZ ${TAG#v}" \
             agentZ-* agentz-server-*.gz SHA256SUMS
 
