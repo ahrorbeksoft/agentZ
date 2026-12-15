@@ -66,7 +66,7 @@ exclude = ["crates/tinyasr", "crates/tinylid"]
 
 [workspace.package]
 # agentZ's version, the app's and agentz-server's alike. The release's tag must match it.
-version = "0.6.7"
+version = "0.6.8"
 publish = false
 edition = "2024"
 
