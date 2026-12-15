@@ -7,6 +7,10 @@ use gpui::{
 use text_input::TextInput;
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
 
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_field, dialog_footer, dialog_surface, footer_button, in_sheet,
+    sheet_title,
+};
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::user_account::{FirstSyncChoice, PendingFirstSync, UserAccountStore};
 
@@ -282,32 +286,10 @@ impl UserAccountModal {
         cx.emit(DismissEvent);
     }
 
-    fn render_field(
-        &self,
-        label: &'static str,
-        input: Entity<TextInput>,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        v_flex()
-            .gap_1()
-            .child(Label::new(label).size(LabelSize::Small))
-            .child(
-                div()
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(colors.editor_background)
-                    .border_1()
-                    .border_color(colors.border)
-                    .child(input),
-            )
-    }
-
     fn render_first_sync(
         &self,
         pending: &PendingFirstSync,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors();
@@ -355,11 +337,9 @@ impl UserAccountModal {
                 )
         };
 
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(32.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "user-account-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .child(
@@ -402,28 +382,49 @@ impl UserAccountModal {
                         FirstSyncChoice::PushLocal,
                     )),
             )
-            .child(
-                h_flex()
-                    .mt_1()
-                    .px_4()
-                    .py_2()
-                    .justify_end()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(
-                        Button::new("first-sync-later", "Decide later")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    ),
-            )
+            .map(|this| {
+                if in_sheet(window) {
+                    this.child(dialog_footer(
+                        None,
+                        vec![footer_button(
+                            "first-sync-later",
+                            "Decide later",
+                            FooterRole::Cancel,
+                            false,
+                            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                            window,
+                        )],
+                        window,
+                        cx,
+                    ))
+                } else {
+                    this.child(
+                        h_flex()
+                            .mt_1()
+                            .px_4()
+                            .py_2()
+                            .justify_end()
+                            .border_t_1()
+                            .border_color(colors.border)
+                            .child(
+                                Button::new("first-sync-later", "Decide later")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                            ),
+                    )
+                }
+            })
     }
 }
 
 impl Render for UserAccountModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(pending) = &self.first_sync {
-            return self.render_first_sync(pending, cx).into_any_element();
+            return self
+                .render_first_sync(pending, window, cx)
+                .into_any_element();
         }
+        let sheet = in_sheet(window);
 
         let colors = cx.theme().colors();
         let divider = colors.border;
@@ -487,49 +488,39 @@ impl Render for UserAccountModal {
                     ],
                 )
                 .style(ToggleButtonGroupStyle::Filled)
+                .when(sheet, |group| group.full_width())
                 .selected_index(selected),
             )
         });
 
+        let field = |label: &'static str, input: &Entity<TextInput>| {
+            dialog_field(label, None, input.clone(), window, cx)
+        };
         let mut fields = v_flex().px_4().py_2().gap_3();
         match self.mode {
             UserAccountModalMode::SignIn => {
                 fields = fields
-                    .child(self.render_field("Username", self.username_input.clone(), cx))
-                    .child(self.render_field("Password", self.password_input.clone(), cx));
+                    .child(field("Username", &self.username_input))
+                    .child(field("Password", &self.password_input));
             }
             UserAccountModalMode::CreateAccount => {
                 fields = fields
-                    .child(self.render_field("Invite Code", self.invite_code_input.clone(), cx))
-                    .child(self.render_field("Username", self.username_input.clone(), cx))
-                    .child(self.render_field("Password", self.password_input.clone(), cx))
-                    .child(self.render_field(
-                        "Confirm Password",
-                        self.confirm_password_input.clone(),
-                        cx,
-                    ));
+                    .child(field("Invite Code", &self.invite_code_input))
+                    .child(field("Username", &self.username_input))
+                    .child(field("Password", &self.password_input))
+                    .child(field("Confirm Password", &self.confirm_password_input));
             }
             UserAccountModalMode::ChangePassword => {
                 fields = fields
-                    .child(self.render_field(
-                        "Current Password",
-                        self.current_password_input.clone(),
-                        cx,
-                    ))
-                    .child(self.render_field("New Password", self.password_input.clone(), cx))
-                    .child(self.render_field(
-                        "Confirm New Password",
-                        self.confirm_password_input.clone(),
-                        cx,
-                    ));
+                    .child(field("Current Password", &self.current_password_input))
+                    .child(field("New Password", &self.password_input))
+                    .child(field("Confirm New Password", &self.confirm_password_input));
             }
         }
 
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(32.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "user-account-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
@@ -538,54 +529,76 @@ impl Render for UserAccountModal {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .child(Label::new(title))
-                            .children(mode_toggle),
-                    )
-                    .child(
-                        Label::new(subtitle)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-            )
+            .child(v_flex().px_4().pt_3().pb_2().gap_2().map(|header| {
+                let title_label: AnyElement = if sheet {
+                    sheet_title(title, cx).into_any_element()
+                } else {
+                    Label::new(title).into_any_element()
+                };
+                if sheet {
+                    // The toggle goes on its own row: beside the title it pushed it
+                    // off the sheet.
+                    header
+                        .child(title_label)
+                        .child(
+                            Label::new(subtitle)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .children(mode_toggle)
+                } else {
+                    header
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(title_label)
+                                .children(mode_toggle),
+                        )
+                        .child(
+                            Label::new(subtitle)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                }
+            }))
             .child(fields)
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(divider)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Label::new(note).size(LabelSize::Small).color(note_color)),
-                    )
-                    .child(
-                        Button::new("user-account-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    )
-                    .child(
-                        Button::new("user-account-submit", submit_label)
-                            .style(ButtonStyle::Filled)
-                            .disabled(!can_submit)
-                            .on_click(cx.listener(|this, _, window, cx| {
+            .child(dialog_footer(
+                Some(
+                    Label::new(note)
+                        .size(LabelSize::Small)
+                        .color(note_color)
+                        .into_any_element(),
+                ),
+                vec![
+                    div()
+                        .debug_selector(|| "user-account-cancel".into())
+                        .child(footer_button(
+                            "user-account-cancel",
+                            "Cancel",
+                            FooterRole::Cancel,
+                            false,
+                            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                            window,
+                        ))
+                        .into_any_element(),
+                    div()
+                        .debug_selector(|| "user-account-submit".into())
+                        .child(footer_button(
+                            "user-account-submit",
+                            submit_label,
+                            FooterRole::Primary,
+                            !can_submit,
+                            cx.listener(|this, _, window, cx| {
                                 this.confirm(&menu::Confirm, window, cx)
-                            })),
-                    ),
-            )
+                            }),
+                            window,
+                        ))
+                        .into_any_element(),
+                ],
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }

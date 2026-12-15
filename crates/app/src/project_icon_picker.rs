@@ -22,8 +22,9 @@ use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::controls::{
-    ActionButton, ActionStyle, dialog_frame, dialog_title, field_label, key_hint, text_field,
+    ActionButton, ActionSize, ActionStyle, dialog_title, field_label, key_hint, text_field,
 };
+use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
     render_monogram,
@@ -37,6 +38,10 @@ const IMAGE_PICKER_KEY_CONTEXT: &str = "ProjectImagePicker";
 /// t3code's dialog is 32rem wide.
 const ICON_PICKER_WIDTH: Pixels = px(512.);
 const GRID_COLUMNS: u16 = 10;
+/// A grid tile and the gap between two, and the dialog's padding around the grid (`p_5`).
+const TILE_SIZE: Pixels = px(40.);
+const TILE_GAP: Pixels = px(4.);
+const CARD_PADDING: Pixels = px(20.);
 /// t3code's grids scroll past 16rem.
 const GRID_MAX_HEIGHT: Pixels = px(256.);
 /// t3code's search shows its first 60 icons.
@@ -419,6 +424,16 @@ impl ProjectIconPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Fewer columns on a phone, where ten would crush the tiles: as many 40 px tiles,
+        // 4 px apart, as fit the card's width inside its border and the dialog's padding.
+        let columns = if crate::dialog_layout::in_sheet(window) {
+            let card = window.viewport_size().width - crate::dialog_layout::DIALOG_MARGIN * 2.;
+            let available = card - CARD_PADDING * 2. - px(2.);
+            let fitting = ((available + TILE_GAP) / (TILE_SIZE + TILE_GAP)).floor();
+            (fitting.max(3.) as u16).min(GRID_COLUMNS)
+        } else {
+            GRID_COLUMNS
+        };
         div()
             .id(SharedString::from(format!("{id}-scroll")))
             .child(
@@ -430,7 +445,7 @@ impl ProjectIconPicker {
                     .child(
                         div()
                             .grid()
-                            .grid_cols(GRID_COLUMNS)
+                            .grid_cols(columns)
                             .gap_1()
                             .p_0p5()
                             .children(tiles),
@@ -576,11 +591,12 @@ impl Render for ProjectIconPicker {
             Mode::Emoji => self.render_emoji(window, cx).into_any_element(),
             Mode::Monogram => self.render_monogram(window, cx).into_any_element(),
         };
-        dialog_frame(cx)
+        let sheet = crate::dialog_layout::in_sheet(window);
+        dialog_surface(DialogFrame::Card, ICON_PICKER_WIDTH, window, cx)
             .key_context(ICON_PICKER_KEY_CONTEXT)
+            .debug_selector(|| "project-icon-picker".into())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::cancel))
-            .w(ICON_PICKER_WIDTH)
             .child(
                 v_flex()
                     .p_5()
@@ -608,19 +624,28 @@ impl Render for ProjectIconPicker {
                     .border_color(divider)
                     .bg(dialog_footer_fill(cx))
                     .child(
-                        ActionButton::new("project-icon-cancel", "Cancel")
-                            .style(ActionStyle::Outline)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel(&menu::Cancel, window, cx)
-                            })),
+                        div().when(sheet, |cell| cell.flex_1()).child(
+                            ActionButton::new("project-icon-cancel", "Cancel")
+                                .style(ActionStyle::Outline)
+                                .when(sheet, |button| button.size(ActionSize::Sheet))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel(&menu::Cancel, window, cx)
+                                })),
+                        ),
                     )
                     .child(
-                        div().debug_selector(|| "project-icon-save".into()).child(
-                            ActionButton::new("project-icon-save", "Save icon")
-                                .style(ActionStyle::Primary)
-                                .disabled(!can_save)
-                                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                        ),
+                        div()
+                            .debug_selector(|| "project-icon-save".into())
+                            .when(sheet, |cell| cell.flex_1())
+                            .child(
+                                ActionButton::new("project-icon-save", "Save icon")
+                                    .style(ActionStyle::Primary)
+                                    .disabled(!can_save)
+                                    .when(sheet, |button| button.size(ActionSize::Sheet))
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.save(window, cx)),
+                                    ),
+                            ),
                     ),
             )
     }
@@ -864,11 +889,9 @@ impl Render for ProjectImagePicker {
                 .child(key_hint(key, cx))
                 .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
         };
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(34.), window, cx)
             .key_context(IMAGE_PICKER_KEY_CONTEXT)
-            .w(rems(34.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "project-image-picker".into())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))

@@ -10,6 +10,8 @@ use search_folding::{fold_search_text, fuzzy_match};
 use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
+use crate::dialog_layout::{DialogFrame, dialog_surface};
+
 const KEY_CONTEXT: &str = "CommandPalette";
 
 /// A list's and a text field's own keys (select next, backspace), which do nothing useful on
@@ -154,7 +156,12 @@ impl CommandPalette {
         window.dispatch_action(action, cx);
     }
 
-    fn render_match(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_match(
+        &self,
+        index: usize,
+        touch_layout: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (command_index, positions) = self.matches.get(index)?;
         let command = &self.commands[*command_index];
         let command_index = *command_index;
@@ -174,11 +181,13 @@ impl CommandPalette {
                             HighlightedLabel::new(command.name.clone(), positions.clone())
                                 .truncate(),
                         )
-                        .child(div().flex_shrink_0().child(ui::KeyBinding::for_action_in(
-                            command.action.as_ref(),
-                            &self.previous_focus,
-                            cx,
-                        ))),
+                        .children((!touch_layout).then(|| {
+                            div().flex_shrink_0().child(ui::KeyBinding::for_action_in(
+                                command.action.as_ref(),
+                                &self.previous_focus,
+                                cx,
+                            ))
+                        })),
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.run(command_index, window, cx)),
@@ -191,15 +200,15 @@ impl CommandPalette {
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
+        // Touch layouts have no keyboard to speak of (design/mobile-view, topic 16 B).
+        let touch_layout = crate::responsive::is_touch_layout(window);
         let rows: Vec<AnyElement> = (0..self.matches.len())
-            .filter_map(|index| self.render_match(index, cx))
+            .filter_map(|index| self.render_match(index, touch_layout, cx))
             .collect();
 
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(38.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(38.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "command-palette".into())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))

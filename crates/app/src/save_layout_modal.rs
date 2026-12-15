@@ -14,6 +14,7 @@ use ui::{Checkbox, ToggleState, prelude::*};
 
 use crate::app_settings::{AppSettingsStore, SavedLayout};
 use crate::controls::AgentIcon;
+use crate::dialog_layout::{DialogFrame, FooterRole, dialog_footer, dialog_surface, footer_button};
 
 const KEY_CONTEXT: &str = "SaveLayoutModal";
 
@@ -156,10 +157,9 @@ impl SaveLayoutModal {
 }
 
 impl Render for SaveLayoutModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let border = colors.border;
-        let divider = colors.border;
         let editor_background = colors.editor_background;
         let has_name = !self.name(cx).is_empty();
         let panes: Vec<Div> = self
@@ -168,11 +168,9 @@ impl Render for SaveLayoutModal {
             .enumerate()
             .map(|(index, pane)| self.render_pane(index, pane, cx))
             .collect();
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(22.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(22.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "save-layout-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
@@ -197,29 +195,29 @@ impl Render for SaveLayoutModal {
                     )
                     .child(v_flex().gap_1().children(panes)),
             )
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .justify_end()
-                    .border_t_1()
-                    .border_color(divider)
-                    .child(
-                        Button::new("save-layout-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    )
-                    .child(
-                        Button::new("save-layout-save", "Save")
-                            .style(ButtonStyle::Filled)
-                            .disabled(!has_name)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm(&menu::Confirm, window, cx)
-                            })),
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "save-layout-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        window,
                     ),
-            )
+                    footer_button(
+                        "save-layout-save",
+                        "Save",
+                        FooterRole::Primary,
+                        !has_name,
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

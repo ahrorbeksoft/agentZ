@@ -3,14 +3,15 @@
 //! why, and what t3code can't say: nothing stops, unless a server restarts.
 
 use gpui::{
-    App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyBinding, Window,
+    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
+    Window,
 };
 use ui::prelude::*;
 
 use super::Updates;
 use super::plan::{AppPlan, UpdatePlan};
 use crate::controls::{ActionButton, ActionStyle};
+use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::server_client::VERSION;
 use crate::theme_colors::dialog_footer_fill;
 
@@ -133,7 +134,7 @@ fn render_versions(from: Option<&str>, to: &str, cx: &App) -> impl IntoElement {
 }
 
 impl Render for UpdateDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let border = colors.border;
         let header = h_flex()
@@ -224,21 +225,13 @@ impl Render for UpdateDialog {
                 })
         });
         let can_update = self.plan.can_update();
-        v_flex()
+        let sheet = crate::dialog_layout::in_sheet(window);
+        dialog_surface(DialogFrame::Card, px(520.), window, cx)
             .debug_selector(|| "update-dialog".into())
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .w(px(520.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(border)
-            .bg(colors.elevated_surface_background)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45)).blur_radius(px(64.)),
-            ])
-            .overflow_hidden()
             .child(
                 v_flex()
                     .p_5()
@@ -273,19 +266,30 @@ impl Render for UpdateDialog {
                         ),
                     )
                     .child(
-                        ActionButton::new("update-dialog-cancel", "Cancel")
-                            .style(ActionStyle::Ghost)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel(&menu::Cancel, window, cx)
-                            })),
+                        div().when(sheet, |cell| cell.flex_1()).child(
+                            ActionButton::new("update-dialog-cancel", "Cancel")
+                                .style(ActionStyle::Ghost)
+                                .when(sheet, |button| {
+                                    button
+                                        .style(crate::controls::ActionStyle::Outline)
+                                        .size(crate::controls::ActionSize::Sheet)
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel(&menu::Cancel, window, cx)
+                                })),
+                        ),
                     )
                     .child(
                         div()
                             .debug_selector(|| "update-dialog-update".into())
+                            .when(sheet, |cell| cell.flex_1())
                             .child(
                                 ActionButton::new("update-dialog-update", "Update")
                                     .style(ActionStyle::Primary)
                                     .disabled(!can_update)
+                                    .when(sheet, |button| {
+                                        button.size(crate::controls::ActionSize::Sheet)
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.confirm(&menu::Confirm, window, cx)
                                     })),

@@ -19,6 +19,7 @@ use crate::agent_view::{
     SelectPreviousThreadMatch, SendNextQueuedMessage, ToggleCaseSensitive, ToggleModelSelector,
     ToggleRegex, ToggleWholeWord,
 };
+use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
     ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
@@ -369,22 +370,21 @@ impl Render for ShortcutSheet {
                                 .py_0p5()
                                 .gap_4()
                                 .justify_between()
-                                .child(Label::new(shortcut.label))
-                                .child(render_keys(&shortcut.bindings))
+                                .child(div().min_w_0().child(Label::new(shortcut.label)))
+                                .child(div().flex_none().child(render_keys(&shortcut.bindings)))
                         }))
                         .into_any_element()
                 })
                 .collect::<Vec<_>>();
 
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(30.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(30.))
+            .debug_selector(|| "shortcut-sheet".into())
             .max_h(rems(34.))
-            .elevation_3(cx)
-            .overflow_hidden()
             .on_action(cx.listener(Self::cancel))
             .child(
                 h_flex()
+                    .flex_none()
                     .px_3()
                     .py_2p5()
                     .gap_3()
@@ -401,6 +401,7 @@ impl Render for ShortcutSheet {
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
                 div()
                     .id("shortcut-sheet-scroll")
+                    .min_h_0()
                     .child(
                         v_flex()
                             .id("shortcut-sheet-groups")
@@ -414,13 +415,19 @@ impl Render for ShortcutSheet {
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
             // t3code's `BrowserKeybindingNotice`: a tab doesn't get the keys its browser keeps.
-            .when(cfg!(target_family = "wasm"), |sheet| {
+            .when(cfg!(any(target_family = "wasm", test)), |sheet| {
                 sheet.child(
                     div()
+                        .debug_selector(|| "shortcut-sheet-note".into())
+                        .flex_none()
+                        .w_full()
+                        .min_w_0()
                         .px_3()
                         .py_2()
                         .border_t_1()
                         .border_color(divider)
+                        // Rows the list's scroll clip straddles would else show through.
+                        .bg(cx.theme().colors().elevated_surface_background)
                         .child(
                             Label::new(if cx.platform_info().is_mac() {
                                 "The browser may take some shortcuts first (⌘N, ⌘T, ⌘W). \

@@ -18,7 +18,8 @@ use super::{
     SettingsPageEvent,
 };
 use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
-use crate::controls::{ActionButton, ActionStyle, dialog_frame, dialog_title, spinner};
+use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, spinner};
+use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
 use crate::usage_limits::render_limit_windows;
 
 /// An agent's account dialog: an account's whole card, opened from its line, or Add Account
@@ -251,7 +252,7 @@ impl SettingsPage {
             .accounts
             .clone()?;
         let accounts = panel.client(cx).read(cx).accounts(&panel.agent_id);
-        let frame = dialog_frame(cx);
+        let sheet = in_sheet(window);
         let elicitation_cards = |account: Option<AccountId>| -> Vec<AnyElement> {
             panel
                 .session(account)
@@ -281,9 +282,8 @@ impl SettingsPage {
                     cx,
                 );
                 Some(
-                    frame
+                    dialog_surface(DialogFrame::Card, ACCOUNT_DIALOG_WIDTH, window, cx)
                         .debug_selector(|| "account-dialog".into())
-                        .w(ACCOUNT_DIALOG_WIDTH)
                         .py_1()
                         .child(card)
                         .children(
@@ -302,13 +302,16 @@ impl SettingsPage {
                     .map(|id| elicitation_cards(Some(id)))
                     .unwrap_or_default();
                 Some(
-                    frame
+                    dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
                         .debug_selector(|| "add-account-dialog".into())
-                        .w(ADD_ACCOUNT_DIALOG_WIDTH)
                         .px_4()
                         .pt_4()
                         .pb_3p5()
-                        .child(dialog_title(title))
+                        .child(if sheet {
+                            sheet_title(title, cx).mb_1().into_any_element()
+                        } else {
+                            dialog_title(title).into_any_element()
+                        })
                         .child(body)
                         .children(elicitations)
                         .child(h_flex().mt_3p5().gap_2().justify_end().children(buttons))
@@ -334,12 +337,16 @@ impl SettingsPage {
         };
         let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let adding_title: SharedString = format!("Add a {agent_name} account").into();
-        let button = |id: &'static str, label: &'static str, style: ActionStyle| {
-            ActionButton::new(id, label).style(style)
+        let sheet = in_sheet(window);
+        let button = move |id: &'static str, label: &'static str, style: ActionStyle| {
+            ActionButton::new(id, label)
+                .style(style)
+                .when(sheet, |button| button.size(ActionSize::Sheet))
         };
-        let wrap = |id: &'static str, button: ActionButton| {
+        let wrap = move |id: &'static str, button: ActionButton| {
             div()
                 .debug_selector(move || id.into())
+                .when(sheet, |cell| cell.flex_1())
                 .child(button)
                 .into_any_element()
         };

@@ -624,7 +624,7 @@ impl Render for ArtifactsList {
                     cx.emit(DismissEvent);
                 }
             }))
-            .w(rems(24.))
+            .w(crate::dialog_layout::dialog_width(rems(24.), window))
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(Self::select_next))

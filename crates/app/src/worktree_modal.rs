@@ -19,6 +19,9 @@ use ui::{
 };
 
 use crate::branch_picker::{BranchPicker, FetchOrigin};
+use crate::dialog_layout::{
+    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
+};
 use crate::machines::{MachineId, Machines, project_at};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
@@ -308,7 +311,7 @@ impl WorktreeModal {
         self.machine == MachineId::Local && !checkout.path.exists()
     }
 
-    fn render_kind_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_kind_row(&self, index: usize, sheet: bool, cx: &mut Context<Self>) -> AnyElement {
         let kind = new_row_kind(index);
         let (label, detail, detail_color) = match kind {
             WorkspaceKind::Worktree => (
@@ -346,6 +349,7 @@ impl WorktreeModal {
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .disabled(disabled)
             .start_slot(
                 Icon::new(workspace_icon(kind))
@@ -376,6 +380,7 @@ impl WorktreeModal {
         &self,
         index: usize,
         checkout: Checkout,
+        sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let branch = checkout
@@ -388,6 +393,7 @@ impl WorktreeModal {
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .disabled(is_missing)
             .start_slot(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
             .child(
@@ -642,16 +648,17 @@ fn generated_branch(seed: u64) -> String {
 
 impl Render for WorktreeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sheet = in_sheet(window);
         let rows: Vec<AnyElement> = match self.mode {
             WorktreeModalMode::New => (0..2)
-                .map(|index| self.render_kind_row(index, cx))
+                .map(|index| self.render_kind_row(index, sheet, cx))
                 .collect(),
             WorktreeModalMode::Open => self
                 .rows
                 .clone()
                 .into_iter()
                 .enumerate()
-                .map(|(index, checkout)| self.render_checkout_row(index, checkout, cx))
+                .map(|(index, checkout)| self.render_checkout_row(index, checkout, sheet, cx))
                 .collect(),
         };
         let note: Option<SharedString> = match (&self.repository, self.mode) {
@@ -673,41 +680,95 @@ impl Render for WorktreeModal {
                 .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         });
 
-        v_flex()
+        let rows_list = div()
+            .id("worktree-modal-rows-scroll")
+            .when(sheet, |wrapper| wrapper.flex_1().min_h_0())
+            .child(
+                v_flex()
+                    .id("worktree-modal-rows")
+                    .map(|list| {
+                        if sheet {
+                            list.size_full()
+                        } else {
+                            list.max_h(rems(26.))
+                        }
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .map(|list| {
+                        if sheet {
+                            list.py_1().px_2()
+                        } else {
+                            list.p_1()
+                        }
+                    })
+                    .children(rows)
+                    .children(note.map(|note| {
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .child(Label::new(note).size(LabelSize::Small).color(Color::Muted))
+                    })),
+            )
+            .vertical_scrollbar_for(&self.scroll_handle, window, cx);
+
+        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(36.))
-            .max_h(rems(34.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "worktree-modal".into())
+            .map(|root| {
+                if sheet {
+                    root.flex_1().min_h_0()
+                } else {
+                    root.max_h(rems(34.))
+                }
+            })
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(self.render_header(cx))
-            .when(self.mode == WorktreeModalMode::New, |modal| {
-                modal.child(self.render_details(cx))
-            })
-            .child(
-                div()
-                    .id("worktree-modal-rows-scroll")
-                    .child(
-                        v_flex()
-                            .id("worktree-modal-rows")
-                            .max_h(rems(26.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll_handle)
-                            .p_1()
-                            .children(rows)
-                            .children(note.map(|note| {
-                                div().px_2().py_1p5().child(
-                                    Label::new(note).size(LabelSize::Small).color(Color::Muted),
-                                )
-                            })),
+            .map(|root| {
+                if !sheet {
+                    return root
+                        .child(self.render_header(cx))
+                        .when(self.mode == WorktreeModalMode::New, |modal| {
+                            modal.child(self.render_details(cx))
+                        })
+                        .child(rows_list)
+                        .children(error)
+                        .child(self.render_footer(cx));
+                }
+                let is_new = self.mode == WorktreeModalMode::New;
+                let action = is_new.then(|| {
+                    sheet_header_action(
+                        "Create",
+                        self.creating.is_some(),
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                     )
-                    .vertical_scrollbar_for(&self.scroll_handle, window, cx),
-            )
-            .children(error)
-            .child(self.render_footer(cx))
+                });
+                root.child(sheet_header(
+                    if is_new {
+                        "New Worktree"
+                    } else {
+                        "Open Worktree"
+                    },
+                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                    action,
+                    cx,
+                ))
+                .child(div().px_4().pb_2().child(sheet_search_field(
+                    (!is_new).then_some(IconName::MagnifyingGlass),
+                    self.input.clone(),
+                    cx,
+                )))
+                .when(is_new, |modal| modal.child(self.render_details(cx)))
+                .child(rows_list)
+                .children(error)
+                // The keyboard-hint footer is for keys a touch screen doesn't have; the
+                // creating spinner still shows.
+                .when(is_new && self.creating.is_some(), |modal| {
+                    modal.child(self.render_footer(cx))
+                })
+            })
     }
 }
 

@@ -39,6 +39,8 @@ mod attention;
 mod browser;
 mod changes_panel;
 #[cfg(test)]
+mod dialog_fit_tests;
+#[cfg(test)]
 mod draft_tests;
 mod drafts;
 #[cfg(test)]
@@ -49,6 +51,7 @@ mod kept_threads_tests;
 mod mobile_home;
 #[cfg(test)]
 mod mobile_tests;
+mod modal_layer;
 #[cfg(test)]
 mod modal_tests;
 mod modals;
@@ -631,20 +634,6 @@ impl Render for Shell {
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;
         let sheet = self.shown_sheet();
-        let is_dialog = self.machine_modal.is_some()
-            || self.confirm_dialog.is_some()
-            || self.account_dialog.is_some()
-            || self.import_skills_dialog.is_some()
-            || self.mcp_sign_in.is_some()
-            || matches!(
-                self.overlay_kind(),
-                Some(
-                    OverlayKind::SaveLayout
-                        | OverlayKind::ProjectIcon
-                        | OverlayKind::CustomSnooze
-                        | OverlayKind::UpdateDialog
-                )
-            );
         let shows_workspaces = self.view == MainView::Workspaces;
         let sidebar_is_drawer = crate::responsive::sidebar_is_drawer(window);
         if !sidebar_is_drawer && self.tablet_drawer_open {
@@ -954,92 +943,7 @@ impl Render for Shell {
                     .children(self.render_title_bar_dim(window))
                     .child(self.render_sheet(name, sheet, window, cx))
             })
-            .when_some(
-                self.new_thread_modal
-                    .as_ref()
-                    .map(|(modal, _)| AnyView::from(modal.clone()))
-                    .or_else(|| {
-                        self.add_project_modal
-                            .as_ref()
-                            .map(|(modal, _)| AnyView::from(modal.clone()))
-                    })
-                    .or_else(|| {
-                        self.worktree_modal
-                            .as_ref()
-                            .map(|(modal, _)| AnyView::from(modal.clone()))
-                    })
-                    .or_else(|| self.machine_modal.as_ref().map(|(modal, _)| modal.clone()))
-                    .or_else(|| {
-                        self.confirm_dialog
-                            .as_ref()
-                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
-                    })
-                    .or_else(|| {
-                        self.account_dialog
-                            .as_ref()
-                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
-                    })
-                    .or_else(|| {
-                        self.import_skills_dialog
-                            .as_ref()
-                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
-                    })
-                    .or_else(|| {
-                        self.mcp_sign_in
-                            .as_ref()
-                            .map(|(dialog, _)| AnyView::from(dialog.clone()))
-                    })
-                    .or_else(|| self.overlay.as_ref().map(|overlay| overlay.view.clone())),
-                |shell, modal| {
-                    let is_phone = crate::responsive::is_phone(window);
-                    let insets = crate::responsive::SafeAreaInsets::current();
-                    shell.child(
-                        div()
-                            .id("modal-backdrop")
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .justify_center()
-                            // On phones, dialogs dock as bottom sheets (`design/mobile-view`, topic 13 A);
-                            // on desktop, pickers sit near the top as Zed's and dialogs are centered.
-                            .map(|backdrop| {
-                                if is_phone {
-                                    backdrop.items_end().pt(px(24.) + insets.top)
-                                } else if is_dialog {
-                                    backdrop.items_center()
-                                } else {
-                                    backdrop.pt(px(96.))
-                                }
-                            })
-                            .bg(gpui::black().opacity(if is_phone { 0.4 } else { 0.25 }))
-                            // As Zed's modal layer: nothing under the backdrop gets the mouse
-                            // (the title bar would start a window drag and swallow the click),
-                            // and pressing on it dismisses at once.
-                            .occlude()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| this.dismiss_modal(window, cx)),
-                            )
-                            .child(
-                                // Presses inside the modal must not reach the backdrop.
-                                div()
-                                    .id("modal-container")
-                                    .when(is_phone, |el| {
-                                        el.w_full()
-                                            .max_h_full()
-                                            .rounded_t_xl()
-                                            .overflow_hidden()
-                                            .pb(insets.bottom)
-                                            .bg(cx.theme().colors().elevated_surface_background)
-                                    })
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .child(modal),
-                            ),
-                    )
-                },
-            )
+            .children(self.render_modal_layer(window, cx))
             // After restarting into an update, for a while (`design/updates/` topic 6 C).
             .children(crate::updates::render_updated_notice(cx))
             // Over everything, just under the title bar, for a moment after a change.

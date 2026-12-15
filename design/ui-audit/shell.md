@@ -373,7 +373,7 @@ one dead hint, menu consistency and a few raw values.
     (`references/zed/crates/ui_prompt/src/ui_prompt.rs:20-27`).
 - **Fix:** Call `cx.set_prompt_builder` with a renderer that draws `confirm_dialog`'s frame,
   on Linux and the web at least, as Zed does. That makes every alert the "common one".
-- **Fixed (December 15):** `crates/app/src/themed_prompt.rs` is the prompt builder off macOS:
+- **Fixed (December 15):** `crates/app/src/ui_prompt.rs` is the prompt builder off macOS:
   `confirm_dialog`'s frame over a dimmed window, Enter for the first answer, Escape for Cancel
   (or a lone OK), and nothing behind it takes clicks.
 

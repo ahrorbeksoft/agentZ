@@ -22,6 +22,8 @@ use util::ResultExt as _;
 use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
+use crate::dialog_layout::{DialogFrame, FooterRole, dialog_footer, dialog_surface, footer_button};
+
 const KEY_CONTEXT: &str = "CustomSnoozeModal";
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -376,7 +378,6 @@ impl Render for CustomSnoozeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let border = colors.border;
-        let divider = colors.border;
         let editor_background = colors.editor_background;
         let now = crate::clock::now();
         let hint = match (&self.error, self.duration(cx)) {
@@ -411,11 +412,9 @@ impl Render for CustomSnoozeModal {
             }
             menu
         });
-        v_flex()
+        dialog_surface(DialogFrame::Picker, rems(22.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(22.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "custom-snooze-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
@@ -474,28 +473,29 @@ impl Render for CustomSnoozeModal {
                             .children(hint),
                     ),
             )
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .justify_end()
-                    .border_t_1()
-                    .border_color(divider)
-                    .child(
-                        Button::new("custom-snooze-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                    )
-                    .child(
-                        Button::new("custom-snooze-confirm", "Snooze")
-                            .style(ButtonStyle::Filled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm(&menu::Confirm, window, cx)
-                            })),
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "custom-snooze-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        window,
                     ),
-            )
+                    footer_button(
+                        "custom-snooze-confirm",
+                        "Snooze",
+                        FooterRole::Primary,
+                        false,
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

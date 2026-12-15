@@ -10,6 +10,9 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
+use crate::dialog_layout::{
+    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_search_field,
+};
 use crate::project_info::render_project_icon;
 use crate::project_switcher::compact_path;
 use search_folding::{SearchText as _, fold_search_text};
@@ -156,12 +159,13 @@ impl NewThreadModal {
     }
 
     /// Chat, above the projects (and a rule): a thread outside every project.
-    fn render_chat_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chat_row(&self, index: usize, sheet: bool, cx: &mut Context<Self>) -> AnyElement {
         let has_projects = self.rows.len() > 1;
         let item = ListItem::new(("new-thread-project", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .start_slot(
                 Icon::new(IconName::Chat)
                     .size(IconSize::Small)
@@ -192,6 +196,7 @@ impl NewThreadModal {
         &self,
         index: usize,
         key: GroupKey,
+        sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let machines = self.machines.read(cx);
@@ -226,6 +231,7 @@ impl NewThreadModal {
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .disabled(is_offline)
             .start_slot(render_project_icon(machine, project, px(16.), cx))
             .child(
@@ -252,11 +258,12 @@ impl NewThreadModal {
 impl Render for NewThreadModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
+        let sheet = in_sheet(window);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in self.rows.clone().into_iter().enumerate() {
             match row {
-                Row::Chat => rows.push(self.render_chat_row(index, cx)),
-                Row::Project(key) => rows.push(self.render_project_row(index, key, cx)),
+                Row::Chat => rows.push(self.render_chat_row(index, sheet, cx)),
+                Row::Project(key) => rows.push(self.render_project_row(index, key, sheet, cx)),
             }
         }
         let empty_state = rows.is_empty().then(|| {
@@ -265,46 +272,80 @@ impl Render for NewThreadModal {
                 .child(Label::new("No matching projects").color(Color::Muted))
         });
 
-        v_flex()
+        // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
+        let rows_list = div()
+            .id("new-thread-rows-scroll")
+            .when(sheet, |wrapper| wrapper.flex_1().min_h_0())
+            .child(
+                v_flex()
+                    .id("new-thread-rows")
+                    .map(|list| {
+                        if sheet {
+                            list.size_full()
+                        } else {
+                            list.max_h(rems(26.))
+                        }
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .map(|list| {
+                        if sheet {
+                            list.py_1().px_2()
+                        } else {
+                            list.p_1()
+                        }
+                    })
+                    .children(rows)
+                    .children(empty_state),
+            )
+            .vertical_scrollbar_for(&self.scroll_handle, window, cx);
+
+        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(36.))
-            .max_h(rems(34.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "new-thread-modal".into())
+            .map(|root| {
+                if sheet {
+                    root.flex_1().min_h_0()
+                } else {
+                    root.max_h(rems(34.))
+                }
+            })
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2p5()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(Label::new("New thread in…").color(Color::Muted)),
+            .map(|root| {
+                if sheet {
+                    root.child(sheet_header(
+                        "New Thread",
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        None,
+                        cx,
+                    ))
+                    .child(div().px_4().pb_2().child(sheet_search_field(
+                        Some(IconName::MagnifyingGlass),
+                        self.search.clone(),
+                        cx,
+                    )))
+                    .child(rows_list)
+                } else {
+                    root.child(
+                        h_flex()
+                            .px_3()
+                            .py_2p5()
+                            .gap_3()
+                            .border_b_1()
+                            .border_color(divider)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .child(Label::new("New thread in…").color(Color::Muted)),
+                            )
+                            .child(div().flex_1().min_w_0().child(self.search.clone())),
                     )
-                    .child(div().flex_1().min_w_0().child(self.search.clone())),
-            )
-            .child(
-                // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-                div()
-                    .id("new-thread-rows-scroll")
-                    .child(
-                        v_flex()
-                            .id("new-thread-rows")
-                            .max_h(rems(26.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll_handle)
-                            .p_1()
-                            .children(rows)
-                            .children(empty_state),
-                    )
-                    .vertical_scrollbar_for(&self.scroll_handle, window, cx),
-            )
+                    .child(rows_list)
+                }
+            })
     }
 }
 

@@ -794,7 +794,7 @@ Built as picked: the Confirm card's title, lines and "You asked:", Deny / Allow 
        menu, the diff panel and spaces.
    - `img/network-access-restart-prompt-linux.png`.
    - Fix: register a themed prompt builder once, as Zed's `ui_prompt` does. Size: M.
-   - **Fixed (December 15):** `themed_prompt.rs` is the prompt builder where the platform has no
+   - **Fixed (December 15):** `ui_prompt.rs` is the prompt builder where the platform has no
      alert (Linux, Windows, the web): `confirm_dialog`'s frame over a dimmed window, Enter for
      the first answer, Escape for Cancel, and nothing behind it takes clicks. macOS keeps its
      native alert.
