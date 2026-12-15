@@ -289,6 +289,7 @@ impl AgentView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .on_drag_move(cx.listener(Self::drag_panel_edge))
                     .child(thread)
                     .children(docked_panel)
                     .children(side_thread),

@@ -91,9 +91,12 @@ fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext)
     click("thread-header-terminal", cx);
     assert!(!view.read_with(cx, |view, _| view.is_drawer_open));
 
-    // Too narrow for it beside the conversation, the panel hides until its button floats
-    // it, and a click outside closes it.
-    resize(800., cx);
+    // Narrower, the docked panel gives way to its 240 px minimum first.
+    resize(820., cx);
+    assert_eq!(width_of("thread-inspector", cx), Some(px(260.)));
+    // Too narrow even for that beside the conversation, the panel hides until its button
+    // floats it, and a click outside closes it.
+    resize(790., cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
     click("thread-header-details", cx);
     let panel = bounds("thread-inspector", cx);

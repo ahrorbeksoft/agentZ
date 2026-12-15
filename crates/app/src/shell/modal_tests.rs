@@ -361,7 +361,7 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("command-agentz: toggle sidebar").is_none());
     cx.simulate_keystrokes("enter");
     assert!(!is_open(cx));
-    assert!(shell.read_with(cx, |shell, _| shell.diff_layout().is_shown));
+    assert!(shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
     shell.update_in(cx, |shell, window, _| {
         assert!(shell.focus_handle.is_focused(window));
     });
@@ -758,7 +758,8 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
         crate::sidebar::init(cx);
     });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    // Wide enough that Changes, dragged wider, needn't shrink beside the thread panel.
+    cx.simulate_resize(gpui::size(px(2000.), px(800.)));
     let open = |thread: u64, cx: &mut gpui::VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             let key = ThreadKey {
@@ -907,7 +908,7 @@ fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes(crate::platform_keys("cmd-d", "ctrl-shift-o"));
     assert_eq!(dispatched.borrow().last(), Some(&"workspaces::SplitRight"));
-    assert!(!shell.read_with(cx, |shell, _| shell.diff_layout().is_shown));
+    assert!(!shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
 
     shell.update_in(cx, |shell, window, cx| {
         shell.set_view(MainView::Agents, window, cx);
@@ -915,7 +916,7 @@ fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes("secondary-d");
     assert_eq!(dispatched.borrow().last(), Some(&"agentz::ToggleDiff"));
-    assert!(shell.read_with(cx, |shell, _| shell.diff_layout().is_shown));
+    assert!(shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
 }
 
 pub(super) fn demo_project(id: u64, path: &str) -> Project {

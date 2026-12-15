@@ -1,5 +1,6 @@
 //! Tests of the thread panel as t3code's card (`design/panels`, topics 1 A and 2 A): over the
-//! conversation's top right, staying open, with the conversation's column clear of it.
+//! conversation's top right, staying open, with the conversation's column clear of it; and
+//! docked, its edge (topic 3 A).
 
 use super::*;
 
@@ -70,4 +71,58 @@ fn the_card_stays_open_over_the_conversation(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(800.), px(700.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("thread-inspector").is_none());
+}
+
+/// Docked, the panel's left edge drags its width, from its 240 px minimum up to what leaves the
+/// conversation 560 px, and a double-click puts it back.
+#[gpui::test]
+fn the_docked_panels_edge_drags_and_double_clicks_back(cx: &mut TestAppContext) {
+    crate::responsive::stand_in_for_a_desktop_pane();
+    let (_view, cx) = open_in(snapshot(Some("Fix the login")), 2, false, cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(700.)));
+    cx.run_until_parked();
+    let panel_width = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("thread-inspector")
+            .map(|bounds| px((f32::from(bounds.size.width) / 2.).round() * 2.))
+    };
+    assert_eq!(panel_width(cx), Some(px(280.)));
+    let drag = |by: f32, cx: &mut VisualTestContext| {
+        let edge = cx
+            .debug_bounds("thread-panel-resize-edge")
+            .expect("the panel's edge");
+        let none = gpui::Modifiers::none();
+        cx.simulate_mouse_down(edge.center(), gpui::MouseButton::Left, none);
+        let picked_up = edge.center() + gpui::point(px(by.signum() * 2.), px(0.));
+        cx.simulate_mouse_move(picked_up, gpui::MouseButton::Left, none);
+        let dragged = edge.center() + gpui::point(px(by), px(0.));
+        cx.simulate_mouse_move(dragged, gpui::MouseButton::Left, none);
+        cx.simulate_mouse_move(dragged, gpui::MouseButton::Left, none);
+        cx.simulate_mouse_up(dragged, gpui::MouseButton::Left, none);
+        cx.run_until_parked();
+    };
+    drag(-80., cx);
+    assert_eq!(panel_width(cx), Some(px(360.)));
+    drag(400., cx);
+    assert_eq!(panel_width(cx), Some(px(240.)));
+    drag(-2000., cx);
+    assert_eq!(panel_width(cx), Some(px(1300. - 560.)));
+
+    let edge = cx
+        .debug_bounds("thread-panel-resize-edge")
+        .expect("the panel's edge");
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: edge.center(),
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position: edge.center(),
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    assert_eq!(panel_width(cx), Some(px(280.)));
 }

@@ -78,7 +78,7 @@ fn shortcut_keystroke(cx: &App) -> Option<Keystroke> {
 }
 
 impl AgentView {
-    pub(crate) fn dictation_thread_key(&self, cx: &App) -> ThreadKey {
+    pub(crate) fn thread_key(&self, cx: &App) -> ThreadKey {
         ThreadKey {
             machine: self.client.read(cx).machine(),
             thread: self.thread_id,
@@ -108,7 +108,7 @@ impl AgentView {
     fn thread_dictation_start(&self, cx: &App) -> ThreadDictationStart {
         let composer = self.composer.read(cx);
         ThreadDictationStart {
-            key: self.dictation_thread_key(cx),
+            key: self.thread_key(cx),
             composer: self.composer.clone(),
             placement: Placement::new(composer.text(), composer.selection()),
         }
@@ -205,19 +205,19 @@ impl AgentView {
     /// Send while this composer's dictation is running or its words are being cleaned up:
     /// finish first, then send once the words are in. True when the dictation took it.
     pub(super) fn send_after_dictation(&mut self, cx: &mut Context<Self>) -> bool {
-        DictationSession::send_after_dictation(self.dictation_thread_key(cx), cx)
+        DictationSession::send_after_dictation(self.thread_key(cx), cx)
     }
 
     /// The draft changed: a clean-up failure's capsule clears itself (topic 15 C).
     pub(super) fn dictation_draft_changed(&mut self, cx: &mut Context<Self>) {
-        DictationSession::draft_changed(self.dictation_thread_key(cx), cx);
+        DictationSession::draft_changed(self.thread_key(cx), cx);
     }
 
     /// Stops the app's dictation and takes its words back out, keeps words being cleaned up
     /// as heard, or dismisses its error. False when there was none of those, so Escape goes
     /// on to what it does otherwise.
     pub(super) fn cancel_dictation(&mut self, cx: &mut Context<Self>) -> bool {
-        let key = self.dictation_thread_key(cx);
+        let key = self.thread_key(cx);
         let session = DictationSession::global(cx);
         let session = session.read(cx);
         // Another thread's error or clean-up isn't this composer's to dismiss.
@@ -230,7 +230,7 @@ impl AgentView {
     /// The mic for the composer's footer, before Send, with its capsule over it; nothing where
     /// the app can't dictate.
     pub(super) fn render_dictation_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let key = self.dictation_thread_key(cx);
+        let key = self.thread_key(cx);
         let session = DictationSession::global(cx);
         let session = session.read(cx);
         let is_target = session.is_target(key);

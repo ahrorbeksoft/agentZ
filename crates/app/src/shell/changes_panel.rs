@@ -1,18 +1,20 @@
 //! The Changes panel beside a thread: each thread's own layout (shown, width, full screen),
-//! dragging its edge, and the one `DiffPanel` kept for the active thread.
+//! kept on this device by `panel_layouts`, dragging its edge, and the one `DiffPanel` kept for
+//! the active thread.
 
 use std::path::PathBuf;
 
 use agentz_protocol::diff::DiffScope;
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use ui::prelude::*;
 
 use super::{MainView, Shell};
 use crate::ToggleDiff;
 use crate::diff_panel::{DIFF_PANEL_WIDTH, DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
+use crate::panel_layouts::{PanelLayouts, ThreadPanel};
 
-pub(super) const MIN_DIFF_PANEL_WIDTH: Pixels = px(280.);
+pub(super) const MIN_DIFF_PANEL_WIDTH: Pixels = crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 
 /// What a dragged Changes panel leaves of the thread.
 pub(super) const MIN_THREAD_WIDTH: Pixels = px(320.);
@@ -21,50 +23,62 @@ pub(super) const MIN_THREAD_WIDTH: Pixels = px(320.);
 pub(super) struct DraggedDiffEdge;
 
 /// How a thread's Changes panel was left.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct DiffLayout {
     pub(super) is_shown: bool,
-    /// As its left edge was last dragged.
-    pub(super) width: Pixels,
+    /// As its left edge was last dragged, or `None` for its default.
+    pub(super) set_width: Option<Pixels>,
     /// It fills the thread's area.
     pub(super) is_full_screen: bool,
 }
 
-impl Default for DiffLayout {
-    fn default() -> Self {
-        Self {
-            is_shown: false,
-            width: DIFF_PANEL_WIDTH,
-            is_full_screen: false,
-        }
+impl DiffLayout {
+    pub(super) fn width(&self) -> Pixels {
+        self.set_width.unwrap_or(DIFF_PANEL_WIDTH)
     }
 }
 
 impl Shell {
     pub(super) fn toggle_diff(&mut self, _: &ToggleDiff, _: &mut Window, cx: &mut Context<Self>) {
-        self.update_diff_layout(|layout| layout.is_shown = !layout.is_shown);
+        self.update_diff_layout(|layout| layout.is_shown = !layout.is_shown, cx);
         self.sync_diff_panel(cx);
     }
 
     /// How the active thread's changes were left.
-    pub(super) fn diff_layout(&self) -> DiffLayout {
-        self.active_thread
-            .and_then(|key| self.diff_layouts.get(&key))
-            .copied()
-            .unwrap_or_default()
+    pub(super) fn diff_layout(&self, cx: &App) -> DiffLayout {
+        let Some(key) = self.active_thread else {
+            return DiffLayout::default();
+        };
+        let (is_shown, is_full_screen) = PanelLayouts::changes_state(key, cx);
+        DiffLayout {
+            is_shown,
+            set_width: PanelLayouts::width(key, ThreadPanel::Changes, cx),
+            is_full_screen,
+        }
     }
 
-    pub(super) fn update_diff_layout(&mut self, update: impl FnOnce(&mut DiffLayout)) {
-        if let Some(key) = self.active_thread {
-            update(self.diff_layouts.entry(key).or_default());
+    pub(super) fn update_diff_layout(
+        &mut self,
+        update: impl FnOnce(&mut DiffLayout),
+        cx: &mut App,
+    ) {
+        let Some(key) = self.active_thread else {
+            return;
+        };
+        let before = self.diff_layout(cx);
+        let mut layout = before;
+        update(&mut layout);
+        if layout.set_width != before.set_width {
+            PanelLayouts::set_width(key, ThreadPanel::Changes, layout.set_width, cx);
         }
+        PanelLayouts::set_changes_state(key, layout.is_shown, layout.is_full_screen, cx);
     }
 
     /// Shows the active thread's changes when they're wanted, and tells the views. A chat has
     /// none to show.
     pub(super) fn sync_diff_panel(&mut self, cx: &mut Context<Self>) {
         let thread_id = self.active_thread.filter(|key| {
-            self.diff_layout().is_shown
+            self.diff_layout(cx).is_shown
                 && self.view == MainView::Agents
                 && !self.thread(*key, cx).is_some_and(|thread| thread.is_chat())
         });
@@ -95,7 +109,7 @@ impl Shell {
                 self._diff_panel_events = None;
             }
         }
-        let is_full_screen = self.diff_layout().is_full_screen;
+        let is_full_screen = self.diff_layout(cx).is_full_screen;
         if let Some(panel) = &self.diff_panel {
             panel.update(cx, |panel, cx| panel.set_full_screen(is_full_screen, cx));
         }
@@ -117,7 +131,7 @@ impl Shell {
         if self.active_thread != Some(thread) || self.view != MainView::Agents {
             self.open_thread(thread, window, cx);
         }
-        self.update_diff_layout(|layout| layout.is_shown = true);
+        self.update_diff_layout(|layout| layout.is_shown = true, cx);
         self.sync_diff_panel(cx);
         if let Some(panel) = &self.diff_panel {
             panel.update(cx, |panel, cx| panel.reveal_file(path, cx));
@@ -135,7 +149,7 @@ impl Shell {
         if self.active_thread != Some(thread) || self.view != MainView::Agents {
             self.open_thread(thread, window, cx);
         }
-        self.update_diff_layout(|layout| layout.is_shown = true);
+        self.update_diff_layout(|layout| layout.is_shown = true, cx);
         self.sync_diff_panel(cx);
         if let Some(panel) = &self.diff_panel {
             panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
@@ -149,12 +163,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            DiffPanelEvent::Close => self.update_diff_layout(|layout| {
-                layout.is_shown = false;
-                layout.is_full_screen = false;
-            }),
+            DiffPanelEvent::Close => self.update_diff_layout(
+                |layout| {
+                    layout.is_shown = false;
+                    layout.is_full_screen = false;
+                },
+                cx,
+            ),
             DiffPanelEvent::ToggleFullScreen => {
-                self.update_diff_layout(|layout| layout.is_full_screen = !layout.is_full_screen)
+                self.update_diff_layout(|layout| layout.is_full_screen = !layout.is_full_screen, cx)
             }
         }
         self.sync_diff_panel(cx);

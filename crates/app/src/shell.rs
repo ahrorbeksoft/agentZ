@@ -23,9 +23,10 @@ use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::edge_swipe::EdgeSwipe;
 use crate::go_to_picker::Place;
 use crate::new_thread_modal::NewThreadModal;
+use crate::panel_layouts::PanelLayouts;
 use crate::project_switcher::ProjectSwitcher;
 use crate::settings_page::{AccountDialog, ImportSkillsDialog, SettingsPage};
-use crate::sidebar::{SIDEBAR_WIDTH, Sidebar, SidebarEvent, UndoThreadAction};
+use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::spaces_view::{PaneKey, SpacesView, SpacesViewEvent};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
@@ -71,6 +72,9 @@ mod model_menu_tests;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
+mod panel_sizes;
+#[cfg(test)]
+mod panel_tests;
 mod routes;
 #[cfg(test)]
 mod settings_sheet_tests;
@@ -87,7 +91,7 @@ mod title_bar;
 mod updates;
 
 use attention::thread_from_notification_tag;
-use changes_panel::{DiffLayout, DraggedDiffEdge, MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};
+use changes_panel::{DraggedDiffEdge, MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};
 use sheets::UsageSheet;
 
 pub const KEY_CONTEXT: &str = "Shell";
@@ -236,9 +240,6 @@ pub struct Shell {
     /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
-    /// How each thread's changes were left: shown beside it or not, and how wide, so opening
-    /// them in one thread leaves the others as they were.
-    diff_layouts: HashMap<ThreadKey, DiffLayout>,
     /// The active thread's changes while shown. Only one, so hidden threads don't reload theirs.
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
@@ -471,8 +472,12 @@ impl Shell {
             // A new picture with the same theme and opacity keeps the theme as it was, and
             // turning chats off or on changes what the pages list.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
-                this.push_page_theme(cx)
+                this.push_page_theme(cx);
+                // The panels' widths may follow another setting now.
+                cx.notify();
             }),
+            // A panel's width was dragged or put back.
+            cx.observe(&PanelLayouts::global(cx), |_, _, cx| cx.notify()),
         ];
         if let Some(account) = crate::user_account::UserAccountStore::try_global(cx) {
             subscriptions.push(cx.observe(&account, |_, _, cx| cx.notify()));
@@ -533,7 +538,6 @@ impl Shell {
             active_thread: None,
             active_project: None,
             pending_draft: Some(DraftLanding::Latest),
-            diff_layouts: HashMap::default(),
             diff_panel: None,
             _diff_panel_events: None,
             should_move_window: false,
@@ -675,12 +679,28 @@ impl Render for Shell {
             self.tablet_drawer_open = false;
         }
         let show_inline_sidebar = !shows_workspaces && !is_sidebar_hidden(cx) && !sidebar_is_drawer;
-        let content_width = window.viewport_size().width
-            - if show_inline_sidebar {
-                SIDEBAR_WIDTH
+        let diff_layout = self.diff_layout(cx);
+        let active_view = self
+            .active_thread
+            .and_then(|thread_id| self.open_threads.get(&thread_id))
+            .map(|open_thread| open_thread.view.clone());
+        // The panels shrink toward their minimums before anything hides (`design/panels`,
+        // topic 4 B).
+        let fitted = panel_sizes::fit(
+            window.viewport_size().width,
+            if show_inline_sidebar {
+                PanelLayouts::sidebar_width(cx)
             } else {
                 px(0.)
-            };
+            },
+            (self.diff_panel.is_some() && !diff_layout.is_full_screen).then(|| diff_layout.width()),
+            match &active_view {
+                Some(ThreadView::Agent(view)) => panel_sizes::docked_agent_panel(view, cx),
+                _ => None,
+            },
+        );
+        let sidebar_width = fitted.sidebar;
+        let content_width = window.viewport_size().width - sidebar_width;
         let diff_fits_beside =
             !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_DIFF_PANEL_WIDTH;
         // Beside the thread, or filling its area when full screen.
@@ -693,15 +713,10 @@ impl Render for Shell {
             .diff_panel
             .as_ref()
             .is_some_and(|panel| panel.read(cx).has_undo_notice());
-        let diff_layout = self.diff_layout();
         let is_diff_full_screen =
             (diff_layout.is_full_screen || !diff_fits_beside) && diff_panel.is_some();
         let border = cx.theme().colors().border;
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
-        let active_view = self
-            .active_thread
-            .and_then(|thread_id| self.open_threads.get(&thread_id))
-            .map(|open_thread| open_thread.view.clone());
         if let Some(ThreadView::Agent(view)) = &active_view {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
@@ -818,18 +833,20 @@ impl Render for Shell {
             .on_action(|_: &diagnostics::DumpInputLatencyHistogram, window, cx| {
                 diagnostics::dump_input_latency_histogram(window, cx)
             })
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<DraggedDiffEdge>, _, cx| {
-                    let available = event.bounds.size.width - SIDEBAR_WIDTH - MIN_THREAD_WIDTH;
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedDiffEdge>, _, cx| {
+                    let available = event.bounds.size.width - sidebar_width - MIN_THREAD_WIDTH;
                     let width = (event.bounds.right() - event.event.position.x)
                         .min(available)
-                        .max(MIN_DIFF_PANEL_WIDTH);
-                    if this.diff_layout().width != width {
-                        this.update_diff_layout(|layout| layout.width = width);
+                        .max(MIN_DIFF_PANEL_WIDTH)
+                        .round();
+                    if this.diff_layout(cx).width() != width {
+                        this.update_diff_layout(|layout| layout.set_width = Some(width), cx);
                         cx.notify();
                     }
-                }),
-            )
+                },
+            ))
+            .on_drag_move(cx.listener(Self::drag_sidebar_edge))
             .relative()
             .size_full()
             .bg(background)
@@ -878,7 +895,20 @@ impl Render for Shell {
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .when(show_inline_sidebar, |row| row.child(self.sidebar.clone()))
+                        .when(show_inline_sidebar, |row| {
+                            row.child(
+                                div()
+                                    .debug_selector(|| "sidebar".into())
+                                    .relative()
+                                    .flex_none()
+                                    .h_full()
+                                    .w(sidebar_width)
+                                    .child(self.sidebar.clone())
+                                    .when(!is_touch, |this| {
+                                        this.child(self.render_sidebar_edge(cx))
+                                    }),
+                            )
+                        })
                         .when(!is_diff_full_screen, |row| {
                             row.child(
                                 div()
@@ -886,7 +916,7 @@ impl Render for Shell {
                                     .min_w(if sidebar_is_drawer {
                                         px(0.)
                                     } else {
-                                        SIDEBAR_WIDTH
+                                        MIN_THREAD_WIDTH.min(content_width)
                                     })
                                     .h_full()
                                     .bg(main_background)
@@ -907,7 +937,7 @@ impl Render for Shell {
                                         } else {
                                             // Narrower when the window can't fit it beside
                                             // the conversation.
-                                            this.w(diff_layout.width)
+                                            this.w(fitted.changes)
                                                 .min_w(MIN_DIFF_PANEL_WIDTH)
                                                 .flex_shrink(1.)
                                         }
@@ -931,6 +961,18 @@ impl Render for Shell {
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                     cx.stop_propagation()
                                                 })
+                                                // A double-click puts it back to its width.
+                                                .on_click(cx.listener(
+                                                    |this, event: &gpui::ClickEvent, _, cx| {
+                                                        if event.click_count() == 2 {
+                                                            this.update_diff_layout(
+                                                                |layout| layout.set_width = None,
+                                                                cx,
+                                                            );
+                                                            cx.notify();
+                                                        }
+                                                    },
+                                                ))
                                                 .on_drag(DraggedDiffEdge, |_, _, _, cx| {
                                                     cx.new(|_| gpui::Empty)
                                                 }),

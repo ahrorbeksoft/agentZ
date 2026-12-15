@@ -375,7 +375,8 @@ impl Render for Sidebar {
 
         v_flex()
             .id("sidebar")
-            .w(SIDEBAR_WIDTH)
+            // As wide as the shell makes it: dragged, or narrowed to fit (`design/panels`).
+            .w_full()
             .h_full()
             .flex_none()
             .border_r_1()

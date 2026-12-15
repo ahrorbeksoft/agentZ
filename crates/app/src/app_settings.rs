@@ -352,6 +352,8 @@ pub struct AppSettings {
     pub dictation: DictationSettings,
     /// The thread panel docked or as a card (`design/panels`, topic 2 A).
     pub thread_panel: ThreadPanelStyle,
+    /// Whose widths the thread panel and Changes keep (`design/panels`, topic 5).
+    pub panel_widths: PanelWidths,
     pub play_sound_when_finished: PlaySound,
     /// When a permission request or a question arrives. Always by default, as herdr plays its
     /// request sound: it needs an answer either way.
@@ -426,6 +428,7 @@ impl Default for AppSettings {
             usage_window: UsageWindow::default(),
             dictation: DictationSettings::default(),
             thread_panel: ThreadPanelStyle::default(),
+            panel_widths: PanelWidths::default(),
             play_sound_when_finished: PlaySound::WhenInAnotherThread,
             play_sound_when_input_needed: PlaySound::Always,
             sound_volume: 1.,
@@ -555,6 +558,7 @@ pub fn init(cx: &mut App) {
         _save: None,
     });
     cx.set_global(GlobalAppSettings(store));
+    crate::panel_layouts::init(cx);
 }
 
 /// Default settings, never read from or saved to the user's file.
@@ -575,6 +579,7 @@ pub fn init_for_test(cx: &mut App) {
         _save: None,
     });
     cx.set_global(GlobalAppSettings(store));
+    crate::panel_layouts::init(cx);
 }
 
 impl AppSettingsStore {

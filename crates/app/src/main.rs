@@ -47,6 +47,7 @@ mod new_thread_modal;
 mod open_in_editor;
 mod pair_modal;
 mod pairing;
+mod panel_layouts;
 mod project_copies;
 mod project_icon_picker;
 mod project_info;

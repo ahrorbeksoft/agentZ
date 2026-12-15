@@ -295,7 +295,10 @@ impl SettingsPage {
             theme_section,
             render_section(
                 "Panels",
-                vec![self.render_thread_panel_style_row(window, cx)],
+                vec![
+                    self.render_thread_panel_style_row(window, cx),
+                    self.render_panel_widths_row(window, cx),
+                ],
                 cx,
             ),
             render_section("Text", vec![self.render_text_size_row(cx)], cx),

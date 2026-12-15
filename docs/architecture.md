@@ -1803,6 +1803,20 @@ tinyasr is pinned to upstream main of December 11, 2026 (`f50c63d4`), not Telegr
 repository (the models are in its history) is why it's vendored rather than a git dependency.
 `crates/speech/examples/measure.rs` measures loading and recognition with downloaded models.
 
+### Panels
+
+The sidebar, the docked thread panel and Changes resize (`design/panels`, topics 3 to 5).
+Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under its
+minimum: sidebar 220, thread panel 240, Changes 360) and puts it back on a double-click
+(`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narrows, Changes gives way
+toward its minimum first, then the thread panel, then the sidebar, and they grow back as room
+returns, keeping the widths set (`panel_sizes::fit`); only once the minimums don't fit does
+the thread panel hide or Changes fill the thread's area. `panel_layouts.rs` keeps the widths
+on this device in `panel-widths.json` (the page's storage on the web): the sidebar's one, and
+the thread panel's and Changes' per thread or, with Settings › Appearance › Panel widths' "The
+same for every thread", one each for all; both kinds are kept, so switching loses neither.
+Whether a thread's Changes is shown and full screen is saved there too.
+
 ### Agent threads
 
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,
@@ -2024,7 +2038,11 @@ repository (the models are in its history) is why it's vendored rather than a gi
   `shortens_values`, `storage::format_bytes_of`), its label and value
   columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
   already cut them, under the header and beside the conversation and the drawer, with a
-  border at its left (not in a workspace pane). `ThreadInspector` holds the details' state and
+  border at its left (not in a workspace pane). Its left edge drags it wider (Panels below). As
+  t3code's card instead (Settings › Appearance › Thread panel, `design/panels` 1 A and 2 A,
+  `PanelPlacement` in `thread_panel.rs`), it sits 12 px in from the conversation's top right
+  with 16 px corners and stays open, and the conversation's column moves left only as far as
+  it must to keep 32 px clear of it (`panes::card_clearance`). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
   and folder, Open in editor, Branch, Commit, Changes, Servers, Lineage, Chats, Usage limits
@@ -4692,8 +4710,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   ⌥↑ moves back; the current file's header carries an accent wash and bar, and the header count
   has the next key beside it (`diff_panel/review.rs`). The panel narrows when the window can't
   fit it beside the conversation. Each thread keeps its own panel as it was left there, shown
-  or hidden, full screen and as wide as its edge was dragged (`Shell::diff_layouts`), for as
-  long as the app runs. Revert puts files back at once, only for a thread alone in its worktree
+  or hidden and full screen, and its width as Panel widths says (Panels below), saved on this
+  device (`panel_layouts.rs`). Revert puts files back at once, only for a thread alone in its worktree
   or pasture; ACP can't rewind a conversation, so only files go back. A bottom toast offers Undo
   (⌘Z) for 10 seconds, longer while hovered, and the header button reads Undo Revert until the
   thread's next turn drops the server's pre-revert checkpoint (`diff_panel/undo.rs`).

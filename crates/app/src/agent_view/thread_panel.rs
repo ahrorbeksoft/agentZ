@@ -144,7 +144,11 @@ impl AgentView {
         let is_floating = placement != PanelPlacement::Docked;
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
-            .w(inspector_width(window.rem_size()))
+            .w(if placement == PanelPlacement::Docked {
+                self.docked_width(cx)
+            } else {
+                inspector_width(window.rem_size())
+            })
             .flex_none()
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -206,10 +210,14 @@ impl AgentView {
                 .into_any_element()
         } else {
             panel
+                .relative()
                 .h_full()
                 .border_l_1()
                 .border_color(colors.border)
                 .bg(colors.panel_background)
+                .when(!self.touch_layout, |panel| {
+                    panel.child(self.render_panel_edge(cx))
+                })
                 .into_any_element()
         })
     }

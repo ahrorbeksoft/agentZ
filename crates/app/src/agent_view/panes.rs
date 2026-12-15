@@ -4,12 +4,14 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Focusable, Pixels, WeakEntity, Window};
+use gpui::{AnyElement, App, Context, DragMoveEvent, Focusable, Pixels, WeakEntity, Window};
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use crate::app_settings::{AppSettingsStore, ThreadPanelStyle};
 use crate::machines::{MachineId, ThreadKey};
 use crate::open_in_editor::{self, Choices, OpenWith};
+use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
 use crate::{OpenInEditor, ToggleTerminalDrawer};
@@ -25,6 +27,9 @@ const CARD_CLEARANCE: Pixels = px(32.);
 
 /// The drawer's top edge, being dragged to resize it.
 pub(super) struct DraggedDrawerEdge;
+
+/// The docked thread panel's left edge, being dragged to resize it.
+pub(super) struct DraggedPanelEdge;
 
 impl AgentView {
     pub(super) fn make_inspector(&mut self, cx: &mut Context<Self>) {
@@ -79,14 +84,89 @@ impl AgentView {
 
     /// Whether the view is wide enough for the panel beside a conversation of at least
     /// `MIN_INSPECTOR_CONVERSATION_WIDTH`.
+    /// Docked, the panel narrows to its minimum before it hides (`design/panels`, topic 4 B).
     /// As a card, it's whether the conversation keeps that width clear of the card.
     pub(super) fn is_inspector_inline(&self) -> bool {
         let beside = if self.is_panel_card {
             card_room(self.rem_size)
         } else {
-            inspector_width(self.rem_size)
+            MIN_AGENT_PANEL_WIDTH
         };
         !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+    }
+
+    /// The docked panel's width as set: dragged, or its default for the text size.
+    fn set_panel_width(&self, cx: &App) -> Pixels {
+        PanelLayouts::width(self.thread_key(cx), ThreadPanel::Agent, cx)
+            .unwrap_or_else(|| inspector_width(self.rem_size))
+    }
+
+    /// The docked panel's width as it draws: as set, narrowed toward its minimum where the
+    /// conversation would be under its own.
+    pub(super) fn docked_width(&self, cx: &App) -> Pixels {
+        let set = self.set_panel_width(cx);
+        if self.view_width <= px(0.) {
+            return set;
+        }
+        (self.view_width - MIN_INSPECTOR_CONVERSATION_WIDTH)
+            .min(set)
+            .max(MIN_AGENT_PANEL_WIDTH)
+    }
+
+    /// The docked panel's width as set, when the view docks it, for the shell to fit the
+    /// window's panels around.
+    pub(crate) fn docked_panel_width(&self, cx: &App) -> Option<Pixels> {
+        let docks = self.inspector.is_some()
+            && self.is_inspector_open
+            && self.side_thread.is_none()
+            && !self.drawer_full_screen
+            && AppSettingsStore::global(cx)
+                .read(cx)
+                .settings()
+                .thread_panel
+                == ThreadPanelStyle::Docked;
+        docks.then(|| self.set_panel_width(cx))
+    }
+
+    /// The panel's left edge follows the pointer, from its minimum up to what leaves the
+    /// conversation its own (`design/panels`, topic 3 A).
+    pub(super) fn drag_panel_edge(
+        &mut self,
+        event: &DragMoveEvent<DraggedPanelEdge>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let most =
+            (event.bounds.size.width - MIN_INSPECTOR_CONVERSATION_WIDTH).max(MIN_AGENT_PANEL_WIDTH);
+        let width = (event.bounds.right() - event.event.position.x)
+            .clamp(MIN_AGENT_PANEL_WIDTH, most)
+            .round();
+        if width != self.docked_width(cx) {
+            PanelLayouts::set_width(self.thread_key(cx), ThreadPanel::Agent, Some(width), cx);
+            cx.notify();
+        }
+    }
+
+    /// The 6 px strip over the docked panel's left border: dragging sets its width, a
+    /// double-click puts it back.
+    pub(super) fn render_panel_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("thread-panel-resize-edge")
+            .debug_selector(|| "thread-panel-resize-edge".into())
+            .absolute()
+            .left(-RESIZE_EDGE_SIZE / 2.)
+            .top_0()
+            .h_full()
+            .w(RESIZE_EDGE_SIZE)
+            .cursor_col_resize()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    PanelLayouts::set_width(this.thread_key(cx), ThreadPanel::Agent, None, cx);
+                    cx.notify();
+                }
+            }))
+            .on_drag(DraggedPanelEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
     }
 
     /// How far the conversation's column moves in from the right to stay [`CARD_CLEARANCE`]
