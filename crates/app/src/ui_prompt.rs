@@ -2,7 +2,7 @@
 //! fallback is a white card that fits nothing and answers no key, this one is themed, wraps
 //! its text, answers Escape and Enter, and on a phone docks as the same bottom sheet the
 //! shell's modals use (`design/mobile-view`, topic 13 A). Linux and the web build use it;
-//! macOS keeps the system alert.
+//! macOS keeps the system alert, so the module is built there only for its tests.
 
 use gpui::{
     App, Context, Decorations, EventEmitter, FocusHandle, Focusable, KeyBinding, PromptButton,
@@ -33,8 +33,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("right", menu::SelectNext, Some("Prompt")),
         KeyBinding::new("tab", menu::SelectNext, Some("Prompt")),
     ]);
-    // macOS keeps the system alert, as Zed does by default there.
-    #[cfg(not(target_os = "macos"))]
     cx.set_prompt_builder(prompt_renderer);
 }
 

@@ -87,6 +87,8 @@ mod thread_markdown;
 mod tool_calls;
 mod touch_controls;
 mod touch_pan;
+// macOS keeps the system alert, as Zed does by default there; tests run the prompt everywhere.
+#[cfg(any(not(target_os = "macos"), test))]
 mod ui_prompt;
 mod updates;
 mod usage_limits;
@@ -392,6 +394,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             save_layout_modal::init(cx);
             snooze::init(cx);
             project_icon_picker::init(cx);
+            #[cfg(not(target_os = "macos"))]
             ui_prompt::init(cx);
             agent_view::init(cx);
             thread_inspector::init(cx);
