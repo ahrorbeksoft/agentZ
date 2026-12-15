@@ -1,10 +1,8 @@
 # Publishes site/ (the landing page and install.sh) to https://ahrorbeksoft.github.io/agentZ/.
 name: Publish site
 
+# By hand only (Run workflow): a push to main doesn't publish it.
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

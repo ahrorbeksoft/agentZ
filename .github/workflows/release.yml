@@ -247,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   web-build:
-    name: Build web app
+    name: Build app · Web
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04

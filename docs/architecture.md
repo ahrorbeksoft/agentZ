@@ -507,8 +507,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   in crates agentZ lacks (editor, rpc, settings), and the gpui and ui ones (#64261, #64262)
   only trim LLVM IR; agentZ already has the `rodio` features trimmed and `rust-embed`'s
   `compression` (#64260), and leaves share-generics off, which Zed turned off again (#64335).
-  A panic's backtrace in a published build has addresses only: rebuild the commit with
-  `CARGO_PROFILE_RELEASE_STRIP=debuginfo` to read it.
+  Published builds have no debug info, which they stripped anyway, so they build faster. A
+  panic's backtrace in one has addresses only: rebuild the commit with
+  `CARGO_PROFILE_RELEASE_DEBUG=limited CARGO_PROFILE_RELEASE_STRIP=none` to read it.
 
 ### Windows (the server)
 

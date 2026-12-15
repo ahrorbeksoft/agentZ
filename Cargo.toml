@@ -677,8 +677,11 @@ collections = { codegen-units = 1 }
 menu = { codegen-units = 1 }
 refineable = { codegen-units = 1 }
 
+# No debug info: the published builds strip it anyway, and generating it only lengthened them.
+# Rebuild a commit with CARGO_PROFILE_RELEASE_DEBUG=limited CARGO_PROFILE_RELEASE_STRIP=none to
+# read a panic's backtrace with its lines.
 [profile.release]
-debug = "limited"
+debug = false
 lto = "thin"
 codegen-units = 1
 
@@ -693,13 +696,11 @@ inherits = "release"
 lto = "fat"
 strip = "symbols"
 
-# The web app agent.1lc.uz serves (tooling/build-web.sh): fat LTO and no debug info, which make
-# the download small without slowing it (`wasm-opt -O` then runs on it). Not `opt-level = "s"`
-# or `"z"`: speed comes before size.
+# The web app agent.1lc.uz serves (tooling/build-web.sh): fat LTO, which makes it faster
+# (`wasm-opt -O` then runs on it). Not `opt-level = "s"` or `"z"`: speed comes before size.
 [profile.release-web]
 inherits = "release"
 lto = "fat"
-debug = false
 
 # The app bundled on this Mac (tooling/bundle-mac.sh without --dmg): fully optimized, but quick
 # to rebuild, as its size doesn't matter there. Without cross-crate LTO and with 16 codegen
