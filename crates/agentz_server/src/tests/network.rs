@@ -119,6 +119,28 @@ fn last_network_status(client: &TestClient) -> Option<&NetworkStatus> {
     })
 }
 
+/// `pair` prints the code before its wait reaches the server, so a device can use the code
+/// first; the wait then answers with that device, not an expired code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_after_the_device_paired_answers_with_it() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let port = listen(&server, &mut client, THIS_NETWORK).await;
+    let offer = create_pairing(&mut client).await;
+    let paired = connect_app(port, None, pair(&offer.code))
+        .await
+        .expect("the code lets it in");
+    let waiter = send(&mut client, NetworkRequest::WaitForPairing(offer.id)).await;
+    match response(&mut client, waiter).await {
+        Ok(Response::Network(NetworkResponse::Paired(device))) => {
+            assert_eq!(device.id, paired.device);
+        }
+        response => panic!("unexpected response: {response:?}"),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn apps_pair_by_code_once_over_tls_and_pin_the_certificate() {
     let Some(server) = TestServer::start() else {

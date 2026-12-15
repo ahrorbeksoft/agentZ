@@ -158,6 +158,9 @@ struct State {
     /// Requests waiting for each offer to be used
     /// ([`agentz_protocol::network::NetworkRequest::WaitForPairing`]).
     pairing_waiters: HashMap<u64, Vec<(ClientId, u64)>>,
+    /// The devices that used an offer before anyone waited for it: `pair` prints the code
+    /// before its wait reaches the server, and a quick device can come in between.
+    paired_unwatched: HashMap<u64, agentz_protocol::network::Device>,
     /// The clients showing Settings › Sharing.
     watchers: HashSet<ClientId>,
     /// Something they show changed since they were last sent it.
@@ -221,6 +224,7 @@ impl Network {
                     connections: HashMap::new(),
                     next_connection: 0,
                     pairing_waiters: HashMap::new(),
+                    paired_unwatched: HashMap::new(),
                     watchers: HashSet::new(),
                     changed: false,
                     status_sent: None,
@@ -589,6 +593,15 @@ impl Network {
     /// Answers the request once a device uses the offer, or it expires.
     pub(crate) fn wait_for_pairing(&self, offer: u64, client: ClientId, id: u64) -> Result<()> {
         let mut state = self.inner.state.lock();
+        if let Some(device) = state.paired_unwatched.remove(&offer) {
+            drop(state);
+            self.respond(
+                client,
+                id,
+                Ok(Response::Network(NetworkResponse::Paired(device))),
+            );
+            return Ok(());
+        }
         if !state.offers.is_open(offer) {
             bail!("The code expired.");
         }
@@ -667,6 +680,9 @@ impl Network {
                         .map_err(|error| format!("{error:#}"))?;
                     log::info!("paired {} ({})", device.name, kind.label());
                     let waiters = state.pairing_waiters.remove(&offer).unwrap_or_default();
+                    if waiters.is_empty() {
+                        state.paired_unwatched.insert(offer, device.clone());
+                    }
                     drop(state);
                     for (client, id) in waiters {
                         self.respond(
