@@ -126,7 +126,7 @@ fn a_terminal_in_a_tab_not_shown_stops_streaming_until_shown(cx: &mut TestAppCon
     assert!(!shown.read_with(cx, |terminal, _| terminal.is_streaming()));
     assert_eq!(*subscribed.borrow(), vec![TerminalKey::Pane(PaneId(20))]);
 
-    // Behind the Agents view, none streams.
+    // Behind the Threads view, none streams.
     view.update_in(cx, |view, window, cx| view.set_visible(false, window, cx));
     cx.run_until_parked();
     assert!(!hidden.read_with(cx, |terminal, _| terminal.is_streaming()));

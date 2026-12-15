@@ -43,7 +43,7 @@ pub fn render_secret_outcome(
         SecretStatus::Pending => return None,
         SecretStatus::Saved { deleted_at } => (
             IconName::Check,
-            Color::Accent,
+            Color::Success,
             format!("Saved · kept until {}", kept_until(*deleted_at, now)),
             true,
         ),

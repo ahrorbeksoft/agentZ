@@ -78,6 +78,7 @@ mod terminal_thread_view;
 mod terminal_view;
 mod text_size;
 mod theme_colors;
+mod themed_prompt;
 mod thread_entity;
 mod thread_find;
 mod thread_inspector;
@@ -381,6 +382,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             pair_modal::init(cx);
             user_account_modal::init(cx);
             confirm_dialog::init(cx);
+            themed_prompt::init(cx);
             shortcut_sheet::init(cx);
             command_palette::init(cx);
             go_to_picker::init(cx);

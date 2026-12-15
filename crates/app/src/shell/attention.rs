@@ -14,7 +14,7 @@ use crate::spaces_view::PaneKey;
 use crate::{sound, spaces_view};
 
 impl Shell {
-    /// The Agents view's threads waiting on the user, and the most urgent of their states.
+    /// The Threads view's threads waiting on the user, and the most urgent of their states.
     pub(super) fn waiting_threads(&self, cx: &App) -> (usize, Option<ThreadStatus>) {
         let machines = self.machines.read(cx);
         let statuses: Vec<ThreadStatus> = machines

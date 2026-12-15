@@ -7,6 +7,7 @@ use agentz_protocol::setup::{Activity, SettingsPlace};
 use projects::ThreadId;
 
 use super::*;
+use crate::settings_page::activity::activity_details;
 
 fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) -> Activity {
     Activity {
@@ -14,11 +15,11 @@ fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) 
         at: SystemTime::UNIX_EPOCH + Duration::from_secs(at_secs),
         thread_id: ThreadId(4),
         thread_title: "Set up the agents".into(),
-        agent: "Mock".into(),
+        agent: "mock".into(),
         tool: "agentz_skill_create".into(),
         summary: summary.into(),
         allowed: false,
-        machine: "this-mac".into(),
+        machine: "test-host".into(),
         place,
     }
 }
@@ -35,6 +36,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         );
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
+            client.set_hostname_for_test("test-host");
             client.answer_for_test(|request| match request {
                 Request::Activity { .. } => Some(Response::Activity(vec![
                     activity(
@@ -47,6 +49,24 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
                 ])),
                 _ => None,
             });
+        });
+        let registry = client.read(cx).registry().clone();
+        registry.update(cx, |registry, cx| {
+            registry.set_snapshot(
+                RegistrySnapshot {
+                    agents: vec![listing(
+                        "mock",
+                        "Mock",
+                        InstallState::Installed {
+                            version: "2.0.0".into(),
+                            update_available: false,
+                        },
+                    )],
+                    is_fetching: false,
+                    fetch_error: None,
+                },
+                cx,
+            )
         });
         crate::machines::init_for_test(vec![client], cx);
     });
@@ -65,6 +85,20 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         cx.debug_bounds("activity-open-local-2").is_none(),
         "a change with no setting links nowhere"
     );
+    let details = cx.update(|_, cx| {
+        let machines = crate::machines::Machines::global(cx);
+        let machines = machines.read(cx);
+        let change = activity(1, 100, "Created the skill \"review\"", None);
+        activity_details(
+            machines,
+            MachineId::Local,
+            &change,
+            "This Mac",
+            SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+            cx,
+        )
+    });
+    assert_eq!(details, "Set up the agents · Mock · This Mac · now");
 
     let open = cx
         .debug_bounds("activity-open-local-1")

@@ -422,7 +422,7 @@ pub struct AgentView {
     /// In a workspace pane, the pane's header shows the title and the agent options, so the
     /// thread doesn't stack a second header under it. There it has no terminal drawer, as
     /// the workspace has shells beside it, and no changes, which the shell shows only beside
-    /// the Agents view's thread.
+    /// the Threads view's thread.
     is_in_pane: bool,
     in_mobile_shell: bool,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).

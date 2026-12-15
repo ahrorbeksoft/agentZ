@@ -244,7 +244,7 @@ pub(super) fn render_row(
         None,
         description.into(),
         None,
-        control,
+        Some(control),
         cx,
     )
 }
@@ -269,7 +269,7 @@ pub(super) fn render_row_with_status(
         None,
         description.into(),
         status,
-        control,
+        Some(control),
         cx,
     )
 }
@@ -288,7 +288,7 @@ pub(super) fn render_row_with_details(
         None,
         description.into(),
         details,
-        control,
+        Some(control),
         cx,
     )
 }
@@ -308,7 +308,26 @@ pub(super) fn render_row_with_reset(
         reset,
         description.into(),
         None,
-        control,
+        Some(control),
+        cx,
+    )
+}
+
+/// A row whose control is too wide to sit beside its words takes a line of its own under them.
+pub(super) fn render_stacked_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: AnyElement,
+    reset: Option<ResetToDefault>,
+    cx: &App,
+) -> AnyElement {
+    render_row_layout(
+        title.into(),
+        None,
+        reset,
+        description.into(),
+        Some(div().pt_1p5().child(control).into_any_element()),
+        None,
         cx,
     )
 }
@@ -327,7 +346,7 @@ pub(super) fn render_row_with_note(
         None,
         description.into(),
         None,
-        control,
+        Some(control),
         cx,
     )
 }
@@ -341,7 +360,7 @@ fn render_row_layout(
     reset: Option<ResetToDefault>,
     description: SharedString,
     status: Option<AnyElement>,
-    control: AnyElement,
+    control: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     let reset = reset.map(|reset| {
@@ -390,7 +409,7 @@ fn render_row_layout(
                 })
                 .children(status),
         )
-        .child(div().flex_none().child(control))
+        .children(control.map(|control| div().flex_none().child(control)))
         .into_any_element();
     searchable(&title, &description, row, cx)
 }

@@ -49,8 +49,8 @@ impl KeepRunning {
     pub fn problem(&self, machine: Option<&str>) -> Option<SharedString> {
         let problem = self.status.as_ref()?.problems.first()?;
         let fix = problem.fix.as_ref().map(|fix| match machine {
-            Some(machine) => format!(" Run `{fix}` on {machine}."),
-            None => format!(" Run `{fix}`."),
+            Some(machine) => format!(" Run {fix} on {machine}."),
+            None => format!(" Run {fix}."),
         });
         Some(format!("{}{}", problem.text, fix.unwrap_or_default()).into())
     }
@@ -131,7 +131,7 @@ fn spawn<T: Send + 'static>(
     {
         drop(work);
         Task::ready(Err(anyhow::anyhow!(
-            "Keep running is set from the machine itself (`agentz-server service install`)"
+            "Keep running is set from the machine itself (agentz-server service install)"
         )))
     }
     #[cfg(not(target_family = "wasm"))]
@@ -155,7 +155,7 @@ async fn run(host: &ServiceHost, arguments: &str) -> Result<String> {
             .with_context(|| format!("running {}", binary.display()))?;
             if !output.status.success() {
                 bail!(
-                    "`agentz-server service {arguments}` failed: {}",
+                    "agentz-server service {arguments} failed: {}",
                     String::from_utf8_lossy(&output.stderr).trim()
                 );
             }
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(keep_running.running_line(), None);
         assert_eq!(
             keep_running.problem(Some("devbox1")).as_deref(),
-            Some("Lingering is off. Run `sudo loginctl enable-linger root` on devbox1.")
+            Some("Lingering is off. Run sudo loginctl enable-linger root on devbox1.")
         );
 
         keep_running.changing_to = Some(false);

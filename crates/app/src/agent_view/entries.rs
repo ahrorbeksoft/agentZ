@@ -168,13 +168,21 @@ impl AgentView {
             .iter()
             .map(|card| card.entry)
             .collect();
-        // A call a sign-in card waits on keeps its own row, as an answered question's does.
+        // A call a sign-in or secret card waits on keeps its own row, as an answered
+        // question's does.
         let waiting_calls: HashSet<&str> = thread
             .state
             .mcp_sign_in_cards
             .iter()
             .filter(|card| card.waiting)
             .filter_map(|card| card.requested_by.as_deref())
+            .chain(
+                thread
+                    .secret_requests()
+                    .iter()
+                    .filter(|request| request.is_pending())
+                    .filter_map(|request| request.tool_call_id.as_ref().map(|id| id.0.as_ref())),
+            )
             .collect();
         let entries = thread.entries();
         let steers = thread.steered_messages();
@@ -207,12 +215,16 @@ impl AgentView {
         if thread.is_working() {
             thread.state.permission_requests.is_empty()
                 && !thread.is_compacting()
-                // A waiting sign-in card stands in for it.
+                // A waiting sign-in or secret card stands in for it.
                 && !thread
                     .state
                     .mcp_sign_in_cards
                     .iter()
                     .any(|card| card.waiting)
+                && !thread
+                    .secret_requests()
+                    .iter()
+                    .any(|request| request.is_pending())
         } else {
             self.subthreads_at_work(cx).is_some()
         }

@@ -17,8 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::skills::{
-    MAX_FOLDER_SIZE, MAX_SKILL_FILE_SIZE, SKILL_FILE_NAME, SkillFile, SkillSource, SkillUpdate,
-    parse_frontmatter,
+    MAX_FOLDER_SIZE, SKILL_FILE_NAME, SkillFile, SkillSource, SkillUpdate, parse_frontmatter,
 };
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
@@ -421,7 +420,8 @@ impl Fetch {
         }
         let mut skills = Vec::new();
         for (dir, sha) in dirs {
-            let content = self.cat_blob(&sha, MAX_SKILL_FILE_SIZE).await?;
+            // Read enough to refuse the file at the size limit instead of failing the whole listing.
+            let content = self.cat_blob(&sha, MAX_FILE_READ as usize).await?;
             let text = String::from_utf8(content).context("reading SKILL.md")?;
             match parse_frontmatter(&text) {
                 Ok(frontmatter) => skills.push((dir, frontmatter.name, frontmatter.description)),

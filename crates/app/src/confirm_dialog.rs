@@ -329,7 +329,7 @@ impl ConfirmRequest {
             title: "Couldn't hand over to the new server".into(),
             message: message.into(),
             detail: Some(error.into()),
-            confirm_label: "Restart Server…".into(),
+            confirm_label: "Restart Server".into(),
             cancel_label: "Keep Running".into(),
             on_confirm: Rc::new(on_confirm),
             check: None,

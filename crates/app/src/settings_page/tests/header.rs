@@ -75,6 +75,15 @@ fn the_header_bar_lines_up_with_the_nav(cx: &mut TestAppContext) {
     assert!(bounds("settings-nav-general", cx).top() > nav_top.bottom());
 }
 
+/// When the nav is taller than the window it scrolls rather than squeezing its rows.
+#[gpui::test]
+fn an_overflowing_nav_keeps_its_rows_their_height(cx: &mut TestAppContext) {
+    let (_page, cx) = page_with_an_agent(cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(420.)));
+    cx.run_until_parked();
+    assert_eq!(bounds("settings-nav-general", cx).size.height, px(32.));
+}
+
 /// The bar stays put while the page scrolls under it.
 #[gpui::test]
 fn the_header_stays_while_the_page_scrolls(cx: &mut TestAppContext) {

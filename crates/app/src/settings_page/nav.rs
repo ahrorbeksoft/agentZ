@@ -285,6 +285,7 @@ impl SettingsPage {
         let full_text = colors.text;
         let label: SharedString = label.into();
         h_flex()
+            .flex_none()
             .id(id.clone())
             .group(id.clone())
             .debug_selector({
@@ -341,6 +342,7 @@ impl SettingsPage {
 /// sidebar's shelves.
 fn render_nav_heading(title: &'static str) -> AnyElement {
     div()
+        .flex_none()
         .px_2()
         .pt_3()
         .pb_1()

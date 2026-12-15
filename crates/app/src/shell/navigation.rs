@@ -1,4 +1,4 @@
-//! What the main area shows: opening and starting threads, the Agents and Workspaces tabs,
+//! What the main area shows: opening and starting threads, the Threads and Workspaces tabs,
 //! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
 //! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧], the keys shown while ⌘ is held, and
 //! Escape clearing the selected cards.
@@ -562,7 +562,7 @@ impl Shell {
         }
     }
 
-    /// Holding ⌘ shows the cards' keys in the Agents view, unless a terminal has the keys:
+    /// Holding ⌘ shows the cards' keys in the Threads view, unless a terminal has the keys:
     /// holding a modifier is routine there (t3code's `shouldShowThreadJumpHintsForModifiers`).
     pub(super) fn modifiers_changed(
         &mut self,

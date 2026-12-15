@@ -1,5 +1,5 @@
 //! New threads and drafts: New Thread and New Chat, the project a draft opens in, reusing the
-//! open draft, and the draft that opens once the Agents view has no thread to show (t3code's
+//! open draft, and the draft that opens once the Threads view has no thread to show (t3code's
 //! index route).
 
 use std::path::PathBuf;
@@ -228,7 +228,7 @@ impl Shell {
         self.show_draft_when_made(project.machine, created, None, window, cx);
     }
 
-    /// Opens the pending draft once the Agents view shows no thread and one can start: the
+    /// Opens the pending draft once the Threads view shows no thread and one can start: the
     /// session has arrived, there's a project, and its machine has an agent. Until then it
     /// waits, so the first project, or the first agent installed, opens it.
     pub(super) fn open_pending_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {

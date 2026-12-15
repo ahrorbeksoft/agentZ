@@ -6,7 +6,8 @@
 //! 12 A, which the user took in place of 12 B's almost-the-whole-window: "they're so big").
 
 use gpui::{
-    AnyElement, BoxShadow, Context, Entity, Focusable as _, MouseButton, Size, Window, size,
+    AnyElement, BoxShadow, Context, Decorations, Entity, Focusable as _, MouseButton, Size, Window,
+    size,
 };
 use ui::prelude::*;
 
@@ -15,6 +16,7 @@ use super::title_bar::TITLE_BAR_HEIGHT;
 use crate::settings_page::SETTINGS_CORNER_RADIUS;
 use crate::stats_view::{StatsView, StatsViewEvent};
 use crate::usage_view::{UsageView, UsageViewEvent};
+use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{OpenStats, OpenUsage};
 
 /// The least a sheet keeps from the window's edges (and from the title bar).
@@ -23,6 +25,8 @@ pub(super) const SHEET_INSET: Pixels = px(24.);
 const SHEET_SHARE: f32 = 0.85;
 pub(super) const SHEET_MIN: Size<Pixels> = size(px(860.), px(580.));
 pub(super) const SHEET_MAX: Size<Pixels> = size(px(1020.), px(820.));
+/// How much the window, title bar included, dims under a sheet.
+const SHEET_DIM: f32 = 0.45;
 
 /// A sheet's size in the space under the title bar: its share of it between [`SHEET_MIN`] and
 /// [`SHEET_MAX`], never closer than [`SHEET_INSET`] to the edges.
@@ -75,6 +79,29 @@ impl Shell {
         self.settings_page.is_some() || self.usage_sheet.is_some()
     }
 
+    /// The title bar's share of the dim under a sheet. It doesn't take the mouse: the title
+    /// bar under it still drags the window and its window buttons still work.
+    pub(super) fn render_title_bar_dim(&self, window: &Window) -> Option<AnyElement> {
+        if crate::responsive::is_phone(window) {
+            return None;
+        }
+        Some(
+            div()
+                .debug_selector(|| "sheet-title-bar-dim".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(TITLE_BAR_HEIGHT)
+                .bg(gpui::black().opacity(SHEET_DIM))
+                .map(|dim| match window_decorations::frame(window) {
+                    Decorations::Client { tiling } => dim.rounded_top_corners(tiling),
+                    Decorations::Server => dim,
+                })
+                .into_any_element(),
+        )
+    }
+
     /// The sheet shown, `name` naming its elements in tests (`settings-sheet`, `usage-sheet`):
     /// centered under the title bar, [`sheet_size`] for the window.
     pub(super) fn render_sheet(
@@ -123,7 +150,7 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::black().opacity(0.45))
+            .bg(gpui::black().opacity(SHEET_DIM))
             // As the modal layer: nothing under it gets the mouse, and pressing on it closes.
             .occlude()
             .on_mouse_down(

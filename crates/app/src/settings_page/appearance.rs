@@ -7,7 +7,9 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
 use super::SettingsPage;
 use super::defaults::reset_app_setting;
-use super::rows::{StepperButton, render_row_with_reset, render_section, render_stepper};
+use super::rows::{
+    StepperButton, render_row_with_reset, render_section, render_stacked_row, render_stepper,
+};
 use crate::app_settings::ThemeMode;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::text_size;
@@ -160,17 +162,42 @@ impl SettingsPage {
                 )
                 .into_any_element()
         };
+        let dark_surfaces: Vec<_> = CURATED_SURFACES
+            .iter()
+            .filter(|surface| surface.appearance == Appearance::Dark)
+            .collect();
+        let light_surfaces: Vec<_> = CURATED_SURFACES
+            .iter()
+            .filter(|surface| surface.appearance == Appearance::Light)
+            .collect();
+        // A bare placeholder freezes at its minimum width in the flex row; the card's
+        // horizontal frame makes every column flex from the same basis.
+        let placeholder = || {
+            std::iter::repeat_with(|| {
+                div()
+                    .flex_1()
+                    .min_w(px(140.))
+                    .px_3()
+                    .border_2()
+                    .border_color(gpui::transparent_black())
+                    .into_any_element()
+            })
+        };
         let dark_cards = h_flex().gap_2p5().flex_wrap().children(
-            CURATED_SURFACES
+            dark_surfaces
                 .iter()
-                .filter(|s| s.appearance == Appearance::Dark)
-                .map(|swatch| render_surface_card(swatch, swatch.name == active_dark)),
+                .map(|swatch| render_surface_card(swatch, swatch.name == active_dark))
+                .chain(
+                    placeholder().take(light_surfaces.len().saturating_sub(dark_surfaces.len())),
+                ),
         );
         let light_cards = h_flex().gap_2p5().flex_wrap().children(
-            CURATED_SURFACES
+            light_surfaces
                 .iter()
-                .filter(|s| s.appearance == Appearance::Light)
-                .map(|swatch| render_surface_card(swatch, swatch.name == active_light)),
+                .map(|swatch| render_surface_card(swatch, swatch.name == active_light))
+                .chain(
+                    placeholder().take(dark_surfaces.len().saturating_sub(light_surfaces.len())),
+                ),
         );
         let accent_pills = h_flex()
             .gap_2()
@@ -254,7 +281,7 @@ impl SettingsPage {
                     )
                     .child(light_cards)
                     .into_any_element(),
-                render_row_with_reset(
+                render_stacked_row(
                     "Accent color",
                     "Personalize active indicators and buttons without changing surface contrast.",
                     accent_pills.into_any_element(),

@@ -318,7 +318,7 @@ impl SpacesView {
             0 => (
                 format!("Close “{}”?", space.label()),
                 format!(
-                    "{} Its threads stay in Agents.",
+                    "{} Its threads stay in the Threads list.",
                     still_running(&running, "it")
                 ),
             ),
@@ -361,7 +361,7 @@ impl SpacesView {
 
 /// What a terminal pane runs in front of its shell, named as its header names it: a server,
 /// say, or an agent CLI, even one waiting at its prompt. An idle shell has nothing to lose,
-/// and a thread's pane leaves the thread in Agents.
+/// and a thread's pane leaves the thread in Threads.
 fn running_program(pane: &Pane) -> Option<String> {
     let PaneContent::Terminal(terminal) = &pane.content else {
         return None;

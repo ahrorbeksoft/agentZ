@@ -215,6 +215,40 @@ async fn github_skills_are_listed_by_repo_folder_url_and_ref() {
     assert_eq!(scoped.skills[0].name, "pdf");
 }
 
+/// A SKILL.md over Zed's size limit is left out without failing the repository's other skills.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_github_skill_does_not_fail_the_listing() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let repo = make_repo(data_dir.path(), "anthropics/skills").await;
+    let oversized = format!(
+        "---\nname: huge\ndescription: Too big.\n---\n{}",
+        "padding\n".repeat(20 * 1024)
+    );
+    commit(
+        &repo,
+        &[
+            ("skills/pdf/SKILL.md", &skill_md("pdf", "Make PDFs.")),
+            ("skills/huge/SKILL.md", &oversized),
+        ],
+    )
+    .await;
+    let Some(_server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
+    else {
+        return;
+    };
+    let mut client = _server.connect().await;
+
+    let listed = list(&mut client, "anthropics/skills").await;
+    assert_eq!(
+        listed
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect::<Vec<_>>(),
+        ["pdf"]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn github_skills_reject_what_isnt_a_repository() {
     let Some(_server) = TestServer::start() else {

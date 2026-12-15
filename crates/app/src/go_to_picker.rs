@@ -1,4 +1,4 @@
-//! Cmd-P: go to a workspace, a tab or a pane, or a thread in Agents, as herdr's Go To picker
+//! Cmd-P: go to a workspace, a tab or a pane, or a thread in Threads, as herdr's Go To picker
 //! does. The view on screen's places come first; typing filters them by name or by where
 //! they are, and searches what the threads said (`messages`), listed under them.
 
@@ -67,7 +67,7 @@ pub struct PlaceEntry {
     pub section: SharedString,
 }
 
-/// The Agents view's threads, as its sidebar lists them, then the chats among them.
+/// The Threads view's threads, as its sidebar lists them, then the chats among them.
 pub fn thread_places(cx: &App) -> Vec<PlaceEntry> {
     let machines = Machines::global(cx);
     let machines = machines.read(cx);

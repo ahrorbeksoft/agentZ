@@ -21,7 +21,7 @@ use crate::{OpenSettings, OpenUsage};
 /// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
 /// labels): a 44 px row with Settings and Usage as 32 px buttons, each with its icon and name.
 /// Usage opens the sheet whose "Limits | Activity & Cost" switch has Stats. `id` tells the
-/// Agents and Workspaces sidebars' apart.
+/// Threads and Workspaces sidebars' apart.
 pub fn render_sidebar_foot(id: &'static str, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
     let hover = colors.ghost_element_hover;

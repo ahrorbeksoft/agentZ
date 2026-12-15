@@ -484,7 +484,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(titles(&sheet, cx), ["Terminal", "Workspaces", "General"]);
         assert!(cx.debug_bounds("shortcut-Find").is_some());
-        // Cmd-D splits here; the Agents view's Cmd-D for changes doesn't apply.
+        // Cmd-D splits here; the Threads view's Cmd-D for changes doesn't apply.
         let all = labels(&sheet, cx);
         assert!(all.contains(&"Split Right"));
         assert!(!all.contains(&"Toggle Changes"));

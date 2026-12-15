@@ -160,7 +160,7 @@ impl SpacesView {
                             .py_1()
                             .gap_0p5()
                             .children(rows)
-                            // As the Agents view's "No projects yet", with the button Zed's
+                            // As the Threads view's "No projects yet", with the button Zed's
                             // threads sidebar has.
                             .when(!has_spaces, |list| {
                                 list.child(
@@ -213,7 +213,7 @@ impl SpacesView {
                     this.search.update(cx, |search, cx| search.set_text("", cx));
                 }
             }))
-            // Level with the tab bar beside it, and with the Agents view's search.
+            // Level with the tab bar beside it, and with the Threads view's search.
             .h(TOOLBAR_HEIGHT)
             .flex_none()
             .pl_3()

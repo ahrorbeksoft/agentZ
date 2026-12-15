@@ -440,8 +440,8 @@ pub fn quiet_fills(theme: Arc<Theme>, cx: &mut App) -> Arc<Theme> {
     apply_surface_and_accent(theme, AccentColor::Blue, cx)
 }
 
-/// Applies `accent` onto a curated theme's interactive tokens while leaving surfaces and
-/// readability contrast untouched.
+/// Applies `accent` onto a curated theme's interactive tokens, tinted fills included, while
+/// leaving surfaces and readability contrast untouched.
 fn with_accent(theme: &Theme, accent: AccentColor) -> Theme {
     let mut theme = theme.clone();
     let color = accent.accent_hsla(theme.appearance);
@@ -454,6 +454,8 @@ fn with_accent(theme: &Theme, accent: AccentColor) -> Theme {
     colors.pane_focused_border = color;
     colors.link_text_hover = color;
     colors.drop_target_background = color.opacity(0.16);
+    theme.styles.status.info_background = color.opacity(0.16);
+    theme.styles.status.info_border = color;
     if let Some(player) = theme.styles.player.0.first_mut() {
         player.cursor = color;
         player.background = color;
@@ -643,6 +645,22 @@ mod tests {
                     );
                 }
             }
+        });
+    }
+
+    #[gpui::test]
+    fn an_accents_tinted_fills_follow_it(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let base = theme::ThemeRegistry::global(cx)
+                .get("Neutral Dark")
+                .expect("a curated theme");
+            let original_info = base.styles.status.info;
+            let themed = apply_surface_and_accent(base, AccentColor::Terracotta, cx);
+            let accent = AccentColor::Terracotta.accent_hsla(theme::Appearance::Dark);
+            assert_eq!(themed.styles.status.info_background, accent.opacity(0.16));
+            assert_eq!(themed.styles.status.info_border, accent);
+            assert_eq!(themed.styles.status.info, original_info);
         });
     }
 

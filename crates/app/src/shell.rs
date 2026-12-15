@@ -84,7 +84,7 @@ enum MainView {
     Workspaces,
 }
 
-/// The project a draft opens in when the Agents view has no thread to show.
+/// The project a draft opens in when the Threads view has no thread to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DraftLanding {
     /// That of the sidebar's first thread.
@@ -186,7 +186,7 @@ pub struct Shell {
     spaces_view: Entity<SpacesView>,
     update_button: Entity<crate::updates::UpdateButton>,
     /// A draft New Thread is making, so another press doesn't make a second, and whether it
-    /// belongs to a Workspaces pane (so opening a thread in Agents view cancels only Agents drafts).
+    /// belongs to a Workspaces pane (so opening a thread in Threads view cancels only Threads drafts).
     _starting_draft: Option<(bool, Task<()>)>,
     switcher_handle: PopoverMenuHandle<ProjectSwitcher>,
     artifacts_handle: PopoverMenuHandle<ArtifactsList>,
@@ -218,7 +218,7 @@ pub struct Shell {
     active_thread: Option<ThreadKey>,
     /// The active thread's project, kept for after the thread is deleted.
     active_project: Option<ProjectKey>,
-    /// A draft to open once the Agents view has no thread to show and one can start, as
+    /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
     /// How each thread's changes were left: shown beside it or not, and how wide, so opening
@@ -516,12 +516,12 @@ impl Shell {
             .cloned()
     }
 
-    /// Whether the Agents view's thread area is on screen, rather than Workspaces or a sheet.
+    /// Whether the Threads view's thread area is on screen, rather than Workspaces or a sheet.
     fn shows_agents(&self) -> bool {
         self.view == MainView::Agents && !self.has_sheet()
     }
 
-    /// The Agents view with no thread open. Before the first project, Zed's Welcome page.
+    /// The Threads view with no thread open. Before the first project, Zed's Welcome page.
     /// Otherwise a draft is opening, as t3code's index route opens one, so nothing shows
     /// meanwhile; with no agent to start it in, what to do.
     fn render_no_thread(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -704,7 +704,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_usage))
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
-            // The Agents view's title bar and thread, which Workspaces doesn't show, so the
+            // The Threads view's title bar and thread, which Workspaces doesn't show, so the
             // command palette leaves them out there.
             .when(self.view == MainView::Agents, |shell| {
                 shell
@@ -950,7 +950,9 @@ impl Render for Shell {
                 )
             })
             .when_some(sheet, |shell, (name, sheet)| {
-                shell.child(self.render_sheet(name, sheet, window, cx))
+                shell
+                    .children(self.render_title_bar_dim(window))
+                    .child(self.render_sheet(name, sheet, window, cx))
             })
             .when_some(
                 self.new_thread_modal

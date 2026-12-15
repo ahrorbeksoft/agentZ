@@ -10,8 +10,7 @@ use super::*;
 
 /// A failed handoff leaves the old server running its terminals and agents (herdr's failed
 /// live handoff): the app asks at once whether to restart it, saying what it still runs and
-/// why it couldn't hand over, and restarts only once asked to, through Restart Server…'s own
-/// confirmation.
+/// why it couldn't hand over, and Restart Server does so directly.
 #[gpui::test]
 fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
@@ -75,20 +74,16 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
         )
     );
     assert!(request.detail.is_some(), "the error is shown");
-    assert_eq!(request.confirm_label.as_ref(), "Restart Server…");
+    assert_eq!(request.confirm_label.as_ref(), "Restart Server");
     assert_eq!(request.cancel_label.as_ref(), "Keep Running");
     // Keep Running only closes the dialog.
     assert_eq!(shutdowns(cx), 0);
 
-    // Restart Server… asks first, and restarting stops the server, which the app starts
-    // again from the binary installed now.
+    // Restart Server restarts it directly, which the app starts again from the binary
+    // installed now.
     cx.update(|window, cx| (request.on_confirm)(window, cx));
     cx.run_until_parked();
-    let (title, _) = cx.pending_prompt().expect("restarting asks first");
-    assert_eq!(title, "Restart the background server?");
-    assert_eq!(shutdowns(cx), 0);
-    cx.simulate_prompt_answer("Restart");
-    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
     assert_eq!(shutdowns(cx), 1);
 }
 

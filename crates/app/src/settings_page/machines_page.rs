@@ -4,7 +4,6 @@
 
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
-use util::ResultExt as _;
 
 use agentz_client::routes::{Route, RouteKind};
 
@@ -125,16 +124,12 @@ impl SettingsPage {
                             client.running_terminals(cx).len(),
                         )
                     };
-                    let page = cx.weak_entity();
                     let request = ConfirmRequest::restart_after_failed_handoff(
                         message,
                         format!("{error:#}"),
-                        move |window, cx| {
-                            let client = client.clone();
-                            page.update(cx, |page, cx| {
-                                page.confirm_restart_server(client, window, cx)
-                            })
-                            .log_err();
+                        move |_, cx| {
+                            // The app starts the server again when the connection drops.
+                            client.read(cx).restart_server(cx);
                         },
                     );
                     cx.emit(SettingsPageEvent::Confirm(request));

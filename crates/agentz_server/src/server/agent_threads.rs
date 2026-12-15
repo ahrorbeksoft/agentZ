@@ -1,5 +1,5 @@
 //! Threads' agents: started when a thread is first used, changed through their connection,
-//! moved between the Workspaces view and the Agents list, and deleted with what they kept.
+//! moved between the Workspaces view and the Threads list, and deleted with what they kept.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ impl Server {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         anyhow::ensure!(
             thread.in_workspaces(),
-            "the thread is already in the Agents list"
+            "the thread is already in the Threads list"
         );
         let folder = self
             .projects

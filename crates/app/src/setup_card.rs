@@ -250,7 +250,13 @@ impl Render for SetupCardView {
                     .px(px(14.))
                     .py(px(10.))
                     .gap_2()
-                    .child(Icon::new(icon).size(IconSize::Small).color(Color::Accent))
+                    .child(Icon::new(icon).size(IconSize::Small).color(
+                        if icon == IconName::Shield {
+                            Color::Warning
+                        } else {
+                            Color::Accent
+                        },
+                    ))
                     .child(
                         div().flex_1().min_w_0().child(
                             Label::new(title)
@@ -300,7 +306,11 @@ pub(crate) fn render_setup_outcome(card: &SetupCard, cx: &App) -> Option<AnyElem
                     IconName::Close
                 })
                 .size(IconSize::XSmall)
-                .color(Color::Muted),
+                .color(if went_ahead {
+                    Color::Success
+                } else {
+                    Color::Muted
+                }),
             )
             .child(div().min_w_0().truncate().child(outcome))
             .into_any_element(),

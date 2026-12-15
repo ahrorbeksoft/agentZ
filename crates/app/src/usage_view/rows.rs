@@ -420,7 +420,7 @@ fn render_window_card(
                 .h(METER_HEIGHT)
                 .rounded_full()
                 // The thread panel meters' track and fill.
-                .bg(colors.element_background)
+                .bg(crate::thread_inspector::rows::bar_track(cx))
                 .overflow_hidden()
                 .when(left > 0, |track| {
                     track.child(

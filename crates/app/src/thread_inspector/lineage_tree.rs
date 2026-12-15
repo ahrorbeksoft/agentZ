@@ -1,4 +1,4 @@
-//! The lineage's subthreads in Running and Previous agents groups, with the rows of
+//! The lineage's subthreads in Running, Queued and Previous agents groups, with the rows of
 //! t3code's `ThreadSubagentsPanel` (`SubagentRowLayout`; `design/composer-subthreads`,
 //! topic 7 A): the shown thread's own subthreads, each row its agent's logo (a dot while
 //! it runs), its title, its time or state and its latest line under it. Within a group, a
@@ -61,16 +61,11 @@ pub(super) struct TreeRow {
     card: SubthreadCard,
 }
 
-impl TreeRow {
-    pub(super) fn is_running(&self) -> bool {
-        self.state == LineageState::Running
-    }
-}
-
-/// The lineage's subthreads: the ones at work (running, then the queued among them) and the
-/// finished ones.
+/// The lineage's subthreads: the running ones, the queued ones in the order they'll start,
+/// and the finished ones.
 pub(super) struct SubthreadGroups {
     pub(super) running: Vec<TreeRow>,
+    pub(super) queued: Vec<TreeRow>,
     pub(super) previous: Vec<TreeRow>,
 }
 
@@ -215,21 +210,31 @@ impl ThreadInspector {
             .collect()
     }
 
-    /// The rows in their lineage groups. Running keeps the order they started, so
-    /// rows don't jump, with the queued ones after them in the order they'll start; Previous
-    /// agents is newest first. A child whose parent is in another group starts at the group's
-    /// top level.
+    /// The rows in their lineage groups. Running keeps the order they started, so rows don't
+    /// jump; Queued keeps the order the server starts them, each marked with its place; and
+    /// Previous agents is newest first. A child whose parent is in another group starts at the
+    /// group's top level.
     pub(super) fn subthread_groups(&self, cx: &mut Context<Self>) -> SubthreadGroups {
         let mut running = Vec::new();
+        let mut queued = Vec::new();
         let mut previous = Vec::new();
         for row in self.tree_rows(cx) {
             match row.state {
-                LineageState::Running | LineageState::Queued => running.push(row),
+                LineageState::Running => running.push(row),
+                LineageState::Queued => queued.push(row),
                 _ => previous.push(row),
             }
         }
+        let mut queued = arrange_forest(queued, compare_queued);
+        for (place, row) in queued.iter_mut().enumerate() {
+            row.trailing = Some(match place {
+                0 => "Next".to_string(),
+                place => format!("#{}", place + 1),
+            });
+        }
         SubthreadGroups {
             running: arrange_forest(running, compare_working),
+            queued,
             previous: arrange_forest(previous, compare_previous),
         }
     }
@@ -469,23 +474,16 @@ impl ThreadInspector {
     }
 }
 
-/// Running first, oldest start first so rows don't jump; then the queued in the order the
-/// server starts them (their delegation order).
+/// Oldest start first, so running rows don't jump.
 fn compare_working(a: &TreeRow, b: &TreeRow) -> Ordering {
-    let rank = |row: &TreeRow| match row.state {
-        LineageState::Running => 0,
-        LineageState::Queued => 1,
-        _ => 2,
-    };
-    rank(a).cmp(&rank(b)).then_with(|| {
-        if a.state == LineageState::Queued {
-            a.id.cmp(&b.id)
-        } else {
-            a.started_at
-                .cmp(&b.started_at)
-                .then_with(|| a.id.cmp(&b.id))
-        }
-    })
+    a.started_at
+        .cmp(&b.started_at)
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// The queued ones in the order the server starts them.
+fn compare_queued(a: &TreeRow, b: &TreeRow) -> Ordering {
+    a.id.cmp(&b.id)
 }
 
 /// The finished ones, newest first.

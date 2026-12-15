@@ -280,7 +280,7 @@ pub struct AppSettings {
     /// Appearance sets (`text_size`): everything else, code and terminals included, keeps its
     /// size relative to it.
     pub text_size: f32,
-    /// The sidebar was hidden with Cmd-B, in Agents and Workspaces alike.
+    /// The sidebar was hidden with Cmd-B, in Threads and Workspaces alike.
     pub is_sidebar_hidden: bool,
     /// Tabs saved with Save Layout…, which open in any workspace on any machine.
     pub saved_layouts: Vec<SavedLayout>,

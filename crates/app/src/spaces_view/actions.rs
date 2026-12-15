@@ -41,7 +41,7 @@ impl SpacesView {
         self.renaming = Some(target);
         let focus_handle = self.rename_input.focus_handle(cx);
         window.focus(&focus_handle, cx);
-        // Clicking elsewhere keeps the name, as in the Agents sidebar.
+        // Clicking elsewhere keeps the name, as in the Threads sidebar.
         self._rename_blur = Some(cx.on_blur(&focus_handle, window, |this, _, cx| {
             this.finish_renaming(true, cx)
         }));

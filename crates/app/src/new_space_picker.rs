@@ -448,15 +448,6 @@ impl Render for NewSpacePicker {
                         Label::new("↩ Open")
                             .size(LabelSize::Small)
                             .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(if cx.platform_info().is_mac() {
-                            "⌘↩ Open Another"
-                        } else {
-                            "Ctrl-↩ Open Another"
-                        })
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
                     ),
             )
     }

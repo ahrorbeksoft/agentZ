@@ -5,14 +5,15 @@
 
 use std::time::SystemTime;
 
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::setup::{Activity, SettingsPlace};
 use agentz_protocol::{Request, Response};
-use gpui::{AnyElement, Context, Subscription, Task, Window};
+use gpui::{AnyElement, App, Context, Subscription, Task, Window};
 use ui::prelude::*;
 
 use super::rows::render_section;
 use super::{Section, SettingsPage};
-use crate::machines::MachineId;
+use crate::machines::{MachineId, Machines};
 use crate::server_client::ServerClientEvent;
 use crate::sidebar::format_relative_time;
 
@@ -26,6 +27,72 @@ pub(super) struct ActivityPage {
     _read: Option<Task<()>>,
     /// Every machine's server, while the page is open, for its log's changes.
     _subscriptions: Vec<Subscription>,
+}
+
+/// The agent's name as the log machine's registry knows it, or the id the log has.
+fn activity_agent_name(
+    machines: &Machines,
+    machine: MachineId,
+    activity: &Activity,
+    cx: &App,
+) -> String {
+    machines
+        .client(machine, cx)
+        .and_then(|client| {
+            client
+                .read(cx)
+                .registry()
+                .read(cx)
+                .agent(&AgentId::new(activity.agent.clone()))
+                .map(|agent| agent.name().to_string())
+        })
+        .unwrap_or_else(|| activity.agent.clone())
+}
+
+/// The changed machine's label. The log names it by its own hostname for a local change and
+/// by a peer's name for a remote one; an empty name is the log machine itself.
+fn activity_machine_label(
+    machines: &Machines,
+    activity: &Activity,
+    log_label: &str,
+    cx: &App,
+) -> String {
+    if activity.machine.is_empty() {
+        return log_label.to_string();
+    }
+    machines
+        .clients()
+        .iter()
+        .find_map(|client| {
+            let client = client.read(cx);
+            (client.hostname() == Some(activity.machine.as_str())
+                || client.label().as_ref() == activity.machine)
+                .then(|| client.label().to_string())
+        })
+        .unwrap_or_else(|| activity.machine.clone())
+}
+
+/// The row's details line: thread, agent, machine, when and how it was allowed.
+pub(super) fn activity_details(
+    machines: &Machines,
+    machine: MachineId,
+    activity: &Activity,
+    log_label: &str,
+    now: SystemTime,
+    cx: &App,
+) -> String {
+    [
+        Some(activity.thread_title.clone()),
+        Some(activity_agent_name(machines, machine, activity, cx)),
+        Some(activity_machine_label(machines, activity, log_label, cx)),
+        Some(format_relative_time(activity.at, now)),
+        activity.allowed.then(|| "you allowed it".to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|detail| !detail.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 impl SettingsPage {
@@ -150,22 +217,8 @@ impl SettingsPage {
     ) -> AnyElement {
         let id = activity.id;
         let slug = machine.slug();
-        let details = [
-            Some(activity.thread_title.clone()),
-            Some(activity.agent.clone()),
-            Some(if activity.machine.is_empty() {
-                label.to_string()
-            } else {
-                activity.machine.clone()
-            }),
-            Some(format_relative_time(activity.at, now)),
-            activity.allowed.then(|| "you allowed it".to_string()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|detail| !detail.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let machines = self.machines.read(cx);
+        let details = activity_details(machines, machine, activity, label, now, cx);
         h_flex()
             .debug_selector(move || format!("activity-{slug}-{id}"))
             .px_4()
