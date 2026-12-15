@@ -595,6 +595,24 @@ fn the_text_size_stepper_steps_and_resets(cx: &mut TestAppContext) {
     assert_eq!(size(cx), text_size::MIN_TEXT_SIZE);
 }
 
+/// Dark and light surface cards take the same width, however many each row has.
+#[gpui::test]
+fn dark_and_light_surface_cards_share_their_width(cx: &mut TestAppContext) {
+    machines_with_copies(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Appearance, window, cx)
+    });
+    cx.run_until_parked();
+    let dark = cx
+        .debug_bounds("surface-neutral-dark")
+        .expect("the dark card");
+    let light = cx
+        .debug_bounds("surface-warm-paper")
+        .expect("the light card");
+    assert_eq!(light.size.width, dark.size.width);
+}
+
 /// Text size's description names its shortcuts with the key symbols the app's key bindings
 /// show, not "Cmd-+ and Cmd--".
 #[test]

@@ -225,7 +225,7 @@ impl SettingsPage {
         }
         rows.push(render_row_with_status(
             "Pair with a code",
-            "Pair a phone, browser, or computer with Pair a Device or `agentz-server pair`. \
+            "Pair a phone, browser, or computer with Pair a Device or agentz-server pair. \
              Devices on your Tailscale account or SSH connect automatically.",
             paired,
             gpui::Empty.into_any_element(),

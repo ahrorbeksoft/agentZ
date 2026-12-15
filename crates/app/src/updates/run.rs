@@ -431,24 +431,10 @@ fn ask_to_restart(
             )
         };
         let client = client.clone();
-        let request =
-            ConfirmRequest::restart_after_failed_handoff(message, error, move |window, cx| {
-                let answer = window.prompt(
-                    PromptLevel::Warning,
-                    "Restart the background server?",
-                    Some("Agents that are working now will stop."),
-                    &["Restart", "Cancel"],
-                    cx,
-                );
-                let client = client.clone();
-                cx.spawn(async move |cx| {
-                    if answer.await == Ok(0) {
-                        // The app starts the server again when the connection drops.
-                        cx.update(|cx| client.read(cx).restart_server(cx));
-                    }
-                })
-                .detach();
-            });
+        let request = ConfirmRequest::restart_after_failed_handoff(message, error, move |_, cx| {
+            // The app starts the server again when the connection drops.
+            client.read(cx).restart_server(cx);
+        });
         cx.emit(UpdatesEvent::HandOffFailed(request));
     })
     .log_err();

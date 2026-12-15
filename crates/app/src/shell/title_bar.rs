@@ -1,4 +1,4 @@
-//! The title bar agentZ draws itself: the traffic lights' room, the Agents and Workspaces
+//! The title bar agentZ draws itself: the traffic lights' room, the Threads and Workspaces
 //! tabs, the project switcher, the Artifacts button, Update and each machine's connection.
 
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
@@ -153,7 +153,7 @@ impl Shell {
         let view_tabs = ToggleButtonGroup::single_row(
             "main-view",
             [
-                view_tab("Agents", MainView::Agents),
+                view_tab("Threads", MainView::Agents),
                 view_tab("Workspaces", MainView::Workspaces),
             ],
         )
@@ -502,7 +502,7 @@ impl Shell {
 
         // Home / Workspaces two-row header (topic 3 B):
         // Row 1: project switcher + settings + avatar.
-        // Row 2: full-width Agents | Workspaces segmented control.
+        // Row 2: full-width Threads | Workspaces segmented control.
         let machines = self.machines.read(cx);
         let scope = machines.scope(cx);
         let scope_group = match &scope {
@@ -577,7 +577,7 @@ impl Shell {
         let segmented = ToggleButtonGroup::single_row(
             "mobile-main-view",
             [
-                view_tab("Agents", MainView::Agents),
+                view_tab("Threads", MainView::Agents),
                 view_tab("Workspaces", MainView::Workspaces),
             ],
         )

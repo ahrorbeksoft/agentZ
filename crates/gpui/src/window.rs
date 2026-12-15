@@ -4139,6 +4139,25 @@ impl Window {
         self.mouse_position
     }
 
+    /// Whether a hitbox whose visible bounds are exactly `bounds` is hovered in the frame on
+    /// screen. Unlike bounds alone, this counts a layer drawn over the element since.
+    pub(crate) fn is_hovered_within(&self, bounds: Bounds<Pixels>) -> bool {
+        let hit_test = self.rendered_frame.hit_test(self.mouse_position);
+        hit_test
+            .ids
+            .iter()
+            .take(hit_test.hover_hitbox_count)
+            .any(|id| {
+                self.rendered_frame
+                    .hitboxes
+                    .iter()
+                    .find(|hitbox| hitbox.id == *id)
+                    .is_some_and(|hitbox| {
+                        hitbox.bounds.intersect(&hitbox.content_mask.bounds) == bounds
+                    })
+            })
+    }
+
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
     /// events will be routed to listeners that check this hitbox's `is_hovered` status,
     /// regardless of actual hit testing. This enables drag operations that continue

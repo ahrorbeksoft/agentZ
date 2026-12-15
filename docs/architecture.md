@@ -576,8 +576,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 
 - **Window** (`shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
-  Project…), the Waiting button,
-  connection status, and Agents | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
+  Project…),
+  connection status, and Threads | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
   side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
   sidebar; the open thread; the
@@ -586,6 +586,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Themed prompts** (`themed_prompt.rs`; Zed's `ui_prompt`): where GPUI has no platform
+  alert (Linux, Windows and the web), `window.prompt` opens in the app's confirm-dialog
+  frame over a dimming backdrop: Enter takes the first answer and Escape its Cancel (or
+  the one answer of an OK alert), with nothing outside the dialog clickable through it.
+  macOS keeps its native alert.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
   search), then the Workspaces view's and the app's, filtered by command or key as you type.
@@ -595,11 +600,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Command palette** (`command_palette.rs`, Zed's): Cmd-Shift-P lists the actions that apply
   where it was opened (`Window::available_actions`, so only what's handled there: the
   Workspaces view registers Rename Tab, Close Workspace, New Worktree… only when they apply,
-  and the shell the Agents view's switcher, Changes and Terminal only there), named as Zed
+  and the shell the Threads view's switcher, Changes and Terminal only there), named as Zed
   names them ("workspaces: split right") with their keys. A list's and a text field's own
   keys (`menu`, `text_input`) are left out. The chosen one runs where the palette was opened.
 - **Go To** (`go_to_picker.rs`; `SpacesView::places`, `go_to_picker::thread_places`): Cmd-P
-  lists the workspaces, tabs and panes, and the Agents view's threads, with its chats after
+  lists the workspaces, tabs and panes, and the Threads view's threads, with its chats after
   them under Chats, the view on screen's first, filtered by name or where they are (a pane's workspace and tab). Choosing one shows
   it in its view and focuses it.
 - **Messages in Go To** (`go_to_picker/messages.rs`, `Request::SearchMessages`,
@@ -843,7 +848,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   key, then its snooze until it would have woken, which pinning ends; restoring it offers no
   undo of its own). An archived thread that was open opens again. Cmd-Z (Ctrl-Z on Linux,
   `sidebar::UndoThreadAction`, bound in `Shell && !Terminal`, so a terminal keeps it) does the
-  same while the notice shows in the Agents view, and is in the shortcut sheet ("Undo Archive,
+  same while the notice shows in the Threads view, and is in the shortcut sheet ("Undo Archive,
   Snooze or Unpin") and then the command palette. A text field keeps its own Cmd-Z, except
   right after the action, until another key is pressed (t3code's
   `threadUndoClaimsShortcut`): archiving the open thread puts the cursor in the new draft's
@@ -851,11 +856,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Switching threads from the keyboard** (`sidebar/switching.rs`, `Shell::{open_card,
   open_previous_card, open_next_card, modifiers_changed}` in `shell/navigation.rs`; t3code's
   `thread.jump.N`, `thread.previous`/`next` and jump hints, `design/next-ideas` topic 2 A): in
-  the Agents view, Cmd-1–Cmd-9 (Ctrl on Linux, `sidebar::OpenCard`) open the first nine cards
+  the Threads view, Cmd-1–Cmd-9 (Ctrl on Linux, `sidebar::OpenCard`) open the first nine cards
   in the sidebar's order (the cards of the list, the Working group's while it's open; not
   drafts or shelf rows), and Cmd-Shift-[ / Cmd-Shift-] (`PreviousThread`, `NextThread`) the
   card above or below the open one, none past either end, the first or last when the open
-  thread isn't a card. They're bound in `Shell` and registered only in the Agents view, so the
+  thread isn't a card. They're bound in `Shell` and registered only in the Threads view, so the
   Workspaces view keeps the same keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
   favorite model first when there's one with that number (`PickFavorite`), and pass the key on
   otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
@@ -938,7 +943,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (the icon of the project the folder is in, or a folder's; title; last activity), closed at
   first with its count and remembered by this Mac's server
   (`Request::ToggleWorkspacesExpanded`). Under a project, those whose folder is in it. They get
-  no card, mark or waiting count in the Agents view; their panes show what they do. The row
+  no card, mark or waiting count in the Threads view; their panes show what they do. The row
   menu is Rename, Move to Threads and Delete…: Move to Threads (`Request::MoveToAgents`) makes it
   a thread of the project its folder is in, still working there, and outside every project
   first asks "Add “~/docs” as a project?". Search finds them, and labels them and archived
@@ -956,8 +961,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   sheet; `design/composer-subthreads` topic 12 A, which the user took over 12 B's almost
   the whole window): Settings opens as a sheet centered over the window below the title bar,
   growing with it (`sheet_size`: 85% of it, between 980 × 620 and 1280 × 860, at least
-  `SHEET_INSET` from its edges), which it dims at 45%; the sidebar, the thread and its Changes
-  panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
+  `SHEET_INSET` from its edges), dimming the window and the title bar at 45%; the dim
+  intercepts nothing, so the title bar still drags the window and its controls work. The
+  sidebar, the thread and its Changes panel stay drawn behind it. Everything that opened Settings before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
@@ -968,7 +974,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
 - **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-panel` topic
-  8 A, t3code's `SidebarUtilityItem` with labels): the Agents and Workspaces sidebars end in a
+  8 A, t3code's `SidebarUtilityItem` with labels): the Threads and Workspaces sidebars end in a
   44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
   Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
   Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
@@ -1013,8 +1019,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
-  `UsageTone::hsla`, shared with the panel: green, amber at 15% or less or ahead of pace, red
-  at 10% or less; `Used up` a red pill), percentages and pace words in the same tier's color,
+  `UsageTone::hsla`, shared with the panel: the rows' text color while there's room, amber
+  at 15% or less or ahead of pace, red at 10% or less; `Used up` a red pill), percentages
+  and pace words in the same tier's color,
   and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
@@ -1298,11 +1305,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
   date). The fill is colored by pace (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and
   `meterState`): what's used so far, projected to the reset at the same rate. Landing with 10%
-  or more to spare is the accent; in the last 10% it's yellow, with "~4% spare" under the
-  reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or "runs out at the
-  reset" when it lands right there). There's no pace in the first 1% of the window (at least a
+  or more to spare is the rows' text color; in the last 10% it's yellow, with "~4% spare"
+  under the reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or
+  "runs out at the reset" when it lands right there). There's no pace in the first 1% of the window (at least a
   minute), with nothing used, or for a warning under 5% used (OpenUsage's guards); then the
-  fill is the accent, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
+  fill is the rows' text color, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
   tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
   the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
   "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
@@ -1341,7 +1348,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   into. The agent's own home gets none — agentZ never writes into it — and the sync reruns as skills,
   installs or accounts change. Where an account's agent has a skill of that name in any folder
   it reads (`outside_skills_folders` too), agentZ's is skipped, and the skills are sent with
-  the accounts skipping them (`Event::Skills`). Devin reads Claude's `~/.claude/skills`, so
+  the accounts skipping them (`Event::Skills`). An identical `SKILL.md` in the agent's own
+  folder counts as the same skill, not a skip: after importing an agent's copy, both load
+  the same bytes and nothing warns. Devin reads Claude's `~/.claude/skills`, so
   Claude's accounts are linked first and Devin skips a skill it finds linked there. Only links
   into `skills/` are ever removed. Each row's accounts menu keeps a skill off some accounts
   (below), and its ⋯ menu has Move to Shared (Shared, above) and Delete…. Add Skill's third item, Import from Agents…, opens a dialog
@@ -1920,11 +1929,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
-  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running" over
-  the parent (t3code's corner-up arrow, a one-line row), then Running, the descendants of
-  this thread still working (not, inside a subthread, its siblings or its parent's other
-  children), oldest start first so rows don't jump,
-  with the queued ones in the same group after them in queue order, labeled Queued. The
+  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running ·
+  1 queued" over the parent (t3code's corner-up arrow, a one-line row), then Running, the
+  descendants of this thread still working (not, inside a subthread, its siblings or its
+  parent's other children), oldest start first so rows don't jump, then Queued, the ones
+  waiting their turn in the order they'll start, labeled Next, #2 and so on. The
   finished ones are folded under "Previous agents", with its count, newest first, folded by
   default, and the subchats are in a section of their own, "Chats" (one-line rows). Within a
   group, a subthread whose parent is in the same group stays indented under it, 18 px per level
@@ -1932,7 +1941,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
   logo with a running dot (a clock when queued), the title, a muted "Subagent" mark on an
   agent's own subagent (topic 10 A), and at its right the time or state ("6m", "Done · 2m",
-  "Queued", "Failed") with Stop taking its place on hover; under
+  "Next", "Failed") with Stop taking its place on hover; under
   the title, its latest line while running (following running subthreads in
   `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
   (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's
@@ -3029,7 +3038,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the screen's repository and panel (`ComposerDraft::screen`), so the switch doesn't flash.
 - **No thread open** (`Shell::open_pending_draft`, `Shell::open_draft_after_archiving`,
   `Shell::render_no_thread`; t3code's index route, picked in `design/empty-states/`): the
-  Agents view drops into a draft rather than stay empty. At launch, once this Mac's session
+  Threads view drops into a draft rather than stay empty. At launch, once this Mac's session
   arrives, it's in the project of the sidebar's first thread (else the first project shown).
   Archiving the open thread from this app (`ProjectStoreEvent::Archiving`) opens one in its
   project; an agent or another app archiving it leaves it on screen, read-only. Deleting it
@@ -3037,7 +3046,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Settings or Workspaces is shown, and for an agent to be installed; until then the main area
   says "Select a thread, or start a new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
-  `design/empty-states/`): before the first project, the Agents view shows "Welcome to agentZ"
+  `design/empty-states/`): before the first project, the Threads view shows "Welcome to agentZ"
   and Get Started: Open Folder…, Install an Agent… (Settings › Agents, until an agent is
   installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
@@ -3916,19 +3925,6 @@ Designed in `design/sounds/` and `design/notifications/`.
   your input" or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
   Notifications › System notifications turns them off). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
-- **Waiting list** (`machines/waiting.rs`, `waiting_list.rs`, `shell/title_bar.rs`;
-  `design/next-ideas` topic 3 B, after herdr's priority-sorted agent panel): while anything
-  waits, a warning-colored bell in the title bar counts every agent thread on every machine
-  that is Pending Approval, Awaiting Input or Completed but not yet seen. Delegated
-  subthreads and a subchat waiting for an answer are on their parent's row; a subchat
-  finished unseen is its own, since finishing it doesn't finish its parent (plain shells
-  and drafts have no turn to wait on). Its popover is oldest first; a row gives the state in
-  its color, how long it has waited (`busy_since` for an approval or question, the completion
-  time for an unseen finish), the project, title and machine. ↑ and ↓ move, Enter or a click
-  opens the thread without closing or moving focus out of the list, so the user can go down
-  it; Escape, the button or a click outside closes it, landing in the thread the list last
-  opened. Rows update as machines report, a finished row leaves once seen, and the list and
-  button go once nothing waits.
 - **Agents in Workspaces panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
   herdr's pane notifications): an agent CLI going idle after working plays the finished sound,
   and one becoming blocked the input sound, by the same settings, displayed while its tab is on
@@ -4193,14 +4189,14 @@ of an owner-only file holding it, to read inside the command that needs it
   nor an undo keeps the value; Enter saves once every field has text. GPUI has no way to tell
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
-  "Asking for" or "Asked for" the label with a lock; the row hides while its card waits, and
-  once answered says "Saved · kept until 15:42 tomorrow" with Delete now on hover, "Declined",
+  "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
+  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete now on hover, "Declined",
   "Request ended", "No answer in time" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B).
-- **Waiting**: a pending card is Awaiting Input, with its notification, sound and Waiting list
-  row (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
+- **Waiting**: a pending card is Awaiting Input, with its notification and sound
+  (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
   so a parent shows Awaiting Input for its subthreads' cards, though not for their questions.
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
@@ -4618,7 +4614,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
   be on screen: Workspaces hides the panes of other tabs and workspaces, and all of them
-  behind the Agents view, and the shell the terminal threads kept open but not shown
+  behind the Threads view, and the shell the terminal threads kept open but not shown
   (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
   screen, and subscribes again for a whole frame when one is shown.
 - **Find** (Zed's terminal search): Cmd-F opens a find bar above a scrolling terminal, seeded
@@ -4747,8 +4743,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   server", "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts
   v0.4.3 and stops 2 running turns and 5 terminals." (the running server's version, the app's
   own, and `ServerClient::running_turns` and `running_terminals` counted), the error under it,
-  and Keep Running or Restart Server…, which (after Restart Server's own confirmation) applies
-  the update anyway, stopping what runs there. `agentz-server update` sends the same handoff
+  and Keep Running or Restart Server, which restarts it directly, applying the update and
+  stopping what runs there. `agentz-server update` sends the same handoff
   from the command line, prints the outcome (the new server's pid), and fails with the reason,
   the old server still running, when it can't; with no server running it says so.
 - **A server's own download** (`self_update.rs`, `bare_connection.rs`; `design/updates/`
@@ -5404,7 +5400,7 @@ since a thread's workspace is its checkout.
   (`SpaceRequest::MoveTab`; the bar keeps that order until the server's arrives). Held near an
   end of a bar with more tabs than fit, it scrolls the bar.
   A dragged workspace row does the same up and down the list (`SpaceDrag`; both slide with
-  `slide_drag::SlideDrag`, as the Agents sidebar's cards do): raised (opaque in the selected row's color, with a shadow), held in the list
+  `slide_drag::SlideDrag`, as the Threads sidebar's cards do): raised (opaque in the selected row's color, with a shadow), held in the list
   however far left or right the pointer goes, and among its machine's rows. A group's parent
   takes its worktrees and pastures along, folded or not, and they don't drag themselves
   (herdr's block move). Letting go sends a `SpaceRequest::MoveSpace` for each workspace that
@@ -5457,7 +5453,7 @@ since a thread's workspace is its checkout.
   asks again before forcing when work would be lost, and closes the workspace; the branch
   stays.
 - **Row menu**: New Tab, Rename, Copy Path, Reveal in Finder (this Mac), New Thread Here (in a
-  project: a draft in the checkout the workspace is in, in the Agents view), Close Workspace,
+  project: a draft in the checkout the workspace is in, in the Threads view), Close Workspace,
   and in a git repository (a project or not) New Worktree… and Open Worktree… (herdr's worktree overlays, `worktree_modal.rs`). New Worktree names the branch
   (herdr's generated `agentz/<adjective>-<noun>-<hex>` by default) and makes a worktree or a
   pasture of the repository's main checkout from what the workspace has checked out, or a

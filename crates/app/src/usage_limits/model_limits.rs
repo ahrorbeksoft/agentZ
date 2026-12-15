@@ -202,12 +202,12 @@ pub(crate) fn tone_of(left: u8, ahead_of_pace: bool) -> UsageTone {
 }
 
 impl UsageTone {
-    /// The tier in the theme's status colors: the thread panel's meters fill with it, and so
-    /// does every bar of the Usage sheet, so the two never disagree.
+    /// The fill's color everywhere: the rows' text while there's room, the theme's amber or
+    /// red only when it warns, so the thread panel and the Usage sheet never disagree.
     pub(crate) fn hsla(self, cx: &App) -> Hsla {
         let status = cx.theme().status();
         match self {
-            UsageTone::Healthy => status.success,
+            UsageTone::Healthy => crate::thread_inspector::rows::row_text(cx),
             UsageTone::Low => status.warning,
             UsageTone::Critical => status.error,
         }

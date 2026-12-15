@@ -8,7 +8,7 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
+    ActionButton, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
 };
 
 use super::SetupCardView;
@@ -227,7 +227,8 @@ impl SetupCardView {
         let id = self.card.id;
         let answering = self.answering;
         let button = |name: &'static str, label: &'static str, answer: SetupAnswer| {
-            ActionButton::new((name, id), label)
+            Button::new((name, id), label)
+                .label_size(LabelSize::Small)
                 .disabled(answering)
                 .on_click(cx.listener(move |this, _, _, cx| this.answer(answer, cx)))
         };
@@ -263,24 +264,18 @@ impl SetupCardView {
                 ),
             SetupKind::Login { session: None, .. } => footer
                 .child(div().flex_1())
-                .child(
-                    button("setup-card-not-now", "Not now", SetupAnswer::NotNow)
-                        .style(ActionStyle::Ghost),
-                )
+                .child(button("setup-card-not-now", "Not now", SetupAnswer::NotNow))
                 .child(
                     button("setup-card-sign-in", "Sign In", SetupAnswer::SignIn)
-                        .style(ActionStyle::Primary),
+                        .style(ButtonStyle::Filled),
                 ),
             SetupKind::Login { error, .. } => footer
                 .child(div().flex_1())
-                .child(
-                    button("setup-card-cancel", "Cancel", SetupAnswer::Cancel)
-                        .style(ActionStyle::Ghost),
-                )
+                .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 .when(error.is_some(), |footer| {
                     footer.child(
                         button("setup-card-try-again", "Try Again", SetupAnswer::TryAgain)
-                            .style(ActionStyle::Primary),
+                            .style(ButtonStyle::Filled),
                     )
                 }),
             SetupKind::McpSignIn {
@@ -306,17 +301,16 @@ impl SetupCardView {
                                     .color(Color::Muted),
                                 ),
                         )
-                        .child(
-                            button("setup-card-cancel", "Cancel", SetupAnswer::Cancel)
-                                .style(ActionStyle::Ghost),
-                        )
+                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                         .child(
                             CopyButton::new(("setup-card-copy-page", id), url.clone())
                                 .icon_size(IconSize::XSmall)
                                 .tooltip_label("Copy Link"),
                         )
                         .child(
-                            ActionButton::new(("setup-card-open-again", id), "Open Again")
+                            Button::new(("setup-card-open-again", id), "Open Again")
+                                .label_size(LabelSize::Small)
+                                .disabled(answering)
                                 .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
@@ -328,12 +322,9 @@ impl SetupCardView {
                     };
                     footer
                         .child(div().flex_1())
+                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                         .child(
-                            button("setup-card-cancel", "Cancel", SetupAnswer::Cancel)
-                                .style(ActionStyle::Ghost),
-                        )
-                        .child(
-                            button("setup-card-sign-in", label, answer).style(ActionStyle::Primary),
+                            button("setup-card-sign-in", label, answer).style(ButtonStyle::Filled),
                         )
                 }
             }
@@ -351,10 +342,7 @@ impl SetupCardView {
                                         .color(Color::Muted),
                                 ),
                         )
-                        .child(
-                            button("setup-card-cancel", "Cancel", SetupAnswer::Cancel)
-                                .style(ActionStyle::Ghost),
-                        )
+                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 } else if *started {
                     // Another app allowed it: the code is there, never here.
                     footer
@@ -365,24 +353,18 @@ impl SetupCardView {
                                     .color(Color::Muted),
                             ),
                         )
-                        .child(
-                            button("setup-card-cancel", "Cancel", SetupAnswer::Cancel)
-                                .style(ActionStyle::Ghost),
-                        )
+                        .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 } else {
                     footer
                         .child(div().flex_1())
-                        .child(
-                            button("setup-card-deny", "Deny", SetupAnswer::Deny)
-                                .style(ActionStyle::Ghost),
-                        )
+                        .child(button("setup-card-deny", "Deny", SetupAnswer::Deny))
                         .child(
                             div()
                                 .id(("setup-card-allow-tip", id))
                                 .tooltip(Tooltip::text("Shows a code here for the device"))
                                 .child(
                                     button("setup-card-allow", "Allow", SetupAnswer::Allow)
-                                        .style(ActionStyle::Primary),
+                                        .style(ButtonStyle::Filled),
                                 ),
                         )
                 }

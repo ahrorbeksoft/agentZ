@@ -46,10 +46,7 @@ pub(crate) fn meter_state(window: &LimitWindow, now: SystemTime) -> MeterState {
 
 /// A fill's color: the rows' text while there's room, amber or red when it warns.
 pub(crate) fn tone_fill(tone: UsageTone, cx: &App) -> Hsla {
-    match tone {
-        UsageTone::Healthy => rows::row_text(cx),
-        UsageTone::Low | UsageTone::Critical => tone.hsla(cx),
-    }
+    tone.hsla(cx)
 }
 
 /// A value's color, as its fill's.

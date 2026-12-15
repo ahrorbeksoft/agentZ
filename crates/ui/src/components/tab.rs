@@ -82,7 +82,7 @@ impl Tab {
 
     /// agentZ: fixed at the thread toolbar's height (`TOOLBAR_HEIGHT` in the app)
     /// instead of Zed's `DynamicSpacing::Base32`, which shrinks to 28px with the
-    /// app's 14px UI font, so the Agents and Workspaces views' headers match.
+    /// app's 14px UI font, so the Threads and Workspaces views' headers match.
     pub fn container_height(_cx: &App) -> Pixels {
         px(36.)
     }

@@ -503,7 +503,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
             .any(|workspace| workspace.path == worktree)
     );
 
-    // Moved to the Agents list, it's a thread of the project its folder is in, still there.
+    // Moved to the Threads list, it's a thread of the project its folder is in, still there.
     client.ok(Request::MoveToAgents(in_src)).await;
     let thread = client.project_thread(in_src).expect("the thread");
     assert_eq!(thread.project_id, project_id);

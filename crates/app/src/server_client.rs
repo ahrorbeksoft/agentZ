@@ -288,6 +288,9 @@ pub struct ServerClient {
     /// The version a test client's server says it runs, as a connection's welcome would.
     #[cfg(test)]
     server_version_for_test: Option<String>,
+    /// The hostname a test client's server says it has, as a connection's welcome would.
+    #[cfg(test)]
+    hostname_for_test: Option<String>,
     _maintain_connection: Task<()>,
 }
 
@@ -371,6 +374,8 @@ impl ServerClient {
                 capabilities_for_test: Vec::new(),
                 #[cfg(test)]
                 server_version_for_test: None,
+                #[cfg(test)]
+                hostname_for_test: None,
                 _maintain_connection: cx.spawn(async move |this, cx| {
                     maintain_connection(this, connect_transport, cx).await
                 }),
@@ -594,6 +599,10 @@ impl ServerClient {
 
     /// The hostname of the machine the server runs on, which its setup cards name.
     pub fn hostname(&self) -> Option<&str> {
+        #[cfg(test)]
+        if let Some(hostname) = &self.hostname_for_test {
+            return Some(hostname);
+        }
         self.connection
             .as_ref()
             .map(|connection| connection.welcome().machine.hostname.as_str())
@@ -921,6 +930,11 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_server_version_for_test(&mut self, version: &str) {
         self.server_version_for_test = Some(version.to_string());
+    }
+
+    #[cfg(test)]
+    pub fn set_hostname_for_test(&mut self, hostname: &str) {
+        self.hostname_for_test = Some(hostname.to_string());
     }
 
     /// Reads as older than the server installed there, as a connection would tell.

@@ -244,7 +244,7 @@ fn closing_asks_first_only_while_something_runs(cx: &mut TestAppContext) {
         Some((
             "Close “demo”?".to_string(),
             "npm and Claude Code are still running in it, and closing it ends them. \
-             Its threads stay in Agents."
+             Its threads stay in the Threads list."
                 .to_string()
         ))
     );

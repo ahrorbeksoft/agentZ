@@ -362,7 +362,7 @@ impl Render for MachineModal {
         let (note, note_color): (SharedString, Color) = match &self.error {
             Some(error) => (error.clone(), Color::Error),
             None if is_pair => (
-                "Run `agentz-server pair --tailscale` on the machine and paste the link or code."
+                "Run agentz-server pair --tailscale on the machine and paste the link or code."
                     .into(),
                 Color::Muted,
             ),
@@ -458,7 +458,7 @@ impl Render for MachineModal {
                     .children(found_list)
                     .child(self.render_field(
                         "Address or pairing link",
-                        "Paste the link or line `agentz-server pair --tailscale` prints, or type host:port.",
+                        "Paste the link or line agentz-server pair --tailscale prints, or type host:port.",
                         self.address_input.clone(),
                         cx,
                     ))

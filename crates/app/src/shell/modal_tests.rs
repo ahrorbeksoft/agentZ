@@ -348,7 +348,7 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
         })
     };
 
-    // The Agents view's actions, and not the Workspaces view's.
+    // The Threads view's actions, and not the Workspaces view's.
     cx.simulate_keystrokes("secondary-shift-p");
     assert!(is_open(cx));
     assert!(cx.debug_bounds("command-agentz: toggle diff").is_some());
@@ -501,7 +501,7 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
         assert_eq!(pane.map(|pane| pane.pane.0), Some(7));
     });
 
-    // In Workspaces, the workspaces come first; a thread opens in Agents.
+    // In Workspaces, the workspaces come first; a thread opens in Threads.
     cx.simulate_keystrokes("secondary-p");
     let thread = cx
         .debug_bounds("go-to-Fix the login")

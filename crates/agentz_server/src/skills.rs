@@ -522,7 +522,18 @@ fn sync_target(
                 remove_link(&link)?;
             }
             if let Some(own) = own {
-                skipped.push((index, own));
+                // An identical copy is the same skill both load, so there is nothing to warn
+                // about; an unreadable file counts as different.
+                let same_skill = match (
+                    std::fs::read(folder.join(&skill.name).join(SKILL_FILE_NAME)),
+                    std::fs::read(own.join(SKILL_FILE_NAME)),
+                ) {
+                    (Ok(ours), Ok(own)) => ours == own,
+                    _ => false,
+                };
+                if !same_skill {
+                    skipped.push((index, own));
+                }
             }
             continue;
         }
@@ -683,6 +694,51 @@ mod tests {
         assert!(delete(&folder, "..").is_err());
         assert!(delete(&folder, "../skills").is_err());
         assert_eq!(names(&list(&folder).expect("list")), ["release-notes"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_identical_own_skill_is_not_a_skip() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let folder = dir.path().join("skills");
+        create(&folder, "review", "A skill.", "Do it.").expect("create");
+        let target = SkillTarget {
+            agent_id: AgentId::new("mock"),
+            account: None,
+            folder: dir.path().join("mock/skills"),
+            other_folders: Vec::new(),
+            loads: true,
+        };
+        let own = target.folder.join("review");
+        std::fs::create_dir_all(&own).expect("create");
+        std::fs::copy(
+            folder.join("review").join(SKILL_FILE_NAME),
+            own.join(SKILL_FILE_NAME),
+        )
+        .expect("copy");
+
+        let skills = sync(
+            &folder,
+            list(&folder).expect("list"),
+            std::slice::from_ref(&target),
+        );
+        assert!(skipped_by(&skills, "review").is_empty());
+
+        std::fs::write(
+            own.join(SKILL_FILE_NAME),
+            "---
+name: review
+description: Another one.
+---
+Do it differently.
+",
+        )
+        .expect("write");
+        let skills = sync(&folder, list(&folder).expect("list"), &[target]);
+        assert_eq!(
+            skipped_by(&skills, "review"),
+            [("mock".into(), dir.path().join("mock/skills/review"))]
+        );
     }
 
     #[cfg(unix)]

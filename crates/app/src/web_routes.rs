@@ -14,7 +14,7 @@ use crate::machines::{MachineId, ThreadKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
-    /// The Agents view with no thread open.
+    /// The Threads view with no thread open.
     Home,
     Thread(ThreadKey),
     Workspaces,

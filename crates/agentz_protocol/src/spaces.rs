@@ -219,7 +219,7 @@ pub enum PaneContent {
     /// it starts again in its folder.
     Terminal(PaneTerminal),
     /// A thread: an agent's conversation, or a terminal thread's terminal. The same thread
-    /// the Agents view shows.
+    /// the Threads view shows.
     Thread(ThreadId),
     /// From a newer version.
     #[serde(untagged)]

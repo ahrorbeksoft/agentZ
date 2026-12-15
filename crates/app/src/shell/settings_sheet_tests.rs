@@ -1,6 +1,8 @@
 //! Settings as a sheet over the window: what opens it, what closes it (×, Escape, a click on
 //! the dimmed app), and the focus it gives back.
 
+use std::time::Duration;
+
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
@@ -101,6 +103,13 @@ fn settings_open_as_a_sheet_over_the_window(cx: &mut TestAppContext) {
         .expect("the window is dimmed");
     super::sheets_tests::assert_fills_the_window(sheet, backdrop);
     assert!(backdrop.top() >= super::title_bar::TITLE_BAR_HEIGHT);
+    let dim = cx
+        .debug_bounds("sheet-title-bar-dim")
+        .expect("the title bar is dimmed");
+    let width = cx.update(|window, _| window.viewport_size().width);
+    assert_eq!(dim.origin, gpui::point(px(0.), px(0.)));
+    assert_eq!(dim.size.width, width);
+    assert_eq!(dim.size.height, super::title_bar::TITLE_BAR_HEIGHT);
     assert!(cx.debug_bounds("sidebar-search").is_some());
     assert!(cx.debug_bounds("settings-nav-general").is_some());
     shell.update_in(cx, |shell, window, cx| {
@@ -112,7 +121,23 @@ fn settings_open_as_a_sheet_over_the_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!is_open(&shell, cx));
     assert!(cx.debug_bounds("settings-sheet").is_none());
+    assert!(cx.debug_bounds("sheet-title-bar-dim").is_none());
     assert!(terminal_is_focused(&shell, cx));
+}
+
+/// A tooltip already waiting when Settings opens never shows over the sheet.
+#[gpui::test]
+fn a_waiting_tooltip_does_not_open_over_the_sheet(cx: &mut TestAppContext) {
+    let (_shell, cx) = shell_with_a_terminal(cx);
+    let settings = cx
+        .debug_bounds("sidebar-foot-settings")
+        .expect("the sidebar's Settings button");
+    cx.simulate_mouse_move(settings.center(), None, Modifiers::none());
+    cx.simulate_click(settings.center(), Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-sheet").is_some());
+    assert!(cx.debug_bounds("tooltip-Settings").is_none());
 }
 
 /// A click inside the sheet keeps it; one on the dimmed app around it, or on ×, closes it.

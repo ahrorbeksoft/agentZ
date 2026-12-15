@@ -552,7 +552,7 @@ impl Sidebar {
             window.prompt(
                 PromptLevel::Info,
                 &format!("Add “{}” as a project?", compact_path(&folder)),
-                Some("Threads in the threads list belong to a project."),
+                Some("Threads in the Threads list belong to a project."),
                 &["Add Project", "Cancel"],
                 cx,
             )

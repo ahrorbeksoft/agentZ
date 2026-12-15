@@ -359,7 +359,7 @@ pub(crate) fn render_bar(
     let time_left = window.time_left(now).filter(|_| !resetting);
     // The panel's meters' colors and track, so a bar reads the same everywhere.
     let fill = usage_tone(window, now).hsla(cx);
-    let track = colors.element_background;
+    let track = crate::thread_inspector::rows::bar_track(cx);
     let summary = if resetting {
         "Resetting".to_string()
     } else {

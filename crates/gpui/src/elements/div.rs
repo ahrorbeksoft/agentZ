@@ -3348,12 +3348,21 @@ impl Interactivity {
                         pending_mouse_down.borrow().is_none() && hitbox.is_hovered(window)
                     }
                 });
+                let check_is_unobstructed = Rc::new({
+                    let source_bounds = element_state.tooltip_source_bounds.clone();
+                    move |window: &Window| {
+                        source_bounds
+                            .as_ref()
+                            .is_some_and(|bounds| window.is_hovered_within(bounds.get()))
+                    }
+                });
                 register_tooltip_mouse_handlers(
                     &active_tooltip,
                     self.tooltip_id,
                     build_tooltip,
                     check_is_hovered,
                     check_is_hovered_during_prepaint,
+                    check_is_unobstructed,
                     long_press_tooltip_active,
                     self.tooltip_show_delay,
                     window,
@@ -3918,6 +3927,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
     build_tooltip: Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: Rc<dyn Fn(&Window) -> bool>,
     check_is_hovered_during_prepaint: Rc<dyn Fn(&Window) -> bool>,
+    check_is_unobstructed: Rc<dyn Fn(&Window) -> bool>,
     long_press_tooltip_active: Rc<Cell<bool>>,
     show_delay: Option<Duration>,
     window: &mut Window,
@@ -3930,12 +3940,14 @@ pub(crate) fn register_tooltip_mouse_handlers(
         let build_tooltip = build_tooltip.clone();
         let check_is_hovered = check_is_hovered.clone();
         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
+        let check_is_unobstructed = check_is_unobstructed.clone();
         move |_: &MouseMoveEvent, phase, window, cx| {
             handle_tooltip_mouse_move(
                 &active_tooltip,
                 &build_tooltip,
                 &check_is_hovered,
                 &check_is_hovered_during_prepaint,
+                &check_is_unobstructed,
                 tooltip_id,
                 current_view,
                 phase,
@@ -4027,6 +4039,7 @@ fn handle_tooltip_mouse_move(
     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: &Rc<dyn Fn(&Window) -> bool>,
     check_is_hovered_during_prepaint: &Rc<dyn Fn(&Window) -> bool>,
+    check_is_unobstructed: &Rc<dyn Fn(&Window) -> bool>,
     tooltip_id: Option<TooltipId>,
     current_view: EntityId,
     phase: DispatchPhase,
@@ -4094,13 +4107,16 @@ fn handle_tooltip_mouse_move(
                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
                 let build_tooltip = build_tooltip.clone();
                 let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
+                let check_is_unobstructed = check_is_unobstructed.clone();
                 async move |cx| {
                     cx.background_executor().timer(show_delay).await;
                     let Some(active_tooltip) = weak_active_tooltip.upgrade() else {
                         return;
                     };
                     cx.update(|window, cx| {
-                        if !check_is_hovered_during_prepaint(window) {
+                        if !check_is_hovered_during_prepaint(window)
+                            || !check_is_unobstructed(window)
+                        {
                             active_tooltip.borrow_mut().take();
                             return;
                         }

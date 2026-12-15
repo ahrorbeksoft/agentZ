@@ -195,11 +195,11 @@ impl PaneKey {
 }
 
 pub enum SpacesViewEvent {
-    /// Show the thread in Agents.
+    /// Show the thread in Threads.
     OpenThread(ThreadKey),
-    /// Show the thread in Agents with its diff panel at the file's changes.
+    /// Show the thread in Threads with its diff panel at the file's changes.
     OpenDiffFile { thread: ThreadKey, path: PathBuf },
-    /// New Thread Here: a draft in the project, in this checkout, shown in the Agents view.
+    /// New Thread Here: a draft in the project, in this checkout, shown in the Threads view.
     NewThread {
         project: ProjectKey,
         folder: PathBuf,

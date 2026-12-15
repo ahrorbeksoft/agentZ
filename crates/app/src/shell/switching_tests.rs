@@ -46,7 +46,7 @@ fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContex
     assert_eq!(active_thread(&shell, cx), Some(6));
 }
 
-/// Holding ⌘ in the Agents view shows the cards' keys after 200 ms; not in Workspaces.
+/// Holding ⌘ in the Threads view shows the cards' keys after 200 ms; not in Workspaces.
 #[gpui::test]
 fn holding_cmd_in_the_agents_view_shows_the_cards_keys(cx: &mut TestAppContext) {
     let (store, _) = init_for_drafts(cx);

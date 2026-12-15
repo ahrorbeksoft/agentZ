@@ -398,52 +398,62 @@ impl AgentView {
         let thread_id = self.thread_id;
         let dismiss_path = skill.path.clone();
         let adopt_path = skill.path.clone();
+        let colors = cx.theme().colors().clone();
         div()
             .debug_selector(move || format!("made-skill-{mark}"))
-            .px_2()
-            .pb_2()
+            .px_5()
+            .py_1p5()
             .child(
-                Callout::new()
-                    .severity(Severity::Info)
-                    .icon(IconName::Book)
-                    .title(format!("{agent_name} made the skill {}", skill.name))
-                    .description(description)
-                    .actions_slot(
-                        h_flex()
-                            .gap_1()
+                h_flex()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .gap_3()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.panel_background)
+                    .child(
+                        Icon::new(IconName::Book)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(Label::new(format!(
+                                "{agent_name} made the skill {}",
+                                skill.name
+                            )))
                             .child(
-                                div().debug_selector(|| "made-skill-dismiss".into()).child(
-                                    Button::new(("made-skill-dismiss", mark), "Dismiss")
-                                        .style(ButtonStyle::Transparent)
-                                        .label_size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                this.dismiss_made_skill(
-                                                    thread_id,
-                                                    dismiss_path.clone(),
-                                                    cx,
-                                                )
-                                            },
-                                        )),
-                                ),
-                            )
-                            .child(
-                                div().debug_selector(|| "made-skill-add".into()).child(
-                                    Button::new(("made-skill-add", mark), "Add to agentZ")
-                                        .style(ButtonStyle::Outlined)
-                                        .label_size(LabelSize::Small)
-                                        .start_icon(
-                                            Icon::new(IconName::Plus).size(IconSize::XSmall),
-                                        )
-                                        .disabled(is_adopting)
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                this.adopt_made_skill(adopt_path.clone(), cx)
-                                            },
-                                        )),
-                                ),
+                                Label::new(description)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
                             ),
+                    )
+                    .child(
+                        div().debug_selector(|| "made-skill-dismiss".into()).child(
+                            Button::new(("made-skill-dismiss", mark), "Dismiss")
+                                .style(ButtonStyle::Transparent)
+                                .label_size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.dismiss_made_skill(thread_id, dismiss_path.clone(), cx)
+                                })),
+                        ),
+                    )
+                    .child(
+                        div().debug_selector(|| "made-skill-add".into()).child(
+                            Button::new(("made-skill-add", mark), "Add to agentZ")
+                                .style(ButtonStyle::Outlined)
+                                .label_size(LabelSize::Small)
+                                .start_icon(Icon::new(IconName::Plus).size(IconSize::XSmall))
+                                .disabled(is_adopting)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.adopt_made_skill(adopt_path.clone(), cx)
+                                })),
+                        ),
                     ),
             )
             .into_any_element()

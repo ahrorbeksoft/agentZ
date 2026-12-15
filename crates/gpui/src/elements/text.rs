@@ -1352,12 +1352,17 @@ impl Element for InteractiveText {
                         }
                     });
 
+                    let check_is_unobstructed = Rc::new({
+                        let source_bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                        move |window: &Window| window.is_hovered_within(source_bounds)
+                    });
                     register_tooltip_mouse_handlers(
                         &active_tooltip,
                         self.tooltip_id,
                         build_tooltip,
                         check_is_hovered,
                         check_is_hovered_during_prepaint,
+                        check_is_unobstructed,
                         interactive_state.long_press_tooltip_active.clone(),
                         None,
                         window,

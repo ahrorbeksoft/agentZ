@@ -1,7 +1,7 @@
 //! Switching threads from the keyboard, as t3code's `thread.jump` and `thread.previous`/`next`
 //! do: ⌘1–⌘9 open the first nine cards in the sidebar's order, ⌘⇧[ and ⌘⇧] the card above or
 //! below the open one, and holding ⌘ for a moment shows each card's key on it. The shell runs
-//! the keys in the Agents view; the Workspaces view keeps the same keys for its tabs.
+//! the keys in the Threads view; the Workspaces view keeps the same keys for its tabs.
 
 use std::time::Duration;
 

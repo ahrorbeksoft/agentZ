@@ -77,7 +77,7 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
     }
     if let Some(error) = &status.serve_error {
         return Some(
-            Label::new(format!("`tailscale serve` failed: {error}"))
+            Label::new(format!("tailscale serve failed: {error}"))
                 .size(LabelSize::Small)
                 .color(Color::Error)
                 .into_any_element(),
@@ -95,7 +95,7 @@ pub(super) fn browsers_line(status: &TailscaleStatus, browsers: bool) -> Option<
                         .color(Color::Muted),
                 )
                 .child(
-                    Label::new(format!("{url}, served by `tailscale serve`"))
+                    Label::new(format!("{url}, served by tailscale serve"))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 )

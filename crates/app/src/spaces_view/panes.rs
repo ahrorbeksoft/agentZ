@@ -60,7 +60,7 @@ impl Render for DraggedSplit {
 
 impl SpacesView {
     /// Hides the terminal panes not on screen, in other tabs and workspaces or all of them
-    /// behind the Agents view, so their terminals stop streaming frames until shown again.
+    /// behind the Threads view, so their terminals stop streaming frames until shown again.
     pub(super) fn sync_hidden_terminals(&mut self, cx: &mut Context<Self>) {
         let shown: HashSet<PaneKey> = match self.visible_tab(cx).filter(|_| self.is_visible) {
             Some((_, space, tab_key)) => space
@@ -272,7 +272,7 @@ impl SpacesView {
                     .projects(key.machine, cx)
                     .and_then(|store| store.read(cx).thread(*thread_id).cloned());
                 match thread {
-                    // Like the thread's toolbar in the Agents view: its title, then its agent.
+                    // Like the thread's toolbar in the Threads view: its title, then its agent.
                     Some(thread) => (
                         thread_agent_icon(key.machine, &thread, color, cx),
                         thread.title.clone().into(),
@@ -771,7 +771,7 @@ impl SpacesView {
                 })
                 .when_some(shown_thread, |menu, thread| {
                     let this = this.clone();
-                    menu.entry("Open in Agents", None, move |_, cx| {
+                    menu.entry("Open in Threads", None, move |_, cx| {
                         this.update(cx, |_, cx| {
                             cx.emit(SpacesViewEvent::OpenThread(ThreadKey {
                                 machine: key.machine,
