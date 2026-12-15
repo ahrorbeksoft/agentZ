@@ -187,7 +187,11 @@ impl AgentView {
             .id(("tool-call-row", index))
             .debug_selector(|| format!("tool-call-row-{index}"))
             .group(row_group.clone())
-            .min_h(px(24.))
+            .min_h(if is_card && self.is_phone() {
+                px(42.)
+            } else {
+                self.work_row_height()
+            })
             .gap_1p5()
             .px_0p5()
             .when(!is_card, |this| this.rounded_md())
@@ -333,21 +337,29 @@ impl AgentView {
                 )
             })
             .children(
-                tool_call
-                    .started_at
+                (!self.is_touch())
+                    .then_some(tool_call.started_at)
+                    .flatten()
                     .map(|time| row_time(time, row_group.clone())),
             )
             .when(is_openable, |this| {
+                // Touch can't hover: the chevron is always there.
                 this.child(
-                    div().flex_none().visible_on_hover(row_group).child(
-                        Icon::new(if is_open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("tool-call-chevron-{index}"))
+                        .when(!self.is_touch(), |chevron| {
+                            chevron.visible_on_hover(row_group)
                         })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
+                        .child(
+                            Icon::new(if is_open {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                        ),
                 )
             });
         let answer_line = tool_call
@@ -396,7 +408,8 @@ impl AgentView {
                 .mt(-px(1.))
                 .mx(-px(1.))
                 .mb_1()
-                .rounded_md()
+                .when(!self.is_phone(), |this| this.rounded_md())
+                .when(self.is_phone(), |this| this.rounded(px(10.)))
                 .border_1()
                 .map(|this| {
                     if is_failed_command {

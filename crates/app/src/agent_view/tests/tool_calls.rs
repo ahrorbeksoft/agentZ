@@ -320,6 +320,24 @@ fn an_edit_opens_to_its_diffs(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-diff-open-3-0").is_none());
 }
 
+/// A diff's long lines scroll sideways inside the card (`design/mobile-view`, topic 7):
+/// a horizontal scroll over the diff moves the lines, not the card.
+#[gpui::test]
+fn a_diffs_long_lines_scroll_sideways(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Edit it".into()), long_line_edit()],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    click("tool-call-row-1", cx);
+    assert_diff_scrolls_sideways(cx);
+}
+
 /// A finished turn folds under one line; opened, its run of calls is one line, which opens
 /// to its calls, a failed one marked.
 #[gpui::test]

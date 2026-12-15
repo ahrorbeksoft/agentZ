@@ -105,57 +105,76 @@ impl AgentView {
             .filter_map(|(_, number, _)| *number)
             .max()
             .map(|number| number.to_string().len());
-        let lines = v_flex()
-            .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
-            .min_w_full()
-            .flex_none()
-            .children(hunk.into_iter().map(|(kind, number, line)| {
-                let (marker, background) = match kind {
-                    DiffLineKind::Context => ("", None),
-                    DiffLineKind::Removed => {
-                        ("−", Some(colors.editor_diff_hunk_deleted_background))
-                    }
-                    DiffLineKind::Added => ("+", Some(colors.editor_diff_hunk_added_background)),
-                };
-                h_flex()
-                    .min_w_full()
-                    .pl_1()
-                    .whitespace_nowrap()
-                    .when_some(background, |this, background| this.bg(background))
-                    .when(kind == DiffLineKind::Context, |this| {
-                        this.text_color(colors.text_muted)
-                    })
-                    .when_some(widest, |this, widest| {
-                        this.child(
-                            div()
-                                .w(gutter_width(widest))
-                                .flex_none()
-                                .pr(px(6.))
-                                .text_right()
-                                .text_color(colors.editor_line_number)
-                                .child(number.map(|number| number.to_string()).unwrap_or_default()),
-                        )
-                    })
-                    .child(
-                        div()
-                            .w(px(14.))
-                            .flex_none()
-                            .text_center()
-                            .text_color(colors.text_muted)
-                            .child(marker),
-                    )
-                    .child(div().pr(px(10.)).child(line.to_string()))
-            }));
+        let lines =
+            v_flex()
+                .debug_selector(move || format!("tool-diff-lines-{entry}-{part}"))
+                .flex_none()
+                .min_w_full()
+                .children(hunk.into_iter().enumerate().map(
+                    |(line_index, (kind, number, line))| {
+                        let (marker, background) = match kind {
+                            DiffLineKind::Context => ("", None),
+                            DiffLineKind::Removed => {
+                                ("−", Some(colors.editor_diff_hunk_deleted_background))
+                            }
+                            DiffLineKind::Added => {
+                                ("+", Some(colors.editor_diff_hunk_added_background))
+                            }
+                        };
+                        h_flex()
+                            .min_w_full()
+                            .pl_1()
+                            .whitespace_nowrap()
+                            .when_some(background, |this, background| this.bg(background))
+                            .when(kind == DiffLineKind::Context, |this| {
+                                this.text_color(colors.text_muted)
+                            })
+                            .when_some(widest, |this, widest| {
+                                this.child(
+                                    div()
+                                        .w(gutter_width(widest))
+                                        .flex_none()
+                                        .pr(px(6.))
+                                        .text_right()
+                                        .text_color(colors.editor_line_number)
+                                        .child(
+                                            number
+                                                .map(|number| number.to_string())
+                                                .unwrap_or_default(),
+                                        ),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .w(px(14.))
+                                    .flex_none()
+                                    .text_center()
+                                    .text_color(colors.text_muted)
+                                    .child(marker),
+                            )
+                            .child(
+                                div()
+                                    .when(line_index == 0, |this| {
+                                        this.debug_selector(move || {
+                                            format!("tool-diff-line-{entry}-{part}")
+                                        })
+                                    })
+                                    .pr(px(10.))
+                                    .child(line.to_string()),
+                            )
+                    },
+                ));
         let scroller = div()
             .id(ElementId::Name(format!("tool-diff-{entry}-{part}").into()))
             .debug_selector(move || format!("tool-diff-{entry}-{part}"))
             .flex()
+            .w_full()
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .py_1()
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
-            .line_height(rems_from_px(18_f32))
+            .line_height(rems_from_px(if self.is_phone() { 19_f32 } else { 18_f32 }))
             .child(lines);
         v_flex()
             .when(with_header, |this| this.child(header))

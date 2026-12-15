@@ -17,7 +17,7 @@ use super::{AgentView, AgentViewEvent};
 /// Which composer a picker is in: a new thread's, made again with what's picked, or a sent
 /// thread's, which goes on with it.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum PickerFor {
+pub(crate) enum PickerFor {
     NewThread,
     SentThread,
 }

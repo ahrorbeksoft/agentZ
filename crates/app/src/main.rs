@@ -84,6 +84,7 @@ mod thread_find;
 mod thread_inspector;
 mod thread_markdown;
 mod tool_calls;
+mod touch_controls;
 mod ui_prompt;
 mod updates;
 mod usage_limits;

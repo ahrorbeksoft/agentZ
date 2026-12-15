@@ -3941,7 +3941,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
         let check_is_hovered = check_is_hovered.clone();
         let check_is_hovered_during_prepaint = check_is_hovered_during_prepaint.clone();
         let check_is_unobstructed = check_is_unobstructed.clone();
-        move |_: &MouseMoveEvent, phase, window, cx| {
+        move |event: &MouseMoveEvent, phase, window, cx| {
             handle_tooltip_mouse_move(
                 &active_tooltip,
                 &build_tooltip,
@@ -3950,6 +3950,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
                 &check_is_unobstructed,
                 tooltip_id,
                 current_view,
+                event.pressed_button,
                 phase,
                 show_delay,
                 window,
@@ -3962,7 +3963,17 @@ pub(crate) fn register_tooltip_mouse_handlers(
         let active_tooltip = active_tooltip.clone();
         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
-                clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                // The press ends the hover it came from: a tooltip still waiting for its
+                // timer never shows — its owner may be covered by what the click opened
+                // before the timer fires, and the timer's bounds-only check can't tell.
+                if matches!(
+                    active_tooltip.borrow().as_ref(),
+                    Some(ActiveTooltip::WaitingForShow { .. })
+                ) {
+                    active_tooltip.borrow_mut().take();
+                } else {
+                    clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                }
             }
         }
     });
@@ -4042,6 +4053,7 @@ fn handle_tooltip_mouse_move(
     check_is_unobstructed: &Rc<dyn Fn(&Window) -> bool>,
     tooltip_id: Option<TooltipId>,
     current_view: EntityId,
+    pressed_button: Option<MouseButton>,
     phase: DispatchPhase,
     show_delay: Duration,
     window: &mut Window,
@@ -4059,7 +4071,9 @@ fn handle_tooltip_mouse_move(
     let action = match active_tooltip.borrow().as_ref() {
         None => {
             let is_hovered = check_is_hovered(window);
-            if is_hovered && phase.bubble() {
+            // A drag passing over, or a tap's synthesized move, isn't a hover to answer.
+            let is_a_hover = pressed_button.is_none() && !window.last_input_was_touch();
+            if is_hovered && phase.bubble() && is_a_hover {
                 Action::ScheduleShow
             } else {
                 Action::None
@@ -5333,6 +5347,86 @@ mod tests {
         test_app.dispatcher.advance_clock(extra_delay);
         test_app.run_until_parked();
 
+        assert!(matches!(
+            active_tooltip.borrow().as_ref(),
+            Some(ActiveTooltip::Visible { .. })
+        ));
+    }
+
+    #[test]
+    fn a_click_drops_the_waiting_tooltip_but_a_plain_hover_still_shows() {
+        // Audit 9 of the mobile view: the hover schedules the tooltip, the click opens what
+        // covers its owner, and the timer must not fire the tooltip over it afterwards.
+        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test(None);
+        let active_tooltip = captured_active_tooltip
+            .borrow()
+            .clone()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        assert!(matches!(
+            active_tooltip.borrow().as_ref(),
+            Some(ActiveTooltip::WaitingForShow { .. })
+        ));
+
+        let position = point(px(10.), px(10.));
+        test_app
+            .update_window(any_window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers: Default::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        assert!(
+            active_tooltip.borrow().is_none(),
+            "the click drops the tooltip still waiting for its timer"
+        );
+
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY + Duration::from_millis(1));
+        test_app.run_until_parked();
+        assert!(
+            active_tooltip.borrow().is_none(),
+            "and the timer never shows it over what the click opened"
+        );
+
+        // A plain hover — no press — still schedules and shows it.
+        test_app
+            .update_window(any_window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position,
+                        modifiers: Default::default(),
+                        pressed_button: None,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY + Duration::from_millis(1));
+        test_app.run_until_parked();
         assert!(matches!(
             active_tooltip.borrow().as_ref(),
             Some(ActiveTooltip::Visible { .. })

@@ -27,7 +27,7 @@ impl AgentView {
         }
     }
 
-    fn current_mode_id_and_name(&self, cx: &App) -> Option<(String, SharedString)> {
+    pub(super) fn current_mode_id_and_name(&self, cx: &App) -> Option<(String, SharedString)> {
         let thread = self.thread.read(cx);
         if let Some(option) = thread.config_options().iter().find(|option| {
             option.category == Some(acp::SessionConfigOptionCategory::Mode)
@@ -361,7 +361,7 @@ impl AgentView {
         controls
     }
 
-    fn render_plan_pill(&self, label: SharedString, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_plan_pill(&self, label: SharedString, cx: &Context<Self>) -> AnyElement {
         let (bg, hover_bg, border, text) = plan_pill_colors(cx);
         h_flex()
             .id("composer-mode-plan")

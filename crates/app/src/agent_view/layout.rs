@@ -93,6 +93,19 @@ impl AgentView {
                         .w_full()
                         .children(self.render_find_bar(cx))
                         .children(self.render_restore_notice(cx))
+                        .children((self.renaming && self.is_phone()).then(|| {
+                            // A phone has no toolbar to rename in: the rename input is a bar
+                            // over the conversation instead.
+                            let colors = cx.theme().colors();
+                            h_flex()
+                                .h(px(48.))
+                                .px(px(10.))
+                                .border_b_1()
+                                .border_color(colors.border)
+                                .bg(colors.panel_background)
+                                .items_center()
+                                .child(self.render_rename_input(cx))
+                        }))
                         .child(
                             // Only the rows in view are drawn, so long threads stay quick (Zed's list).
                             v_flex()
@@ -100,6 +113,18 @@ impl AgentView {
                                 .debug_selector(|| "agent-conversation".into())
                                 .flex_1()
                                 .min_h_0()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        if !this.in_mobile_shell || !this.phone_composer_open {
+                                            return;
+                                        }
+                                        this.phone_composer_open = false;
+                                        window.focus(&this.focus_handle, cx);
+                                        window.dismiss_virtual_keyboard();
+                                        cx.notify();
+                                    }),
+                                )
                                 // A link scrolled from under the mouse no longer shows its image.
                                 .on_scroll(cx.listener(|this, _, _, cx| {
                                     if this.hovered_image.take().is_some() {
@@ -188,9 +213,6 @@ impl AgentView {
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
-                        .when(crate::responsive::is_phone(window), |this| {
-                            this.children(self.render_mobile_docked_permission(cx))
-                        })
                         .children(self.render_limit_notice(cx))
                         .children(self.render_login_notice(has_rows, cx))
                         .children(self.render_lost_history_notice(cx))
@@ -201,8 +223,11 @@ impl AgentView {
                         .map(|this| {
                             // A read-only subthread has no composer: an agent's own subagent
                             // says why in its place; the others' conversations run to the
-                            // bottom.
-                            if is_read_only {
+                            // bottom. On a phone a waiting request takes the bar's place,
+                            // as t3code's pending-approval panel takes the composer's.
+                            if let Some(dock) = self.render_phone_dock(window, cx) {
+                                this.child(dock)
+                            } else if is_read_only {
                                 this.children(self.render_read_only_bar(cx))
                             } else if self.is_archived {
                                 this.child(self.render_archived_notice(cx))
@@ -250,6 +275,7 @@ impl AgentView {
             )
             .children(self.render_image_hover(cx))
             .children(self.render_image_viewer())
+            .children(self.render_phone_sheet(window, cx))
             .children(self.render_login_dialog())
             .into_any_element()
     }
@@ -316,12 +342,18 @@ struct ContentsLayout {
 
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The view follows the window it is in: a thread in a Workspaces pane on a phone is
+        // the phone layout too, and tests resize the window for it.
+        self.in_mobile_shell = crate::responsive::has_phone_chrome(window);
+        self.touch_layout = crate::responsive::is_touch_layout(window);
         self.sync_thinking(cx);
         self.hold_scroll_while_moving();
-        let placeholder = if self.is_subthread(cx) {
-            super::SUBTHREAD_PLACEHOLDER
+        let placeholder: SharedString = if self.is_subthread(cx) {
+            super::SUBTHREAD_PLACEHOLDER.into()
+        } else if self.in_mobile_shell {
+            format!("Message {}…", self.agent_name(cx)).into()
         } else {
-            super::COMPOSER_PLACEHOLDER
+            super::COMPOSER_PLACEHOLDER.into()
         };
         self.sync_prompt_suggestion(placeholder, cx);
         if let Some((images, index, composer_image)) = self.pending_image_viewer.take() {
@@ -385,13 +417,20 @@ impl Render for AgentView {
         v_flex()
             .key_context(THREAD_KEY_CONTEXT)
             // Otherwise clicking the conversation would take focus from the message editor.
-            .when(!self.takes_messages(cx), |this| {
+            // On a phone it's tracked too, so a tap on the conversation can collapse the
+            // composer onto it.
+            .when(!self.takes_messages(cx) || self.in_mobile_shell, |this| {
                 this.track_focus(&self.focus_handle)
             })
             // Escape closes the panel floating over the conversation before it reaches the
             // composer, where it would stop the turn. The composer's own menus, under the
             // keys, close first.
             .capture_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
+                if this.phone_sheet.is_some() {
+                    this.close_phone_sheet(cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 let has_composer_menu = this.mention_query.is_some()
                     || !this.matching_commands(cx).is_empty()
                     || this.composer.read(cx).has_edit_menu();

@@ -1,0 +1,491 @@
+//! The Thread settings sheet (`design/mobile-view`, topic 9, mock `pickers-A`): the desktop
+//! model picker's cascade as a bottom sheet — who answers (agent and account, with what's
+//! left of their window), the model, its thinking level, the mode, and the session's other
+//! settings. It re-reads targets and data on every render, so a pick shows at once.
+
+use agent_client_protocol::v1::schema as acp;
+use gpui::{AnyElement, Context, Div, SharedString, px};
+use ui::prelude::*;
+
+use crate::agent_icons::agent_logo_or;
+use crate::controls::{AgentIcon, account_color};
+use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TargetData};
+use crate::settings_page::account_entry;
+
+use super::super::AgentView;
+use super::super::agent_picker::PickerFor;
+use super::{sheet_row, sheet_section_header};
+
+impl AgentView {
+    pub(super) fn render_thread_settings_sheet(
+        &self,
+        picker: PickerFor,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let group_label_color = cx.theme().colors().text_placeholder;
+        let targets = self.model_picker_targets(picker, cx);
+        let current = targets
+            .iter()
+            .position(|target| target.is_current)
+            .unwrap_or(0);
+        let data = targets
+            .get(current)
+            .map(|target| TargetData::read(target, &self.thread, &self.client, cx));
+        let mut sections: Vec<AnyElement> = Vec::new();
+
+        // AGENT: every target, its account and what's left under its name.
+        sections.push(sheet_section_header("Agent", true, cx).into_any_element());
+        for (index, target) in targets.iter().enumerate() {
+            sections.push(self.render_sheet_agent_row(picker, target, index, cx));
+        }
+
+        if let Some(data) = &data {
+            let Some(target) = targets.get(current).cloned() else {
+                return v_flex().children(sections);
+            };
+
+            // MODEL: the current target's, grouped as the picker lists them.
+            let models: Vec<_> = data
+                .models
+                .iter()
+                .filter(|model| !model.is_hidden)
+                .collect();
+            if !models.is_empty() {
+                sections.push(sheet_section_header("Model", false, cx).into_any_element());
+                let mut group: Option<SharedString> = None;
+                for (index, model) in models.iter().enumerate() {
+                    if model.group != group
+                        && let Some(name) = &model.group
+                    {
+                        sections.push(
+                            div()
+                                .px(px(16.))
+                                .pt(px(8.))
+                                .pb(px(2.))
+                                .text_size(px(11.))
+                                .text_color(group_label_color)
+                                .child(name.clone())
+                                .into_any_element(),
+                        );
+                        group = model.group.clone();
+                    }
+                    sections
+                        .push(self.render_sheet_model_row(picker, &target, model, data, index, cx));
+                }
+            }
+
+            // THINKING: one button per level.
+            if let Some(effort) = &data.effort
+                && let SettingKind::Levels { levels, current } = &effort.kind
+            {
+                sections.push(sheet_section_header("Thinking", false, cx).into_any_element());
+                sections.push(self.render_sheet_levels(
+                    &target,
+                    &effort.id,
+                    levels,
+                    current,
+                    "phone-sheet-effort",
+                    cx,
+                ));
+            }
+
+            // MODE: rows like the models', with their descriptions.
+            if let Some(mode) = &data.mode {
+                sections.push(sheet_section_header("Mode", false, cx).into_any_element());
+                sections.push(self.render_sheet_modes(&target, mode, cx));
+            }
+
+            // The rest of the session's settings: switches inline, selects as level rows.
+            for (index, setting) in data.extra_settings.iter().enumerate() {
+                sections.push(self.render_sheet_extra(&target, setting, index, cx));
+            }
+            // The select options the desktop footer draws as popovers (not model, effort,
+            // mode or model settings) are sections here too.
+            sections.extend(self.render_sheet_config_selects(&target, data, cx));
+        }
+
+        v_flex().children(sections)
+    }
+
+    /// One target in AGENT: the icon as the picker's rail draws it, the name, and under it
+    /// the account and what's left of its window. The current one is checked.
+    fn render_sheet_agent_row(
+        &self,
+        picker: PickerFor,
+        target: &PickerTarget,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let icon = agent_logo_or(&target.agent_id, IconName::Sparkle, Color::Muted, cx);
+        let icon = if target.multi_account {
+            let color = target
+                .color
+                .as_deref()
+                .and_then(|color| account_color(color, cx));
+            AgentIcon::new(icon, color)
+                .size(IconSize::Custom(gpui::rems(1.5)))
+                .into_any_element()
+        } else {
+            icon.size(IconSize::Custom(gpui::rems(1.5)))
+                .into_any_element()
+        };
+        // The account's name: the target's own when the agent has several, else its entry's.
+        let accounts = self.client.read(cx).accounts(&target.agent_id);
+        let entry = account_entry(&accounts, target.account);
+        let account_name = target
+            .account_name
+            .clone()
+            .or_else(|| entry.is_named.then(|| entry.name.clone()));
+        let left = self
+            .account_window(&target.agent_id, target.account, cx)
+            .map(|window| window.left_percent());
+        let subtitle = match (account_name, left) {
+            (Some(name), Some(left)) => Some(format!("{name} · {left}% left")),
+            (Some(name), None) => Some(name.to_string()),
+            (None, Some(left)) => Some(format!("{left}% left")),
+            (None, None) => None,
+        };
+        let selected = target.is_current;
+        let agent_name = target.agent_name.clone();
+        let target = target.clone();
+        sheet_row(("phone-sheet-agent", index), cx)
+            .min_h(px(52.))
+            .debug_selector(move || format!("phone-sheet-agent-{index}"))
+            .when(selected, |row| row.bg(colors.element_selected))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                // An agent or account switch keeps its own model; the sheet stays open.
+                this.pick_model_target(picker, target.clone(), Vec::new(), cx);
+            }))
+            .child(div().flex_none().child(icon))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().text_size(px(15.)).child(agent_name))
+                    .children(subtitle.map(|subtitle| {
+                        div()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(colors.text_muted)
+                            .child(subtitle)
+                    })),
+            )
+            .when(selected, |row| {
+                row.child(
+                    Icon::new(IconName::Check)
+                        .size(IconSize::Small)
+                        .color(Color::Accent),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// One model in MODEL, the current checked.
+    fn render_sheet_model_row(
+        &self,
+        picker: PickerFor,
+        target: &PickerTarget,
+        model: &crate::model_picker::PickerModel,
+        data: &TargetData,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let selected = data.current_model.as_ref() == Some(&model.value);
+        let value = model.value.clone();
+        let model_option = data.model_option.clone();
+        let target = target.clone();
+        sheet_row(("phone-sheet-model", index), cx)
+            .min_h(px(46.))
+            .debug_selector(move || format!("phone-sheet-model-{index}"))
+            .when(selected, |row| row.bg(colors.element_selected))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                let Some(model_option) = &model_option else {
+                    return;
+                };
+                // Exactly as `ModelPicker::choose_model` builds the choice.
+                let choices = vec![(model_option.0.to_string(), value.0.to_string())];
+                this.pick_model_target(picker, target.clone(), choices, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .child(model.full_name()),
+            )
+            .when(selected, |row| {
+                row.child(
+                    Icon::new(IconName::Check)
+                        .size(IconSize::Small)
+                        .color(Color::Accent),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// One row of level buttons (THINKING, or another select setting), the current accented.
+    fn render_sheet_levels(
+        &self,
+        target: &PickerTarget,
+        config_id: &acp::SessionConfigId,
+        levels: &[(
+            acp::SessionConfigValueId,
+            SharedString,
+            Option<SharedString>,
+        )],
+        current: &acp::SessionConfigValueId,
+        selector: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let thread = self.thread.clone();
+        let client = self.client.clone();
+        let mut row = h_flex().flex_wrap().gap(px(8.)).px(px(16.)).py(px(4.));
+        for (index, (value, name, _)) in levels.iter().enumerate() {
+            let is_current = value == current;
+            let (fill, text, border) = if is_current {
+                (colors.element_selected, colors.text, colors.border_focused)
+            } else {
+                (colors.element_hover, colors.text_muted, colors.border)
+            };
+            let value = value.clone();
+            let config_id = config_id.clone();
+            let target = target.clone();
+            let (thread, client) = (thread.clone(), client.clone());
+            row = row.child(
+                div()
+                    .id((selector, index))
+                    .debug_selector(move || format!("{selector}-{index}"))
+                    .flex_1()
+                    .min_w(px(64.))
+                    .h(px(40.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(border)
+                    .bg(fill)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(px(14.))
+                    .text_color(text)
+                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        crate::model_picker::set_target_setting(
+                            &thread,
+                            &client,
+                            &target,
+                            config_id.clone(),
+                            acp::SessionConfigOptionValue::value_id(value.clone()),
+                            cx,
+                        );
+                    }))
+                    .child(name.clone()),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// MODE's rows, the current checked.
+    fn render_sheet_modes(
+        &self,
+        target: &PickerTarget,
+        mode: &ModeSetting,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let thread = self.thread.clone();
+        let client = self.client.clone();
+        let mut column = v_flex();
+        for (index, choice) in mode.choices.iter().enumerate() {
+            let selected = choice.value == mode.current;
+            let value = choice.value.clone();
+            let target = target.clone();
+            let (thread, client) = (thread.clone(), client.clone());
+            column = column.child(
+                sheet_row(("phone-sheet-mode", index), cx)
+                    .min_h(px(46.))
+                    .debug_selector(move || format!("phone-sheet-mode-{index}"))
+                    .when(selected, |row| row.bg(colors.element_selected))
+                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        crate::model_picker::set_target_mode(
+                            &thread,
+                            &client,
+                            &target,
+                            value.clone(),
+                            cx,
+                        );
+                    }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(4.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .child(choice.name.clone()),
+                            )
+                            .children(choice.description.clone().map(|description| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(colors.text_muted)
+                                    .child(description)
+                            })),
+                    )
+                    .when(selected, |row| {
+                        row.child(
+                            Icon::new(IconName::Check)
+                                .size(IconSize::Small)
+                                .color(Color::Accent),
+                        )
+                    }),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// One of the picker's right-column settings beyond effort and mode: a switch inline, a
+    /// select as its own section of level buttons.
+    fn render_sheet_extra(
+        &self,
+        target: &PickerTarget,
+        setting: &Setting,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let thread = self.thread.clone();
+        let client = self.client.clone();
+        match &setting.kind {
+            SettingKind::Switch { is_on } => {
+                let config_id = setting.id.clone();
+                let target = target.clone();
+                sheet_row(("phone-sheet-setting", index), cx)
+                    .min_h(px(46.))
+                    .debug_selector(move || format!("phone-sheet-setting-{index}"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.))
+                            .child(setting.name.clone()),
+                    )
+                    .child(
+                        ui::Switch::new(("phone-sheet-switch", index), (*is_on).into()).on_click({
+                            move |state, _, cx| {
+                                crate::model_picker::set_target_setting(
+                                    &thread,
+                                    &client,
+                                    &target,
+                                    config_id.clone(),
+                                    acp::SessionConfigOptionValue::boolean(
+                                        *state == ui::ToggleState::Selected,
+                                    ),
+                                    cx,
+                                );
+                            }
+                        }),
+                    )
+                    .into_any_element()
+            }
+            SettingKind::Levels { levels, current } => {
+                let mut section =
+                    v_flex().child(sheet_section_header(setting.name.clone(), false, cx));
+                section = section.child(self.render_sheet_levels(
+                    target,
+                    &setting.id,
+                    levels,
+                    current,
+                    "phone-sheet-levels",
+                    cx,
+                ));
+                section.into_any_element()
+            }
+        }
+    }
+
+    /// The select options the desktop draws as composer's popovers (`render_session_settings`):
+    /// not model, effort, mode or model settings, not hidden. Each a levels section set on
+    /// the session.
+    fn render_sheet_config_selects(
+        &self,
+        target: &PickerTarget,
+        data: &TargetData,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use crate::model_picker::{
+            is_hidden_option, is_model_setting, model_and_effort, select_choices_with_descriptions,
+        };
+        let mut sections = Vec::new();
+        let thread = self.thread.read(cx);
+        let options: Vec<acp::SessionConfigOption> = if target.has_session {
+            thread.config_options().to_vec()
+        } else {
+            return sections;
+        };
+        let (model_option, effort_option) = model_and_effort(&options);
+        for option in &options {
+            if model_option.is_some_and(|model| model.id == option.id) {
+                continue;
+            }
+            if model_option.is_some()
+                && (effort_option.is_some_and(|effort| effort.id == option.id)
+                    || is_model_setting(option))
+            {
+                continue;
+            }
+            if matches!(
+                option.category,
+                Some(acp::SessionConfigOptionCategory::Mode)
+            ) {
+                continue;
+            }
+            if is_hidden_option(self.agent_id.as_ref(), option) {
+                continue;
+            }
+            let acp::SessionConfigKind::Select(select) = &option.kind else {
+                continue;
+            };
+            // Switches and the picker's own settings are already rows of the sheet.
+            let already_shown = data
+                .effort
+                .as_ref()
+                .is_some_and(|effort| effort.id == option.id)
+                || data
+                    .extra_settings
+                    .iter()
+                    .any(|setting| setting.id == option.id)
+                || matches!(&data.mode, Some(mode) if matches!(&mode.current, crate::model_picker::ModeChoiceValue::ConfigValue { config_id, .. } if *config_id == option.id));
+            if already_shown {
+                continue;
+            }
+            let levels: Vec<_> = select_choices_with_descriptions(&select.options)
+                .into_iter()
+                .map(|(_, value, name, description)| (value, name, description))
+                .collect();
+            sections.push(
+                v_flex()
+                    .child(sheet_section_header(
+                        SharedString::from(option.name.clone()),
+                        false,
+                        cx,
+                    ))
+                    .child(self.render_sheet_levels(
+                        target,
+                        &option.id,
+                        &levels,
+                        &select.current_value,
+                        "phone-sheet-config",
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        sections
+    }
+}

@@ -3,7 +3,7 @@
 //! visible quick-archive buttons, pull/tap-to-refresh reconnection, and the slim attention
 //! banner shown under the header when another thread needs input.
 
-use gpui::{AnyElement, App, Context, Hsla, MouseButton, Window};
+use gpui::{AnyElement, Context, Hsla, MouseButton, Window};
 use projects::Thread;
 use ui::prelude::*;
 
@@ -24,53 +24,6 @@ struct MobileThreadRow {
 }
 
 impl Shell {
-    /// Another thread (not the currently visible one) that needs approval or input, for the slim
-    /// banner under the mobile header (`design/mobile-view`, topic 11 A).
-    pub(super) fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, SharedString)> {
-        let machines = self.machines.read(cx);
-        let mut best: Option<(ThreadKey, ThreadStatus, SharedString)> = None;
-        for (machine, thread) in machines.active_threads(cx) {
-            let key = ThreadKey {
-                machine,
-                thread: thread.id,
-            };
-            if self.mobile_showing_thread && self.active_thread == Some(key) {
-                continue;
-            }
-            let Some(status) = machines
-                .projects(machine, cx)
-                .and_then(|store| store.read(cx).thread_status(thread.id))
-            else {
-                continue;
-            };
-            if !matches!(
-                status,
-                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-            ) {
-                continue;
-            }
-            let verb = match status {
-                ThreadStatus::PendingApproval => "needs approval",
-                _ => "needs input",
-            };
-            let agent = thread.agent_id.as_deref().unwrap_or("Agent");
-            let machine_name = machines.label(machine, cx);
-            let text: SharedString = if machine == MachineId::Local {
-                format!("{agent} · {} {verb}", thread.title).into()
-            } else {
-                format!("{agent} on {machine_name} {verb}").into()
-            };
-            let is_more_urgent = status == ThreadStatus::PendingApproval;
-            if best.is_none() || is_more_urgent {
-                best = Some((key, status, text));
-                if is_more_urgent {
-                    break;
-                }
-            }
-        }
-        best.map(|(key, _, text)| (key, text))
-    }
-
     /// Reconnects every machine and refreshes lists (mobile pull/tap-to-refresh, topic 14 D).
     pub(super) fn mobile_refresh_all(&mut self, cx: &mut Context<Self>) {
         let clients = self.machines.read(cx).clients().to_vec();

@@ -187,12 +187,19 @@ impl AgentView {
             Some(row) => self.with_fold_motion(index, row, content),
             None => content,
         };
+        // The rows pad themselves 20 px on each side; on a phone the margin is 14, which the
+        // wrapper gives them by pulling them 6 px wider rather than editing every row.
+        let inner = if self.is_phone() {
+            div().flex_1().min_w_0().mx(px(-6.)).child(content)
+        } else {
+            div().w_full().max_w(MAX_CONTENT_WIDTH).child(content)
+        };
         div()
             .debug_selector(|| format!("conversation-row-{index}"))
             .w_full()
             .flex()
             .justify_center()
-            .child(div().w_full().max_w(MAX_CONTENT_WIDTH).child(content))
+            .child(inner)
             .into_any_element()
     }
 
@@ -201,12 +208,17 @@ impl AgentView {
     pub(super) fn render_tail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let entry_count = self.thread.read(cx).entries().len();
         let mut rows: Vec<AnyElement> = self.render_workspace_setup(cx).into_iter().collect();
-        let orphans: Vec<(acp::ToolCallId, String)> = self
-            .thread
-            .read(cx)
-            .orphan_permission_requests()
-            .map(|request| (request.tool_call_id.clone(), request.title.clone()))
-            .collect();
+        // On a phone every waiting request is the dock's, shown there one at a time.
+        let phone = self.is_phone();
+        let orphans: Vec<(acp::ToolCallId, String)> = if phone {
+            Vec::new()
+        } else {
+            self.thread
+                .read(cx)
+                .orphan_permission_requests()
+                .map(|request| (request.tool_call_id.clone(), request.title.clone()))
+                .collect()
+        };
         for (offset, (tool_call_id, title)) in orphans.iter().enumerate() {
             if let Some(element) =
                 self.render_orphan_permission(entry_count + offset, tool_call_id, title, cx)
@@ -240,24 +252,29 @@ impl AgentView {
                 })
                 .collect()
         };
-        for (offset, (tool_call_id, title, asker)) in subagent_requests.iter().enumerate() {
-            let index = entry_count + orphans.len() + offset;
-            if let Some(card) =
-                self.render_permission_card(index, tool_call_id, title, Some(asker), cx)
-            {
-                rows.push(
-                    card.debug_selector(move || format!("subagent-permission-{offset}"))
-                        .my_1p5()
-                        .mx_5()
-                        .into_any_element(),
-                );
+        if !phone {
+            for (offset, (tool_call_id, title, asker)) in subagent_requests.iter().enumerate() {
+                let index = entry_count + orphans.len() + offset;
+                if let Some(card) =
+                    self.render_permission_card(index, tool_call_id, title, Some(asker), cx)
+                {
+                    rows.push(
+                        card.debug_selector(move || format!("subagent-permission-{offset}"))
+                            .my_1p5()
+                            .mx_5()
+                            .into_any_element(),
+                    );
+                }
             }
+            rows.extend(self.render_subthread_permissions(cx));
         }
-        rows.extend(self.render_subthread_permissions(cx));
         rows.extend(
             self.elicitation_cards
                 .iter()
                 .filter(|card| !card.read(cx).is_for_request())
+                // The waiting ones are the phone dock's; an answered one (an opened URL)
+                // stays inline.
+                .filter(|card| !phone || !card.read(cx).is_waiting())
                 .map(|card| div().px_5().py_1p5().child(card.clone()).into_any_element()),
         );
         rows.extend(self.render_open_setup_cards());

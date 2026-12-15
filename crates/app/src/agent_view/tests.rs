@@ -27,6 +27,11 @@ mod notices;
 mod panel_blocks;
 mod panel_usage;
 mod permissions;
+mod phone_actions;
+mod phone_composer;
+mod phone_conversation;
+mod phone_docks;
+mod phone_sheets;
 mod prompt_suggestions;
 mod secret_requests;
 mod setup_cards;
@@ -316,6 +321,66 @@ fn work(id: &str, kind: acp::ToolKind, path: Option<&str>) -> Entry {
             acp::ToolCallStatus::Completed,
         )
     })
+}
+
+/// An edit whose diff holds a ~200-character line.
+fn long_line_edit() -> Entry {
+    let long = "let total = items.map((item) => item.price * item.count).reduce((sum, price) => sum + price, 0) + computeShipping(cart) + computeTax(cart, region) + computeHandlingFees(cart, region, customer) + conversionAdjustment(currency);";
+    assert!(long.len() >= 200);
+    Entry::ToolCall(ToolCall {
+        diffs: vec![FileDiff {
+            path: "/tmp/demo/total.ts".into(),
+            old_text: Some("start\nend\n".into()),
+            new_text: format!("start\n{long}\nend\n"),
+            start_line: Some(1),
+        }],
+        ..ToolCall::new(
+            acp::ToolCallId::new("long-edit"),
+            "Edit total.ts".into(),
+            acp::ToolKind::Edit,
+            acp::ToolCallStatus::Completed,
+        )
+    })
+}
+
+/// A horizontal scroll over the diff moves the first line's content left while the card's
+/// own bounds don't change.
+fn assert_diff_scrolls_sideways(cx: &mut VisualTestContext) {
+    let scroller = cx.debug_bounds("tool-diff-1-0").expect("the diff is open");
+    let line_before = cx
+        .debug_bounds("tool-diff-line-1-0")
+        .expect("the first line is drawn");
+    let position = scroller.center();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(-120.), px(0.))),
+                modifiers: gpui::Modifiers::none(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let scroller_after = cx
+        .debug_bounds("tool-diff-1-0")
+        .expect("the diff is still open");
+    let line_after = cx
+        .debug_bounds("tool-diff-line-1-0")
+        .expect("the first line is still drawn");
+    assert_eq!(
+        scroller_after.origin, scroller.origin,
+        "the card does not move"
+    );
+    assert_eq!(scroller_after.size, scroller.size);
+    assert!(
+        line_after.origin.x < line_before.origin.x - px(60.),
+        "the long line's content scrolls sideways inside the card: {:?} -> {:?}",
+        line_before.origin.x,
+        line_after.origin.x
+    );
 }
 
 const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

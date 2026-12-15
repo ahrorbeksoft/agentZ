@@ -58,7 +58,7 @@ impl AgentView {
     }
 
     /// The icon of the agent the composer shows, on its account's color.
-    fn shown_agent_icon(&self, cx: &App) -> AgentIcon {
+    pub(super) fn shown_agent_icon(&self, cx: &App) -> AgentIcon {
         let Some((agent_id, account)) = self.shown_agent(cx) else {
             return self.thread_agent_icon(cx);
         };
@@ -66,19 +66,10 @@ impl AgentView {
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 
-    /// The chip and the cascade it opens. While another agent waits for the turn to end, the
-    /// chip shows it by name; the cascade still offers every target, whose accounts remember
-    /// the models they last offered.
-    pub(super) fn render_who_answers(
-        &self,
-        style: ComposerStyle,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let picker = if style == ComposerStyle::Thread || self.is_fresh_fork(cx) {
-            PickerFor::SentThread
-        } else {
-            PickerFor::NewThread
-        };
+    /// What the chip says: the model and its effort's rest ("Opus 5.5 · High"), the incoming
+    /// agent while a mid-turn switch waits, or the agent's name while nothing is picked.
+    /// The phone's chip shows the same (topic 9).
+    pub(super) fn who_answers_label(&self, cx: &App) -> ModelChipLabel {
         let next_agent = self.next_agent(cx);
         // Until the session's options come in — or while a mid-turn switch waits for the
         // running turn to end — the account's options with any explicit pending picks show,
@@ -104,7 +95,7 @@ impl AgentView {
                 crate::model_picker::devin::model_grammar(self.client.read(cx), &agent_id, cx)
             })
             .unwrap_or_default();
-        let label = match (&next_agent, model) {
+        match (&next_agent, model) {
             (_, Some(model)) => model_chip_label(model, effort, options, grammar),
             (Some((_, name)), None) => ModelChipLabel {
                 model_name: name.clone(),
@@ -118,7 +109,23 @@ impl AgentView {
                 rest: None,
                 fusion: false,
             },
+        }
+    }
+
+    /// The chip and the cascade it opens. While another agent waits for the turn to end, the
+    /// chip shows it by name; the cascade still offers every target, whose accounts remember
+    /// the models they last offered.
+    pub(super) fn render_who_answers(
+        &self,
+        style: ComposerStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let picker = if style == ComposerStyle::Thread || self.is_fresh_fork(cx) {
+            PickerFor::SentThread
+        } else {
+            PickerFor::NewThread
         };
+        let label = self.who_answers_label(cx);
         let open = self.model_menu.is_open_or_opening();
         let disabled = picker == PickerFor::NewThread && self.replacing.is_some() && !open;
         let chip = self.render_who_answers_chip(label, disabled, cx);

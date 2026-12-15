@@ -268,7 +268,7 @@ impl ElicitationCard {
 
     /// A field's control: a checkbox with its label, a text field, or its choices. A choice of
     /// one of the agent's questions goes on to the next question.
-    fn render_control(
+    pub(super) fn render_control(
         &self,
         name: &str,
         property: &acp::ElicitationPropertySchema,

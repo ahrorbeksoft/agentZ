@@ -59,9 +59,9 @@ pub(crate) use details::{
 pub(crate) use drag::DraggedThread;
 use drag::ThreadDrag;
 pub(crate) use parts::{
-    AWAITING_INPUT_COLOR, format_relative_time, render_chat_icon, render_folder_icon,
-    render_sidebar_foot, render_status_dot, render_status_pill, repository_branch,
-    thread_agent_icon, with_regenerate_title,
+    AWAITING_INPUT_COLOR, format_relative_time, regenerate_title, render_chat_icon,
+    render_folder_icon, render_sidebar_foot, render_status_dot, render_status_pill,
+    repository_branch, thread_agent_icon, with_regenerate_title,
 };
 use selection::CardSelection;
 use snoozing::SnoozeMenu;

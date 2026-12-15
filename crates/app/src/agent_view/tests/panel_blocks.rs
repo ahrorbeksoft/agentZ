@@ -431,6 +431,9 @@ fn a_block_drags_by_its_icon(cx: &mut TestAppContext) {
 /// turn goes on. Once it's closed, Escape stops the turn as before.
 #[gpui::test]
 fn escape_closes_the_floating_panel_before_it_stops_the_turn(cx: &mut TestAppContext) {
+    // Its small window stands for a narrow pane of a desktop window.
+    crate::responsive::stand_in_for_a_desktop_pane();
+
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let client = view.read_with(cx, |view, _| view.client.clone());

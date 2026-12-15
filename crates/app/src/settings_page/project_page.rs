@@ -195,6 +195,7 @@ impl SettingsPage {
             accept: Some("image/*"),
             multiple: false,
             folder: false,
+            capture: false,
         });
         cx.spawn(async move |this, cx| {
             let Some(file) = picked.await?.and_then(|files| files.into_iter().next()) else {

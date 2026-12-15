@@ -6,6 +6,7 @@
 
 mod fields;
 mod form;
+mod phone;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, form_questions};
@@ -391,7 +392,7 @@ impl ElicitationCard {
 
     /// Submit or Open, with Decline beside it. Once the page is open, the card waits for the
     /// agent to say the user finished there.
-    fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let id = self.elicitation.id;
         let url = self.elicitation.url().map(str::to_string);
@@ -415,14 +416,26 @@ impl ElicitationCard {
                 }
                 _ => false,
             };
+            // No keyboard to press ⏎ on (audit 7): touch hides the hint.
+            let touch = crate::responsive::is_touch_layout(window);
             return footer
-                .child(h_flex().flex_1().gap_1().when(is_last_step, |this| {
-                    this.child(key_hint("⏎", cx)).child(
-                        Label::new("to submit")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                }))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .gap_1()
+                        .when(is_last_step && !touch, |this| {
+                            this.child(
+                                div()
+                                    .debug_selector(move || format!("elicitation-hint-{id}"))
+                                    .child(key_hint("⏎", cx)),
+                            )
+                            .child(
+                                Label::new("to submit")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            )
+                        }),
+                )
                 .child(decline)
                 .child(
                     div()
@@ -484,8 +497,15 @@ impl ElicitationCard {
 }
 
 impl Render for ElicitationCard {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    // AnyElement, not the v_flex: the phone's question card returns early.
+    #[allow(refining_impl_trait_reachable)]
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.watch_blurs(window, cx);
+        // On a phone the agent's own questions are the dock's card (topic 11); forms and
+        // URLs keep this one.
+        if crate::responsive::has_phone_chrome(window) && self.questions.is_some() {
+            return self.render_phone_questions(window, cx).into_any_element();
+        }
         let border = cx.theme().colors().border;
         let background = cx.theme().colors().panel_background;
         let id = self.elicitation.id;
@@ -569,7 +589,8 @@ impl Render for ElicitationCard {
                     ),
             )
             .child(body)
-            .child(self.render_footer(cx))
+            .child(self.render_footer(window, cx))
+            .into_any_element()
     }
 }
 

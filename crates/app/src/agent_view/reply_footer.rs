@@ -86,6 +86,9 @@ impl AgentView {
                 .icon_color(Color::Muted)
                 .tooltip(Tooltip::text(tooltip))
         };
+        if self.is_touch() {
+            return self.render_reply_footer_touch(index, ended_at, &copy_text, cx);
+        }
         h_flex()
             .debug_selector(move || format!("reply-footer-{index}"))
             .w_full()
@@ -191,9 +194,82 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// The footer's touch layout (topic 16 A/D): Copy and More as 44×44 targets, then the
+    /// time — no hover, no tooltips. More opens the reply's actions sheet.
+    fn render_reply_footer_touch(
+        &self,
+        index: usize,
+        ended_at: Option<std::time::SystemTime>,
+        copy_text: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let copy_text = copy_text.to_string();
+        h_flex()
+            .debug_selector(move || format!("reply-footer-{index}"))
+            .w_full()
+            .px_5()
+            .pb(px(4.))
+            .items_center()
+            .child(
+                div()
+                    .id(("copy-reply-touch", index))
+                    .debug_selector(move || format!("copy-reply-{index}"))
+                    .w(px(44.))
+                    .h(px(44.))
+                    .ml(px(-14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                    }))
+                    .child(
+                        Icon::new(IconName::Copy)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    ),
+            )
+            .child(
+                div()
+                    .id(("reply-more-touch", index))
+                    .debug_selector(move || format!("reply-more-{index}"))
+                    .w(px(44.))
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.open_phone_sheet(
+                            super::phone_sheet::PhoneSheet::MessageActions { entry: index },
+                            window,
+                            cx,
+                        );
+                    }))
+                    .child(
+                        Icon::new(IconName::Ellipsis)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    ),
+            )
+            .children(ended_at.map(|time| {
+                div()
+                    .id(("reply-footer-time", index))
+                    .debug_selector(move || format!("reply-footer-time-{index}"))
+                    .ml_1()
+                    .child(
+                        Label::new(day_aware_time(time, crate::clock::now()))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    )
+            }))
+            .into_any_element()
+    }
+
     /// t3code's Reply to This Response: the reply goes with the next message as context, as a
     /// chip in the composer naming its first words.
-    fn reply_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reply_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Entry::AgentMessage(text)) = self.thread.read(cx).entries().get(index).cloned()
         else {
             return;
@@ -220,7 +296,7 @@ impl AgentView {
 
     /// t3code's Read Aloud: the reply spoken by the system's voice (`say` on macOS, Speech
     /// Dispatcher's `spd-say` on Linux), until it ends or is clicked again.
-    fn read_aloud(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn read_aloud(&mut self, index: usize, cx: &mut Context<Self>) {
         // Dropping the reading kills its speech.
         if let Some((reading, _)) = self.reading_aloud.take()
             && reading == index

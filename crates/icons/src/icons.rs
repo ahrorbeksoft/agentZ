@@ -63,6 +63,7 @@ pub enum IconName {
     BoxOpen,
     Brain,
     Broom,
+    Camera,
     CaseSensitive,
     ChartNoAxesColumn,
     Chat,

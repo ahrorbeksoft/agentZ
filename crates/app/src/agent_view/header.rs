@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Window};
 use projects::{ProjectId, Thread, ThreadId};
-use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*, rems_from_px};
 use util::ResultExt as _;
 
 use crate::NewChat;
@@ -266,28 +266,14 @@ impl AgentView {
                         move |is_pinned: bool| {
                             let store = store.clone();
                             move |_: &mut Window, cx: &mut App| {
-                                if is_pinned {
-                                    store.update(cx, |store, cx| store.unpin_thread(thread_id, cx));
-                                } else {
-                                    let key = ThreadKey {
-                                        machine: store.read(cx).machine(),
-                                        thread: thread_id,
-                                    };
-                                    Machines::pin_thread(&Machines::global(cx), key, cx);
-                                }
+                                pin_or_unpin_thread(&store, thread_id, is_pinned, cx)
                             }
                         }
                     };
                     let archive = {
                         let store = store.clone();
                         move |_: &mut Window, cx: &mut App| {
-                            store.update(cx, |store, cx| {
-                                if is_archived {
-                                    store.unarchive_thread(thread_id, cx)
-                                } else {
-                                    store.archive_thread(thread_id, cx)
-                                }
-                            })
+                            archive_or_unarchive_thread(&store, thread_id, is_archived, cx)
                         }
                     };
                     let delete = {
@@ -358,7 +344,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    fn render_rename_input(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_rename_input(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         div()
             .debug_selector(|| "header-rename".into())
@@ -376,7 +362,8 @@ impl AgentView {
             .rounded_sm()
             .border_1()
             .border_color(colors.border_focused)
-            .text_ui_sm(cx)
+            .when(self.is_phone(), |this| this.text_size(rems_from_px(16_f32)))
+            .when(!self.is_phone(), |this| this.text_ui_sm(cx))
             .child(self.rename_input.clone())
             .into_any_element()
     }
@@ -400,6 +387,9 @@ impl AgentView {
     pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The double-click's first click opened the menu.
         self.title_menu.hide(cx);
+        if self.is_phone() {
+            window.request_virtual_keyboard();
+        }
         // Cleared while the text is set, so that change doesn't count as a rename.
         self.renaming = false;
         let title = self.header_title(cx);
@@ -560,7 +550,7 @@ impl RenderOnce for TitleButton {
 }
 
 /// Asks first, as the sidebar does.
-fn confirm_delete_thread(
+pub(super) fn confirm_delete_thread(
     store: &Entity<ProjectStore>,
     thread_id: ThreadId,
     title: &str,
@@ -582,4 +572,39 @@ fn confirm_delete_thread(
         }
     })
     .detach();
+}
+
+/// Pins or unpins the thread, as the title menu's Pin row does (the phone's thread menu
+/// sheet calls it too).
+pub(super) fn pin_or_unpin_thread(
+    store: &Entity<ProjectStore>,
+    thread_id: ThreadId,
+    is_pinned: bool,
+    cx: &mut App,
+) {
+    if is_pinned {
+        store.update(cx, |store, cx| store.unpin_thread(thread_id, cx));
+    } else {
+        let key = ThreadKey {
+            machine: store.read(cx).machine(),
+            thread: thread_id,
+        };
+        Machines::pin_thread(&Machines::global(cx), key, cx);
+    }
+}
+
+/// Archives or unarchives the thread, as the title menu's Archive row does.
+pub(super) fn archive_or_unarchive_thread(
+    store: &Entity<ProjectStore>,
+    thread_id: ThreadId,
+    is_archived: bool,
+    cx: &mut App,
+) {
+    store.update(cx, |store, cx| {
+        if is_archived {
+            store.unarchive_thread(thread_id, cx)
+        } else {
+            store.archive_thread(thread_id, cx)
+        }
+    })
 }

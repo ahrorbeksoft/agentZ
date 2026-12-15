@@ -1674,6 +1674,33 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   in its `backgrounds/` as `web-<time>` (the desktop app leaves those be) and gives the
   copies back to draw (`window_background/browser.rs`).
 
+### Phone layout
+
+The phone thread view of `design/mobile-view` (topics 6–11, 16): below 640 px the window is a
+phone (`responsive.rs`'s `is_phone`/`is_touch_layout`, which the web app also answers for a
+touch device), the shell shows its own chrome and the thread view its compact layout.
+
+- **Shell** (`shell/mobile_home.rs`, `shell/mobile_thread_header.rs`): the home screen is the
+  thread list; a pushed thread gets a 52 px header — Back (closing the changes first), the
+  title over its status, agent, project and machine, and the ⋯ — then the slim attention
+  banner (`render_mobile_attention_banner`) when another thread waits: its dot, "{agent} on
+  {machine} needs approval/input", a tap opening that thread. The desktop's diff toggle and
+  header buttons are gone; everything the header did lives in the thread's sheet.
+- **Thread view** (`agent_view/phone.rs` — the size and style helpers — `phone_composer.rs`,
+  `phone_sheet.rs` with `phone_sheet/thread_settings.rs`, `phone_sheet/add.rs`,
+  `phone_sheet/thread_menu.rs` and `phone_sheet/message_actions.rs`, `phone_docks.rs`,
+  `elicitation_card/phone.rs`, `touch_controls.rs`, `agent_view/reply_footer.rs`): rows span
+  the width with 14 px margins, messages at 15/22 px, work rows 36 px with the chevron always
+  out. The composer rests as a 40 px pill and grows into a card whose pickers are bottom
+  sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries pin, rename,
+  regenerate title, review changes, archive and delete. On touch, replies get a footer of
+  44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
+  (copy, edit, resend, fork) instead of the hover bar; a tap on a tool row still toggles it.
+  Approvals and questions dock over the composer (`phone_docks.rs`,
+  `elicitation_card/phone.rs`) instead of rendering inline twice, and no keyboard hints show
+  on touch. Tooltips never arm from a touch or while the mouse is held (`gpui`'s
+  `div.rs`): a press drops a waiting tooltip.
+
 ### Agent threads
 
 - **Thread view** (`agent_view.rs` and its feature modules in `agent_view/`, Zed's `agent_ui` thread view): messages, tool calls, diffs,
