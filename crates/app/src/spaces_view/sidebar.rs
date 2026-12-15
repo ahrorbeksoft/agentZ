@@ -6,7 +6,7 @@ use web_time::Instant;
 
 use agentz_protocol::spaces::{Space, SpaceId};
 use collections::{HashMap, HashSet};
-use gpui::{AnyElement, App, Context, DragMoveEvent, Window, anchored, deferred};
+use gpui::{AnyElement, App, Context, DragMoveEvent, Entity, Window, anchored, deferred};
 use ui::{PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
 
 use super::space_drag::DraggedSpace;
@@ -192,9 +192,13 @@ impl SpacesView {
             .child(render_sidebar_foot("workspaces-foot", cx))
     }
 
-    fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Read now: the picker can open while this view is being updated (its shortcut). The
-        // workspace on screen counts as the most recent.
+    /// The New Workspace picker both the desktop sidebar's + and the phone's invisible anchor
+    /// open. Read now: the picker can open while this view is being updated (its shortcut). The
+    /// workspace on screen counts as the most recent.
+    pub(super) fn new_workspace_menu(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) -> Option<Entity<NewSpacePicker>> + 'static {
         let mut recent = self.recent_spaces.clone();
         if let Some(active) = self.active_space
             && recent.first() != Some(&active)
@@ -202,8 +206,26 @@ impl SpacesView {
             recent.retain(|space| *space != active);
             recent.insert(0, active);
         }
-        let has_query = !self.search.read(cx).text().trim().is_empty();
         let this = cx.entity().downgrade();
+        move |window, cx| {
+            let this = this.clone();
+            let recent = recent.clone();
+            Some(cx.new(|cx| {
+                NewSpacePicker::new(
+                    recent,
+                    move |choice, window, cx| {
+                        this.update(cx, |this, cx| this.create_space(choice, window, cx))
+                            .ok();
+                    },
+                    window,
+                    cx,
+                )
+            }))
+        }
+    }
+
+    fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_query = !self.search.read(cx).text().trim().is_empty();
         h_flex()
             .key_context(SEARCH_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &menu::Cancel, window, cx| {
@@ -240,23 +262,7 @@ impl SpacesView {
             .child(
                 PopoverMenu::new("new-workspace")
                     .with_handle(self.new_space_handle.clone())
-                    .menu(move |window, cx| {
-                        let this = this.clone();
-                        let recent = recent.clone();
-                        Some(cx.new(|cx| {
-                            NewSpacePicker::new(
-                                recent,
-                                move |choice, window, cx| {
-                                    this.update(cx, |this, cx| {
-                                        this.create_space(choice, window, cx)
-                                    })
-                                    .ok();
-                                },
-                                window,
-                                cx,
-                            )
-                        }))
-                    })
+                    .menu(self.new_workspace_menu(cx))
                     .trigger_with_tooltip(
                         IconButton::new("new-workspace-button", IconName::Plus)
                             .icon_size(IconSize::Small),

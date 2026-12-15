@@ -396,6 +396,9 @@ impl Render for NewSpacePicker {
             .key_context(KEY_CONTEXT)
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             .w(rems(26.))
+            .when(crate::responsive::has_phone_chrome(window), |this| {
+                this.max_w(window.viewport_size().width - px(16.))
+            })
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(Self::select_next))
