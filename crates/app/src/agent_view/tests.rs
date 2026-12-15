@@ -89,7 +89,8 @@ use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
 use super::turn_rail::{turn_at, turn_preview};
 use super::work_groups::{
-    format_work_duration, live_thought_line, shimmering_label, summarize_work, thought_patterns,
+    format_work_duration, live_thought_line, shimmer_sweep, shimmering_label, summarize_work,
+    thought_patterns,
 };
 use super::workspace_setup::setup_step_label;
 use super::*;

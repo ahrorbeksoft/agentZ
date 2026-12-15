@@ -38,6 +38,23 @@ fn the_shimmer_redraws_at_the_looping_rate(cx: &mut TestAppContext) {
     );
 }
 
+/// The band moves at a steady pace: a short label still sweeps in t3code's 2.2 s, and on a
+/// long command it moves under two characters a frame rather than racing across.
+#[test]
+fn the_shimmer_moves_at_a_steady_pace() {
+    let (_, period) = shimmer_sweep("Thinking".len());
+    assert_eq!(period.as_millis(), 2200);
+    for characters in [60, 130, 400] {
+        let (distance, period) = shimmer_sweep(characters);
+        let per_frame = distance / period.as_secs_f32() / LOOPING_ANIMATION_FPS;
+        assert!(
+            per_frame < 2.,
+            "{characters}: {per_frame} characters a frame"
+        );
+        assert!(period <= Duration::from_secs(7), "{characters}: {period:?}");
+    }
+}
+
 /// With Reduce motion on, the shimmer is plain text and asks for no more frames.
 #[gpui::test]
 fn the_shimmer_holds_still_with_reduced_motion(cx: &mut TestAppContext) {

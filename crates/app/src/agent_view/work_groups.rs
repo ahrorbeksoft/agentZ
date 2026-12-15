@@ -510,8 +510,18 @@ pub(super) fn work_row_color(cx: &App) -> Hsla {
     mix(colors.text_muted, colors.editor_background, 0.25)
 }
 
+/// Half the shimmer's band, in characters: t3code's band is a little wider than "Thinking".
+const SHIMMER_HALF_BAND: f32 = 4.;
+/// How fast the band moves, in characters a second. t3code sweeps the whole label in 2.2 s,
+/// so on a long command the band raced ahead several characters a frame and each glyph lit
+/// up whole; at a steady pace it glides, and a short label still takes about those 2.2 s.
+const SHIMMER_CHARACTERS_PER_SECOND: f32 = 20.;
+/// The characters a sweep covers: a row shows about this many before it truncates, and a
+/// sweep through the hidden rest would leave the row dark for seconds.
+const SHIMMER_MAX_CHARACTERS: usize = 120;
+
 /// t3code's `live-tool-shine`: a band of the text color sweeps across a label in its gray,
-/// every 2.2 seconds, while the work it names goes on.
+/// at a steady pace, while the work it names goes on.
 pub(super) fn shimmering_label(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -520,20 +530,18 @@ pub(super) fn shimmering_label(
 ) -> impl IntoElement {
     let text = text.into();
     let bright = cx.theme().colors().text;
-    // Half the band's width, in characters: t3code's band is a little wider than "Thinking".
-    const HALF_BAND: f32 = 4.;
+    let (distance, period) = shimmer_sweep(text.chars().count());
     div().with_animation(
         id,
-        Animation::new(Duration::from_millis(2200))
+        Animation::new(period)
             .repeat()
             .with_max_fps(LOOPING_ANIMATION_FPS),
         move |label, delta| {
-            let length = text.chars().count() as f32;
-            let center = -HALF_BAND + delta * (length + 2. * HALF_BAND);
+            let center = -SHIMMER_HALF_BAND + delta * distance;
             let mut highlights = Vec::new();
             for (position, (byte, character)) in text.char_indices().enumerate() {
                 let distance = (position as f32 + 0.5 - center).abs();
-                let strength = (1. - distance / HALF_BAND).max(0.);
+                let strength = (1. - distance / SHIMMER_HALF_BAND).max(0.);
                 let style = gpui::HighlightStyle {
                     color: Some(mix(color, bright, strength)),
                     ..Default::default()
@@ -543,6 +551,18 @@ pub(super) fn shimmering_label(
             label.child(gpui::StyledText::new(text.clone()).with_highlights(highlights))
         },
     )
+}
+
+/// A short label's sweep: t3code's 2.2 s.
+const SHIMMER_MIN_PERIOD: Duration = Duration::from_millis(2200);
+
+/// How far the band's center goes in a sweep, in characters, and how long the sweep takes,
+/// for a label of `characters`.
+pub(super) fn shimmer_sweep(characters: usize) -> (f32, Duration) {
+    let swept = characters.min(SHIMMER_MAX_CHARACTERS) as f32;
+    let distance = swept + 2. * SHIMMER_HALF_BAND;
+    let seconds = (distance / SHIMMER_CHARACTERS_PER_SECOND).max(SHIMMER_MIN_PERIOD.as_secs_f32());
+    (distance, Duration::from_secs_f32(seconds))
 }
 
 /// The color `amount` of the way from `from` to `to`, alpha included: the row's gray is
