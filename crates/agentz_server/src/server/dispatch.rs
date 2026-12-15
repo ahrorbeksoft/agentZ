@@ -443,6 +443,7 @@ impl Server {
                     subthread_limit: self.subthread_limit,
                     auto_archive_days: self.auto_archive_days,
                     design_settings: self.artifacts.design_settings().clone(),
+                    always_allowed_tools: self.always_allowed_tools.clone(),
                 }))
             }
             Request::SubscribeThread(connection) => {
@@ -1061,6 +1062,15 @@ impl Server {
             }
             Request::SetSubthreadLimit(limit) => {
                 self.set_subthread_limit(limit)?;
+                Ok(Response::Ok)
+            }
+            // What may change without asking is the user's to say, never an agent's.
+            Request::SetAlwaysAllowedTools(tools) => {
+                anyhow::ensure!(
+                    self.client_is_app(client),
+                    "only the app sets what changes without asking"
+                );
+                self.set_always_allowed_tools(tools)?;
                 Ok(Response::Ok)
             }
             Request::SetModelPreferences(preferences) => {

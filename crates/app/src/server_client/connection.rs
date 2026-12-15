@@ -146,6 +146,7 @@ impl ServerClient {
         self.set_subthread_limit_state(session.subthread_limit, cx);
         self.set_auto_archive_state(session.auto_archive_days, cx);
         self.set_design_settings_state(session.design_settings, cx);
+        self.set_always_allowed_tools_state(session.always_allowed_tools, cx);
         for event in self.queued_session_events.take().unwrap_or_default() {
             self.handle_event(event, cx);
         }
@@ -186,6 +187,7 @@ impl ServerClient {
                     | Event::SubthreadLimit(_)
                     | Event::AutoArchive(_)
                     | Event::DesignSettings(_)
+                    | Event::AlwaysAllowedTools(_)
             )
         {
             queued.push(event);
@@ -218,6 +220,7 @@ impl ServerClient {
             Event::SubthreadLimit(limit) => self.set_subthread_limit_state(limit, cx),
             Event::AutoArchive(days) => self.set_auto_archive_state(days, cx),
             Event::DesignSettings(settings) => self.set_design_settings_state(settings, cx),
+            Event::AlwaysAllowedTools(tools) => self.set_always_allowed_tools_state(tools, cx),
             Event::TitleGeneration(state) => self.set_title_generation(state, cx),
             Event::Storage(storage) => self.set_storage(storage, cx),
             Event::Network(status) => self.set_network(status, cx),

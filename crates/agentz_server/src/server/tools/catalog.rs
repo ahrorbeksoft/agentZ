@@ -602,7 +602,7 @@ impl Server {
         // the whole ask: a remote read still goes at once, and never touches the thread a
         // read has no claim on.
         let asks = is_change
-            && (tool.tier == Tier::Asks
+            && ((tool.tier == Tier::Asks && !self.always_allows(tool.name))
                 || remote_machine.is_some()
                 || action.must_ask
                 || (action.via_app

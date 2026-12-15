@@ -1,6 +1,8 @@
 //! Tests of Settings › Activity: what agents changed, newest first, each linking to the
 //! setting it changed.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::setup::{Activity, SettingsPlace};
@@ -110,4 +112,52 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         !page.read_with(cx, |page, _| page.lists_shared),
         "the machine's own skills, where the change was made"
     );
+}
+
+/// Always Allow's switch for a tool that asks sets it on the machine, and shows it on.
+#[gpui::test]
+fn a_change_that_asks_can_be_always_allowed(cx: &mut TestAppContext) {
+    let sent: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        let sent = sent.clone();
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.answer_for_test(move |request| match request {
+                Request::Activity { .. } => Some(Response::Activity(Vec::new())),
+                Request::SetAlwaysAllowedTools(tools) => {
+                    sent.borrow_mut().push(tools.clone());
+                    Some(Response::Ok)
+                }
+                _ => None,
+            });
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Activity, window, cx)
+    });
+    cx.run_until_parked();
+    let selector = "always-allow-agentz_workspace_remove";
+    // Tall enough for every row.
+    cx.simulate_resize(gpui::size(px(1000.), px(4000.)));
+    cx.run_until_parked();
+    let switch = cx.debug_bounds(selector).expect("its switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        *sent.borrow(),
+        vec![vec!["agentz_workspace_remove".to_string()]]
+    );
+    assert!(client.read_with(cx, |client, _| {
+        client.always_allowed_tools() == ["agentz_workspace_remove"]
+    }));
 }

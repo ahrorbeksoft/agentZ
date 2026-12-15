@@ -6,7 +6,7 @@ use agentz_protocol::thread::{SetupAnswer, SetupCard, SetupKind};
 use gpui::{AnyElement, Context, Window};
 use ui::{CopyButton, Tooltip, prelude::*};
 
-use crate::agent_view::{AllowOnce, RejectOnce};
+use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
     ActionButton, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
 };
@@ -249,6 +249,25 @@ impl SetupCardView {
                             ui::KeyBinding::for_action(&RejectOnce, cx).size(rems_from_px(10_f32)),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.answer(SetupAnswer::Deny, cx))),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("setup-card-always-allow-{id}"))
+                        .child(
+                            Button::new(("setup-card-always-allow", id), "Always Allow")
+                                .label_size(LabelSize::Small)
+                                .disabled(answering)
+                                .tooltip(Tooltip::text(
+                                    "Allow, and let agents do this without asking from now on",
+                                ))
+                                .key_binding(
+                                    ui::KeyBinding::for_action(&AllowAlways, cx)
+                                        .size(rems_from_px(10_f32)),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.answer(SetupAnswer::AlwaysAllow, cx)
+                                })),
+                        ),
                 )
                 .child(
                     Button::new(("setup-card-allow", id), "Allow")

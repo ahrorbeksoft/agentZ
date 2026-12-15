@@ -140,6 +140,32 @@ fn a_card_names_another_machine(cx: &mut TestAppContext) {
     assert_eq!(*answers.borrow(), vec![(3, SetupAnswer::Deny)]);
 }
 
+/// Always Allow answers on its button and on Zed's Allow Always key.
+#[gpui::test]
+fn a_change_can_be_always_allowed(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    raise(&view, vec![confirm(7, ""), confirm(8, "")], cx);
+    let button = cx
+        .debug_bounds("setup-card-always-allow-7")
+        .expect("Always Allow");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*answers.borrow(), vec![(7, SetupAnswer::AlwaysAllow)]);
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-alt-y"
+    } else {
+        "shift-alt-q"
+    });
+    cx.run_until_parked();
+    assert_eq!(answers.borrow().len(), 2);
+    assert_eq!(answers.borrow()[1].1, SetupAnswer::AlwaysAllow);
+}
+
 /// Signing in here asks first, with Not now and Sign In.
 #[gpui::test]
 fn a_login_card_asks_before_signing_in(cx: &mut TestAppContext) {

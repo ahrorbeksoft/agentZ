@@ -255,6 +255,8 @@ pub struct ServerClient {
     subthread_limit: Option<u32>,
     auto_archive_days: Option<u32>,
     design_settings: DesignSettings,
+    /// The catalog tools that change without asking on this machine.
+    always_allowed_tools: Vec<String>,
     /// Shared values last reconciled on this connection, so another client's change isn't
     /// overwritten back while Shared itself hasn't changed.
     shared_general_applied: Option<SharedGeneralSettings>,
@@ -356,6 +358,7 @@ impl ServerClient {
                 subthread_limit: Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT),
                 auto_archive_days: None,
                 design_settings: DesignSettings::default(),
+                always_allowed_tools: Vec::new(),
                 shared_general_applied: None,
                 shared_auto_archive_applied: None,
                 shared_subthreads_applied: None,

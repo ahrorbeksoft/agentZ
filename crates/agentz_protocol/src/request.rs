@@ -899,6 +899,9 @@ pub enum Request {
     /// limit: every task starts at once. The app's setting, given to each server as it
     /// connects and as it changes.
     SetSubthreadLimit(Option<u32>),
+    /// The catalog tools that change without asking on this machine, from
+    /// [`crate::setup::ASKING_TOOLS`]; a card's Always Allow adds one.
+    SetAlwaysAllowedTools(Vec<String>),
     /// Shared's model preferences for each agent: the models its pickers leave out, in the
     /// user's order. The app's setting, given to each server as it connects
     /// and as it changes, for what `orchestrator_capabilities` tells agents.

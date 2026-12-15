@@ -278,6 +278,10 @@ pub struct SessionSnapshot {
     /// Design defaults for this machine and its projects (`artifacts/design-defaults.json`).
     #[serde(default)]
     pub design_settings: DesignSettings,
+    /// The catalog tools that change without asking on this machine
+    /// (`always-allowed-tools.json`, [`crate::setup::ASKING_TOOLS`]).
+    #[serde(default)]
+    pub always_allowed_tools: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -326,6 +330,8 @@ pub enum Event {
     AutoArchive(Option<u32>),
     /// [`SessionSnapshot::design_settings`] changed.
     DesignSettings(DesignSettings),
+    /// [`SessionSnapshot::always_allowed_tools`] changed.
+    AlwaysAllowedTools(Vec<String>),
     Thread {
         connection: ConnectionId,
         update: ThreadUpdate,

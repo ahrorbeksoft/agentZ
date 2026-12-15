@@ -6,6 +6,7 @@ use agentz_protocol::thread::SetupAnswer;
 use super::*;
 
 mod activity;
+mod always_allowed;
 mod app_calls;
 mod interactive;
 mod mappings;

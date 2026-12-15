@@ -143,8 +143,10 @@ impl AgentView {
         let Some((thread, tool_call_id)) = self.first_permission_request(cx) else {
             let answer = match kind {
                 acp::PermissionOptionKind::AllowOnce => Some(SetupAnswer::Allow),
+                // The user asked for it on December 16, 2026, in place of topic 13 A's
+                // none: the tool changes without asking from then on.
+                acp::PermissionOptionKind::AllowAlways => Some(SetupAnswer::AlwaysAllow),
                 acp::PermissionOptionKind::RejectOnce => Some(SetupAnswer::Deny),
-                // No always-allow for a setup card (topic 13 A).
                 _ => None,
             };
             if !answer.is_some_and(|answer| self.answer_first_setup_card(answer, cx)) {

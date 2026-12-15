@@ -1146,6 +1146,18 @@ impl Tool {
 mod tests {
     use super::*;
 
+    /// The app lists the tools that ask, for Settings › Activity's Always Allow, from
+    /// `ASKING_TOOLS`, which must be exactly the catalog's `Asks` tier.
+    #[test]
+    fn the_asking_tools_are_the_catalogs() {
+        let asking: Vec<&str> = TOOLS
+            .iter()
+            .filter(|tool| tool.tier == Tier::Asks)
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(asking, agentz_protocol::setup::ASKING_TOOLS.to_vec());
+    }
+
     /// The declared definitions together fit a `tools/list` bound the agents' own tools
     /// already keep ([`crate::server::tools::catalog::DECLARED_LIMIT`]).
     #[test]

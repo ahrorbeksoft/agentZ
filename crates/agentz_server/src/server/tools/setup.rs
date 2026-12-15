@@ -204,7 +204,11 @@ impl Server {
         let fits = match &kind {
             SetupKind::Confirm { .. } => matches!(
                 answer,
-                SetupAnswer::Allow | SetupAnswer::Deny | SetupAnswer::NotNow | SetupAnswer::Cancel
+                SetupAnswer::Allow
+                    | SetupAnswer::AlwaysAllow
+                    | SetupAnswer::Deny
+                    | SetupAnswer::NotNow
+                    | SetupAnswer::Cancel
             ),
             SetupKind::Login { .. } => matches!(
                 answer,
@@ -233,8 +237,13 @@ impl Server {
             anyhow::bail!("card {card_id} was answered meanwhile");
         };
         match answer {
-            SetupAnswer::Allow => {
-                self.fold_setup_card(thread_id, card_id, "You allowed it");
+            SetupAnswer::Allow | SetupAnswer::AlwaysAllow => {
+                if answer == SetupAnswer::AlwaysAllow {
+                    self.always_allow_tool(pending.tool)?;
+                    self.fold_setup_card(thread_id, card_id, "You always allow it");
+                } else {
+                    self.fold_setup_card(thread_id, card_id, "You allowed it");
+                }
                 let title = pending.title;
                 let waiting = pending.waiting;
                 let Some(start) = pending.start else {

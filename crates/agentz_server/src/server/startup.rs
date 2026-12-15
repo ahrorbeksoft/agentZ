@@ -36,9 +36,10 @@ use crate::spaces::SpaceStore;
 use crate::transcripts;
 
 use super::{
-    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, auto_archive, instructions,
-    local_server_scans, model_preferences, native_subagents, prompt_suggestions, queue_requests,
-    restarts, storage_reads, subthread_limit, terminal_shells, tools, workspace_cleanup,
+    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, always_allowed, auto_archive,
+    instructions, local_server_scans, model_preferences, native_subagents, prompt_suggestions,
+    queue_requests, restarts, storage_reads, subthread_limit, terminal_shells, tools,
+    workspace_cleanup,
 };
 
 /// t3code sweeps every project each minute; lookups that aren't stale are skipped.
@@ -108,6 +109,9 @@ impl Server {
         let subthread_limit = subthread_limit::load(&data_dir)
             .log_err()
             .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
+        let always_allowed_tools = always_allowed::load(&data_dir)
+            .log_err()
+            .unwrap_or_default();
         let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
         let chosen_shell = terminal_shells::load(&data_dir).log_err().flatten();
         let prompt_suggestions = prompt_suggestions::load(&data_dir)
@@ -274,6 +278,7 @@ impl Server {
             generated_titles: HashSet::default(),
             auto_archive_days,
             subthread_limit,
+            always_allowed_tools,
             model_preferences,
             acp_v2,
             prompt_suggestions,

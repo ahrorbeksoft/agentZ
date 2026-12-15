@@ -33,6 +33,26 @@ impl ServerClient {
         self.auto_archive_days
     }
 
+    /// The catalog tools that change without asking on this machine.
+    pub fn always_allowed_tools(&self) -> &[String] {
+        &self.always_allowed_tools
+    }
+
+    /// Lets `tool` change without asking on this machine, or makes it ask again.
+    pub fn choose_always_allowed(&mut self, tool: &str, allowed: bool, cx: &mut Context<Self>) {
+        let mut tools = self.always_allowed_tools.clone();
+        tools.retain(|existing| existing != tool);
+        if allowed {
+            tools.push(tool.to_string());
+        }
+        if tools == self.always_allowed_tools {
+            return;
+        }
+        self.send(Request::SetAlwaysAllowedTools(tools.clone()), cx);
+        self.always_allowed_tools = tools;
+        cx.notify();
+    }
+
     pub fn design_settings(&self) -> &DesignSettings {
         &self.design_settings
     }
@@ -295,6 +315,17 @@ impl ServerClient {
     ) {
         if native_subagents != self.native_subagents {
             self.native_subagents = native_subagents;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_always_allowed_tools_state(
+        &mut self,
+        tools: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if tools != self.always_allowed_tools {
+            self.always_allowed_tools = tools;
             cx.notify();
         }
     }

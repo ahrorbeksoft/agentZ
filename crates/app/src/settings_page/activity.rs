@@ -2,16 +2,18 @@
 //! first (`design/agent-control-everything` topic 14, without undo): each change with its
 //! thread, agent, machine and time, whether the user allowed it in a card, and a link to the
 //! setting it changed. It reads each server's log as it opens and again when one changes.
+//! Under it, the changes that ask first, each with Always Allow: on, agents make it without
+//! asking, on every machine (a card's Always Allow turns it on for its machine).
 
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::setup::{Activity, SettingsPlace};
+use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Subscription, Task, Window};
-use ui::prelude::*;
+use ui::{Switch, prelude::*};
 
-use super::rows::render_section;
+use super::rows::{render_row, render_section, render_section_with_note};
 use super::{Section, SettingsPage};
 use crate::machines::{MachineId, Machines};
 use crate::server_client::ServerClientEvent;
@@ -204,7 +206,66 @@ impl SettingsPage {
                 )
                 .into_any_element()
         }));
-        vec![render_section("What agents changed", rows, cx)]
+        vec![
+            render_section("What agents changed", rows, cx),
+            self.render_always_allowed(cx),
+        ]
+    }
+
+    /// The changes agents ask before making, each with Always Allow: on when a machine lets
+    /// agents make it without asking; switching it sets every connected machine.
+    fn render_always_allowed(&self, cx: &mut Context<Self>) -> AnyElement {
+        let clients: Vec<_> = self
+            .machines
+            .read(cx)
+            .clients()
+            .iter()
+            .filter(|client| client.read(cx).is_online())
+            .cloned()
+            .collect();
+        let rows = ASKING_TOOLS
+            .iter()
+            .map(|tool| {
+                let allowed = clients.iter().any(|client| {
+                    client
+                        .read(cx)
+                        .always_allowed_tools()
+                        .iter()
+                        .any(|t| t == tool)
+                });
+                let title = catalog_wording(tool).map_or(*tool, |wording| wording.base);
+                let clients = clients.clone();
+                render_row(
+                    title,
+                    *tool,
+                    div()
+                        .debug_selector(move || format!("always-allow-{tool}"))
+                        .child(
+                            Switch::new(
+                                SharedString::from(format!("always-allow-{tool}")),
+                                allowed.into(),
+                            )
+                            .on_click(move |_, _, cx| {
+                                for client in &clients {
+                                    client.update(cx, |client, cx| {
+                                        client.choose_always_allowed(tool, !allowed, cx)
+                                    });
+                                }
+                            }),
+                        )
+                        .into_any_element(),
+                    cx,
+                )
+            })
+            .collect();
+        render_section_with_note(
+            "Always allowed",
+            rows,
+            "Agents ask in a card before these changes. On, they make them without asking, \
+             on every machine; they still show above. A change sent to another machine always \
+             asks.",
+            cx,
+        )
     }
 
     fn render_activity_row(

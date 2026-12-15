@@ -23,6 +23,38 @@ mod wordings;
 
 pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
 
+/// The catalog tools that ask in a card before they change anything
+/// (`design/agent-control-everything`'s `Asks` tier), which the user may let change without
+/// asking ([`crate::Request::SetAlwaysAllowedTools`]). A server test keeps it equal to the
+/// catalog's.
+pub const ASKING_TOOLS: [&str; 25] = [
+    "agentz_agent_uninstall",
+    "agentz_custom_agent_remove",
+    "agentz_account_use_limit_reset",
+    "agentz_account_log_out",
+    "agentz_account_remove",
+    "agentz_skill_delete",
+    "agentz_mcp_server_delete",
+    "agentz_account_sync",
+    "agentz_account_sync_remove",
+    "agentz_account_sync_route",
+    "agentz_account_sync_now",
+    "agentz_account_long_lived_login",
+    "agentz_account_exit",
+    "agentz_network_set",
+    "agentz_device_revoke",
+    "agentz_machine_revoke",
+    "agentz_machine_add",
+    "agentz_machine_edit",
+    "agentz_machine_remove",
+    "agentz_machine_keep_running",
+    "agentz_machine_restart",
+    "agentz_storage_clear",
+    "agentz_workspace_remove",
+    "agentz_thread_restore",
+    "agentz_artifact_delete",
+];
+
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).

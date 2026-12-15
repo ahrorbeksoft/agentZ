@@ -65,6 +65,8 @@ pub enum SetupKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SetupAnswer {
     Allow,
+    /// Allow, and let the tool change without asking from now on, on this machine.
+    AlwaysAllow,
     Deny,
     NotNow,
     SignIn,

@@ -8,6 +8,7 @@ mod agent_switches;
 mod agent_threads;
 mod agent_updates;
 mod agent_upkeep;
+mod always_allowed;
 mod artifact_requests;
 mod attachment_requests;
 mod auto_archive;
@@ -410,6 +411,8 @@ pub(crate) struct Server {
     /// How many delegated tasks a thread runs at once ([`Self::start_queued_tasks`]); `None`
     /// runs every one at once.
     subthread_limit: Option<u32>,
+    /// The catalog tools that change without asking ([`Self::always_allows`]).
+    always_allowed_tools: Vec<String>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.
