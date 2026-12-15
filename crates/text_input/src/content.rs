@@ -43,6 +43,8 @@ impl TextInput {
             goal_x: None,
             menu_open: false,
             handles_paste: false,
+            edit_menu: None,
+            input_action: gpui::TextInputAction::default(),
             hovered_chip: None,
             pressed_chip: None,
             scroll_area: Rc::default(),
@@ -96,6 +98,12 @@ impl TextInput {
     /// Leaves pasting to the owner, as [`TextInputEvent::Paste`].
     pub fn handles_paste(mut self) -> Self {
         self.handles_paste = true;
+        self
+    }
+
+    /// What a software keyboard's confirm key advertises, as the composer's Send.
+    pub fn input_action(mut self, action: gpui::TextInputAction) -> Self {
+        self.input_action = action;
         self
     }
 

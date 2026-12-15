@@ -1,0 +1,611 @@
+{
+  "summary": {
+    "label": "fresh-unpaired",
+    "url": "http://localhost:8102",
+    "mode": "desktop",
+    "fresh": true,
+    "frameStoppedLoading": 49,
+    "loadEvent": 4,
+    "readyState": {
+      "at5s": "complete",
+      "at15s": "complete",
+      "at30s": "complete"
+    },
+    "pendingAtEnd": [],
+    "targets": [
+      {
+        "type": "service_worker",
+        "url": "http://localhost:8102/sw.js",
+        "title": "Service Worker http://localhost:8102/sw.js"
+      },
+      {
+        "type": "service_worker",
+        "url": "chrome-extension://ghbmnnjooekpmoecnnnilnnbdlolhkhi/service_worker_bin_prod.js",
+        "title": "Service Worker chrome-extension://ghbmnnjooekpmoecnnnilnnbdlolhkhi/service_worker_bin_prod.js"
+      },
+      {
+        "type": "browser_ui",
+        "url": "chrome://omnibox-popup.top-chrome/",
+        "title": "Omnibox Popup"
+      },
+      {
+        "type": "page",
+        "url": "http://localhost:8102/",
+        "title": "agentZ"
+      }
+    ],
+    "swRegistrations": [
+      {
+        "scope": "http://localhost:8102/",
+        "state": "activated",
+        "installing": false,
+        "waiting": false
+      }
+    ],
+    "eventCount": 127
+  },
+  "events": [
+    {
+      "t": 3,
+      "method": "Page.lifecycleEvent",
+      "name": "commit"
+    },
+    {
+      "t": 3,
+      "method": "Page.lifecycleEvent",
+      "name": "DOMContentLoaded"
+    },
+    {
+      "t": 4,
+      "method": "Page.lifecycleEvent",
+      "name": "load"
+    },
+    {
+      "t": 4,
+      "method": "Page.lifecycleEvent",
+      "name": "networkAlmostIdle"
+    },
+    {
+      "t": 4,
+      "method": "Page.lifecycleEvent",
+      "name": "networkIdle"
+    },
+    {
+      "t": 8,
+      "method": "Page.frameStartedNavigating"
+    },
+    {
+      "t": 8,
+      "method": "Page.frameStartedLoading",
+      "frameId": "0CC0A772FB1DC6C8DD3C014EC8FAE4FE"
+    },
+    {
+      "t": 10,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/",
+      "type": "Document",
+      "initiator": "other",
+      "requestId": "A6E9F67F9811D35FB12177BAD17BB88C"
+    },
+    {
+      "t": 11,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 12,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 13,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 16,
+      "method": "Page.lifecycleEvent",
+      "name": "init"
+    },
+    {
+      "t": 17,
+      "method": "Page.frameNavigated"
+    },
+    {
+      "t": 18,
+      "method": "Network.policyUpdated"
+    },
+    {
+      "t": 22,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 22,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/icon.svg",
+      "type": "Image",
+      "initiator": "parser",
+      "requestId": "172162.2"
+    },
+    {
+      "t": 23,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 23,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 23,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 23,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.2"
+    },
+    {
+      "t": 24,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 24,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 26,
+      "method": "Network.loadingFinished",
+      "requestId": "A6E9F67F9811D35FB12177BAD17BB88C"
+    },
+    {
+      "t": 26,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/agentz.279823455840.js",
+      "type": "Script",
+      "initiator": "script",
+      "requestId": "172162.4"
+    },
+    {
+      "t": 27,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/manifest.webmanifest",
+      "type": "Manifest",
+      "initiator": "parser",
+      "requestId": "172162.5"
+    },
+    {
+      "t": 33,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 33,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 34,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 34,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 35,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 35,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 35,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 35,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.5"
+    },
+    {
+      "t": 39,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 39,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 39,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 40,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 40,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 40,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.4"
+    },
+    {
+      "t": 43,
+      "method": "Page.domContentEventFired"
+    },
+    {
+      "t": 43,
+      "method": "Page.lifecycleEvent",
+      "name": "DOMContentLoaded"
+    },
+    {
+      "t": 48,
+      "method": "Page.loadEventFired"
+    },
+    {
+      "t": 48,
+      "method": "Page.lifecycleEvent",
+      "name": "load"
+    },
+    {
+      "t": 49,
+      "method": "Page.frameStoppedLoading",
+      "frameId": "0CC0A772FB1DC6C8DD3C014EC8FAE4FE"
+    },
+    {
+      "t": 52,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/icon.svg",
+      "type": "Other",
+      "initiator": "other",
+      "requestId": "172162.6"
+    },
+    {
+      "t": 52,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/icon.svg",
+      "type": "Other",
+      "initiator": "other",
+      "requestId": "172162.7"
+    },
+    {
+      "t": 52,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 53,
+      "method": "Network.requestWillBeSent",
+      "url": "http://localhost:8102/agentz_bg.279823455840.wasm.gz",
+      "type": "Fetch",
+      "initiator": "script",
+      "requestId": "172162.8"
+    },
+    {
+      "t": 53,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 53,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 54,
+      "method": "Network.requestWillBeSentExtraInfo"
+    },
+    {
+      "t": 55,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 57,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 57,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 58,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 58,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.6"
+    },
+    {
+      "t": 62,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 62,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 62,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 62,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.7"
+    },
+    {
+      "t": 75,
+      "method": "Network.responseReceivedExtraInfo"
+    },
+    {
+      "t": 76,
+      "method": "Network.responseReceived"
+    },
+    {
+      "t": 97,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 98,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 98,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 98,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 98,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 167,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 168,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 168,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 168,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 168,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 168,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 281,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 282,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 283,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 283,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 283,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 283,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 353,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 354,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 354,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 354,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 354,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 387,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 387,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 387,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 472,
+      "method": "Network.dataReceived"
+    },
+    {
+      "t": 472,
+      "method": "Network.loadingFinished",
+      "requestId": "172162.8"
+    },
+    {
+      "t": 646,
+      "method": "Page.lifecycleEvent",
+      "name": "firstMeaningfulPaintCandidate"
+    },
+    {
+      "t": 646,
+      "method": "Page.lifecycleEvent",
+      "name": "firstPaint"
+    },
+    {
+      "t": 1198,
+      "method": "Page.frameStartedLoading",
+      "frameId": "0CC0A772FB1DC6C8DD3C014EC8FAE4FE"
+    },
+    {
+      "t": 1200,
+      "method": "Page.navigatedWithinDocument"
+    },
+    {
+      "t": 1200,
+      "method": "Page.frameStoppedLoading",
+      "frameId": "0CC0A772FB1DC6C8DD3C014EC8FAE4FE"
+    },
+    {
+      "t": 1782,
+      "method": "Page.lifecycleEvent",
+      "name": "firstContentfulPaint"
+    },
+    {
+      "t": 2423,
+      "method": "Page.lifecycleEvent",
+      "name": "networkAlmostIdle"
+    },
+    {
+      "t": 2423,
+      "method": "Page.lifecycleEvent",
+      "name": "firstMeaningfulPaint"
+    },
+    {
+      "t": 2423,
+      "method": "Page.lifecycleEvent",
+      "name": "networkIdle"
+    },
+    {
+      "t": 6768,
+      "method": "Page.lifecycleEvent",
+      "name": "InteractiveTime"
+    }
+  ]
+}

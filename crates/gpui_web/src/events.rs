@@ -1039,7 +1039,10 @@ impl WebWindowInner {
                 // letting it mutate the element.
                 "insertLineBreak" | "insertParagraph" => {
                     event.prevent_default();
-                    this.dispatch_synthetic_keystroke("enter", Modifiers::default());
+                    // The borrow must end before the dispatch: key handling
+                    // takes the input handler out of the state mutably.
+                    let modifiers = line_break_modifiers(this.state.borrow().modifiers);
+                    this.dispatch_synthetic_keystroke("enter", modifiers);
                     this.schedule_ime_mirror_sync();
                 }
                 // Everything else (insertText, deleteContent*, autocorrect's
@@ -1247,6 +1250,16 @@ impl WebWindowInner {
                 |callback| callback(true),
             );
         })
+    }
+}
+
+/// The modifiers a line break from `beforeinput` is dispatched with: Shift when the key
+/// event before it held Shift, so Shift+Enter stays a new line where Enter submits. The
+/// software keyboard's own Enter carries no modifiers.
+fn line_break_modifiers(held: Modifiers) -> Modifiers {
+    Modifiers {
+        shift: held.shift,
+        ..Modifiers::default()
     }
 }
 
@@ -1535,6 +1548,29 @@ fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_break_modifiers_keep_only_shift() {
+        assert_eq!(
+            line_break_modifiers(Modifiers::default()),
+            Modifiers::default()
+        );
+        assert_eq!(line_break_modifiers(Modifiers::shift()), Modifiers::shift());
+        assert_eq!(
+            line_break_modifiers(Modifiers::control_shift()),
+            Modifiers::shift()
+        );
+        assert_eq!(
+            line_break_modifiers(Modifiers {
+                control: true,
+                alt: true,
+                shift: false,
+                platform: true,
+                function: true,
+            }),
+            Modifiers::default()
+        );
+    }
 
     #[test]
     fn browser_pointer_id_reuse_gets_a_new_touch_id() {

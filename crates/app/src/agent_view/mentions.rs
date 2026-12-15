@@ -5,10 +5,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::artifacts::ArtifactId;
 use agentz_protocol::{PromptPart, Request, Response};
 use collections::HashSet;
-use gpui::{
-    Anchor, AnyElement, App, Context, DismissEvent, Focusable, Pixels, Point, Window, anchored,
-    deferred,
-};
+use gpui::{Anchor, AnyElement, App, Context, Focusable, Window};
 use projects::{ProjectId, Thread, ThreadId};
 use text_input::{ChipId, ChipPreview};
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
@@ -704,48 +701,6 @@ impl AgentView {
                 }))
             });
         div().debug_selector(|| "add-context".into()).child(menu)
-    }
-
-    /// Zed's menu for its message editor.
-    pub(super) fn deploy_composer_menu(
-        &mut self,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let focus_handle = self.composer.focus_handle(cx);
-        let has_selection = self.composer.read(cx).has_selection();
-        let menu = ContextMenu::build(window, cx, move |menu, _, _| {
-            menu.context(focus_handle)
-                .action("Cut", Box::new(text_input::Cut))
-                .action_disabled_when(!has_selection, "Copy", Box::new(text_input::Copy))
-                .action("Paste", Box::new(text_input::Paste))
-                .action("Paste as Plain Text", Box::new(text_input::PasteRaw))
-        });
-        let subscription =
-            cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-                this.composer_menu = None;
-                window.focus(&this.composer.focus_handle(cx), cx);
-                cx.notify();
-            });
-        window.focus(&menu.focus_handle(cx), cx);
-        self.composer_menu = Some((menu, position, subscription));
-        cx.notify();
-    }
-
-    pub(super) fn render_composer_menu(&self) -> Option<AnyElement> {
-        let (menu, position, _) = self.composer_menu.as_ref()?;
-        Some(
-            deferred(
-                anchored()
-                    .position(*position)
-                    .anchor(Anchor::TopLeft)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(menu.clone()),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
     }
 
     pub(super) fn render_mention_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

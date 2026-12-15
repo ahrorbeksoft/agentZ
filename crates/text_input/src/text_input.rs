@@ -53,19 +53,22 @@ use serde::{Deserialize, Serialize};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable,
-    ImageSource, KeyBinding, MouseButton, Pixels, Point, SharedString, Size, Subscription, Window,
+    ImageSource, KeyBinding, MouseButton, Pixels, SharedString, Size, Subscription, Window,
     actions, div, prelude::*, px,
 };
 
 mod actions;
 mod chip_preview;
 mod content;
+mod edit_menu;
 mod element;
 mod input_handler;
 #[cfg(test)]
 mod tests;
 
 pub use chip_preview::{FittedImage, image_size};
+use edit_menu::EditMenu;
+pub use edit_menu::{anchored_menu, touch_menu_entry};
 use element::{TextElement, TextLayout};
 
 actions!(
@@ -222,8 +225,6 @@ pub enum TextInputEvent {
         item: ClipboardItem,
         plain: bool,
     },
-    /// A right-click in an input of several lines, where its owner can show a menu.
-    ContextMenu(Point<Pixels>),
     /// A click on a chip that selected nothing.
     ChipClicked(ChipId),
     /// A click on the placeholder's words or its hint, while it has a hint
@@ -332,6 +333,10 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     menu_open: bool,
     handles_paste: bool,
+    /// The edit menu a right-click or long press opened, while it's up.
+    edit_menu: Option<EditMenu>,
+    /// What a software keyboard's confirm key advertises ([`TextInput::input_action`]).
+    input_action: gpui::TextInputAction,
     hovered_chip: Option<(ChipId, Bounds<Pixels>)>,
     /// The chip a click went down on, a click on it once the mouse goes up there.
     pressed_chip: Option<ChipId>,
@@ -493,6 +498,13 @@ impl Render for TextInput {
             .on_scroll(cx.listener(Self::on_scroll_wheel))
             .child(TextElement { input: cx.entity() })
             .children(preview)
+            .children(self.edit_menu.as_ref().map(|edit_menu| {
+                edit_menu::anchored_menu(
+                    edit_menu.menu.clone(),
+                    edit_menu.position,
+                    edit_menu.from_touch,
+                )
+            }))
     }
 }
 

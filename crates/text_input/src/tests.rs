@@ -1,11 +1,12 @@
 use gpui::{
-    Entity, MouseDownEvent, MouseUpEvent, ScrollEvent, TestAppContext, TextRun, VisualTestContext,
-    point,
+    Entity, MouseDownEvent, MouseUpEvent, Point, ScrollEvent, TestAppContext, TextRun,
+    VisualTestContext, point,
 };
 
 use super::*;
 use crate::element::runs_for;
 
+mod edit_menu;
 mod performance;
 
 struct Host(Entity<TextInput>);

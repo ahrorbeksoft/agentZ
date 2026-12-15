@@ -686,8 +686,9 @@ impl TestAppContext {
         .unwrap();
     }
 
-    /// Returns the `TestWindow` backing the given handle.
-    pub(crate) fn test_window(&self, window: AnyWindowHandle) -> TestWindow {
+    /// Returns the `TestWindow` backing the given handle, for assertions on what the
+    /// test platform recorded (insets changes, virtual keyboard requests, frames).
+    pub fn test_window(&self, window: AnyWindowHandle) -> TestWindow {
         test_window(&self.app, window)
     }
 

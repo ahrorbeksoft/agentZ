@@ -1,0 +1,21 @@
+{
+  "inputmode": "none",
+  "readOnly": false,
+  "disabled": false,
+  "value": "",
+  "selectionStart": 0,
+  "selectionEnd": 0,
+  "selectionDirection": "forward",
+  "active": true,
+  "enterkeyhint": null,
+  "rect": {
+    "x": 0,
+    "y": 0,
+    "width": 6,
+    "height": 6,
+    "top": 0,
+    "right": 6,
+    "bottom": 6,
+    "left": 0
+  }
+}

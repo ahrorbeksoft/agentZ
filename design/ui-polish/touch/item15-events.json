@@ -1,0 +1,133 @@
+[
+ {
+  "t": 59085,
+  "kind": "frameStartedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 59087,
+  "kind": "request",
+  "url": "http://localhost:8102/remote-1/4",
+  "type": "Document",
+  "id": "A670337627121CCCE09A6590289B94C7"
+ },
+ {
+  "t": 59145,
+  "kind": "request",
+  "url": "http://localhost:8102/icon.svg",
+  "type": "Image",
+  "id": "449831.10"
+ },
+ {
+  "t": 59150,
+  "kind": "finished",
+  "id": "A670337627121CCCE09A6590289B94C7"
+ },
+ {
+  "t": 59151,
+  "kind": "finished",
+  "id": "449831.10"
+ },
+ {
+  "t": 59154,
+  "kind": "request",
+  "url": "http://localhost:8102/agentz.44651f35870f.js",
+  "type": "Script",
+  "id": "449831.13"
+ },
+ {
+  "t": 59154,
+  "kind": "request",
+  "url": "http://localhost:8102/manifest.webmanifest",
+  "type": "Manifest",
+  "id": "449831.14"
+ },
+ {
+  "t": 59160,
+  "kind": "finished",
+  "id": "449831.14"
+ },
+ {
+  "t": 59163,
+  "kind": "finished",
+  "id": "449831.13"
+ },
+ {
+  "t": 59163,
+  "kind": "loadEventFired"
+ },
+ {
+  "t": 59164,
+  "kind": "frameStoppedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 59165,
+  "kind": "request",
+  "url": "http://localhost:8102/icon.svg",
+  "type": "Other",
+  "id": "449831.16"
+ },
+ {
+  "t": 59166,
+  "kind": "request",
+  "url": "http://localhost:8102/icon.svg",
+  "type": "Other",
+  "id": "449831.17"
+ },
+ {
+  "t": 59247,
+  "kind": "finished",
+  "id": "449831.17"
+ },
+ {
+  "t": 59248,
+  "kind": "finished",
+  "id": "449831.16"
+ },
+ {
+  "t": 59480,
+  "kind": "wsCreated",
+  "url": "ws://127.0.0.1:41871/connect"
+ },
+ {
+  "t": 59857,
+  "kind": "frameStartedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 59857,
+  "kind": "frameStoppedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 379271,
+  "kind": "frameStartedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 379278,
+  "kind": "frameStoppedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 442946,
+  "kind": "frameStartedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 442949,
+  "kind": "frameStoppedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 481454,
+  "kind": "frameStartedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ },
+ {
+  "t": 481462,
+  "kind": "frameStoppedLoading",
+  "frame": "478E095DC38EA41787D724DB584A9B07"
+ }
+]

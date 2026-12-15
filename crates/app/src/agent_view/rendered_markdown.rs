@@ -51,6 +51,7 @@ impl AgentView {
         let loading_images = self.loading_images.clone();
         let machine = self.client.read(cx).machine();
         let thread_id = self.thread_id;
+        let markdown = markdown.clone();
         Some(
             MarkdownElement::new(markdown.clone(), style)
                 .image_resolver(move |dest_url, _| {
@@ -93,6 +94,15 @@ impl AgentView {
                     hovered
                         .update(cx, |this, cx| this.hover_image_link(key, id, position, cx))
                         .ok();
+                })
+                .on_context_menu({
+                    let view = cx.weak_entity();
+                    move |request, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.deploy_message_menu(markdown.clone(), request, window, cx);
+                        })
+                        .ok();
+                    }
                 })
                 .on_url_click(move |url, _, cx| match AttachmentId::from_uri(&url) {
                     Some(id) => {

@@ -10,6 +10,17 @@ use gpui::{
 use crate::{TextInput, TextInputEvent};
 
 impl EntityInputHandler for TextInput {
+    fn text_input_configuration(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            input_action: self.input_action,
+            ..Default::default()
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range_utf16: Range<usize>,

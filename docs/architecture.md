@@ -191,7 +191,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
 | `window_pictures` | Copying a picture for behind the window into `backgrounds/`: turned, scaled down and once more softened (HEIC through `sips`). The app copies the desktop's; the server, a browser's. |
-| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, and the input method in `input_handler.rs`. |
+| `text_input` | The text field: one line that scrolls sideways to keep the cursor in view, or several that wrap and grow from a resting height (`min_lines`) to a limit, then scroll (`multi_line` with line breaks, as the composer's; `wrapping` without, as a form's text field's). The composer's chips, and the copy that takes them along (`CopiedChip`). Its text and undo (the latest 200 edits, within 16 MB of text) are in `content.rs`, layout and painting in `element.rs` (the text is shaped once a frame, its measured lines kept for the layout, and only the lines in view are painted), keys and the mouse in `actions.rs`, the input method in `input_handler.rs`, and the edit menu in `edit_menu.rs`: every input asks for the software keyboard when it's tapped (`Window::request_virtual_keyboard`, a no-op off touch web), and a right-click or a long press opens the one menu every input shares (Cut, Copy, Paste, Paste as Plain Text where the owner pastes, Select All). A long press first selects the word under the finger, and on a touch screen the input keeps focus while the menu is up, the rows finger-sized without key hints. |
 | `search_folding` | Matching typed text ignoring case and accents (t3code's `foldSearchText`), for the app's searches and the server's search of threads' messages alike: `fold_search_text`, `fuzzy_match`, and `folded_range`, where a match in the folded text is in the text as written. |
 | `theme_json` | The bundled JSON themes in `assets/themes`. |
 
@@ -1691,7 +1691,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
   and sends streamed text as what was appended (`ThreadUpdate::appended`), not the whole message
-  each chunk.
+  each chunk. A right-click or a long press on a message's text asks for its menu
+  (`markdown`'s `on_context_menu`, `agent_view/message_menu.rs`): Copy Link where the press
+  was on one, then Copy of the selection — a long press first selects the word under the
+  finger, as the inputs' edit menu does, and the markdown captures what was under the pointer
+  before the menu is built, since a click on it clears the selection.
 - **Syntax-highlighted code blocks** (`markdown/src/language.rs`, `markdown/src/language/highlighting.rs`,
   `markdown/src/language/languages.rs`, `markdown/queries`, `agent_view/entries.rs`; Zed's
   `language` and `markdown` highlighting): reply markdown shares one language registry. A fence's
@@ -5313,7 +5317,12 @@ leaves out): what works, how each was tried, and what's left out and why.
   (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
   ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask
   `cx.platform_info().is_mac()`, not the build's target. The browser keeps some keys (⌘N, ⌘T,
-  ⌘W in a tab), which the shortcut sheet says, as t3code's notice does.
+  ⌘W in a tab), which the shortcut sheet says, as t3code's notice does. A software keyboard's
+  Enter reaches the composer as a keystroke through `beforeinput`'s `insertLineBreak` (the
+  keydown itself is left to the keyboard's own editing of the mirror), so Enter submits and
+  Shift+Enter, its modifier carried over from the key event, adds a line; the composer
+  advertises Send on the keyboard's confirm key (`TextInputAction::Send`, the textarea's
+  `enterkeyhint`).
 - **A fallback font** (`web_fonts.rs`): a browser gives a page no system fonts, so a glyph the
   bundled fonts lack (a shell prompt's ➜, braille spinners, powerline) showed as a box. On the
   first one, the page loads JuliaMono (`site/web/fonts/`, SIL OFL 1.1, shipped unmodified) once

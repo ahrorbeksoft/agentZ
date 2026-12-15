@@ -215,6 +215,7 @@ impl AgentView {
                 )
             })
             .children(self.render_drawer(cx))
+            .children(self.render_message_menu())
             // A click outside the floating panel closes it.
             .when(floating_panel.is_some(), |this| {
                 this.on_mouse_down(
@@ -323,9 +324,6 @@ impl Render for AgentView {
             super::COMPOSER_PLACEHOLDER
         };
         self.sync_prompt_suggestion(placeholder, cx);
-        if let Some(position) = self.pending_composer_menu.take() {
-            self.deploy_composer_menu(position, window, cx);
-        }
         if let Some((images, index, composer_image)) = self.pending_image_viewer.take() {
             self.open_image_viewer(images, index, composer_image, window, cx);
         }
@@ -394,8 +392,9 @@ impl Render for AgentView {
             // composer, where it would stop the turn. The composer's own menus, under the
             // keys, close first.
             .capture_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
-                let has_composer_menu =
-                    this.mention_query.is_some() || !this.matching_commands(cx).is_empty();
+                let has_composer_menu = this.mention_query.is_some()
+                    || !this.matching_commands(cx).is_empty()
+                    || this.composer.read(cx).has_edit_menu();
                 if this.is_inspector_floating
                     && !this.is_inspector_inline()
                     && this.shows_inspector()

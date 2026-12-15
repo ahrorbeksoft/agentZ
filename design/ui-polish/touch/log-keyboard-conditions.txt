@@ -1,0 +1,6 @@
+[2026-12-14T20:41:09.246Z] info: [INFO] gpui_web::events: TEMP-DIAG pointerup touch: completes_tap=true viewport_stable=true dispatch_result=Some((true, true)) targets_text_input=true
+[2026-12-14T20:41:10.906Z] info: [INFO] gpui_web::events: TEMP-DIAG pointerup touch: completes_tap=true viewport_stable=true dispatch_result=Some((false, true)) targets_text_input=false
+[2026-12-14T20:42:33.698Z] info: [INFO] gpui_web::events: TEMP-DIAG pointerup touch: completes_tap=true viewport_stable=true dispatch_result=Some((true, true)) targets_text_input=true
+[2026-12-14T20:42:36.082Z] info: [INFO] gpui_web::events: TEMP-DIAG pointerup touch: completes_tap=true viewport_stable=true dispatch_result=Some((true, true)) targets_text_input=true
+[2026-12-14T20:43:17.780Z] info: [INFO] gpui_web::events: TEMP-DIAG pointerup touch: completes_tap=true viewport_stable=true dispatch_result=Some((true, true)) targets_text_input=true
+[2026-12-14T20:43:19.796Z] info: [INFO] gpui_web::events: TEMP-DIAG keydown: dispatch result=Some((false, false))

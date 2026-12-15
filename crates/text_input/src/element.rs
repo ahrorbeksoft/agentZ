@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ContentMask, CursorStyle, ElementId, ElementInputHandler, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, Hsla, LayoutId, PaintQuad, Pixels, Point, SharedString, Style,
-    TextAlign, TextRun, TransformationMatrix, UnderlineStyle, Window, WrappedLine, fill, point,
-    prelude::*, px, quad, relative, size,
+    App, Bounds, ContentMask, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId, LongPressEvent, PaintQuad, Pixels,
+    Point, SharedString, Style, TextAlign, TextRun, TouchPhase, TransformationMatrix,
+    UnderlineStyle, Window, WrappedLine, fill, point, prelude::*, px, quad, relative, size,
 };
 use theme::ActiveTheme as _;
 
@@ -186,6 +186,8 @@ pub(super) struct PrepaintState {
     is_placeholder: bool,
     /// The placeholder's rows while it's an offer, where the pointer is a hand.
     offer_hitboxes: Vec<Hitbox>,
+    /// The element's own bounds, which the long-press listener hit-tests against.
+    hitbox: Hitbox,
 }
 
 impl TextElement {
@@ -627,6 +629,7 @@ impl Element for TextElement {
             .iter()
             .map(|bounds| window.insert_hitbox(*bounds, HitboxBehavior::Normal))
             .collect();
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 
         PrepaintState {
             layout,
@@ -636,6 +639,7 @@ impl Element for TextElement {
             scrollbar,
             is_placeholder: shaping.is_placeholder,
             offer_hitboxes,
+            hitbox,
         }
     }
 
@@ -655,6 +659,63 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+
+        // A long press selects the word under the finger, drags out by words, and opens
+        // the edit menu where it ends — the touch counterpart of the right-click menu.
+        window.on_mouse_event({
+            let input = self.input.downgrade();
+            let entity = self.input.clone();
+            let hitbox = prepaint.hitbox.clone();
+            move |event: &LongPressEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match event.phase {
+                    TouchPhase::Started => {
+                        if !hitbox.is_hovered(window) || window.default_prevented() {
+                            return;
+                        }
+                        let claimed = input
+                            .update(cx, |input, cx| {
+                                input.long_press_started(event.start_position, window, cx);
+                            })
+                            .is_ok();
+                        if claimed {
+                            window.capture_long_press(&entity);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                    TouchPhase::Moved => {
+                        if !window.has_long_press_capture(&entity) {
+                            return;
+                        }
+                        input
+                            .update(cx, |input, cx| {
+                                let offset = input.index_for_mouse_position(event.position);
+                                input.extend_selection(offset, cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Ended => {
+                        if !window.has_long_press_capture(&entity) {
+                            return;
+                        }
+                        // Still inside the touch's user gesture, which a keyboard request needs.
+                        window.request_virtual_keyboard();
+                        input
+                            .update(cx, |input, cx| {
+                                input.open_edit_menu(event.position, true, window, cx);
+                            })
+                            .ok();
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Cancelled => {}
+                }
+            }
+        });
         let layout = &mut prepaint.layout;
         let origin = layout.text_origin();
         let icon_color: Hsla = cx.theme().colors().icon_muted;

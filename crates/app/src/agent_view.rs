@@ -44,6 +44,7 @@ mod limit_notice;
 mod mcp_sign_in;
 mod mentions;
 mod message_edits;
+mod message_menu;
 mod messages;
 mod model_picker_targets;
 mod model_settings;
@@ -438,9 +439,9 @@ pub struct AgentView {
     /// The thread's agent, which follows the store's as the thread goes on with another.
     agent_id: Option<AgentId>,
     composer: Entity<TextInput>,
-    /// The composer's right-click menu, where it was opened.
-    composer_menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
-    pending_composer_menu: Option<Point<Pixels>>,
+    /// The Copy menu over a message's text: the menu, where it opened, whether a touch
+    /// opened it, and the subscription that clears it.
+    message_menu: Option<(Entity<ContextMenu>, Point<Pixels>, bool, Subscription)>,
     /// The conversation: a head row, the entries, then a tail row, drawn only where visible
     /// (Zed's thread list).
     list_state: ListState,
@@ -713,6 +714,7 @@ impl AgentView {
                 .multi_line(COMPOSER_MAX_LINES)
                 .min_lines(COMPOSER_MIN_LINES)
                 .handles_paste()
+                .input_action(gpui::TextInputAction::Send)
         });
         let rename_input = cx.new(|cx| TextInput::new("Thread title", cx));
         let login =
@@ -796,11 +798,6 @@ impl AgentView {
                     cx.notify();
                 }
                 TextInputEvent::Paste { item, plain } => this.paste_into_composer(item, *plain, cx),
-                // Built at the next render, which has the window.
-                TextInputEvent::ContextMenu(position) => {
-                    this.pending_composer_menu = Some(*position);
-                    cx.notify();
-                }
                 TextInputEvent::ChipClicked(chip) => {
                     if let Some(Mention::Image(id)) = this.mentions.get(chip).cloned() {
                         this.view_composer_image(*chip, id, cx);
@@ -845,8 +842,7 @@ impl AgentView {
             registry,
             agent_id,
             composer,
-            composer_menu: None,
-            pending_composer_menu: None,
+            message_menu: None,
             list_state: {
                 let list_state = ListState::new(0, ListAlignment::Top, px(2048.));
                 list_state.set_follow_mode(FollowMode::Tail);

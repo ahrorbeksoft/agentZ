@@ -249,7 +249,6 @@ impl AgentView {
                             .child(self.composer.clone())
                             .children(self.render_command_menu(cx))
                             .children(self.render_mention_menu(cx))
-                            .children(self.render_composer_menu())
                             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                                 for path in paths.paths() {
                                     this.mention_path(path.clone(), cx);

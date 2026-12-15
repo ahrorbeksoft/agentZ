@@ -76,10 +76,15 @@ fn the_composer_takes_several_lines_and_has_a_menu(cx: &mut TestAppContext) {
     let position = gpui::point(bounds.left() + px(4.), bounds.top() + px(8.));
     cx.simulate_mouse_down(position, gpui::MouseButton::Right, gpui::Modifiers::none());
     cx.run_until_parked();
-    let menu = view.read_with(cx, |view, _| {
-        view.composer_menu.as_ref().map(|(menu, _, _)| menu.clone())
-    });
-    assert!(menu.is_some());
+    let has_menu = view.read_with(cx, |view, cx| view.composer.read(cx).has_edit_menu());
+    assert!(has_menu);
+    // With nothing selected Cut is disabled: it changes nothing. Paste as Plain Text is
+    // there for the composer, which pastes through its owner.
+    assert!(cx.debug_bounds("MENU_ITEM-Cut").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Paste as Plain Text").is_some());
+    click_on("MENU_ITEM-Cut", cx);
+    let text = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(text, "one\ntwo");
 }
 
 /// t3code's editor rests two lines tall, so a second line doesn't grow it, and a third does.

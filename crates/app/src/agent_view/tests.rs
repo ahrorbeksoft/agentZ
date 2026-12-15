@@ -19,6 +19,7 @@ mod machines;
 mod markdown_lifecycle;
 mod mcp_sign_in;
 mod message_edits;
+mod message_menu;
 mod models;
 mod motion;
 mod new_thread;
