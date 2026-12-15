@@ -1951,7 +1951,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   theme's search colors, the current one in its active color (Markdown's search highlights,
   `StyledText` in lines and steps). Enter and ⇧Enter, or ⌘G and ⌘⇧G (F3 and Shift-F3) from
   anywhere in the thread, go between them, wrapping. Going to one opens what holds it (the
-  turn's work group, a proposed plan's card, the plan section) and scrolls it 96 px below the
+  turn's fold, a proposed plan's card, the plan section) and scrolls it 96 px below the
   top (`MATCH_TOP_OFFSET`; a line asks the list itself once it's laid out). While find is
   open the conversation doesn't follow the end, and the thread is searched again at most every
   150 ms as it changes, keeping the current match. Esc, in the bar or in the composer (before
@@ -2535,7 +2535,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   writes one, `[@name](uri)`, also when an agent replays it; an image is
   `[@Image](agentz://attachment/<id>)`, and images an agent shows or replays are kept too. A
   sent message draws that link as the composer's chip (see Images).
-- **Timeline** (`agent_view/timeline.rs`, `agent_view/work_groups.rs`, `agent_view/work_group_steps.rs`, `agent_view/tool_call.rs`; t3code's `MessagesTimeline`, picked in `design/thread/`): a
+- **Timeline** (`agent_view/timeline.rs`, `agent_view/work_groups.rs`, `agent_view/tool_call.rs`; t3code's `MessagesTimeline`, picked in `design/thread/`): a
   tool call is one compact row: its kind's icon, then "Ran"/"Running" and the command in the
   code font, "Edited" and the path (or "Edited N files") with +added −removed, or the agent's
   title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
@@ -2561,27 +2561,21 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   from messages (`design/thread-rows/`). The conversation is t3code's timeline
   (`design/thread-timeline/`; `agent_view/timeline.rs`, from `MessagesTimeline.logic.ts`):
   `timeline::lay_out` turns the entries into rows once per change (`lay_out_rows`), and the
-  list draws rows, not entries, so a folded turn or a run of work is one row however much it
+  list draws rows, not entries, so a folded turn is one row however much it
   holds (each hidden entry used to be a zero-height row, which made scrolling past a long turn
   slow). `entry_rows` maps each entry to the row drawing it or folding it (find, the turn rail,
   remeasuring). A running turn is headed by "Working for 1m 56s" with a hairline under it
-  (`render_turn_head`) and shows as it happens: messages in full, each run of tool calls and
-  thoughts between two messages as one line in t3code's words ("Read 2 files, ran 1 command,
-  and performed 1 other action", `summarize_work`) with the icon of what it mostly did
-  (`group_icon`), opening to its steps, which scroll past 18 rem with a scrollbar
-  (`render_group_steps`, t3code's `ExpandedWorkGroupEntries`): while they show their end, a
-  step coming scrolls into view (`shouldFollowWorkGroupAppend`), and scrolled up they stay
-  put; a step opened among them opens under its row and the box grows by it
-  (`expandedContentHeight`: a spacer after the rows takes back what they overflow 18 rem by
-  closed), so no row moves and the box scrolls as far as before; a lone call
-  or thought is its own row. Its last run is a live line instead (`render_live_line`): the
-  call running now, shimmering, or the latest step, with the thought just before it, opening
-  on click; with nothing to show, "Thinking" with the brain ends the turn
+  (`render_turn_head`) and shows as it happens: messages in full, and every tool call and
+  shown thought a row of its own, one under another, nothing folded, as Zed lists them
+  (`design/tool-calls-4`, topic 9 A; a hidden thought, the plan's marker and a call that joins
+  another's block draw no row). A call running shows the turn at work by its spinner; with no
+  call running, "Thinking" with the brain and the latest thought's heading ends the turn
   (`render_thinking_row`, also "Starting Claude Agent…" and "Waiting on 2 subthreads"). Once
   the turn ends, everything before its last message folds under "Worked for 7m 0s ›" ("You
   stopped after 1m 12s", `format_work_duration`; turns from before they were recorded say what
   they did), ruled off from the reply, with the turn's start time on hover; opened, it shows
-  the turn's messages and runs in order. Without a reply, the last run stays where the reply
+  the turn's messages and calls in order; its line says what it did in t3code's words
+  ("Read 2 files, ran 1 command, and performed 1 other action", `summarize_work`). Without a reply, the last run stays where the reply
   would be and only the work before it folds; with nothing before it, the head is a plain
   line. Delegations, subagents, compactions and a tool call
   waiting for permission never fold or group. A turn of messages alone has no fold. Folded, a
@@ -2933,8 +2927,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   starts closed as any row and opens to the image at most 384 px wide and tall, in a thin
   border; its
   row is measured again once the image loads (`remeasure_loaded_images`), since its
-  height is known only then. At the end of each run of work, the images its tools viewed show
-  in a row, none while the turn is folded (`AgentView::render_viewed_images`,
+  height is known only then. Under the last row of each run of work (the calls and thoughts
+  between two messages), the images its tools viewed show in a row, none while the turn is folded (`AgentView::render_viewed_images`,
   `viewed_work_images`; t3code's `ViewedImagesTimelineRow` and `workEntriesViewedImages`):
   each distinct image once, in viewing order, those tools gave back and the image files
   (`png`, `jpg`, `webp`, `svg`, …) a read or another tool's locations name, fetched from the

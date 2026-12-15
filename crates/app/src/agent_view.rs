@@ -83,7 +83,6 @@ mod turn_marks;
 mod turn_rail;
 mod usage;
 mod who_answers;
-mod work_group_steps;
 mod work_groups;
 mod workspace_setup;
 
@@ -534,10 +533,6 @@ pub struct AgentView {
     /// steps, a folded message, the queue): when, and whether it's closing, its content then
     /// staying drawn while its height shrinks.
     moving_contents: HashMap<SharedString, motion::ContentMotion>,
-    /// The runs of work the user opened, by their first step.
-    opened_groups: HashSet<usize>,
-    /// Where each opened run's steps are scrolled, by its first step: they scroll past 18 rem.
-    group_scrolls: RefCell<HashMap<usize, work_group_steps::StepsScroll>>,
     /// The reply being read aloud, and the speech reading it.
     reading_aloud: Option<(usize, Task<()>)>,
     /// Whether the rows were laid out with the thinking row wanted ([`Self::thinks`]).
@@ -930,8 +925,6 @@ impl AgentView {
             closing_turns: HashSet::default(),
             fold_motions: Vec::new(),
             moving_contents: HashMap::default(),
-            opened_groups: HashSet::default(),
-            group_scrolls: RefCell::default(),
             reading_aloud: None,
             laid_out_thinking: false,
             drawn_at_end: true,

@@ -1,9 +1,10 @@
 //! The conversation's rows, derived from a thread's entries as t3code's `MessagesTimeline`
 //! derives its rows (`design/thread-timeline/decisions.md`): each turn with work is headed by
 //! its working row and, once it ends, folds under "Worked for …" over its reply, and what it
-//! did after each message sent into it folds under "Continued for …" below that message; each
-//! run of work between two messages is one row that opens to its steps. A folded turn or a run
-//! is a single row of the list, so the list never lays out the entries it hides.
+//! did after each message sent into it folds under "Continued for …" below that message. Inside
+//! a turn every tool call and shown thought is a row of its own, one under another, as Zed
+//! lists them (`design/tool-calls-4`, topic 9 A). A folded turn is a single row of the list,
+//! so the list never lays out the entries it hides.
 
 mod fold_replies;
 
@@ -11,6 +12,8 @@ use std::ops::Range;
 
 use agentz_protocol::thread::Entry;
 use collections::{HashMap, HashSet};
+
+use crate::tool_calls::commands;
 
 use self::fold_replies::Reply;
 use super::is_work;
@@ -23,8 +26,6 @@ pub(super) enum Row {
     Entry(usize),
     /// The line heading a turn: t3code's working row while it runs, then its turn fold.
     TurnHead(TurnHead),
-    /// A run of work between two messages: t3code's work group.
-    Group(Group),
     /// A finished turn's footer under its last entry, by the turn's reply, when work came after
     /// the reply: Zed puts a turn's controls after its last entry, and under the reply they
     /// sat above that work. Otherwise the reply's own row draws it.
@@ -69,16 +70,6 @@ pub(super) enum HeadKind {
     Continued { next_steer: Option<usize> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Group {
-    /// From the run's first step to its last; a plan's marker between them draws nothing.
-    pub entries: Range<usize>,
-    pub is_open: bool,
-    /// The running turn's last run while a call in it runs or it thinks: it shows its latest
-    /// step as a live line.
-    pub is_live: bool,
-}
-
 pub(super) struct Timeline {
     pub rows: Vec<Row>,
     /// The row each entry is drawn in, or folded under.
@@ -97,7 +88,6 @@ pub(super) struct Inputs<'a> {
     /// on the user.
     pub keeps: &'a dyn Fn(usize) -> bool,
     pub opened_turns: &'a HashSet<usize>,
-    pub opened_groups: &'a HashSet<usize>,
     /// The turns that end with a row of their own (refused, or at the output limit): each
     /// one's record, and the entries it ended at.
     pub turn_ends: &'a [(usize, usize)],
@@ -118,6 +108,7 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         inputs,
         rows: vec![Row::Head],
         entry_rows: vec![0; inputs.entries.len()],
+        running_row: None,
     };
     let entries = inputs.entries;
     let mut turn_start = 0;
@@ -143,9 +134,11 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         .iter()
         .rev()
         .find(|row| !matches!(row, Row::ModelChange(_)));
-    let is_live = matches!(last_row, Some(Row::Group(group)) if group.is_live);
+    // A call running at the end shows the turn at work by its own spinner.
+    let is_running_call = last_row
+        .is_some_and(|row| matches!(row, Row::Entry(index) if layout.running_row == Some(*index)));
     let is_writing = matches!(entries.last(), Some(Entry::AgentMessage(_)));
-    if inputs.thinks && !is_live && !(inputs.is_working && is_writing) {
+    if inputs.thinks && !is_running_call && !(inputs.is_working && is_writing) {
         layout.rows.push(Row::Thinking);
     }
     // A sign-in card's row follows the one its entry draws in — grouped or folded, the
@@ -178,6 +171,8 @@ struct Layout<'a> {
     inputs: &'a Inputs<'a>,
     rows: Vec<Row>,
     entry_rows: Vec<usize>,
+    /// The running turn's last step, when it's a call still running.
+    running_row: Option<usize>,
 }
 
 impl Layout<'_> {
@@ -310,67 +305,24 @@ impl Layout<'_> {
         index
     }
 
-    /// Lays out `start..end` as t3code lists a turn: messages and cards as rows of their own,
-    /// and each run of work between them as a group, or as its step's own row when it's one.
+    /// Lays out `start..end` as Zed lists a turn: messages, cards, tool calls and shown
+    /// thoughts each a row of their own; a hidden step draws in the row before it.
     fn itemize(&mut self, start: usize, end: usize, is_running: bool) {
-        let mut index = start;
-        while index < end {
+        for index in start..end {
             if self.has_model_change(index) {
                 self.rows.push(Row::ModelChange(index));
             }
-            if !self.is_step(index) {
-                if self.is_marker(index) {
-                    self.entry_rows[index] = self.rows.len() - 1;
-                } else {
-                    self.own_row(index);
-                }
-                index += 1;
+            if self.is_marker(index) {
+                self.entry_rows[index] = self.rows.len() - 1;
                 continue;
             }
-            let mut last_step = index;
-            let mut steps = 0;
-            let mut run_end = index;
-            while run_end < end
-                && (self.is_step(run_end) || self.is_marker(run_end))
-                && (run_end == index || !self.has_model_change(run_end))
+            self.own_row(index);
+            if is_running
+                && matches!(&self.inputs.entries[index], Entry::ToolCall(tool_call)
+                    if tool_call.is_running())
             {
-                if self.is_step(run_end) {
-                    last_step = run_end;
-                    steps += 1;
-                }
-                run_end += 1;
+                self.running_row = Some(index);
             }
-            // Keep the running turn's last work run live while the turn works so `Row::Thinking`
-            // doesn't flash in and out between tool calls, while letting a single answered
-            // permission or question keep showing its answer line.
-            let entries = self.inputs.entries;
-            let single_answered = steps == 1
-                && matches!(
-                    &entries[last_step],
-                    Entry::ToolCall(tool_call) if tool_call.answer.is_some()
-                );
-            let change_at_end = self.has_model_change(end);
-            let is_live = is_running
-                && run_end == end
-                && ((self.inputs.thinks && !single_answered && !change_at_end)
-                    || matches!(entries[last_step], Entry::AgentThought(_))
-                    || entries[index..run_end].iter().any(|entry| {
-                        matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running())
-                    }));
-            let row = self.rows.len();
-            if steps == 1 && !is_live {
-                self.rows.push(Row::Entry(index));
-            } else {
-                self.rows.push(Row::Group(Group {
-                    entries: index..last_step + 1,
-                    is_open: self.inputs.opened_groups.contains(&index),
-                    is_live,
-                }));
-            }
-            for entry_row in &mut self.entry_rows[index..run_end] {
-                *entry_row = row;
-            }
-            index = run_end;
         }
         if is_running && self.has_model_change(end) {
             self.rows.push(Row::ModelChange(end));
@@ -440,12 +392,16 @@ impl Layout<'_> {
             && !(self.inputs.keeps)(index)
     }
 
-    /// The plan's marker, which the plan bar shows, or a hidden thought: it draws no row and
-    /// doesn't end a run.
+    /// The plan's marker, which the plan bar shows, a hidden thought, or a call that joins
+    /// another's row or makes none (`commands::joined`): it draws no row and doesn't end a
+    /// run.
     fn is_marker(&self, index: usize) -> bool {
-        match self.inputs.entries[index] {
+        match &self.inputs.entries[index] {
             Entry::Plan => true,
             Entry::AgentThought(_) => !self.inputs.shows_thoughts,
+            Entry::ToolCall(tool_call) => {
+                commands::joined(tool_call).is_some() && !(self.inputs.keeps)(index)
+            }
             _ => false,
         }
     }

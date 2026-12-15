@@ -184,9 +184,8 @@ impl AgentView {
         };
         match row {
             Row::Entry(index) => *index >= edited,
-            // A turn's head and runs start after their message.
+            // A turn's head starts after its message.
             Row::TurnHead(head) => head.start > edited,
-            Row::Group(group) => group.entries.start > edited,
             // A turn's ending and an agent update sit after the turn's last entry.
             Row::TurnEnd(record) => self
                 .thread

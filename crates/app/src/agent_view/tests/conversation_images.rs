@@ -72,7 +72,7 @@ fn viewed_images_are_the_distinct_images_a_turn_opened() {
     );
 }
 
-/// The images a run viewed show at its end, each once, in the order they were viewed, and
+/// The images a run viewed show under its last row, each once, in the order they were viewed, and
 /// none while the turn is folded; a click opens one in the viewer, with arrows to the
 /// others.
 #[gpui::test]
@@ -118,11 +118,9 @@ fn viewed_images_show_at_the_end_of_their_run(cx: &mut TestAppContext) {
         "a folded turn shows none"
     );
     click_on("turn-head-1", cx);
-    let line = cx.debug_bounds("work-group-1").expect("the run's line");
-    assert!(
-        cx.debug_bounds("tool-call-row-1").is_none(),
-        "the run is closed"
-    );
+    let line = cx
+        .debug_bounds("tool-call-row-4")
+        .expect("the run's last row");
     let first = cx
         .debug_bounds("viewed-image-1-0")
         .expect("the image given back");
@@ -356,8 +354,6 @@ fn hovering_an_image_link_shows_its_thumbnail(cx: &mut TestAppContext) {
         thread.set_working_for_test(true, cx);
     });
     cx.run_until_parked();
-    // The running turn's last step is its live line, which opens to it.
-    click_on("work-live-1", cx);
     let row = cx
         .debug_bounds("thinking-row-1")
         .expect("the thought's row");
@@ -583,7 +579,7 @@ fn viewed_images_show_while_a_turn_is_running(cx: &mut TestAppContext) {
             _ => None,
         })
     });
-    // While the read is still running in a live group, a pending placeholder shows right away.
+    // While the read is still running, a pending placeholder shows right away.
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
             vec![
@@ -595,12 +591,14 @@ fn viewed_images_show_while_a_turn_is_running(cx: &mut TestAppContext) {
         thread.set_working_for_test(true, cx);
     });
     cx.run_until_parked();
-    let live = cx.debug_bounds("work-live-1").expect("the live work line");
+    let live = cx
+        .debug_bounds("tool-call-row-1")
+        .expect("the running read");
     let pending = cx
         .debug_bounds("viewed-image-1-0")
         .expect("pending viewed image shows during a live turn");
     assert_eq!(pending.size, gpui::size(px(64.), px(64.)));
-    assert!(pending.top() >= live.bottom(), "under the live line");
+    assert!(pending.top() >= live.bottom(), "under its row");
 
     // Once the read completes (still inside the same running turn), the thumbnail loads and
     // opens in the viewer on click.

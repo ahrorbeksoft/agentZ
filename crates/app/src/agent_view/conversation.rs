@@ -16,6 +16,29 @@ use super::{
 };
 
 impl AgentView {
+    /// The run of work whose viewed images show under `entry`'s row: the steps one after
+    /// another around it, when its row is the run's last.
+    fn viewed_run(&self, entry: usize, cx: &App) -> Option<std::ops::Range<usize>> {
+        let entries = self.thread.read(cx).entries();
+        if !entries.get(entry).is_some_and(super::is_work) {
+            return None;
+        }
+        let row = self.entry_row(entry);
+        let mut end = entry + 1;
+        while end < entries.len() && super::is_work(&entries[end]) {
+            // A step with a row of its own after it ends the run there.
+            if self.entry_row(end) != row {
+                return None;
+            }
+            end += 1;
+        }
+        let mut start = entry;
+        while start > 0 && super::is_work(&entries[start - 1]) {
+            start -= 1;
+        }
+        Some(start..end)
+    }
+
     /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
     /// "Subthread of · parent" (or an agent's own subagent's "Subagent of · parent"), or a
     /// subchat's "Context from · parent", a pill between two lines that opens the parent.
@@ -117,15 +140,19 @@ impl AgentView {
                     return div().into_any_element();
                 };
                 let element = self.render_entry(entry_index, &entry, is_last, window, cx);
-                // A single-step work run renders as `Row::Entry` instead of `Row::Group`, so
-                // render its viewed images here too (unless its own image card is already open).
-                let images = match &entry {
-                    Entry::ToolCall(tool_call)
-                        if !((self.toggled_tool_calls.contains(&tool_call.id)
-                            || self.awaits_confirmation(entry_index, cx))
+                // The images a run of work viewed show under its last row, each once (unless
+                // a lone call's own image card is already open).
+                let images = match (&entry, self.viewed_run(entry_index, cx)) {
+                    (Entry::ToolCall(tool_call), Some(run))
+                        if !(run.len() == 1
+                            && (self.toggled_tool_calls.contains(&tool_call.id)
+                                || self.awaits_confirmation(entry_index, cx))
                             && !tool_call.images.is_empty()) =>
                     {
-                        self.render_viewed_images(entry_index..entry_index + 1, window, cx)
+                        self.render_viewed_images(run, window, cx)
+                    }
+                    (Entry::AgentThought(_), Some(run)) => {
+                        self.render_viewed_images(run, window, cx)
                     }
                     _ => None,
                 };
@@ -144,21 +171,6 @@ impl AgentView {
                 }
             }
             Row::TurnHead(head) => self.render_turn_head(&head, cx),
-            Row::Group(group) => {
-                let element = self.render_group(&group, window, cx);
-                let dividers = self.render_fork_dividers(group.entries.end - 1, cx);
-                let outcomes = self.render_setup_outcomes(group.entries.clone(), cx);
-                if dividers.is_empty() && outcomes.is_empty() {
-                    element
-                } else {
-                    v_flex()
-                        .w_full()
-                        .child(element)
-                        .children(outcomes)
-                        .children(dividers)
-                        .into_any_element()
-                }
-            }
             Row::ReplyFooter(reply) => {
                 if self.has_reply_footer(reply, cx) {
                     self.render_reply_footer(reply, cx)

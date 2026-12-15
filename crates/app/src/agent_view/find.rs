@@ -391,7 +391,6 @@ impl AgentView {
             FindTarget::Markdown((entry, _)) | FindTarget::Title { entry, .. } => entry,
         };
         self.open_run_for_find(entry, cx);
-        self.scroll_run_to_step(entry, cx);
         self.list_state.scroll_to(ListOffset {
             item_ix: self.entry_row(entry),
             offset_in_item: px(0.),
@@ -424,18 +423,12 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Opens the folded turn and the run that hide `entry`.
+    /// Opens the folded turn that hides `entry`.
     fn open_run_for_find(&mut self, entry: usize, cx: &mut Context<Self>) {
         if let Some(Row::TurnHead(head)) = self.rows.get(self.entry_row(entry))
             && !head.is_open
         {
             self.opened_turns.insert(head.start);
-            self.lay_out_rows(&[], cx);
-        }
-        if let Some(Row::Group(group)) = self.rows.get(self.entry_row(entry))
-            && !group.is_open
-        {
-            self.opened_groups.insert(group.entries.start);
             self.lay_out_rows(&[], cx);
         }
     }

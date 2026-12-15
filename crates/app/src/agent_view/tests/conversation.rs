@@ -586,11 +586,9 @@ fn thoughts_are_closed_until_clicked(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     // Show thinking off, a thought has no row and the turn is only thinking.
-    assert!(cx.debug_bounds("work-live-1").is_none());
+    assert!(cx.debug_bounds("thinking-row-1").is_none());
     assert!(cx.debug_bounds("thinking-live").is_some());
     show_thinking(cx);
-    // The running turn's last step is its live line, which opens to it.
-    click_on("work-live-1", cx);
     let row = cx
         .debug_bounds("thinking-row-1")
         .expect("the thought's row");

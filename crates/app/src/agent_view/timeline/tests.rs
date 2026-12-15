@@ -20,14 +20,8 @@ fn call(id: &str) -> Entry {
     ))
 }
 
-fn lay_out_entries(
-    entries: &[Entry],
-    is_working: bool,
-    opened_turns: &[usize],
-    opened_groups: &[usize],
-) -> Timeline {
+fn lay_out_entries(entries: &[Entry], is_working: bool, opened_turns: &[usize]) -> Timeline {
     let opened_turns = opened_turns.iter().copied().collect();
-    let opened_groups = opened_groups.iter().copied().collect();
     lay_out(&Inputs {
         entries,
         is_working,
@@ -35,7 +29,6 @@ fn lay_out_entries(
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened_turns,
-        opened_groups: &opened_groups,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -70,7 +63,7 @@ fn head(start: usize, folds: Range<usize>, is_running: bool, is_open: bool) -> R
 
 #[test]
 fn a_finished_turn_folds_to_one_row_over_its_reply() {
-    let timeline = lay_out_entries(&turn(), false, &[], &[]);
+    let timeline = lay_out_entries(&turn(), false, &[]);
     assert_eq!(
         timeline.rows,
         [
@@ -88,22 +81,19 @@ fn a_finished_turn_folds_to_one_row_over_its_reply() {
 #[test]
 fn a_finished_turn_without_a_reply_keeps_its_last_run_in_view() {
     let entries = vec![Entry::UserMessage("fix it".into()), call("a"), call("b")];
-    let timeline = lay_out_entries(&entries, false, &[], &[]);
+    let timeline = lay_out_entries(&entries, false, &[]);
     assert_eq!(
         timeline.rows,
         [
             Row::Head,
             Row::Entry(0),
             head(1, 1..1, false, false),
-            Row::Group(Group {
-                entries: 1..3,
-                is_open: false,
-                is_live: false,
-            }),
+            Row::Entry(1),
+            Row::Entry(2),
             Row::Tail
         ]
     );
-    assert_eq!(timeline.entry_rows, [1, 3, 3]);
+    assert_eq!(timeline.entry_rows, [1, 3, 4]);
 }
 
 #[test]
@@ -123,7 +113,6 @@ fn a_finished_turn_without_a_reply_folds_only_the_work_before_its_last_run() {
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened,
-        opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -138,11 +127,8 @@ fn a_finished_turn_without_a_reply_folds_only_the_work_before_its_last_run() {
             Row::Entry(0),
             head(1, 1..3, false, false),
             Row::ModelChange(3),
-            Row::Group(Group {
-                entries: 3..5,
-                is_open: false,
-                is_live: false,
-            }),
+            Row::Entry(3),
+            Row::Entry(4),
             Row::Tail
         ]
     );
@@ -159,7 +145,7 @@ fn a_reply_followed_by_work_has_its_footer_at_the_turns_end() {
         Entry::UserMessage("thanks".into()),
         Entry::AgentMessage("Sure.".into()),
     ];
-    let timeline = lay_out_entries(&entries, false, &[], &[]);
+    let timeline = lay_out_entries(&entries, false, &[]);
     assert_eq!(
         timeline.rows,
         [
@@ -176,7 +162,7 @@ fn a_reply_followed_by_work_has_its_footer_at_the_turns_end() {
     );
     assert_eq!(timeline.entry_rows, [1, 2, 3, 5, 6]);
 
-    let timeline = lay_out_entries(&entries[..3], true, &[], &[]);
+    let timeline = lay_out_entries(&entries[..3], true, &[]);
     assert!(
         !timeline
             .rows
@@ -187,14 +173,11 @@ fn a_reply_followed_by_work_has_its_footer_at_the_turns_end() {
     );
 }
 
+/// Every call and thought is a row of its own, nothing folded inside an opened turn
+/// (`design/tool-calls-4`, topic 9 A).
 #[test]
-fn an_opened_turn_groups_each_run_between_its_messages() {
-    let timeline = lay_out_entries(&turn(), false, &[1], &[2]);
-    let group = Row::Group(Group {
-        entries: 2..5,
-        is_open: true,
-        is_live: false,
-    });
+fn an_opened_turn_shows_every_step_as_a_row() {
+    let timeline = lay_out_entries(&turn(), false, &[1]);
     assert_eq!(
         timeline.rows,
         [
@@ -202,9 +185,10 @@ fn an_opened_turn_groups_each_run_between_its_messages() {
             Row::Entry(0),
             head(1, 1..7, false, true),
             Row::Entry(1),
-            group,
+            Row::Entry(2),
+            Row::Entry(3),
+            Row::Entry(4),
             Row::Entry(5),
-            // A lone call is its own row.
             Row::Entry(6),
             Row::Entry(7),
             Row::Tail
@@ -213,11 +197,11 @@ fn an_opened_turn_groups_each_run_between_its_messages() {
 }
 
 #[test]
-fn a_running_turn_shows_everything_and_its_last_run_live() {
+fn a_running_turn_shows_everything_and_thinks_only_with_no_call_running() {
     let mut entries = turn();
     entries.truncate(4);
     entries.push(running("b"));
-    let timeline = lay_out_entries(&entries, true, &[], &[]);
+    let timeline = lay_out_entries(&entries, true, &[]);
     assert_eq!(
         timeline.rows,
         [
@@ -225,48 +209,22 @@ fn a_running_turn_shows_everything_and_its_last_run_live() {
             Row::Entry(0),
             head(1, 1..1, true, true),
             Row::Entry(1),
-            Row::Group(Group {
-                entries: 2..5,
-                is_open: false,
-                is_live: true,
-            }),
+            Row::Entry(2),
+            Row::Entry(3),
+            Row::Entry(4),
             Row::Tail
         ]
     );
-    // Between calls, the run stays live so `Row::Thinking` doesn't flash in and out.
+    // Between calls, the thinking row says the agent is at work.
     entries[4] = call("b");
-    let timeline = lay_out_entries(&entries, true, &[], &[]);
-    assert_eq!(
-        &timeline.rows[4..],
-        [
-            Row::Group(Group {
-                entries: 2..5,
-                is_open: false,
-                is_live: true,
-            }),
-            Row::Tail
-        ]
-    );
-    // A thought at its end stays live too.
-    entries.push(Entry::AgentThought("so".into()));
-    let timeline = lay_out_entries(&entries, true, &[], &[]);
-    assert!(timeline.rows.contains(&Row::Group(Group {
-        entries: 2..6,
-        is_open: false,
-        is_live: true,
-    })));
-    assert!(!timeline.rows.contains(&Row::Thinking));
-    // Once it writes, the run is done, and nothing thinks while it writes.
+    let timeline = lay_out_entries(&entries, true, &[]);
+    assert_eq!(&timeline.rows[7..], [Row::Thinking, Row::Tail]);
+    // Once it writes, nothing thinks while it writes.
     entries.push(Entry::AgentMessage("Found".into()));
-    let timeline = lay_out_entries(&entries, true, &[], &[]);
-    assert!(timeline.rows.contains(&Row::Group(Group {
-        entries: 2..6,
-        is_open: false,
-        is_live: false,
-    })));
+    let timeline = lay_out_entries(&entries, true, &[]);
     assert!(!timeline.rows.contains(&Row::Thinking));
     entries.truncate(1);
-    let timeline = lay_out_entries(&entries, true, &[], &[]);
+    let timeline = lay_out_entries(&entries, true, &[]);
     assert_eq!(
         timeline.rows,
         [
@@ -292,7 +250,6 @@ fn hidden_thoughts_draw_no_row() {
         shows_thoughts: false,
         keeps: &|_| false,
         opened_turns: &opened,
-        opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -300,21 +257,20 @@ fn hidden_thoughts_draw_no_row() {
         steers: &[],
         model_changes: &[],
     });
-    // The hidden thought doesn't widen the group's steps, and the run stays live while
-    // working instead of flashing a separate `Row::Thinking` underneath.
+    // The hidden thoughts draw in the row before them, and the thinking row says what the
+    // last one thinks.
     assert_eq!(
         &timeline.rows[3..],
         [
             Row::Entry(1),
-            Row::Group(Group {
-                entries: 2..5,
-                is_open: false,
-                is_live: true,
-            }),
+            Row::Entry(2),
+            Row::Entry(4),
+            Row::Thinking,
             Row::Tail
         ]
     );
-    assert_eq!(timeline.entry_rows[5], 4);
+    assert_eq!(timeline.entry_rows[3], 4);
+    assert_eq!(timeline.entry_rows[5], 5);
 }
 
 #[test]
@@ -323,7 +279,7 @@ fn a_turn_without_work_has_no_fold() {
         Entry::UserMessage("hi".into()),
         Entry::AgentMessage("Hello.".into()),
     ];
-    let timeline = lay_out_entries(&entries, false, &[], &[]);
+    let timeline = lay_out_entries(&entries, false, &[]);
     assert_eq!(
         timeline.rows,
         [Row::Head, Row::Entry(0), Row::Entry(1), Row::Tail]
@@ -341,7 +297,6 @@ fn steps_waiting_on_the_user_stay_in_view() {
         shows_thoughts: true,
         keeps: &|index| index == 3,
         opened_turns: &opened,
-        opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -374,7 +329,6 @@ fn turn_ends_and_updates_follow_their_turns() {
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened,
-        opened_groups: &opened,
         // The first turn was refused, and the second, with nothing to show, cut short.
         turn_ends: &[(0, 8), (1, 9)],
         agent_updates: &[8, 9],
@@ -435,7 +389,6 @@ fn lay_out_steered(
     opened_turns: &[usize],
 ) -> Timeline {
     let opened_turns = opened_turns.iter().copied().collect();
-    let opened_groups = HashSet::default();
     lay_out(&Inputs {
         entries,
         is_working,
@@ -443,7 +396,6 @@ fn lay_out_steered(
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened_turns,
-        opened_groups: &opened_groups,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -539,11 +491,7 @@ fn a_steer_into_a_running_turn_starts_no_turn() {
             Row::Entry(1),
             Row::Entry(2),
             Row::Entry(3),
-            Row::Group(Group {
-                entries: 4..5,
-                is_open: false,
-                is_live: true,
-            }),
+            Row::Entry(4),
             Row::Tail
         ]
     );
@@ -678,7 +626,6 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened,
-        opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
@@ -694,11 +641,8 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
             head(1, 1..1, true, true),
             Row::Entry(1),
             Row::ModelChange(2),
-            Row::Group(Group {
-                entries: 2..3,
-                is_open: false,
-                is_live: true,
-            }),
+            Row::Entry(2),
+            Row::Thinking,
             Row::Tail,
         ]
     );
@@ -710,7 +654,6 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         shows_thoughts: true,
         keeps: &|_| false,
         opened_turns: &opened,
-        opened_groups: &opened,
         turn_ends: &[],
         agent_updates: &[],
         made_skill_marks: &[],
