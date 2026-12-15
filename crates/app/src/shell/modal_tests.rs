@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use agentz_protocol::artifacts::Artifact;
 use agentz_protocol::spaces::SpacesSnapshot;
-use gpui::{Modifiers, TestAppContext, point};
+use gpui::{Modifiers, MouseButton, TestAppContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
 #[cfg(target_os = "macos")]
@@ -15,7 +15,7 @@ use super::title_bar::TRAFFIC_LIGHTS_WIDTH;
 use super::*;
 use crate::ToggleDiff;
 use crate::artifacts_list::ShowInList;
-use crate::diff_panel::DIFF_PANEL_WIDTH;
+use crate::panel_layouts::DEFAULT_TABBED_PANEL_WIDTH as DIFF_PANEL_WIDTH;
 use crate::server_client::ServerClient;
 
 #[gpui::test]
@@ -361,7 +361,7 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("command-agentz: toggle sidebar").is_none());
     cx.simulate_keystrokes("enter");
     assert!(!is_open(cx));
-    assert!(shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
+    assert!(shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
     shell.update_in(cx, |shell, window, _| {
         assert!(shell.focus_handle.is_focused(window));
     });
@@ -774,7 +774,7 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let panel_width = |cx: &mut gpui::VisualTestContext| {
-        cx.debug_bounds("diff-panel")
+        cx.debug_bounds("tabbed-panel")
             .map(|bounds| bounds.size.width)
     };
 
@@ -784,7 +784,9 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     assert_eq!(panel_width(cx), Some(DIFF_PANEL_WIDTH));
-    let edge = cx.debug_bounds("diff-resize-edge").expect("the edge drags");
+    let edge = cx
+        .debug_bounds("tabbed-panel-resize-edge")
+        .expect("the edge drags");
     let none = gpui::Modifiers::none();
     cx.simulate_mouse_down(edge.center(), MouseButton::Left, none);
     // The first move picks the edge up; the next ones move it.
@@ -876,9 +878,9 @@ fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("thread-inspector").is_none());
     click("thread-header-details", cx);
     click("inspector-changes", cx);
-    assert!(cx.debug_bounds("diff-panel").is_some());
+    assert!(cx.debug_bounds("tabbed-panel").is_some());
     click("inspector-changes", cx);
-    assert!(cx.debug_bounds("diff-panel").is_none());
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
 }
 
 #[gpui::test]
@@ -908,7 +910,7 @@ fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes(crate::platform_keys("cmd-d", "ctrl-shift-o"));
     assert_eq!(dispatched.borrow().last(), Some(&"workspaces::SplitRight"));
-    assert!(!shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
+    assert!(!shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 
     shell.update_in(cx, |shell, window, cx| {
         shell.set_view(MainView::Agents, window, cx);
@@ -916,7 +918,7 @@ fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes("secondary-d");
     assert_eq!(dispatched.borrow().last(), Some(&"agentz::ToggleDiff"));
-    assert!(shell.read_with(cx, |shell, cx| shell.diff_layout(cx).is_shown));
+    assert!(shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 }
 
 pub(super) fn demo_project(id: u64, path: &str) -> Project {

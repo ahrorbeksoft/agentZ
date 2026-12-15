@@ -135,6 +135,9 @@ pub enum SidebarEvent {
     /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
     /// empty search: nothing focused, no shortcut would work.
     FocusMain,
+    /// A thread's card was picked up to drag, or let go: the tabbed panel takes it while held
+    /// (`design/panels`, topic 10 A).
+    ThreadHeld(bool),
 }
 
 /// An element id for a thread's row, unique across machines.

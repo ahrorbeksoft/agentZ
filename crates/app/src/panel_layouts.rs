@@ -1,8 +1,8 @@
-//! The panels' widths and each thread's Changes layout, kept on this device
-//! (`panel-widths.json`, `design/panels` topics 3 to 5): the sidebar's one width, and the thread
-//! panel's and Changes' widths either per thread (the default) or one each for every thread, as
-//! Settings › Appearance › Panel widths says. Both kinds are kept, so switching loses neither.
-//! Whether a thread's Changes is shown and full screen is always its own.
+//! The panels' widths and each thread's tabbed panel, kept on this device
+//! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9): the sidebar's one width, and the
+//! thread panel's and the tabbed panel's widths either per thread (the default) or one each for
+//! every thread, as Settings › Appearance › Panel widths says. Both kinds are kept, so switching
+//! loses neither. A thread's tabs, and whether its panel is open, are always its own.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
 use crate::machines::ThreadKey;
+use crate::tabbed_panel::PanelTabs;
 
 /// The sidebar's width until it's dragged.
 pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(290.);
@@ -21,6 +22,8 @@ pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(290.);
 pub const MIN_SIDEBAR_WIDTH: Pixels = px(220.);
 pub const MIN_AGENT_PANEL_WIDTH: Pixels = px(240.);
 pub const MIN_TABBED_PANEL_WIDTH: Pixels = px(360.);
+/// The tabbed panel's width until it's dragged: the Changes panel's before it.
+pub const DEFAULT_TABBED_PANEL_WIDTH: Pixels = px(520.);
 /// How long a drag rests before its width is written, so a drag isn't a write a frame.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 
@@ -29,8 +32,8 @@ const SAVE_AFTER: Duration = Duration::from_millis(400);
 pub enum ThreadPanel {
     /// The thread panel, docked.
     Agent,
-    /// Changes, beside the thread.
-    Changes,
+    /// The tabbed panel, beside the thread.
+    Tabbed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -38,14 +41,14 @@ struct Widths {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    changes: Option<f32>,
+    tabbed: Option<f32>,
 }
 
 impl Widths {
     fn get(&self, panel: ThreadPanel) -> Option<Pixels> {
         match panel {
             ThreadPanel::Agent => self.agent,
-            ThreadPanel::Changes => self.changes,
+            ThreadPanel::Tabbed => self.tabbed,
         }
         .map(px)
     }
@@ -54,7 +57,7 @@ impl Widths {
         let width = width.map(f32::from);
         match panel {
             ThreadPanel::Agent => self.agent = width,
-            ThreadPanel::Changes => self.changes = width,
+            ThreadPanel::Tabbed => self.tabbed = width,
         }
     }
 
@@ -63,15 +66,17 @@ impl Widths {
     }
 }
 
-/// How a thread's Changes was left.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// How a thread's panels were left.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct ThreadLayout {
     #[serde(default, skip_serializing_if = "Widths::is_empty")]
     widths: Widths,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    changes_shown: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    changes_full_screen: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    tabs: PanelTabs,
+}
+
+fn is_default(tabs: &PanelTabs) -> bool {
+    *tabs == PanelTabs::default()
 }
 
 impl ThreadLayout {
@@ -179,28 +184,32 @@ impl PanelLayouts {
         });
     }
 
-    /// Whether `key`'s Changes is shown, and full screen.
-    pub fn changes_state(key: ThreadKey, cx: &App) -> (bool, bool) {
+    /// `key`'s tabbed panel as it was left.
+    pub fn tabs(key: ThreadKey, cx: &App) -> PanelTabs {
         Self::global(cx)
             .read(cx)
             .saved
             .threads
             .get(&thread_slug(key))
-            .map_or((false, false), |layout| {
-                (layout.changes_shown, layout.changes_full_screen)
-            })
+            .map(|layout| layout.tabs.clone())
+            .unwrap_or_default()
     }
 
-    pub fn set_changes_state(key: ThreadKey, shown: bool, full_screen: bool, cx: &mut App) {
+    /// Changes `key`'s tabbed panel, writing it only if it changed.
+    pub fn update_tabs<R>(
+        key: ThreadKey,
+        update: impl FnOnce(&mut PanelTabs) -> R,
+        cx: &mut App,
+    ) -> R {
         Self::global(cx).update(cx, |layouts, cx| {
-            let layout = layouts.thread(key);
-            if (layout.changes_shown, layout.changes_full_screen) == (shown, full_screen) {
-                return;
+            let tabs = &mut layouts.thread(key).tabs;
+            let before = tabs.clone();
+            let result = update(tabs);
+            if *tabs != before {
+                layouts.changed(cx);
             }
-            layout.changes_shown = shown;
-            layout.changes_full_screen = full_screen;
-            layouts.changed(cx);
-        });
+            result
+        })
     }
 
     fn thread(&mut self, key: ThreadKey) -> &mut ThreadLayout {

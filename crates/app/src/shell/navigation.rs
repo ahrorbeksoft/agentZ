@@ -15,6 +15,7 @@ use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
+use crate::tabbed_panel::PanelTab;
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::terminal_view;
 use crate::thread_entity::AgentThread;
@@ -280,7 +281,7 @@ impl Shell {
                 .update(cx, |view, cx| view.set_visible(false, window, cx));
         }
         if !self.open_threads.contains_key(&thread_id) {
-            let Some(open_thread) = self.start_thread(thread_id, window, cx) else {
+            let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
                 return;
             };
             self.open_threads.insert(thread_id, open_thread);
@@ -310,7 +311,7 @@ impl Shell {
             window.focus(&open_thread.view.focus_handle(cx), cx);
         }
         self.mark_active_thread_viewed(window, cx);
-        self.sync_diff_panel(cx);
+        self.sync_panel(cx);
     }
 
     /// Hides the terminal threads kept open but not shown, so their terminals stop streaming
@@ -353,9 +354,11 @@ impl Shell {
         }
     }
 
-    fn start_thread(
+    /// A view of the thread, for the main view or, `in_panel`, a tab of the tabbed panel.
+    pub(super) fn start_thread(
         &mut self,
         key: ThreadKey,
+        in_panel: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<OpenThread> {
@@ -393,6 +396,9 @@ impl Shell {
         let view = cx.new(|cx| {
             let mut view = AgentView::new(thread_id, agent_thread, title, agent_id, cx);
             view.set_archived(is_archived, cx);
+            if in_panel {
+                view.show_in_panel_tab(cx);
+            }
             view
         });
         let view_subscription = cx.subscribe_in(
@@ -411,11 +417,11 @@ impl Shell {
                     cx,
                 ),
                 AgentViewEvent::OpenThreadOn(other) => this.open_thread(*other, window, cx),
+                AgentViewEvent::OpenInPanel(other) => {
+                    this.open_in_panel(PanelTab::thread(*other), window, cx)
+                }
                 AgentViewEvent::OpenDiffFile(path) => {
                     this.open_diff_file(key, path.clone(), window, cx)
-                }
-                AgentViewEvent::OpenDiffFileOf { thread, path } => {
-                    this.open_diff_file(*thread, path.clone(), window, cx)
                 }
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)
@@ -532,7 +538,7 @@ impl Shell {
         }
         self.focus_main(window, cx);
         self.mark_active_thread_viewed(window, cx);
-        self.sync_diff_panel(cx);
+        self.sync_panel(cx);
         self.open_pending_draft(window, cx);
     }
 

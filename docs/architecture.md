@@ -609,7 +609,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   480 px Agents | Workspaces is two icons. Under 640 px, and in tablet portrait, the sidebar
   is a drawer over the thread opened by the title bar's toggle (`sidebar_drawer.rs`), as
   Workspaces' is in a narrow desktop window. Sheets fill the space under the title bar there,
-  and the Changes panel takes the thread's place whenever fewer than 600 px are left for it
+  and the tabbed panel takes the thread's place whenever fewer than 680 px are left for it
   beside the thread after any inline sidebar. The window's minimum size is Zed's 360 × 240
   (`main_window.rs`). The connection status
   (`Shell::render_connection_status`, the user's choice of designs) is each machine that can't
@@ -874,9 +874,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
 - **Where they open** (`AppSettings::subthread_open_target`, `settings_page/subthread_open.rs`,
   Settings › Subthreads; picked in `design/composer-subthreads`, topic 6 C; t3code's
-  `sideThreadOpenTarget`, #52117): Side panel (default) or Main view. A click on a subthread or
-  subchat opens it there; ⌘-click (Ctrl-click off macOS) or middle-click opens it in the other
-  place (`subthread_rows::open_target`).
+  `sideThreadOpenTarget`, #52117; `design/panels`, topic 7 A): Tab (default), a tab of the
+  tabbed panel (Panels), or Main view. A click on a subthread or subchat opens it there;
+  ⌘-click (Ctrl-click off macOS) or middle-click opens it in the other place
+  (`subthread_rows::open_target`).
 - **Subthreads at once** (Settings › Subthreads, a stepper from 1 to 16, then "No limit" (`None`),
   from which − goes back to 16; 4 by default, `DEFAULT_SUBTHREAD_LIMIT`; picked in
   `design/planned-ui/`, topic 5 A; `agentz_server::server::subthread_limit`): owned by each
@@ -1805,17 +1806,40 @@ repository (the models are in its history) is why it's vendored rather than a gi
 
 ### Panels
 
-The sidebar, the docked thread panel and Changes resize (`design/panels`, topics 3 to 5).
-Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under its
-minimum: sidebar 220, thread panel 240, Changes 360) and puts it back on a double-click
-(`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narrows, Changes gives way
-toward its minimum first, then the thread panel, then the sidebar, and they grow back as room
-returns, keeping the widths set (`panel_sizes::fit`); only once the minimums don't fit does
-the thread panel hide or Changes fill the thread's area. `panel_layouts.rs` keeps the widths
-on this device in `panel-widths.json` (the page's storage on the web): the sidebar's one, and
-the thread panel's and Changes' per thread or, with Settings › Appearance › Panel widths' "The
-same for every thread", one each for all; both kinds are kept, so switching loses neither.
-Whether a thread's Changes is shown and full screen is saved there too.
+The sidebar, the docked thread panel and the tabbed panel resize (`design/panels`, topics 3
+to 5). Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under
+its minimum: sidebar 220, thread panel 240, tabbed panel 360) and puts it back on a
+double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narrows, the
+tabbed panel gives way toward its minimum first, then the thread panel, then the sidebar, and
+they grow back as room returns, keeping the widths set (`panel_sizes::fit`); only once the
+minimums don't fit does the thread panel hide or the tabbed panel fill the thread's area.
+`panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
+on the web): the sidebar's one, and the thread panel's and the tabbed panel's per thread or,
+with Settings › Appearance › Panel widths' "The same for every thread", one each for all;
+both kinds are kept, so switching loses neither. Each thread's tabs are saved there too.
+
+- **The tabbed panel** (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
+  `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
+  panes): one panel at the right of the Threads view's thread, in place of the Changes panel
+  and the 400 px subthread side panel. Its tabs are Changes (the `DiffPanel`, kept while its
+  tab is open, ⌘D and the thread panel's Changes row open or select it, or close the panel
+  when it shows) and threads, each a live `AgentView` with its own composer
+  (`show_in_panel_tab`): subthreads and subchats opened as tabs (`agent_view/open_subthread.rs`
+  emits `OpenInPanel`; a new `/btw` subchat too), and any thread whose sidebar card is dropped
+  on it. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
+  "Open beside", or, closed, a 240 px outline at the window's right edge does; it covers what's
+  under it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
+  (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
+  goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
+  (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
+  agent icon with its running dot and state dot, its title, × on the selected one and on
+  hover; tabs slide along the bar when dragged, `SlideDrag`) and +, (Changes, New Subchat),
+  Split Right, Split Down (the selected tab to a new group beside), Zoom with several groups,
+  Full Screen while there's room beside the thread, and Close (the group with its tabs, or the
+  last group hides the panel, keeping its tabs). A tab dragged off its bar goes into another
+  group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
+  `pane_drop_edge`); dividers drag; the focused group has the accent outline. A phone has no
+  panel: threads open full screen there, and Changes over the thread.
 
 ### Agent threads
 
@@ -2259,7 +2283,7 @@ Whether a thread's Changes is shown and full screen is saved there too.
   brightens to the text under the pointer (`composer::control_label`). The chip's model,
   effort and settings are one label truncating from its end (`ButtonLike::flex_shrink`
   through `PopoverMenu::shrinkable_trigger`), so a narrow composer shortens the effort
-  before the model, and the side panel's footer stays one line while the buttons
+  before the model, and a panel tab's footer stays one line while the buttons
   keep their size. The chip's menu is the fixed-size 3-column model picker of
   `design/model-picker-5/` (modeled on latest t3code's `ProviderModelPicker` /
   `ComposerModelEffort`, with zero usage clutter anywhere in the picker), sized to the app by
@@ -2955,7 +2979,7 @@ Whether a thread's Changes is shown and full screen is saved there too.
   and the project's name shrinks only after it. At 360 px and under the project shows only its
   icon. Under 480 px the artifacts pill leaves the header for "⋯", with the artifacts. In
   the composer the chip's model, effort and settings truncate from the label's end, the
-  effort before the model. The 400 px subthread side panel's footer stays one line, so
+  effort before the model. A thread tab's footer in a 360 px panel stays one line, so
   the buttons keep their size and place at the right. Under 360 px the controls
   take their own line and keep to the right.
 - **Switching agents** (`Request::SwitchAgent`, `Server::switch_agent` in
@@ -4540,13 +4564,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
 - **An open subthread** opens where Settings › Subthreads › Where they open says
-  (`agent_view/side_thread.rs`, `subthread_rows.rs`; `design/composer-subthreads`, topic 6 C,
-  t3code's `SideThreadPane`): by default in a 400 px side panel beside its parent, taking the
-  thread panel's place with its agent's logo (dot while running), title, time or state, Open
-  Full Screen and × over an embedded `AgentView` (`show_in_pane`) with its own composer; the
-  header's details toggle closes it to bring the panel back, and it falls back to the main view
-  in a Workspaces pane or when the view is narrower than 800 px. Opening in the main view (or
-  clicking Open Full Screen, or ⌘/Ctrl-click / middle-click) shows t3code's breadcrumb in the
+  (`agent_view/open_subthread.rs`, `subthread_rows.rs`; `design/panels`, topic 7 A): by default
+  as a tab of the tabbed panel beside its parent (Panels), and in the main view from a
+  Workspaces pane, which has no panel. Opening in the main view (or
+  ⌘/Ctrl-click / middle-click) shows t3code's breadcrumb in the
   header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
   the project, the parent's title, which a click opens, "/", its own title with a pill for its
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
@@ -4708,10 +4729,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
   ⌥↑ moves back; the current file's header carries an accent wash and bar, and the header count
-  has the next key beside it (`diff_panel/review.rs`). The panel narrows when the window can't
-  fit it beside the conversation. Each thread keeps its own panel as it was left there, shown
-  or hidden and full screen, and its width as Panel widths says (Panels below), saved on this
-  device (`panel_layouts.rs`). Revert puts files back at once, only for a thread alone in its worktree
+  has the next key beside it (`diff_panel/review.rs`). It's the tabbed panel's Changes tab
+  (Panels), which hides it, makes it full screen and keeps it per thread. Revert puts files back at once, only for a thread alone in its worktree
   or pasture; ACP can't rewind a conversation, so only files go back. A bottom toast offers Undo
   (⌘Z) for 10 seconds, longer while hovered, and the header button reads Undo Revert until the
   thread's next turn drops the server's pre-revert checkpoint (`diff_panel/undo.rs`).

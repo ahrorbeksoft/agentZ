@@ -1,0 +1,187 @@
+//! Dragging a tab of the tabbed panel (`design/panels`, topics 8 A and 11 A): over its own bar
+//! it slides among the others, as a Workspaces tab does; over another group's bar it goes in
+//! among its tabs, and over a group's area to the edge it's nearest, as a new group there.
+
+use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
+use ui::{Tab as TabItem, prelude::*};
+
+use super::super::Shell;
+use crate::slide_drag::SlideDrag;
+use crate::spaces_view::pane_drop_edge;
+use crate::tabbed_panel::TabDrop;
+
+/// A tab being dragged. The shell draws it (`PanelTabDrag`), so nothing is drawn at the
+/// pointer.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct DraggedPanelTab {
+    pub(super) group: u64,
+    pub(super) index: usize,
+}
+
+impl Render for DraggedPanelTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The tab being dragged, and where letting go puts it.
+pub(crate) struct PanelTabDrag {
+    pub(super) group: u64,
+    pub(super) index: usize,
+    /// Its bar's tabs by their index, sliding while it's held over its bar.
+    pub(super) slide: SlideDrag<usize>,
+    pub(super) pointer: Point<Pixels>,
+    /// Where in the tab it's held.
+    pub(super) grab: Point<Pixels>,
+    /// Over its own bar, where it slides.
+    pub(super) in_bar: bool,
+    /// Another group's bar or a group's edge, where it would go.
+    pub(super) target: Option<(u64, TabDrop)>,
+}
+
+impl PanelTabDrag {
+    /// The raised tab's top-left: along its bar while over it, or else under the pointer.
+    pub(super) fn origin(&self, bar: Bounds<Pixels>) -> Point<Pixels> {
+        if self.in_bar {
+            gpui::point(self.slide.start(bar.left(), bar.right()), bar.top())
+        } else {
+            self.pointer - self.grab
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn start_panel_tab_drag(
+        &mut self,
+        dragged: DraggedPanelTab,
+        grab: Point<Pixels>,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scroll) = self.panel_bar_scrolls.get(&dragged.group) else {
+            return;
+        };
+        let count = self
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| Some(tabs.group(dragged.group)?.tabs.len()))
+            .unwrap_or_default();
+        let order: Vec<usize> = (0..count).collect();
+        // The bar last drew the tabs in this order.
+        let widths = order
+            .iter()
+            .filter_map(|index| Some((*index, scroll.bounds_for_item(*index)?.size.width)))
+            .collect();
+        self.panel_tab_drag = Some(PanelTabDrag {
+            group: dragged.group,
+            index: dragged.index,
+            slide: SlideDrag::new(dragged.index, order, widths, grab.x, pointer.x),
+            pointer,
+            grab,
+            in_bar: true,
+            target: None,
+        });
+        cx.notify();
+    }
+
+    /// A group hears every move of a dragged tab, and answers only while it's over it: its
+    /// bar, or its area's edges and middle.
+    pub(super) fn drag_panel_tab_over_group(
+        &mut self,
+        group: u64,
+        event: &DragMoveEvent<DraggedPanelTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let position = event.event.position;
+        let tab_count = self
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| Some(tabs.group(group)?.tabs.len()))
+            .unwrap_or_default();
+        let bar = self.panel_bar_scrolls.get(&group).cloned();
+        let Some(drag) = self.panel_tab_drag.as_mut() else {
+            return;
+        };
+        drag.pointer = position;
+        if !event.bounds.contains(&position) {
+            if drag.target.is_some_and(|(target, _)| target == group) {
+                drag.target = None;
+            }
+            if drag.group == group {
+                drag.in_bar = false;
+            }
+            cx.notify();
+            return;
+        }
+        let bar_bottom = event.bounds.top() + TabItem::container_height(cx);
+        if position.y < bar_bottom {
+            if drag.group == group {
+                drag.in_bar = true;
+                drag.target = None;
+                if let Some(bar) = bar {
+                    let bounds = bar.bounds();
+                    let first_tab = bounds.left() + bar.offset().x;
+                    drag.slide.pointer = position.x;
+                    let left = drag.slide.start(bounds.left(), bounds.right());
+                    drag.slide.reorder(left - first_tab);
+                }
+            } else {
+                // Before the first tab whose middle is past the pointer.
+                let index = bar
+                    .map(|bar| {
+                        (0..tab_count)
+                            .take_while(|index| {
+                                bar.bounds_for_item(*index)
+                                    .is_some_and(|tab| tab.center().x < position.x)
+                            })
+                            .count()
+                    })
+                    .unwrap_or(tab_count);
+                drag.in_bar = false;
+                drag.target = Some((group, TabDrop::Bar(index)));
+            }
+        } else {
+            drag.in_bar = false;
+            let area = Bounds::from_corners(
+                gpui::point(event.bounds.left(), bar_bottom),
+                event.bounds.bottom_right(),
+            );
+            let alone = drag.group == group && tab_count < 2;
+            drag.target = match pane_drop_edge(area, position) {
+                Some(edge) if !alone => Some((group, TabDrop::Edge(edge))),
+                // Its middle takes it into the group's bar.
+                None if drag.group != group => Some((group, TabDrop::Bar(tab_count))),
+                _ => None,
+            };
+        }
+        cx.notify();
+    }
+
+    /// Letting go: it stays where it slid to along its bar, or goes where it was aimed.
+    pub(in crate::shell) fn drop_panel_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.panel_tab_drag.take() else {
+            return;
+        };
+        cx.notify();
+        let (to, drop) = if drag.in_bar {
+            let Some(place) = drag
+                .slide
+                .order
+                .iter()
+                .position(|index| *index == drag.index)
+            else {
+                return;
+            };
+            if place == drag.index {
+                return;
+            }
+            // `move_tab` counts a later place before the tab leaves it.
+            let at = if place > drag.index { place + 1 } else { place };
+            (drag.group, TabDrop::Bar(at))
+        } else {
+            match drag.target {
+                Some(target) => target,
+                None => return,
+            }
+        };
+        self.update_panel(|tabs| tabs.move_tab(drag.group, drag.index, to, drop), cx);
+    }
+}

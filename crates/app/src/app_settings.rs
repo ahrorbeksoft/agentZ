@@ -118,19 +118,21 @@ impl UsageWindow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubthreadOpenTarget {
-    /// Beside its parent, in place of the thread's panel.
+    /// A tab of the tabbed panel, beside its parent (`design/panels`, topic 7 A). The
+    /// alias keeps a settings file from before loading.
     #[default]
-    SidePanel,
+    #[serde(alias = "side_panel")]
+    Tab,
     /// Full screen, in place of its parent.
     MainView,
 }
 
 impl SubthreadOpenTarget {
-    pub const ALL: [Self; 2] = [Self::SidePanel, Self::MainView];
+    pub const ALL: [Self; 2] = [Self::Tab, Self::MainView];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::SidePanel => "Side panel",
+            Self::Tab => "Tab",
             Self::MainView => "Main view",
         }
     }
@@ -138,8 +140,8 @@ impl SubthreadOpenTarget {
     /// Where ⌘-click opens it: the other place.
     pub fn other(self) -> Self {
         match self {
-            Self::SidePanel => Self::MainView,
-            Self::MainView => Self::SidePanel,
+            Self::Tab => Self::MainView,
+            Self::MainView => Self::Tab,
         }
     }
 }
@@ -334,7 +336,7 @@ pub struct AppSettings {
     /// The sidebar groups the threads whose agents are working under Working, t3code's Working
     /// shelf. Off by default, as there.
     pub working_group: bool,
-    /// Where a click opens a subthread or a subchat: the side panel by default, ⌘-click the
+    /// Where a click opens a subthread or a subchat: a tab by default, ⌘-click the
     /// other place (Settings › Subthreads › Where they open).
     pub subthread_open_target: SubthreadOpenTarget,
     /// Every favorite model, across agents, in the order of the picker's Favorites and of

@@ -7,7 +7,8 @@ use super::*;
 /// (`design/subthreads-machines/decisions.md`, topic 4): "Started 2 subthreads · 1
 /// running", then a row each with the agent's logo, its latest line or its result under the
 /// title, how long it ran, Stop while it runs, and Open (`design/composer-subthreads`, topic
-/// 8 A). A click opens it in the side panel, ⌘-click in the main view (topic 6 C).
+/// 8 A). A click opens it as a tab beside the parent, ⌘-click in the main view
+/// (`design/panels`, topic 7 A).
 #[gpui::test]
 fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -24,6 +25,7 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     }
     let (view, cx) = open_in(snapshot, 2, false, cx);
     let opened = opened_threads(&view, cx);
+    let in_panel = opened_in_panel(&view, cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
@@ -88,7 +90,7 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("subthread-batch-changes-11").is_some());
     click("subthread-batch-row-11", cx);
-    assert!(cx.debug_bounds("side-thread").is_some());
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
     assert!(opened.borrow().is_empty());
     click_for_other_place("subthread-batch-open-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
@@ -343,6 +345,7 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     }
     let (view, cx) = open_in(snapshot, 2, false, cx);
     let opened = opened_threads(&view, cx);
+    let in_panel = opened_in_panel(&view, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
@@ -371,9 +374,9 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("task-result-1-11-summary").is_none());
     click("task-result-1-11", cx);
     assert!(cx.debug_bounds("task-result-1-11-summary").is_some());
-    // Its Open opens it where a click opens subthreads: beside the parent.
+    // Its Open opens it where a click opens subthreads: as a tab beside the parent.
     click("task-result-1-11-open", cx);
-    assert!(cx.debug_bounds("side-thread").is_some());
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
     click_for_other_place("task-result-1-11-open", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 

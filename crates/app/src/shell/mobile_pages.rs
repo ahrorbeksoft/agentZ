@@ -32,7 +32,11 @@ impl Shell {
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
-        let content = if let Some(panel) = self.diff_panel.clone() {
+        // A phone shows only the Changes tab, over the thread; threads open full screen.
+        let shows_changes = self
+            .shown_panel(cx)
+            .is_some_and(|(_, tabs)| tabs.shows(&crate::tabbed_panel::PanelTab::Changes));
+        let content = if let Some(panel) = self.diff_panel.clone().filter(|_| shows_changes) {
             div()
                 .debug_selector(|| "diff-panel".into())
                 .size_full()

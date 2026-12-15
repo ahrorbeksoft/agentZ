@@ -1,0 +1,345 @@
+//! The tabbed panel beside the Threads view's thread (`design/panels`, topics 6 to 11): the
+//! active thread's tabs (`crate::tabbed_panel`, each thread's own), the views they show (its
+//! changes, and threads, each live with its own composer), and what ⌘D, a subthread opened as a
+//! tab, a group's buttons and a thread dropped on the panel do. `render.rs` draws it, and
+//! `tab_drag.rs` moves a dragged tab along its bar or to another group.
+
+mod render;
+mod tab_drag;
+
+use gpui::{App, Context, Focusable as _, Window};
+use ui::prelude::*;
+
+use super::{MainView, Shell, ThreadView};
+use crate::ToggleDiff;
+use crate::agent_view::AgentView;
+use crate::machines::ThreadKey;
+use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
+use crate::sidebar::DraggedThread;
+use crate::tabbed_panel::{PanelTab, PanelTabs};
+use agentz_protocol::layout::Direction;
+
+pub(super) use render::{DraggedPanelEdge, PanelPlacement};
+pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
+
+/// What a dragged panel leaves of the thread.
+pub(super) const MIN_THREAD_WIDTH: Pixels = px(320.);
+
+impl Shell {
+    /// The thread whose panel shows: the Threads view's.
+    pub(super) fn panel_thread(&self) -> Option<ThreadKey> {
+        self.active_thread.filter(|_| self.view == MainView::Agents)
+    }
+
+    /// The active thread's tabs as they were left.
+    pub(super) fn panel_tabs(&self, cx: &App) -> Option<(ThreadKey, PanelTabs)> {
+        let key = self.panel_thread()?;
+        Some((key, PanelLayouts::tabs(key, cx)))
+    }
+
+    /// The panel as it shows beside the thread: open, with tabs, beside a thread's view.
+    pub(super) fn shown_panel(&self, cx: &App) -> Option<(ThreadKey, PanelTabs)> {
+        self.panel_tabs(cx).filter(|(key, tabs)| {
+            tabs.is_open && !tabs.is_empty() && self.open_threads.contains_key(key)
+        })
+    }
+
+    /// The panel's width as set: dragged, or its default.
+    pub(super) fn panel_width(&self, cx: &App) -> Pixels {
+        self.panel_thread()
+            .and_then(|key| PanelLayouts::width(key, ThreadPanel::Tabbed, cx))
+            .unwrap_or(DEFAULT_TABBED_PANEL_WIDTH)
+    }
+
+    /// `None` puts it back to its default, as a double-click on its edge does.
+    pub(super) fn set_panel_width(&mut self, width: Option<Pixels>, cx: &mut Context<Self>) {
+        if let Some(key) = self.panel_thread() {
+            PanelLayouts::set_width(key, ThreadPanel::Tabbed, width, cx);
+        }
+    }
+
+    /// Changes the active thread's tabs, then shows what they show.
+    pub(super) fn update_panel<R>(
+        &mut self,
+        update: impl FnOnce(&mut PanelTabs) -> R,
+        cx: &mut Context<Self>,
+    ) -> Option<R> {
+        let key = self.panel_thread()?;
+        let result = PanelLayouts::update_tabs(key, update, cx);
+        self.sync_panel(cx);
+        Some(result)
+    }
+
+    /// Whether the thread has changes to show: a chat has none.
+    fn has_changes(&self, key: ThreadKey, cx: &App) -> bool {
+        !self.thread(key, cx).is_some_and(|thread| thread.is_chat())
+    }
+
+    /// Whether a tab no longer belongs in `host`'s panel: its thread was deleted (as its
+    /// machine says once it has loaded), or it's `host` itself.
+    fn is_gone(&self, host: ThreadKey, tab: &PanelTab, cx: &App) -> bool {
+        if *tab == PanelTab::Changes {
+            return !self.has_changes(host, cx);
+        }
+        let Some(key) = tab.thread_key() else {
+            return true;
+        };
+        if key == host {
+            return true;
+        }
+        let Some(store) = self.machines.read(cx).projects(key.machine, cx) else {
+            return false;
+        };
+        let store = store.read(cx);
+        store.has_snapshot() && store.thread(key.thread).is_none()
+    }
+
+    /// ⌘D and the thread panel's Changes row: the Changes tab opens, or is selected, or,
+    /// shown already, the panel closes. A chat has no changes.
+    pub(super) fn toggle_diff(&mut self, _: &ToggleDiff, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.panel_thread() else {
+            return;
+        };
+        if self.has_changes(key, cx) {
+            self.update_panel(|tabs| tabs.toggle(PanelTab::Changes), cx);
+        }
+    }
+
+    /// Opens a tab beside the active thread, focused. A thread this machine doesn't know yet,
+    /// or the active thread itself, opens in the main view instead.
+    pub(super) fn open_in_panel(
+        &mut self,
+        tab: PanelTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = match tab.thread_key() {
+            Some(key) => {
+                // A task delegated to another machine works there.
+                let key = self.machines.read(cx).working_thread(key, cx);
+                // A phone has no panel: threads open full screen there.
+                if self.panel_thread().is_none_or(|host| host == key)
+                    || self.thread(key, cx).is_none()
+                    || crate::responsive::has_phone_chrome(window)
+                {
+                    self.open_thread(key, window, cx);
+                    return;
+                }
+                PanelTab::thread(key)
+            }
+            None => tab,
+        };
+        let Some(host) = self.panel_thread() else {
+            return;
+        };
+        if tab == PanelTab::Changes && !self.has_changes(host, cx) {
+            return;
+        }
+        self.update_panel(|tabs| tabs.open(tab.clone()), cx);
+        self.focus_panel_tab = Some(tab);
+        cx.notify();
+    }
+
+    /// A thread let go of over the panel, or the closed panel's outline, opens as a tab.
+    pub(super) fn drop_thread_in_panel(
+        &mut self,
+        dragged: &DraggedThread,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        dragged.take();
+        self.is_thread_held = false;
+        self.open_in_panel(PanelTab::thread(dragged.thread), window, cx);
+    }
+
+    /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the
+    /// views of thread tabs no longer in the panel, and tells the views what shows.
+    pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
+        let panel = self.panel_thread().map(|key| {
+            let gone: Vec<PanelTab> = PanelLayouts::tabs(key, cx)
+                .tabs()
+                .map(|(_, tab)| tab.clone())
+                .filter(|tab| self.is_gone(key, tab, cx))
+                .collect();
+            let tabs = PanelLayouts::update_tabs(
+                key,
+                |tabs| {
+                    tabs.retain(|tab| !gone.contains(tab));
+                    tabs.clone()
+                },
+                cx,
+            );
+            (key, tabs)
+        });
+        let open = panel
+            .as_ref()
+            .filter(|(key, tabs)| tabs.is_open && self.open_threads.contains_key(key));
+        // The Changes panel is kept while its tab is open, so switching tabs doesn't reload it.
+        let changes = open
+            .filter(|(_, tabs)| tabs.find(&PanelTab::Changes).is_some())
+            .map(|(key, _)| *key);
+        self.sync_diff_panel(changes, cx);
+        let wanted: Vec<ThreadKey> = open
+            .map(|(_, tabs)| {
+                tabs.tabs()
+                    .filter_map(|(_, tab)| tab.thread_key())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let before = self.panel_views.len();
+        self.panel_views.retain(|key, _| wanted.contains(key));
+        if self.panel_views.len() < before {
+            // A closed tab may have had focus, which goes back to the thread.
+            self.refocus_after_panel_close = true;
+        }
+        let shows_changes = open
+            .filter(|(_, tabs)| tabs.shows(&PanelTab::Changes))
+            .map(|(key, _)| *key);
+        for (key, open_thread) in &self.open_threads {
+            open_thread
+                .view
+                .set_diff_open(shows_changes == Some(*key), cx);
+        }
+        cx.notify();
+    }
+
+    /// Before drawing: a view for each thread tab that shows, focus for a tab just opened, and
+    /// focus back on the thread once a focused tab closed. A terminal thread's tab streams
+    /// only while it shows.
+    pub(super) fn prepare_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel_tab_drag.is_some() && !cx.has_active_drag() {
+            self.panel_tab_drag = None;
+        }
+        let panel = self.shown_panel(cx);
+        // Each group's bar keeps its handle, where a dragged tab finds its tabs.
+        let groups = panel
+            .as_ref()
+            .map(|(_, tabs)| tabs.visible_groups())
+            .unwrap_or_default();
+        self.panel_bar_scrolls.retain(|id, _| groups.contains(id));
+        for id in groups {
+            self.panel_bar_scrolls.entry(id).or_default();
+        }
+        let shown: Vec<PanelTab> = panel
+            .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
+            .unwrap_or_default();
+        for key in shown.iter().filter_map(PanelTab::thread_key) {
+            if !self.panel_views.contains_key(&key)
+                && let Some(open_thread) = self.start_thread(key, true, window, cx)
+            {
+                self.panel_views.insert(key, open_thread);
+            }
+        }
+        for (key, open_thread) in &self.panel_views {
+            if let ThreadView::Terminal(view) = &open_thread.view {
+                let hidden = !shown.contains(&PanelTab::thread(*key));
+                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
+            }
+        }
+        if let Some(tab) = self.focus_panel_tab.take() {
+            let focus = match tab.thread_key() {
+                Some(key) => self
+                    .panel_views
+                    .get(&key)
+                    .map(|open_thread| open_thread.view.focus_handle(cx)),
+                None => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
+            };
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
+            }
+        }
+        if std::mem::take(&mut self.refocus_after_panel_close) && window.focused(cx).is_none() {
+            self.focus_main(window, cx);
+        }
+    }
+
+    /// The main view's thread, for the panel's New Subchat.
+    fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
+        match &self.open_threads.get(&self.active_thread?)?.view {
+            ThreadView::Agent(view) => Some(view.clone()),
+            ThreadView::Terminal(_) => None,
+        }
+    }
+
+    /// A tab's click: it shows in its group, focused.
+    pub(super) fn select_panel_tab(&mut self, group: u64, index: usize, cx: &mut Context<Self>) {
+        self.focus_panel_tab = self
+            .update_panel(
+                |tabs| {
+                    tabs.select(group, index);
+                    tabs.group(group)
+                        .and_then(|group| group.tabs.get(index).cloned())
+                },
+                cx,
+            )
+            .flatten();
+    }
+
+    pub(super) fn close_panel_tab(&mut self, group: u64, index: usize, cx: &mut Context<Self>) {
+        self.update_panel(|tabs| tabs.close_tab(group, index), cx);
+    }
+
+    /// A group's Close: the group with its tabs, or, the last one, the panel, keeping its
+    /// tabs for ⌘D.
+    pub(super) fn close_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
+        self.update_panel(
+            |tabs| {
+                if tabs.group_count() > 1 {
+                    tabs.close_group(group);
+                } else {
+                    tabs.is_open = false;
+                    tabs.is_full_screen = false;
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn split_panel_group(
+        &mut self,
+        group: u64,
+        direction: Direction,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_panel(|tabs| tabs.split(group, direction), cx);
+    }
+
+    pub(super) fn toggle_panel_zoom(&mut self, group: u64, cx: &mut Context<Self>) {
+        self.update_panel(|tabs| tabs.toggle_zoom(group), cx);
+    }
+
+    pub(super) fn toggle_panel_full_screen(&mut self, cx: &mut Context<Self>) {
+        self.update_panel(|tabs| tabs.is_full_screen = !tabs.is_full_screen, cx);
+    }
+
+    pub(super) fn focus_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
+        let key = self.panel_thread();
+        if let Some(key) = key
+            && PanelLayouts::tabs(key, cx).focused() != group
+        {
+            PanelLayouts::update_tabs(key, |tabs| tabs.focus_group(group), cx);
+            cx.notify();
+        }
+    }
+
+    /// The + menu's New Subchat: a subchat of the thread, which opens where subchats open.
+    pub(super) fn new_subchat_in_panel(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_agent_view() {
+            view.update(cx, |view, cx| view.new_subchat_beside(cx));
+        }
+    }
+
+    pub(super) fn can_start_subchat_in_panel(&self, cx: &App) -> bool {
+        self.active_agent_view()
+            .is_some_and(|view| view.read(cx).can_start_subchat_beside(cx))
+    }
+}
+
+#[cfg(test)]
+impl Shell {
+    /// Whether the active thread's Changes tab shows.
+    pub(super) fn shows_changes_for_test(&self, cx: &App) -> bool {
+        self.panel_tabs(cx)
+            .is_some_and(|(_, tabs)| tabs.shows(&PanelTab::Changes))
+    }
+}

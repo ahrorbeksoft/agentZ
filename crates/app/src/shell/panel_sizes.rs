@@ -8,8 +8,9 @@ use gpui::{App, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Window,
 use ui::prelude::*;
 
 use super::Shell;
-use super::changes_panel::{MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};
+use super::tabbed_panel::MIN_THREAD_WIDTH;
 use crate::agent_view::RESIZE_EDGE_SIZE;
+use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{
     DEFAULT_SIDEBAR_WIDTH, MIN_AGENT_PANEL_WIDTH, MIN_SIDEBAR_WIDTH, PanelLayouts,
 };

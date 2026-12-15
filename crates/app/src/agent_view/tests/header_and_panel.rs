@@ -884,8 +884,10 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     )));
 
     // ⌘-click opens the lineage's threads full screen, and `/btw` opens a subchat with the
-    // question, leaving the composer empty.
+    // question as a tab beside the thread (`design/panels`, topic 6 C), leaving the composer
+    // empty.
     let opened = opened_threads(&view, cx);
+    let in_panel = opened_in_panel(&view, cx);
     click_for_other_place("inspector-subchat-12", cx);
     click_for_other_place("inspector-subthread-10", cx);
     client.update(cx, |client, cx| client.set_online_for_test(cx));
@@ -896,10 +898,8 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         view.send_message(cx);
     });
     cx.run_until_parked();
-    assert_eq!(
-        *opened.borrow(),
-        vec![ThreadId(12), ThreadId(10), ThreadId(13)]
-    );
+    assert_eq!(*opened.borrow(), vec![ThreadId(12), ThreadId(10)]);
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(13)]);
     assert!(requests.borrow().iter().any(|request| matches!(
         request,
         Request::ForkSubchat { prompt: Some(prompt), .. } if prompt == "why so slow?"

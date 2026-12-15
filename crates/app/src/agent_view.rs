@@ -61,6 +61,7 @@ mod phone_docks;
 mod phone_sheet;
 
 pub(crate) use phone_sheet::PhoneSheet;
+mod open_subthread;
 mod prompt_history;
 mod prompt_suggestion;
 mod rendered_markdown;
@@ -69,7 +70,6 @@ mod secret_requests;
 mod send_button;
 mod sending;
 mod setup_cards;
-mod side_thread;
 mod subagents;
 pub(crate) mod subthreads;
 mod thread_panel;
@@ -387,11 +387,6 @@ pub enum AgentViewEvent {
     /// A tool call's file header's Open: show this thread's changes to the file in the diff
     /// panel.
     OpenDiffFile(PathBuf),
-    /// The same from a subthread in the side panel: its changes to the file.
-    OpenDiffFileOf {
-        thread: ThreadKey,
-        path: PathBuf,
-    },
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
@@ -405,6 +400,8 @@ pub enum AgentViewEvent {
         thread: ThreadKey,
         draft: ComposerDraft,
     },
+    /// A subthread or subchat opened as a tab: show it in the tabbed panel beside the thread.
+    OpenInPanel(ThreadKey),
     /// Manage Models…, from the model picker: the agent's Models tab on the thread's machine.
     OpenAgentModels {
         agent_id: AgentId,
@@ -434,6 +431,8 @@ pub struct AgentView {
     /// the workspace has shells beside it, and no changes, which the shell shows only beside
     /// the Threads view's thread.
     is_in_pane: bool,
+    /// A tab of the shell's tabbed panel: shown as in a pane, but beside a thread.
+    is_panel_tab: bool,
     in_mobile_shell: bool,
     /// Touch-driven layout (a phone, or a coarse pointer), set at the render's top.
     touch_layout: bool,
@@ -615,12 +614,6 @@ pub struct AgentView {
     /// How many rows the card of started subthreads, or the row of several results, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
-    /// The subthread or subchat open beside this thread, in the thread panel's place.
-    side_thread: Option<side_thread::SideThread>,
-    /// Focus goes into the side panel at the next render, once it opened.
-    focus_side_thread: bool,
-    /// Focus comes back here at the next render, once the side panel closed.
-    refocus_after_side_thread: bool,
     /// The thread's terminals (t3code's drawer). Kept while hidden, so its layout stays.
     drawer: Option<(Entity<TerminalDrawer>, Subscription)>,
     is_drawer_open: bool,
@@ -792,7 +785,6 @@ impl AgentView {
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
-                this.sync_side_thread(cx);
                 this.follow_discarded_unsent_text(cx);
                 cx.notify();
             }),
@@ -874,6 +866,7 @@ impl AgentView {
             title,
             is_archived: false,
             is_in_pane: false,
+            is_panel_tab: false,
             in_mobile_shell: false,
             touch_layout: false,
             phone_composer_open: false,
@@ -968,9 +961,6 @@ impl AgentView {
             delegated_subthreads: BTreeMap::new(),
             opened_results: HashSet::default(),
             shown_subthreads: HashMap::default(),
-            side_thread: None,
-            focus_side_thread: false,
-            refocus_after_side_thread: false,
             drawer: None,
             is_drawer_open: false,
             drawer_height: DRAWER_HEIGHT,

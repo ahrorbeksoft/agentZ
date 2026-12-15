@@ -66,13 +66,6 @@ impl AgentView {
     /// The header's details button: shows or hides the panel, or where the view is too narrow
     /// for it beside the conversation, floats it over the conversation.
     pub(super) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
-        // The side panel's subthread gives its place back to the panel.
-        if self.side_thread.is_some() {
-            self.close_side_thread(cx);
-            self.is_inspector_open = true;
-            self.is_inspector_floating = false;
-            return;
-        }
         if self.is_inspector_inline() || !self.is_inspector_open {
             self.is_inspector_open = !self.is_inspector_open;
             self.is_inspector_floating = false;
@@ -118,7 +111,6 @@ impl AgentView {
     pub(crate) fn docked_panel_width(&self, cx: &App) -> Option<Pixels> {
         let docks = self.inspector.is_some()
             && self.is_inspector_open
-            && self.side_thread.is_none()
             && !self.drawer_full_screen
             && AppSettingsStore::global(cx)
                 .read(cx)

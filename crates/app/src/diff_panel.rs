@@ -9,8 +9,8 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
-    Subscription, Task, Window, list,
+    Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState, Subscription,
+    Task, Window, list,
 };
 use projects::ThreadId;
 use ui::prelude::*;
@@ -29,7 +29,6 @@ use actions::PendingReveal;
 use rows::{Row, build_rows, content_hash, render_row};
 use undo::UndoNotice;
 
-pub const DIFF_PANEL_WIDTH: Pixels = px(520.);
 /// t3code's 5 seconds before a working tree or branch diff is asked for again.
 const LIVE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 const KEY_CONTEXT: &str = "DiffPanel";
@@ -62,12 +61,6 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-/// What the panel asks of the shell showing it.
-pub enum DiffPanelEvent {
-    Close,
-    ToggleFullScreen,
-}
-
 pub struct DiffPanel {
     focus_handle: FocusHandle,
     client: Entity<ServerClient>,
@@ -96,9 +89,6 @@ pub struct DiffPanel {
     working: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
-    is_full_screen: bool,
-    /// Whether the window leaves no room beside the thread, so full screen is the only layout.
-    only_full_screen: bool,
     /// A file asked for by a tool call's Open, until a scope with its changes has loaded.
     pending_reveal: Option<PendingReveal>,
     _load: Task<()>,
@@ -107,24 +97,7 @@ pub struct DiffPanel {
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<DiffPanelEvent> for DiffPanel {}
-
 impl DiffPanel {
-    /// Whether the panel fills the thread's area, for its header's button.
-    pub fn set_full_screen(&mut self, is_full_screen: bool, cx: &mut Context<Self>) {
-        if self.is_full_screen != is_full_screen {
-            self.is_full_screen = is_full_screen;
-            cx.notify();
-        }
-    }
-
-    pub fn set_only_full_screen(&mut self, only: bool, cx: &mut Context<Self>) {
-        if self.only_full_screen != only {
-            self.only_full_screen = only;
-            cx.notify();
-        }
-    }
-
     pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
         let store = client.read(cx).projects().clone();
         let completed_at = store
@@ -169,8 +142,6 @@ impl DiffPanel {
             working,
             rows: Rc::new(Vec::new()),
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
-            is_full_screen: false,
-            only_full_screen: false,
             pending_reveal: None,
             _load: Task::ready(()),
             _live_refresh: None,

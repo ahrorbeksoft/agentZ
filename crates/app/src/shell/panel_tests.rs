@@ -3,17 +3,17 @@
 //! thread or shared.
 
 use agentz_protocol::spaces::SpacesSnapshot;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::{ProjectsSnapshot, ThreadId};
 
 use super::modal_tests::demo_project;
 use super::*;
 use crate::ToggleDiff;
-use crate::diff_panel::DIFF_PANEL_WIDTH;
+use crate::panel_layouts::DEFAULT_TABBED_PANEL_WIDTH as DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::server_client::ServerClient;
 
-fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+pub(super) fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(
@@ -51,7 +51,7 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext
     (shell, cx)
 }
 
-fn open(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
+pub(super) fn open(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
     shell.update_in(cx, |shell, window, cx| {
         let key = ThreadKey {
             machine: MachineId::Local,
@@ -129,16 +129,16 @@ fn changes_shrinks_before_the_sidebar(cx: &mut TestAppContext) {
     open(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
     // Changes gives 100 px first. The conversation keeps 560 px beside the thread panel's 280.
     let wide = DEFAULT_SIDEBAR_WIDTH + DIFF_PANEL_WIDTH + px(560. + 280.);
     cx.simulate_resize(gpui::size(wide - px(100.), px(800.)));
     cx.run_until_parked();
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH - px(100.)));
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH - px(100.)));
     assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
     cx.simulate_resize(gpui::size(wide + px(200.), px(800.)));
     cx.run_until_parked();
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
 }
 
 /// Changes' width is each thread's own by default, and with Panel widths' "The same for every
@@ -149,13 +149,13 @@ fn changes_widths_are_per_thread_or_shared(cx: &mut TestAppContext) {
     open(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
-    drag("diff-resize-edge", -100., cx);
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH + px(100.)));
+    drag("tabbed-panel-resize-edge", -100., cx);
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH + px(100.)));
 
     open(&shell, 6, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
 
     cx.update(|_, cx| {
         AppSettingsStore::global(cx).update(cx, |store, cx| {
@@ -166,11 +166,11 @@ fn changes_widths_are_per_thread_or_shared(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    drag("diff-resize-edge", -40., cx);
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH + px(40.)));
+    drag("tabbed-panel-resize-edge", -40., cx);
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH + px(40.)));
     open(&shell, 5, cx);
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH + px(40.)));
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH + px(40.)));
 
-    double_click("diff-resize-edge", cx);
-    assert_eq!(width("diff-panel", cx), Some(DIFF_PANEL_WIDTH));
+    double_click("tabbed-panel-resize-edge", cx);
+    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
 }

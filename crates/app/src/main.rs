@@ -76,6 +76,7 @@ mod spaces_view;
 mod stats_view;
 mod storage;
 mod subthread_rows;
+mod tabbed_panel;
 mod terminal_drawer;
 mod terminal_element;
 mod terminal_entity;

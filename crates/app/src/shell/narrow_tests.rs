@@ -226,12 +226,12 @@ fn narrow_desktop_changes_take_the_threads_place(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    let panel = cx.debug_bounds("diff-panel").expect("the changes panel");
+    let panel = cx.debug_bounds("tabbed-panel").expect("the changes panel");
     assert_eq!(panel.left(), px(0.));
     assert_eq!(panel.size.width, px(480.));
-    assert!(cx.debug_bounds("diff-resize-edge").is_none());
+    assert!(cx.debug_bounds("tabbed-panel-resize-edge").is_none());
     assert!(
-        cx.debug_bounds("diff-full-screen").is_none(),
+        cx.debug_bounds("panel-full-screen-1").is_none(),
         "full screen is the only layout the window leaves, so the button is meaningless"
     );
 }

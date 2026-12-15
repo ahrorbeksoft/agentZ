@@ -32,11 +32,6 @@ impl AgentView {
         if let Some((drawer, _)) = &self.drawer {
             drawer.update(cx, |drawer, cx| drawer.set_hidden(kept, cx));
         }
-        if let Some(side_thread) = &self.side_thread {
-            side_thread
-                .view
-                .update(cx, |view, cx| view.set_kept(kept, cx));
-        }
     }
 
     #[cfg(test)]

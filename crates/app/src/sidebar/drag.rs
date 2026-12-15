@@ -13,7 +13,7 @@ use ui::prelude::*;
 
 use super::shelves::HeaderTone;
 use super::thread_list_rows::{ThreadListRowKey, is_working_card};
-use super::{ARCHIVED_ROW_HEIGHT, Shelf, Sidebar};
+use super::{ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, SidebarEvent};
 use crate::machines::{MachineId, ThreadKey, by_latest_activity};
 use crate::slide_drag::{
     DRAG_SCROLL_STEP, SlideDrag, drag_scroll_direction, render_raised_rows, scroll_while_held,
@@ -443,6 +443,7 @@ impl Sidebar {
             slide,
             taken: dragged.taken.clone(),
         });
+        cx.emit(SidebarEvent::ThreadHeld(true));
         self.drag_thread(pointer, cx);
     }
 
@@ -509,6 +510,7 @@ impl Sidebar {
         let Some(drag) = self.thread_drag.take() else {
             return;
         };
+        cx.emit(SidebarEvent::ThreadHeld(false));
         cx.notify();
         if drag.taken.get() {
             return;

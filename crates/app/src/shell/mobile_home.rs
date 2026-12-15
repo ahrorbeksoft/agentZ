@@ -34,7 +34,7 @@ impl Shell {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_active_thread(None, cx));
         self.trim_kept_threads(cx);
-        self.sync_diff_panel(cx);
+        self.sync_panel(cx);
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }

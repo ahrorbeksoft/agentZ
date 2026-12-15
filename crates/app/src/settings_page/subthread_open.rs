@@ -1,6 +1,6 @@
 //! Settings › Subthreads › Where they open (t3code's "Open subagents and side chats in",
-//! `sideThreadOpenTarget`, #52117; `design/composer-subthreads`, topic 6 C): the side panel or
-//! the main view, and ⌘-click the other.
+//! `sideThreadOpenTarget`, #52117; `design/panels`, topic 7 A): a tab of the tabbed panel or the
+//! main view, and ⌘-click the other.
 
 use gpui::{AnyElement, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};

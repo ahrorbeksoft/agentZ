@@ -162,7 +162,7 @@ impl AgentView {
                     .children(self.render_handoff_chips(window, cx))
                     .child(self.render_composer_input(cx).pt_1().pr_2p5().text_ui(cx))
                     .child(self.render_thread_drop_target(cx))
-                    // One line in a side panel: who answers gives up its text while the
+                    // One line in a narrow panel tab: who answers gives up its text while the
                     // settings and buttons keep theirs (`design/thread-narrow`, topic 3 B,
                     // narrowed by the side-panel audit). Narrower still, the controls wrap
                     // to their own line as before.

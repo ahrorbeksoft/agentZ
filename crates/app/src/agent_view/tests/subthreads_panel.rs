@@ -1,6 +1,6 @@
 //! Tests of where subthreads open and how their family shows (`design/composer-subthreads`,
-//! topics 6 C, 7 A and 8 A): the side panel beside the parent, the panel's lineage groups,
-//! and the latest line of a subthread at work.
+//! topics 7 A and 8 A; `design/panels`, topic 7 A): a tab beside the parent, the panel's
+//! lineage groups, and the latest line of a subthread at work.
 
 use super::*;
 use crate::app_settings::{AppSettingsStore, SubthreadOpenTarget};
@@ -250,71 +250,29 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
     }
 }
 
-/// Settings › Subthreads › Where they open (t3code's `sideThreadOpenTarget`): a click opens
-/// the subthread in the side panel, in the thread panel's place, with its title, time, Open
-/// Full Screen and ×, its conversation and its composer; ⌘-click opens it in the main view.
-/// With Main view picked, it's the other way round.
+/// Settings › Subthreads › Where they open (`design/panels`, topic 7 A): a click opens the
+/// subthread as a tab of the tabbed panel, beside its parent; ⌘-click opens it in the main
+/// view. With Main view picked, it's the other way round.
 #[gpui::test]
-fn a_subthread_opens_beside_its_parent(cx: &mut TestAppContext) {
+fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(subthreads_snapshot(&[10]), cx);
     cx.simulate_resize(gpui::size(px(1300.), px(800.)));
     cx.run_until_parked();
     let opened = opened_threads(&view, cx);
-    let conversation = cx
-        .debug_bounds("agent-conversation")
-        .expect("the conversation");
+    let in_panel = opened_in_panel(&view, cx);
 
     if cx.debug_bounds("inspector-subthread-11").is_none() {
         click_on("inspector-previous", cx);
     }
     click_on("inspector-subthread-11", cx);
     assert!(opened.borrow().is_empty());
-    let side = cx.debug_bounds("side-thread").expect("the side panel");
-    assert!(cx.debug_bounds("thread-inspector").is_none());
-    for selector in [
-        "side-thread-header",
-        "side-thread-time-Done · 2m",
-        "side-thread-full-screen",
-        "side-thread-close",
-    ] {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        assert!(
-            side.contains(&bounds.center()),
-            "{selector} is in the panel"
-        );
-    }
-    // It's the subthread's own view, which takes messages, without a header or panel.
-    view.read_with(cx, |view, cx| {
-        let side = view.side_thread.as_ref().expect("the side thread");
-        let side_view = side.view.read(cx);
-        assert!(side_view.is_in_pane && side_view.inspector.is_none());
-        assert!(side_view.takes_messages(cx));
-    });
-    // It takes the panel's place at the right, and the parent's conversation the rest.
-    assert_eq!(side.size.width, px(400.));
-    assert!(side.left() >= conversation.right() - px(280.) - px(400.));
-    view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.side_thread.as_ref().map(|side| side.thread_id),
-            Some(ThreadId(11))
-        )
-    });
-
-    // × gives the panel back; Open Full Screen opens it in the main view.
-    click_on("side-thread-close", cx);
-    assert!(cx.debug_bounds("side-thread").is_none());
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
+    // The thread panel stays: the tab opens beside the whole view.
     assert!(cx.debug_bounds("thread-inspector").is_some());
-    if cx.debug_bounds("inspector-subthread-11").is_none() {
-        click_on("inspector-previous", cx);
-    }
-    click_on("inspector-subthread-11", cx);
-    click_on("side-thread-full-screen", cx);
+    click_for_other_place("inspector-subthread-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
-    assert!(cx.debug_bounds("side-thread").is_none());
 
-    // With Main view picked, a click opens it there and ⌘-click beside the parent.
+    // With Main view picked, a click opens it there and ⌘-click as a tab.
     cx.update(|_, cx| {
         AppSettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
@@ -324,11 +282,13 @@ fn a_subthread_opens_beside_its_parent(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
+    if cx.debug_bounds("inspector-subthread-10").is_none() {
+        click_on("inspector-previous", cx);
+    }
     click_on("inspector-subthread-10", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11), ThreadId(10)]);
     click_for_other_place("inspector-subthread-10", cx);
-    assert!(cx.debug_bounds("side-thread").is_some());
-    assert_eq!(opened.borrow().len(), 2);
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11), ThreadId(10)]);
 }
 
 /// The card of subthreads started together shows the latest line of one at work, under its
@@ -390,13 +350,13 @@ fn clicking_or_hiding_a_hovered_lineage_row_clears_its_card(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-lineage-card").is_some());
 
-    // Clicking opens the subthread and dismisses the hover card; closing the side panel shows
-    // the inspector again without the stale card.
+    // Clicking opens the subthread as a tab and dismisses the hover card.
     click_on("inspector-subthread-10", cx);
-    click_on("side-thread-close", cx);
     assert!(cx.debug_bounds("inspector-lineage-card").is_none());
 
     // Leaving a kept view while a card is shown (or pending) also clears it.
+    cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, gpui::Modifiers::none());
+    cx.run_until_parked();
     let row = cx
         .debug_bounds("inspector-subthread-10")
         .expect("the running subthread row");

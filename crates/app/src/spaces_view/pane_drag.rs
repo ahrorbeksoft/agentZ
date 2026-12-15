@@ -164,7 +164,7 @@ const PANE_DRAG_REST_SLOP: Pixels = px(3.);
 /// Which of the pane's ninths `position` is in, as a 3×3 grid: the top row puts the dragged
 /// pane above it, the bottom row below, the middle row's sides beside it, and the middle swaps
 /// the two.
-pub(super) fn pane_drop_edge(
+pub(crate) fn pane_drop_edge(
     bounds: Bounds<Pixels>,
     position: Point<Pixels>,
 ) -> Option<NavDirection> {

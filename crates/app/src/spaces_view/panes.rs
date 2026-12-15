@@ -148,7 +148,9 @@ impl SpacesView {
                                 thread: *other,
                             }))
                         }
-                        AgentViewEvent::OpenThreadOn(other) => {
+                        // A pane has no tabbed panel: its threads open in the Threads view.
+                        AgentViewEvent::OpenThreadOn(other)
+                        | AgentViewEvent::OpenInPanel(other) => {
                             cx.emit(SpacesViewEvent::OpenThread(*other))
                         }
                         AgentViewEvent::OpenDiffFile(path) => {
@@ -157,12 +159,6 @@ impl SpacesView {
                                     machine,
                                     thread: thread_id,
                                 },
-                                path: path.clone(),
-                            })
-                        }
-                        AgentViewEvent::OpenDiffFileOf { thread, path } => {
-                            cx.emit(SpacesViewEvent::OpenDiffFile {
-                                thread: *thread,
                                 path: path.clone(),
                             })
                         }

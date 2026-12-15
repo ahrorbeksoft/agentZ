@@ -5,9 +5,8 @@ use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
 use gpui::{AnyElement, Context};
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
+use super::DiffPanel;
 use super::rows::{content_hash, line_stat};
-use super::{DiffPanel, DiffPanelEvent};
-use crate::ToggleDiff;
 use crate::agent_view::TOOLBAR_HEIGHT;
 
 impl DiffPanel {
@@ -226,32 +225,6 @@ impl DiffPanel {
                     .disabled(self.loading)
                     .tooltip(Tooltip::text("Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-            )
-            .when(!self.only_full_screen, |this| {
-                let is_full_screen = self.is_full_screen;
-                this.child(
-                    IconButton::new(
-                        "diff-full-screen",
-                        if is_full_screen {
-                            IconName::Minimize
-                        } else {
-                            IconName::Maximize
-                        },
-                    )
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text(if is_full_screen {
-                        "Exit Full Screen"
-                    } else {
-                        "Full Screen"
-                    }))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DiffPanelEvent::ToggleFullScreen))),
-                )
-            })
-            .child(
-                IconButton::new("diff-close", IconName::Close)
-                    .icon_size(IconSize::Small)
-                    .tooltip(|_, cx| Tooltip::for_action("Hide Changes", &ToggleDiff, cx))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DiffPanelEvent::Close))),
             )
     }
 

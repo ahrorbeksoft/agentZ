@@ -6,7 +6,7 @@ use crate::mcp_sign_in::McpSignInDialog;
 use agentz_protocol::artifacts::ArtifactId;
 use collections::HashMap;
 use gpui::{
-    AnyView, App, Context, Decorations, DragMoveEvent, Entity, FocusHandle, Focusable, MouseButton,
+    AnyView, App, Context, Decorations, DragMoveEvent, Entity, FocusHandle, Focusable,
     Subscription, Task, Window,
 };
 use projects::Thread;
@@ -14,7 +14,7 @@ use ui::{PopoverMenuHandle, prelude::*};
 use util::ResultExt as _;
 
 use crate::add_project_modal::AddProjectModal;
-use crate::agent_view::{AgentView, RESIZE_EDGE_SIZE};
+use crate::agent_view::AgentView;
 use crate::app_settings::{AppSettingsStore, is_sidebar_hidden};
 use crate::artifacts_list::ArtifactsList;
 use crate::confirm_dialog::ConfirmDialog;
@@ -83,6 +83,9 @@ mod sheets;
 mod sheets_tests;
 #[cfg(test)]
 mod switching_tests;
+mod tabbed_panel;
+#[cfg(test)]
+mod tabbed_panel_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -90,9 +93,10 @@ mod thread_drop_tests;
 mod title_bar;
 mod updates;
 
+use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use attention::thread_from_notification_tag;
-use changes_panel::{DraggedDiffEdge, MIN_DIFF_PANEL_WIDTH, MIN_THREAD_WIDTH};
 use sheets::UsageSheet;
+use tabbed_panel::{DraggedPanelEdge, DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
 
@@ -240,9 +244,22 @@ pub struct Shell {
     /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
-    /// The active thread's changes while shown. Only one, so hidden threads don't reload theirs.
+    /// The active thread's changes while its Changes tab is open. Only one, so hidden threads
+    /// don't reload theirs.
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
+    /// The views of the active thread's thread tabs (`tabbed_panel.rs`).
+    panel_views: HashMap<ThreadKey, OpenThread>,
+    /// Each group's tab bar, where a dragged tab slides.
+    panel_bar_scrolls: HashMap<u64, gpui::ScrollHandle>,
+    /// A tab of the tabbed panel being dragged.
+    panel_tab_drag: Option<PanelTabDrag>,
+    /// A thread's card is held in the sidebar, which the panel takes (`design/panels`, 10 A).
+    is_thread_held: bool,
+    /// A tab just opened, which takes focus once its view is made.
+    focus_panel_tab: Option<crate::tabbed_panel::PanelTab>,
+    /// A tab's view closed, and focus goes back to the thread if it had it.
+    refocus_after_panel_close: bool,
     should_move_window: bool,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
@@ -376,7 +393,6 @@ impl Shell {
                     } else {
                         window.focus(&this.focus_handle, cx);
                     }
-                    this.sync_diff_panel(cx);
                     // As t3code after deleting the open thread: the project's next thread, or
                     // else a draft there. After the sidebar is told above.
                     let project = this.active_project.take();
@@ -402,6 +418,8 @@ impl Shell {
                     // A terminal thread belongs to where its shell is now.
                     this.active_project = this.project_of(thread, cx);
                 }
+                // Tabs of deleted threads leave the panel.
+                this.sync_panel(cx);
                 this.open_pending_draft(window, cx);
                 this.mark_active_thread_viewed(window, cx);
                 cx.notify();
@@ -462,6 +480,10 @@ impl Shell {
                 }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
                 SidebarEvent::Refresh => this.mobile_refresh_all(cx),
+                SidebarEvent::ThreadHeld(is_held) => {
+                    this.is_thread_held = *is_held;
+                    cx.notify();
+                }
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {
@@ -540,6 +562,12 @@ impl Shell {
             pending_draft: Some(DraftLanding::Latest),
             diff_panel: None,
             _diff_panel_events: None,
+            panel_views: HashMap::default(),
+            panel_bar_scrolls: HashMap::default(),
+            panel_tab_drag: None,
+            is_thread_held: false,
+            focus_panel_tab: None,
+            refocus_after_panel_close: false,
             should_move_window: false,
             mobile_showing_thread: false,
             edge_swipe: EdgeSwipe::default(),
@@ -679,7 +707,9 @@ impl Render for Shell {
             self.tablet_drawer_open = false;
         }
         let show_inline_sidebar = !shows_workspaces && !is_sidebar_hidden(cx) && !sidebar_is_drawer;
-        let diff_layout = self.diff_layout(cx);
+        self.prepare_panel(window, cx);
+        let panel = self.shown_panel(cx);
+        let panel_width = self.panel_width(cx);
         let active_view = self
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
@@ -693,7 +723,10 @@ impl Render for Shell {
             } else {
                 px(0.)
             },
-            (self.diff_panel.is_some() && !diff_layout.is_full_screen).then(|| diff_layout.width()),
+            panel
+                .as_ref()
+                .filter(|(_, tabs)| !tabs.is_full_screen)
+                .map(|_| panel_width),
             match &active_view {
                 Some(ThreadView::Agent(view)) => panel_sizes::docked_agent_panel(view, cx),
                 _ => None,
@@ -701,10 +734,8 @@ impl Render for Shell {
         );
         let sidebar_width = fitted.sidebar;
         let content_width = window.viewport_size().width - sidebar_width;
-        let diff_fits_beside =
-            !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_DIFF_PANEL_WIDTH;
-        // Beside the thread, or filling its area when full screen.
-        let diff_panel = self.diff_panel.clone();
+        let panel_fits_beside =
+            !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_TABBED_PANEL_WIDTH;
         let undo_revert_available = self
             .diff_panel
             .as_ref()
@@ -713,19 +744,19 @@ impl Render for Shell {
             .diff_panel
             .as_ref()
             .is_some_and(|panel| panel.read(cx).has_undo_notice());
-        let is_diff_full_screen =
-            (diff_layout.is_full_screen || !diff_fits_beside) && diff_panel.is_some();
-        let border = cx.theme().colors().border;
+        // Beside the thread, or filling its area when full screen or when there's no room.
+        let is_panel_full_screen = panel
+            .as_ref()
+            .is_some_and(|(_, tabs)| tabs.is_full_screen || !panel_fits_beside);
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
         if let Some(ThreadView::Agent(view)) = &active_view {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
-        if let Some(panel) = &diff_panel {
-            panel.update(cx, |panel, cx| {
-                panel.set_only_full_screen(!diff_fits_beside, cx)
-            });
-        }
-        self.sync_hidden_terminal_threads(shows_workspaces || is_diff_full_screen, cx);
+        self.sync_hidden_terminal_threads(shows_workspaces || is_panel_full_screen, cx);
+        let show_panel_outline = self.is_thread_held
+            && panel.is_none()
+            && matches!(active_view, Some(ThreadView::Agent(_)))
+            && !shows_workspaces;
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window_decorations::frame(window);
@@ -834,18 +865,20 @@ impl Render for Shell {
                 diagnostics::dump_input_latency_histogram(window, cx)
             })
             .on_drag_move(cx.listener(
-                move |this, event: &DragMoveEvent<DraggedDiffEdge>, _, cx| {
+                move |this, event: &DragMoveEvent<DraggedPanelEdge>, _, cx| {
                     let available = event.bounds.size.width - sidebar_width - MIN_THREAD_WIDTH;
                     let width = (event.bounds.right() - event.event.position.x)
                         .min(available)
-                        .max(MIN_DIFF_PANEL_WIDTH)
+                        .max(MIN_TABBED_PANEL_WIDTH)
                         .round();
-                    if this.diff_layout(cx).width() != width {
-                        this.update_diff_layout(|layout| layout.set_width = Some(width), cx);
+                    if this.panel_width(cx) != width {
+                        this.set_panel_width(Some(width), cx);
                         cx.notify();
                     }
                 },
             ))
+            // A tab let go of anywhere: where it was aimed, or back in its place.
+            .on_drop(cx.listener(|this, _: &DraggedPanelTab, _, cx| this.drop_panel_tab(cx)))
             .on_drag_move(cx.listener(Self::drag_sidebar_edge))
             .relative()
             .size_full()
@@ -909,7 +942,7 @@ impl Render for Shell {
                                     }),
                             )
                         })
-                        .when(!is_diff_full_screen, |row| {
+                        .when(!is_panel_full_screen, |row| {
                             row.child(
                                 div()
                                     .flex_1()
@@ -926,59 +959,22 @@ impl Render for Shell {
                                     }),
                             )
                         })
-                        .when_some(diff_panel, |row, panel| {
-                            row.child(
-                                div()
-                                    .debug_selector(|| "diff-panel".into())
-                                    .relative()
-                                    .map(|this| {
-                                        if is_diff_full_screen {
-                                            this.flex_1().min_w_0()
-                                        } else {
-                                            // Narrower when the window can't fit it beside
-                                            // the conversation.
-                                            this.w(fitted.changes)
-                                                .min_w(MIN_DIFF_PANEL_WIDTH)
-                                                .flex_shrink(1.)
-                                        }
-                                    })
-                                    .h_full()
-                                    .border_l_1()
-                                    .border_color(border)
-                                    .child(panel)
-                                    // The left edge drags to resize, as Zed's docks do (hidden on touch, topic 16 C).
-                                    .when(!is_diff_full_screen && !is_touch, |this| {
-                                        this.child(
-                                            div()
-                                                .id("diff-resize-edge")
-                                                .debug_selector(|| "diff-resize-edge".into())
-                                                .absolute()
-                                                .left(-RESIZE_EDGE_SIZE / 2.)
-                                                .top_0()
-                                                .h_full()
-                                                .w(RESIZE_EDGE_SIZE)
-                                                .cursor_col_resize()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation()
-                                                })
-                                                // A double-click puts it back to its width.
-                                                .on_click(cx.listener(
-                                                    |this, event: &gpui::ClickEvent, _, cx| {
-                                                        if event.click_count() == 2 {
-                                                            this.update_diff_layout(
-                                                                |layout| layout.set_width = None,
-                                                                cx,
-                                                            );
-                                                            cx.notify();
-                                                        }
-                                                    },
-                                                ))
-                                                .on_drag(DraggedDiffEdge, |_, _, _, cx| {
-                                                    cx.new(|_| gpui::Empty)
-                                                }),
-                                        )
-                                    }),
-                            )
+                        .when_some(panel, |row, (_, tabs)| {
+                            row.child(self.render_tabbed_panel(
+                                &tabs,
+                                tabbed_panel::PanelPlacement {
+                                    is_full_screen: is_panel_full_screen,
+                                    fits_beside: panel_fits_beside,
+                                    width: fitted.changes,
+                                    is_touch,
+                                },
+                                window,
+                                cx,
+                            ))
+                        })
+                        // With the panel closed, its outline takes a held thread.
+                        .when(show_panel_outline, |row| {
+                            row.child(self.render_thread_drop(true, cx))
                         })
                         .when(show_sidebar_drawer, |row| {
                             row.child(crate::sidebar_drawer::render_sidebar_drawer(

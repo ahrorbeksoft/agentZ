@@ -7,6 +7,7 @@
 mod actions;
 mod agents;
 mod pane_drag;
+pub(crate) use pane_drag::pane_drop_edge;
 mod panes;
 mod requests;
 mod sidebar;

@@ -530,6 +530,24 @@ fn opened_threads(
     opened
 }
 
+/// The threads the view asked to open as tabs of the tabbed panel.
+fn opened_in_panel(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<std::cell::RefCell<Vec<ThreadId>>> {
+    let opened: Rc<std::cell::RefCell<Vec<ThreadId>>> = Rc::default();
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(view, move |_, event: &AgentViewEvent, _| {
+            if let AgentViewEvent::OpenInPanel(key) = event {
+                opened.borrow_mut().push(key.thread);
+            }
+        })
+        .detach();
+    });
+    opened
+}
+
 /// This Mac's [`subthreads_snapshot`], whose 10 was delegated to Devbox 1, where its
 /// thread is 7, and Devbox 1's, with that thread.
 fn delegated_snapshots() -> (ProjectsSnapshot, ProjectsSnapshot) {

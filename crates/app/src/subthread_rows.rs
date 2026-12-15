@@ -1,5 +1,5 @@
-//! What a subthread's rows show wherever they are (the parent's card, the panel's tree and the
-//! side panel's header; `design/composer-subthreads`, topics 6 to 8): its agent's logo with a
+//! What a subthread's rows show wherever they are (the parent's card, the panel's tree and its
+//! tab; `design/composer-subthreads`, topics 6 to 8): its agent's logo with a
 //! dot while it runs, its latest line or its result, how long it ran, and where a click opens it.
 
 use std::time::{Duration, SystemTime};
@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::Entry;
 use gpui::{App, ClickEvent, Entity, px};
-use projects::{TaskEnd, ThreadId};
+use projects::ThreadId;
 use ui::prelude::*;
 
 use crate::agent_icons::agent_logo_or;
@@ -69,13 +69,6 @@ pub(crate) fn subthread_ran(thread: &projects::Thread, now: SystemTime) -> Optio
 /// Whether a subthread is at work: delegated and neither queued nor ended.
 pub(crate) fn is_running(task: &projects::Task) -> bool {
     task.outcome.is_none() && !task.is_queued()
-}
-
-/// Whether it failed, for its time's color.
-pub(crate) fn has_failed(task: &projects::Task) -> bool {
-    task.outcome
-        .as_ref()
-        .is_some_and(|outcome| outcome.end == TaskEnd::Failed)
 }
 
 /// The thread's agent's logo, in its own color where agentZ ships one (the agent's, not the
