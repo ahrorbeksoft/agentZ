@@ -18,7 +18,9 @@ use util::ResultExt as _;
 
 use super::super::{SettingsPage, SettingsPageEvent, account_entry, account_tag};
 use super::render_error;
-use crate::controls::{dialog_frame, dialog_title, spinner};
+use crate::controls::{ActionButton, ActionSize, ActionStyle};
+use crate::controls::{dialog_title, spinner};
+use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
 use crate::project_switcher::compact_path;
 use crate::server_client::ServerClient;
 
@@ -346,12 +348,12 @@ impl Render for ImportSkillsDialog {
             format!("Import {count} Skills")
         };
         let ready = found.is_some();
-        dialog_frame(cx)
+        let sheet = in_sheet(_window);
+        dialog_surface(DialogFrame::Card, IMPORT_SKILLS_WIDTH, _window, cx)
             .debug_selector(|| "import-skills-dialog".into())
             .key_context(super::super::ACCOUNT_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .w(IMPORT_SKILLS_WIDTH)
             .px_4()
             .pt_4()
             .pb_3p5()
@@ -372,33 +374,75 @@ impl Render for ImportSkillsDialog {
                         .child(render_error(error, "import-skills-error")),
                 )
             })
-            .child(
-                h_flex()
-                    .mt_3()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        div()
-                            .debug_selector(|| "import-skills-cancel".into())
+            .map(|frame| {
+                let disabled = !ready || count == 0 || self.importing.is_some();
+                if sheet {
+                    frame.child(
+                        h_flex()
+                            .mt_3()
+                            .gap_2()
                             .child(
-                                Button::new("import-skills-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                                div()
+                                    .debug_selector(|| "import-skills-cancel".into())
+                                    .flex_1()
+                                    .child(
+                                        ActionButton::new("import-skills-cancel", "Cancel")
+                                            .style(ActionStyle::Outline)
+                                            .size(ActionSize::Sheet)
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "import-skills-import".into())
+                                    .flex_1()
+                                    .child(
+                                        ActionButton::new("import-skills-import", label)
+                                            .style(ActionStyle::Primary)
+                                            .size(ActionSize::Sheet)
+                                            .disabled(disabled)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.import(cx)),
+                                            ),
+                                    ),
                             ),
                     )
-                    .child(
-                        div()
-                            .debug_selector(|| "import-skills-import".into())
+                } else {
+                    frame.child(
+                        h_flex()
+                            .mt_3()
+                            .gap_2()
+                            .justify_end()
                             .child(
-                                Button::new("import-skills-import", label)
-                                    .style(ButtonStyle::Filled)
-                                    .label_size(LabelSize::Small)
-                                    .disabled(!ready || count == 0 || self.importing.is_some())
-                                    .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
+                                div()
+                                    .debug_selector(|| "import-skills-cancel".into())
+                                    .child(
+                                        Button::new("import-skills-cancel", "Cancel")
+                                            .style(ButtonStyle::Subtle)
+                                            .label_size(LabelSize::Small)
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "import-skills-import".into())
+                                    .child(
+                                        Button::new("import-skills-import", label)
+                                            .style(ButtonStyle::Filled)
+                                            .label_size(LabelSize::Small)
+                                            .disabled(disabled)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.import(cx)),
+                                            ),
+                                    ),
                             ),
-                    ),
-            )
+                    )
+                }
+            })
     }
 }
 

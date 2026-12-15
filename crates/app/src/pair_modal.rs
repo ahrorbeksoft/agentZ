@@ -16,6 +16,9 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
+use crate::dialog_layout::{
+    DialogFrame, dialog_field, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+};
 use crate::discovery::FoundMachine;
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
@@ -219,37 +222,6 @@ impl PairModal {
     fn pair(&self, _address: String, _code: String, _cx: &mut Context<Self>) -> Task<()> {
         Task::ready(())
     }
-
-    fn render_field(
-        &self,
-        title: &'static str,
-        description: &'static str,
-        input: Entity<TextInput>,
-        cx: &App,
-    ) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        v_flex()
-            .gap_1()
-            .child(Label::new(title).size(LabelSize::Small))
-            .child(
-                div()
-                    .h(px(28.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.editor_background)
-                    .child(input),
-            )
-            .child(
-                Label::new(description)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
-    }
 }
 
 /// The pairing link this page was opened from (`/pair#<address>/<secret>`), taken out of the
@@ -324,23 +296,49 @@ fn add_paired_machine(address: String, paired: crate::server_client::web::Paired
 }
 
 impl Render for PairModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
         let (address, code) = self.fields(cx);
         let is_pairing = self.pairing.is_some();
+        let sheet = in_sheet(window);
+        let can_submit = !address.is_empty() && !code.is_empty() && !is_pairing;
+        let submit_label = "Pair";
         let (note, note_color): (SharedString, Color) = match &self.error {
             Some(error) => (error.clone(), Color::Error),
             None if is_pairing => (format!("Pairing with {address}…").into(), Color::Muted),
             None => (
-                "Run agentz-server pair there, or open its Settings › Sharing.".into(),
+                "Run agentz-server pair there, or open its Settings \u{203a} Sharing.".into(),
                 Color::Muted,
             ),
         };
-        v_flex()
+        let fields = v_flex()
+            .px_4()
+            .py_2()
+            .gap_3()
+            .children(self.render_found(cx))
+            .child(dialog_field(
+                "Address",
+                Some(
+                    "Its Tailscale name, as Sharing shows it. Pasting its pairing link fills \
+                     both fields."
+                        .into(),
+                ),
+                self.address_input.clone(),
+                window,
+                cx,
+            ))
+            .child(dialog_field(
+                "Code",
+                Some("The 6-digit code it shows, for a few minutes.".into()),
+                self.code_input.clone(),
+                window,
+                cx,
+            ));
+
+        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(32.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "pair-modal".into())
+            .when(sheet, |el| el.flex_1().min_h_0())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
@@ -349,67 +347,84 @@ impl Render for PairModal {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_0p5()
-                    .child(Label::new("Add Machine"))
-                    .child(
-                        Label::new("Pair this browser with a machine running agentZ.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .px_4()
-                    .py_2()
-                    .gap_3()
-                    .children(self.render_found(cx))
-                    .child(self.render_field(
-                        "Address",
-                        "Its Tailscale name, as Sharing shows it. Pasting its pairing link fills \
-                         both fields.",
-                        self.address_input.clone(),
+            .map(|root| {
+                if sheet {
+                    root.child(sheet_header(
+                        "Add Machine",
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        Some(sheet_header_action(
+                            submit_label,
+                            !can_submit,
+                            cx.listener(|this, _, window, cx| {
+                                this.confirm(&menu::Confirm, window, cx)
+                            }),
+                        )),
                         cx,
                     ))
-                    .child(self.render_field(
-                        "Code",
-                        "The 6-digit code it shows, for a few minutes.",
-                        self.code_input.clone(),
-                        cx,
-                    )),
-            )
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(divider)
+                    .child(
+                        div().px_4().pb_2().child(
+                            Label::new("Pair this browser with a machine running agentZ.")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        ),
+                    )
                     .child(
                         div()
+                            .id("pair-modal-body")
                             .flex_1()
-                            .min_w_0()
-                            .child(Label::new(note).size(LabelSize::Small).color(note_color)),
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(fields)
+                            .child(
+                                div().px_4().pb_4().child(
+                                    Label::new(note).size(LabelSize::Small).color(note_color),
+                                ),
+                            ),
                     )
-                    .child(
-                        Button::new("pair-modal-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                } else {
+                    root.child(
+                        v_flex()
+                            .px_4()
+                            .pt_3()
+                            .pb_2()
+                            .gap_0p5()
+                            .child(Label::new("Add Machine"))
+                            .child(
+                                Label::new("Pair this browser with a machine running agentZ.")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
                     )
+                    .child(fields)
                     .child(
-                        Button::new("pair-modal-pair", "Pair")
-                            .style(ButtonStyle::Filled)
-                            .disabled(address.is_empty() || code.is_empty() || is_pairing)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm(&menu::Confirm, window, cx)
-                            })),
-                    ),
-            )
+                        h_flex()
+                            .mt_2()
+                            .px_4()
+                            .py_2()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(divider)
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Label::new(note).size(LabelSize::Small).color(note_color),
+                                ),
+                            )
+                            .child(
+                                Button::new("pair-modal-cancel", "Cancel")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                            )
+                            .child(
+                                Button::new("pair-modal-pair", submit_label)
+                                    .style(ButtonStyle::Filled)
+                                    .disabled(!can_submit)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm(&menu::Confirm, window, cx)
+                                    })),
+                            ),
+                    )
+                }
+            })
     }
 }
 

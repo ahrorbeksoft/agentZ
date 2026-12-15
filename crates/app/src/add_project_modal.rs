@@ -13,6 +13,9 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::dialog_layout::{
+    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
+};
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::server_client::ServerClient;
 use search_folding::{SearchText as _, fold_search_text};
@@ -361,6 +364,7 @@ impl AddProjectModal {
         &self,
         index: usize,
         machine: MachineId,
+        sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(client) = self.client(machine, cx) else {
@@ -383,6 +387,7 @@ impl AddProjectModal {
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .disabled(is_disabled)
             .start_slot(
                 Icon::new(Machines::global(cx).read(cx).machine_icon(machine, cx))
@@ -417,6 +422,7 @@ impl AddProjectModal {
         index: usize,
         machine: MachineId,
         row: PathRow,
+        sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (icon, label, detail): (IconName, SharedString, Option<SharedString>) = match &row {
@@ -431,6 +437,7 @@ impl AddProjectModal {
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
+            .when(sheet, |item| item.height(px(44.)))
             .start_slot(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
             .child(
                 h_flex()
@@ -519,20 +526,21 @@ fn completed_path(typed: &str, folder: &DirectoryEntry) -> String {
 impl Render for AddProjectModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
+        let sheet = in_sheet(window);
         let rows: Vec<AnyElement> = match self.step {
             Step::Machine => self
                 .machine_rows
                 .clone()
                 .into_iter()
                 .enumerate()
-                .map(|(index, machine)| self.render_machine_row(index, machine, cx))
+                .map(|(index, machine)| self.render_machine_row(index, machine, sheet, cx))
                 .collect(),
             Step::Path(machine) => self
                 .path_rows
                 .clone()
                 .into_iter()
                 .enumerate()
-                .map(|(index, row)| self.render_path_row(index, machine, row, cx))
+                .map(|(index, row)| self.render_path_row(index, machine, row, sheet, cx))
                 .collect(),
         };
         let note: Option<SharedString> = match (&self.step, &self.folders) {
@@ -549,55 +557,156 @@ impl Render for AddProjectModal {
                 .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         });
 
-        v_flex()
+        let rows_list = div()
+            .id("add-project-rows-scroll")
+            .when(sheet, |wrapper| wrapper.flex_1().min_h_0())
+            .child(
+                v_flex()
+                    .id("add-project-rows")
+                    .map(|list| {
+                        if sheet {
+                            list.size_full()
+                        } else {
+                            list.max_h(rems(26.))
+                        }
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .map(|list| {
+                        if sheet {
+                            list.py_1().px_2()
+                        } else {
+                            list.p_1()
+                        }
+                    })
+                    .children(rows)
+                    .children(note.map(|note| {
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .child(Label::new(note).size(LabelSize::Small).color(Color::Muted))
+                    })),
+            )
+            .vertical_scrollbar_for(&self.scroll_handle, window, cx);
+
+        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
             .key_context(KEY_CONTEXT)
-            .w(rems(36.))
-            .max_h(rems(34.))
-            .elevation_3(cx)
-            .overflow_hidden()
+            .debug_selector(|| "add-project-modal".into())
+            .map(|root| {
+                if sheet {
+                    root.flex_1().min_h_0()
+                } else {
+                    root.max_h(rems(34.))
+                }
+            })
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::complete_folder))
-            .child(self.render_header(cx))
-            .child(
-                div()
-                    .id("add-project-rows-scroll")
-                    .child(
-                        v_flex()
-                            .id("add-project-rows")
-                            .max_h(rems(26.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll_handle)
-                            .p_1()
-                            .children(rows)
-                            .children(note.map(|note| {
-                                div().px_2().py_1p5().child(
-                                    Label::new(note).size(LabelSize::Small).color(Color::Muted),
-                                )
-                            })),
+            .map(|root| {
+                if !sheet {
+                    return root
+                        .child(self.render_header(cx))
+                        .child(rows_list)
+                        .children(error)
+                        .when(matches!(self.step, Step::Path(_)), |modal| {
+                            modal.child(
+                                h_flex()
+                                    .px_3()
+                                    .py_1p5()
+                                    .gap_3()
+                                    .border_t_1()
+                                    .border_color(divider)
+                                    .child(
+                                        Label::new(if self.adding {
+                                            "Adding…"
+                                        } else {
+                                            "Tab completes a folder \u{b7} Enter adds the selected path"
+                                        })
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                    ),
+                            )
+                        });
+                }
+                let action = matches!(self.step, Step::Path(_)).then(|| {
+                    sheet_header_action(
+                        "Add",
+                        self.adding,
+                        cx.listener(|this, _, window, cx| {
+                            this.confirm(&menu::Confirm, window, cx)
+                        }),
                     )
-                    .vertical_scrollbar_for(&self.scroll_handle, window, cx),
-            )
-            .children(error)
-            .when(matches!(self.step, Step::Path(_)), |modal| {
-                modal.child(
-                    h_flex()
-                        .px_3()
-                        .py_1p5()
-                        .gap_3()
-                        .border_t_1()
-                        .border_color(divider)
-                        .child(
-                            Label::new(if self.adding {
-                                "Adding…"
-                            } else {
-                                "Tab completes a folder · Enter adds the selected path"
+                });
+                let machine_line = match self.step {
+                    Step::Path(machine) => Some(
+                        h_flex()
+                            .gap_1p5()
+                            .pb_2()
+                            .when(self.picks_machine, |row| {
+                                row.child(
+                                    IconButton::new("add-project-back", IconName::ArrowLeft)
+                                        .icon_size(IconSize::Small)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if !this.adding {
+                                                this.go_to(Step::Machine, cx)
+                                            }
+                                        })),
+                                )
                             })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        ),
+                            .child(
+                                Icon::new(
+                                    Machines::global(cx).read(cx).machine_icon(machine, cx),
+                                )
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                            )
+                            .child(
+                                Label::new(format!(
+                                    "on {}",
+                                    self.machines.read(cx).label(machine, cx)
+                                ))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                            )
+                            .into_any_element(),
+                    ),
+                    Step::Machine => None,
+                };
+                let is_search = matches!(self.step, Step::Machine);
+                root.child(sheet_header(
+                    "Add Project",
+                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                    action,
+                    cx,
+                ))
+                .child(
+                    v_flex()
+                        .px_4()
+                        .pb_2()
+                        .children(machine_line)
+                        .child(sheet_search_field(
+                            is_search.then_some(IconName::MagnifyingGlass),
+                            self.input.clone(),
+                            cx,
+                        )),
+                )
+                .child(rows_list)
+                .children(error)
+                // The keyboard-hint footer is for keys a touch screen doesn't have
+                // (`design/mobile-view`, topic 16 B); "Adding…" still shows.
+                .when(
+                    matches!(self.step, Step::Path(_)) && self.adding,
+                    |modal| {
+                        modal.child(
+                            div().px_4().pb_4().child(
+                                Label::new("Adding…")
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                        )
+                    },
                 )
             })
     }

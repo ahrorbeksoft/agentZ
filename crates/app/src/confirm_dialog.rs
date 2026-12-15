@@ -8,12 +8,13 @@ use std::rc::Rc;
 
 use agentz_protocol::accounts::AccountStatus;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, DismissEvent, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyBinding, SharedString, Window,
+    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyBinding, SharedString, Window,
 };
 use ui::{Checkbox, ToggleState, prelude::*};
 
-use crate::controls::{ActionButton, ActionStyle};
+use crate::controls::{ActionButton, ActionSize, ActionStyle};
+use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
 use crate::theme_colors::dialog_footer_fill;
 
 const KEY_CONTEXT: &str = "ConfirmDialog";
@@ -446,7 +447,7 @@ impl ConfirmDialog {
 }
 
 impl Render for ConfirmDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let check = self
             .request
             .check
@@ -454,23 +455,22 @@ impl Render for ConfirmDialog {
             .map(|check| Self::render_check(&check, cx));
         let colors = cx.theme().colors();
         let status = cx.theme().status();
-        v_flex()
+        let sheet = in_sheet(window);
+        dialog_surface(DialogFrame::Card, px(380.), window, cx)
             .key_context(KEY_CONTEXT)
+            .debug_selector(|| "confirm-dialog".into())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .w(px(380.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.elevated_surface_background)
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45)).blur_radius(px(64.)),
-            ])
-            .overflow_hidden()
             .child(
                 v_flex()
-                    .p_5()
+                    .map(|content| {
+                        if sheet {
+                            content.px_4().pt_3().pb_2()
+                        } else {
+                            content.p_5()
+                        }
+                    })
                     .gap_3()
                     .child(
                         h_flex()
@@ -490,11 +490,15 @@ impl Render for ConfirmDialog {
                                             .color(Color::Error),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.request.title.clone()),
-                            ),
+                            .child(div().min_w_0().map(|title| {
+                                if sheet {
+                                    title.child(sheet_title(self.request.title.clone(), cx))
+                                } else {
+                                    title
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(self.request.title.clone())
+                                }
+                            })),
                     )
                     .child(
                         Label::new(self.request.message.clone())
@@ -512,38 +516,60 @@ impl Render for ConfirmDialog {
                     }))
                     .children(check),
             )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .px_5()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .bg(dialog_footer_fill(cx))
-                    .child(
-                        ActionButton::new(
-                            "confirm-dialog-cancel",
-                            self.request.cancel_label.clone(),
-                        )
+            .map(|dialog| {
+                let cancel =
+                    ActionButton::new("confirm-dialog-cancel", self.request.cancel_label.clone())
                         .style(ActionStyle::Ghost)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.cancel(&menu::Cancel, window, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        ActionButton::new(
-                            "confirm-dialog-confirm",
-                            self.request.confirm_label.clone(),
-                        )
+                        .when(sheet, |button| {
+                            button.style(ActionStyle::Outline).size(ActionSize::Sheet)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cancel(&menu::Cancel, window, cx)
+                        }));
+                let confirm =
+                    ActionButton::new("confirm-dialog-confirm", self.request.confirm_label.clone())
                         .style(ActionStyle::Danger)
+                        .when(sheet, |button| button.size(ActionSize::Sheet))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm(&menu::Confirm, window, cx)
-                        })),
-                    ),
-            )
+                        }));
+                if sheet {
+                    dialog.child(
+                        h_flex()
+                            .gap_2()
+                            .px_4()
+                            .pt_2()
+                            .pb_4()
+                            .child(
+                                div()
+                                    .debug_selector(|| "confirm-dialog-cancel".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(cancel),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "confirm-dialog-confirm".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(confirm),
+                            ),
+                    )
+                } else {
+                    dialog.child(
+                        h_flex()
+                            .justify_end()
+                            .gap_2()
+                            .px_5()
+                            .py_3()
+                            .border_t_1()
+                            .border_color(colors.border)
+                            .bg(dialog_footer_fill(cx))
+                            .child(cancel)
+                            .child(confirm),
+                    )
+                }
+            })
     }
 }
 

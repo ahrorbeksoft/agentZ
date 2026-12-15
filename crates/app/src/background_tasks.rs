@@ -172,7 +172,7 @@ impl BackgroundTasksPopover {
 }
 
 impl Render for BackgroundTasksPopover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tasks = listed_background_tasks(&self.thread.read(cx).state.background_tasks);
         v_flex()
             .debug_selector(|| "background-tasks-popover".into())
@@ -186,7 +186,7 @@ impl Render for BackgroundTasksPopover {
                 }
             }))
             .elevation_2(cx)
-            .w(px(440.))
+            .w(crate::dialog_layout::dialog_width(px(440.), window))
             .overflow_hidden()
             .child(
                 v_flex()

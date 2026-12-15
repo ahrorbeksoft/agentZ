@@ -395,7 +395,7 @@ impl Render for NewSpacePicker {
         v_flex()
             .key_context(KEY_CONTEXT)
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-            .w(rems(26.))
+            .w(crate::dialog_layout::dialog_width(rems(26.), window))
             .elevation_3(cx)
             .overflow_hidden()
             .on_action(cx.listener(Self::select_next))

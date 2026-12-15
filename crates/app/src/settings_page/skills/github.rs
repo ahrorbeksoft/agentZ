@@ -17,7 +17,9 @@ use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
 use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
-use crate::controls::{dialog_frame, dialog_title, spinner};
+use crate::controls::{ActionButton, ActionSize, ActionStyle};
+use crate::controls::{dialog_title, spinner};
+use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
 use crate::server_client::ServerClient;
 use crate::shared_settings::SharedSection;
 
@@ -367,13 +369,13 @@ impl Render for AddFromGitHubDialog {
                 &found.commit[..found.commit.len().min(7)]
             )
         });
-        dialog_frame(cx)
+        let sheet = in_sheet(_window);
+        dialog_surface(DialogFrame::Card, GITHUB_SKILLS_WIDTH, _window, cx)
             .debug_selector(|| "github-skills-dialog".into())
             .key_context(ACCOUNT_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.load(cx)))
-            .w(GITHUB_SKILLS_WIDTH)
             .px_4()
             .pt_4()
             .pb_3p5()
@@ -409,31 +411,69 @@ impl Render for AddFromGitHubDialog {
                         .child(render_error(error, "github-skills-error")),
                 )
             })
-            .child(
-                h_flex()
-                    .mt_3()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        div()
-                            .debug_selector(|| "github-skills-cancel".into())
+            .map(|frame| {
+                let disabled = count == 0 || self.adding || self.loading;
+                if sheet {
+                    frame.child(
+                        h_flex()
+                            .mt_3()
+                            .gap_2()
                             .child(
-                                Button::new("github-skills-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                                div()
+                                    .debug_selector(|| "github-skills-cancel".into())
+                                    .flex_1()
+                                    .child(
+                                        ActionButton::new("github-skills-cancel", "Cancel")
+                                            .style(ActionStyle::Outline)
+                                            .size(ActionSize::Sheet)
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "github-skills-add".into())
+                                    .flex_1()
+                                    .child(
+                                        ActionButton::new("github-skills-add", label)
+                                            .style(ActionStyle::Primary)
+                                            .size(ActionSize::Sheet)
+                                            .disabled(disabled)
+                                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                                    ),
                             ),
                     )
-                    .child(
-                        div().debug_selector(|| "github-skills-add".into()).child(
-                            Button::new("github-skills-add", label)
-                                .style(ButtonStyle::Filled)
-                                .label_size(LabelSize::Small)
-                                .disabled(count == 0 || self.adding || self.loading)
-                                .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-                        ),
-                    ),
-            )
+                } else {
+                    frame.child(
+                        h_flex()
+                            .mt_3()
+                            .gap_2()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .debug_selector(|| "github-skills-cancel".into())
+                                    .child(
+                                        Button::new("github-skills-cancel", "Cancel")
+                                            .style(ButtonStyle::Subtle)
+                                            .label_size(LabelSize::Small)
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div().debug_selector(|| "github-skills-add".into()).child(
+                                    Button::new("github-skills-add", label)
+                                        .style(ButtonStyle::Filled)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(disabled)
+                                        .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                                ),
+                            ),
+                    )
+                }
+            })
     }
 }
 

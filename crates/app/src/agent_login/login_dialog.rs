@@ -239,7 +239,10 @@ impl Render for LoginDialog {
                 dialog_frame(cx)
                     .debug_selector(|| "login-dialog".into())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .w(ADD_ACCOUNT_DIALOG_WIDTH)
+                    .w(crate::dialog_layout::dialog_width(
+                        ADD_ACCOUNT_DIALOG_WIDTH,
+                        window,
+                    ))
                     .px_4()
                     .pt_4()
                     .pb_3p5()

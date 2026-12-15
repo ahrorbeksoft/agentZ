@@ -14,6 +14,9 @@ use ui::{Switch, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, 
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
+use crate::dialog_layout::{
+    DialogFrame, dialog_field, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+};
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
 
@@ -308,37 +311,6 @@ impl MachineModal {
     fn cancel(&mut self, _: &menu::Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(DismissEvent);
     }
-
-    fn render_field(
-        &self,
-        title: &'static str,
-        description: &'static str,
-        input: Entity<TextInput>,
-        cx: &App,
-    ) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        v_flex()
-            .gap_1()
-            .child(Label::new(title).size(LabelSize::Small))
-            .child(
-                div()
-                    .h(px(28.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.editor_background)
-                    .child(input),
-            )
-            .child(
-                Label::new(description)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
-    }
 }
 
 impl Render for MachineModal {
@@ -393,6 +365,9 @@ impl Render for MachineModal {
                         ],
                     )
                     .style(ToggleButtonGroupStyle::Filled)
+                    .when(crate::dialog_layout::in_sheet(window), |group| {
+                        group.full_width()
+                    })
                     .selected_index(match self.mode {
                         AddMode::Ssh => 0,
                         AddMode::Pair => 1,
@@ -406,9 +381,77 @@ impl Render for MachineModal {
         } else {
             None
         };
-        let is_phone = crate::responsive::is_phone(window);
+        let sheet = in_sheet(window);
+        let title = if is_editing {
+            "Edit Machine"
+        } else {
+            "Add Machine"
+        };
+        let subtitle = if is_pair {
+            "Pair directly over Tailscale or your local network with a link or code."
+        } else {
+            "Connect over SSH, or switch to Pair for a Tailscale / LAN pairing link."
+        };
+        let submit_label = if is_editing {
+            "Save"
+        } else if is_pairing {
+            "Pairing…"
+        } else if is_pair {
+            "Pair"
+        } else {
+            "Add Machine"
+        };
 
-        v_flex()
+        let fields = if is_pair {
+            v_flex()
+                .px_4()
+                .py_2()
+                .gap_3()
+                .children(found_list)
+                .child(dialog_field(
+                    "Address or pairing link",
+                    Some(
+                        "Paste the link or line `agentz-server pair --tailscale` prints, or type host:port."
+                            .into(),
+                    ),
+                    self.address_input.clone(),
+                    window,
+                    cx,
+                ))
+                .child(dialog_field(
+                    "Code",
+                    Some("Six digits or the link's secret; filled in automatically on paste.".into()),
+                    self.code_input.clone(),
+                    window,
+                    cx,
+                ))
+        } else {
+            v_flex()
+                .px_4()
+                .py_2()
+                .gap_3()
+                .child(dialog_field(
+                    "SSH target",
+                    Some(
+                        "What you'd give ssh. Your keys, agent and ~/.ssh/config are used; \
+                         password prompts aren't."
+                            .into(),
+                    ),
+                    self.target_input.clone(),
+                    window,
+                    cx,
+                ))
+                .child(dialog_field(
+                    "Name",
+                    Some("Shown in the sidebar. Leave it empty for the target.".into()),
+                    self.label_input.clone(),
+                    window,
+                    cx,
+                ))
+                .children(keep_running)
+        };
+
+        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(move || {
                 if is_pair {
@@ -417,9 +460,8 @@ impl Render for MachineModal {
                     "machine-modal".into()
                 }
             })
-            .map(|el| if is_phone { el.w_full() } else { el.w(rems(32.)) })
-            .elevation_3(cx)
-            .overflow_hidden()
+            // In a sheet the dialog fills the height the shell's FullSheet container gives it.
+            .when(sheet, |el| el.flex_1().min_h_0())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
@@ -428,105 +470,91 @@ impl Render for MachineModal {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_0p5()
-                    .child(Label::new(if is_editing {
-                        "Edit Machine"
-                    } else {
-                        "Add Machine"
-                    }))
-                    .child(
-                        Label::new(if is_pair {
-                            "Pair directly over Tailscale or your local network with a link or code."
-                        } else {
-                            "Connect over SSH, or switch to Pair for a Tailscale / LAN pairing link."
-                        })
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    ),
-            )
-            .children(mode_tabs)
-            .child(if is_pair {
-                v_flex()
-                    .px_4()
-                    .py_2()
-                    .gap_3()
-                    .children(found_list)
-                    .child(self.render_field(
-                        "Address or pairing link",
-                        "Paste the link or line `agentz-server pair --tailscale` prints, or type host:port.",
-                        self.address_input.clone(),
+            .map(|root| {
+                if sheet {
+                    root.child(sheet_header(
+                        title,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        Some(sheet_header_action(
+                            submit_label,
+                            !can_submit,
+                            cx.listener(|this, _, window, cx| {
+                                this.confirm(&menu::Confirm, window, cx)
+                            }),
+                        )),
                         cx,
                     ))
-                    .child(self.render_field(
-                        "Code",
-                        "Six digits or the link's secret; filled in automatically on paste.",
-                        self.code_input.clone(),
-                        cx,
-                    ))
-            } else {
-                v_flex()
-                    .px_4()
-                    .py_2()
-                    .gap_3()
-                    .child(self.render_field(
-                        "SSH target",
-                        "What you'd give ssh. Your keys, agent and ~/.ssh/config are used; \
-                         password prompts aren't.",
-                        self.target_input.clone(),
-                        cx,
-                    ))
-                    .child(self.render_field(
-                        "Name",
-                        "Shown in the sidebar. Leave it empty for the target.",
-                        self.label_input.clone(),
-                        cx,
-                    ))
-                    .children(keep_running)
-            })
-            .child(
-                h_flex()
-                    .mt_2()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(divider)
                     .child(
                         div()
+                            .debug_selector(|| "machine-modal-subtitle".into())
+                            .px_4()
+                            .pb_2()
+                            .child(
+                                Label::new(subtitle)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .children(mode_tabs)
+                    .child(
+                        div()
+                            .id("machine-modal-body")
                             .flex_1()
-                            .min_w_0()
-                            .child(Label::new(note).size(LabelSize::Small).color(note_color)),
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(fields)
+                            .child(
+                                div().px_4().pb_4().child(
+                                    Label::new(note).size(LabelSize::Small).color(note_color),
+                                ),
+                            ),
                     )
-                    .child(
-                        Button::new("machine-modal-cancel", "Cancel")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                } else {
+                    root.child(
+                        v_flex()
+                            .px_4()
+                            .pt_3()
+                            .pb_2()
+                            .gap_0p5()
+                            .child(Label::new(title))
+                            .child(
+                                Label::new(subtitle)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Muted),
+                            ),
                     )
+                    .children(mode_tabs)
+                    .child(fields)
                     .child(
-                        Button::new(
-                            "machine-modal-save",
-                            if is_editing {
-                                "Save"
-                            } else if is_pairing {
-                                "Pairing…"
-                            } else if is_pair {
-                                "Pair"
-                            } else {
-                                "Add Machine"
-                            },
-                        )
-                        .style(ButtonStyle::Filled)
-                        .disabled(!can_submit)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm(&menu::Confirm, window, cx)
-                        })),
-                    ),
-            )
+                        h_flex()
+                            .debug_selector(|| "machine-modal-footer".into())
+                            .mt_2()
+                            .px_4()
+                            .py_2()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(divider)
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Label::new(note).size(LabelSize::Small).color(note_color),
+                                ),
+                            )
+                            .child(
+                                Button::new("machine-modal-cancel", "Cancel")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                            )
+                            .child(
+                                Button::new("machine-modal-save", submit_label)
+                                    .style(ButtonStyle::Filled)
+                                    .disabled(!can_submit)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm(&menu::Confirm, window, cx)
+                                    })),
+                            ),
+                    )
+                }
+            })
             .into_any_element()
     }
 }

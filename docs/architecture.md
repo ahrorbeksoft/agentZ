@@ -586,6 +586,22 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Dialogs fit their window** (`dialog_layout.rs`, `shell/modal_layer.rs`; `design/mobile-view`
+  topic 13 A): every dialog's width comes from one helper (`dialog_width` /
+  `dialog_surface`), its preferred width clamped to the window less a 12 px margin each side,
+  so no dialog is ever wider than its window at any size. On desktop the dialogs present
+  centered at their preferred width, the pickers near the top as Zed's. Under the phone
+  breakpoint the shell's modal layer gives each dialog one of three presentations: short
+  ones (Sign In, confirmations, snooze) as a bottom sheet — full width, as tall as
+  their content, grabber on top, safe-area padding below; long ones (Add Machine, New Thread,
+  Add Project, worktrees) as a full-height sheet under a 24 px strip of dimmed app, the title,
+  Cancel and the dialog's action in the sheet's header; the pickers (command palette, Go To,
+  shortcuts, icons) as a card the window's width less margins at the top. In a sheet the
+  dialogs draw their fields taller, their footers as two buttons sharing a row at touch size,
+  and no keyboard hints.
+  The prompts `window.prompt` shows (`ui_prompt.rs`, a lean port of Zed's `ui_prompt` crate,
+  used everywhere but macOS, which keeps the system alert) follow the same rule: a themed,
+  keyboard-driven card on desktop, the same bottom sheet on a phone.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
   search), then the Workspaces view's and the app's, filtered by command or key as you type.

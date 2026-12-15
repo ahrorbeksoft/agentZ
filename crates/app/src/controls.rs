@@ -26,6 +26,18 @@ pub(crate) enum ActionStyle {
     Ghost,
 }
 
+/// How big an [`ActionButton`] is: the desktop default, or a touch size for phone sheets
+/// (`design/mobile-view`, topic 16 D's 44 px targets).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActionSize {
+    /// Today's button: 28 px tall, 13 px text.
+    Default,
+    /// 40 px tall, 15 px text: a sheet header's action.
+    Touch,
+    /// 44 px tall, 15 px text, filling its row: a sheet's footer buttons.
+    Sheet,
+}
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// A text button in one of [`ActionStyle`]'s styles.
@@ -34,6 +46,7 @@ pub(crate) struct ActionButton {
     id: ElementId,
     label: SharedString,
     style: ActionStyle,
+    size: ActionSize,
     end_icon: Option<Icon>,
     disabled: bool,
     on_click: Option<ClickHandler>,
@@ -45,6 +58,7 @@ impl ActionButton {
             id: id.into(),
             label: label.into(),
             style: ActionStyle::Outline,
+            size: ActionSize::Default,
             end_icon: None,
             disabled: false,
             on_click: None,
@@ -53,6 +67,11 @@ impl ActionButton {
 
     pub(crate) fn style(mut self, style: ActionStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    pub(crate) fn size(mut self, size: ActionSize) -> Self {
+        self.size = size;
         self
     }
 
@@ -108,20 +127,30 @@ impl RenderOnce for ActionButton {
         } else {
             Color::Muted
         };
+        let (height, padding, radius, label_size) = match self.size {
+            ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
+            ActionSize::Touch => (px(40.), px(14.), px(10.), 15.),
+            ActionSize::Sheet => (px(44.), px(14.), px(10.), 15.),
+        };
         h_flex()
             .id(self.id)
-            .flex_none()
-            .h(px(28.))
-            .px(px(11.))
+            .map(|this| match self.size {
+                ActionSize::Sheet => this.w_full(),
+                _ => this.flex_none(),
+            })
+            .h(height)
+            .px(padding)
             .gap(px(6.))
             .justify_center()
-            .rounded(px(6.))
+            .rounded(radius)
             .border_1()
             .border_color(border)
             .bg(background)
-            .text_size(rems_from_px(CONTROL_TEXT_SIZE))
+            .text_size(rems_from_px(label_size))
             .font_weight(if is_filled {
                 FontWeight::SEMIBOLD
+            } else if self.size == ActionSize::Sheet {
+                FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
             })
@@ -478,10 +507,11 @@ pub(crate) fn key_hint(key: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A dialog's frame, as Add Account's: a raised card with t3code's soft shadow.
-pub(crate) fn dialog_frame(cx: &App) -> gpui::Div {
+/// The card frame's style, shared by [`dialog_frame`] and dialog_layout's card surface so
+/// both draw the same raised card.
+pub(crate) fn card_frame_style(frame: gpui::Div, cx: &App) -> gpui::Div {
     let colors = cx.theme().colors();
-    v_flex()
+    frame
         .rounded(px(12.))
         .border_1()
         .border_color(colors.border)
@@ -489,7 +519,11 @@ pub(crate) fn dialog_frame(cx: &App) -> gpui::Div {
         .shadow(vec![
             BoxShadow::new(px(0.), px(24.), gpui::black().opacity(0.45)).blur_radius(px(64.)),
         ])
-        .overflow_hidden()
+}
+
+/// A dialog's frame, as Add Account's: a raised card with t3code's soft shadow.
+pub(crate) fn dialog_frame(cx: &App) -> gpui::Div {
+    card_frame_style(v_flex(), cx).overflow_hidden()
 }
 
 /// A dialog's title, over its body.
