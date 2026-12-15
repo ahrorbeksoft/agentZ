@@ -1,0 +1,88 @@
+// Topics 1 and 2: the agent panel as a card, and switching between the card and the docked
+// column. Mocks come from mock-panels.js (pn…), over board/mock.js.
+
+const PN_NOW_PANEL = 'The thread panel is a column docked at the thread’s right, under the header: 280 px (<code>INSPECTOR_WIDTH</code>; up to 360 px at text size 18), a border at its left, its blocks in Top, the room left (Lineage and Chats) and Bottom. The header’s panel button shows or hides it (<code>agent::ToggleThreadDetails</code>); every thread opens with it shown, and hiding isn’t remembered (<code>is_inspector_open: true</code> on each <code>AgentView</code>). It is a card in one case only: where it would leave the conversation narrower than 560 px (<code>MIN_INSPECTOR_CONVERSATION_WIDTH</code>) it hides, and the button floats it over the conversation, 12 px in from the top right (<code>INSPECTOR_GAP</code>), until a click outside or Escape. Until December 8 it was always a floating card, 272 px; <code>design/thread-panel</code> topic 1 A docked it.';
+
+TOPICS.push({
+  id: 'card', section: 'Agent panel', title: 'The panel as a card',
+  size: 'wide', rec: 'A',
+  ask: 'When the agent panel is a card and not the docked column, what is the card? The next topic is how you switch.',
+  now: PN_NOW_PANEL + ' t3code has no docked column and no switch: its details are always this card (<code>ThreadDetailsCard</code>), shown by the header’s button, or a popover where it doesn’t fit.',
+  nowImg: 'img/now-card-1040.png',
+  issues: ['The card only exists as the narrow-window fallback: on a wide window there is no way to have it.', 'Today’s card covers the conversation’s right side and closes on any click outside, so it can’t stay open while you read or type.'],
+  options: [
+    { key: 'A', name: 't3code’s card', from: 't3code’s ThreadDetailsCard (threadDetailsCardLayout.ts)',
+      desc: 'A 280 px card 12 px in from the conversation’s top right, 16 px corners, as tall as its blocks and never taller than the view less 24 px (Lineage scrolls inside). It stays open; the conversation’s column moves left to stay 32 px clear of it (t3code’s <code>DETAILS_CARD_CLEARANCE</code>), and where even that doesn’t fit it becomes today’s popover.',
+      good: 'What you named. Short threads keep the room under the card; nothing is covered.',
+      cost: 'The meters are no longer pinned at the window’s foot: they end the card, wherever that is.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('t3'), shift: true }), { w: 1280, h: 800 }) },
+    { key: 'B', name: 'Full-height inset card', from: 'shadcn’s floating sidebar variant (in t3code’s ui/sidebar.tsx, unused there); macOS inspectors',
+      desc: 'The docked column’s content in a card 8 px in from the top, right and bottom, 12 px corners: Top, the room left and Bottom stay where they are, the meters at the foot. The conversation keeps clear of it.',
+      good: 'Looks like a card, behaves like the column: the foot stays put and the arrange menu means the same.',
+      cost: 'Takes the same room as docking it, plus 16 px; mostly a styling change.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('inset'), shift: true }), { w: 1280, h: 800 }) },
+    { key: 'C', name: 'Over the conversation', from: 'agentZ today in a narrow window; t3code’s popover mode',
+      desc: 'Today’s narrow-window card at every width: the header’s button floats it over the conversation, which keeps its full width under it; a click outside or Escape closes it.',
+      good: 'The conversation never moves or narrows; built already.',
+      cost: 'It covers what you’re reading and can’t stay open: a glance, not a panel.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('overlay') }), { w: 1280, h: 800 }) },
+    { key: 'D', name: 'Compact card, opens on hover', from: 't3code’s card densities (resolveThreadDetailsCardDensity: full, compact, essential); the hover is new',
+      desc: 'A four-row card (machine and folder, branch, Changes +266 −5, running subthreads) that stays open; pointing at it, or focusing it, unfolds the whole card A over the conversation until the pointer leaves.',
+      good: 'The essentials are always in view for about 150 px of height.',
+      cost: 'The meters and Lineage are a hover away; a card that grows under the pointer can surprise.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('compact'), shift: true }) + '', { w: 1280, h: 800, over: note('Pointing at it unfolds the whole card', 'left:1010px;top:230px') }) },
+    { key: 'E', name: 'Two cards: details and meters', from: 'new, on the panel’s Top and Bottom parts (design/thread-panel-3)',
+      desc: 'The Top part and Lineage are a card at the top right; the Bottom part (usage, machine load) is its own small card at the bottom right, above the composer’s line. Each is as tall as its blocks.',
+      good: 'Keeps the meters pinned at the foot, as the docked column does, without a full-height surface.',
+      cost: 'Two floating things to keep clear of; the bottom card sits beside the composer on a short window.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('split'), shift: true }), { w: 1280, h: 800 }) },
+  ],
+});
+
+const pnArrangeMenu = (showAs) => [
+  ...showAs,
+  { lbl: 'Top' }, { label: 'Machine and folder', check: true }, { label: 'Open in editor', check: true }, { label: 'Branch', check: true }, { label: 'Commit', check: true }, { label: 'Changes', check: true },
+  { lbl: 'Fills the rest' }, { label: 'Lineage', check: true }, { label: 'Chats', check: true },
+  { lbl: 'Bottom' }, { label: 'Usage limits', check: true }, { label: 'Machine load', check: true },
+  '-', { label: 'Reset to default', dis: true },
+];
+
+TOPICS.push({
+  id: 'switch', section: 'Agent panel', title: 'Switching between card and docked',
+  size: 'wide', rec: 'A',
+  ask: 'Docked stays the default (your pick of December 8). Where do you choose the card?',
+  now: PN_NOW_PANEL + ' So there is nothing to switch: the width of the window decides. t3code has no such switch either (its details are always a card); what it makes optional is the card’s content, in Settings › Appearance (<code>ThreadDetailsItemsRow</code>) and the card’s right-click menu.',
+  nowImg: 'img/now-thread-1440.png',
+  issues: ['No way to pick the card on a window wide enough for the column.'],
+  options: [
+    { key: 'A', name: 'A setting in Settings › Appearance', from: 't3code’s Settings rows for the details card (ThreadDetailsItemsRow); agentZ’s Settings › Subthreads › Where they open',
+      desc: 'A row “Thread panel” with Docked | Card, for every thread. The header’s button keeps showing and hiding whichever it is.',
+      good: 'Set once and forgotten, beside the other look choices; nothing new on the panel.',
+      cost: 'Far from the panel: you leave the thread to try the other one.',
+      mock: () => pnSettings({ nav: 'Appearance', title: 'Appearance', rows: [
+        { label: 'Theme', desc: 'Follows the system.', control: pnSeg(['Light', 'Dark', 'System'], 2) },
+        { label: 'Thread panel', desc: 'Docked is a column at the thread’s right. Card floats it at the conversation’s top right.', control: pnSeg(['Docked', 'Card'], 0), hl: true },
+        { label: 'Thread panel blocks', desc: 'Right-click the panel to choose and order what it shows.', control: '<span class="btn sm">Reset</span>' },
+      ] }) },
+    { key: 'B', name: 'In the panel’s right-click menu', from: 'agentZ’s arrange menu (BlocksMenu, design/thread-panel-3); Zed’s dock menu (Dock Left, Right, Bottom)',
+      desc: 'The menu that arranges the panel’s blocks opens with “Show as”: Docked column or Card, ticked. Picking one changes it at once, for every thread, with the menu still open.',
+      good: 'Where you already arrange the panel, and you see the result behind the menu.',
+      cost: 'Makes that menu two rows taller; hidden until you right-click.',
+      mock: () => pnWindow(pnSidebar() + pnThread() + pnAgent(pnDetails()), { w: 1280, h: 800, over: pnMenu(pnArrangeMenu([{ lbl: 'Show as' }, { label: 'Docked column', check: true }, { label: 'Card', check: false, hl: true }, '-']), { left: 756, top: 60, w: 236 }) }) },
+    { key: 'C', name: 'A pin on the panel', from: 'JetBrains tool windows (Dock Pinned / Float); VS Code’s pinned side bars',
+      desc: 'A pin button at the panel’s top right, shown on hover: on the card it docks the panel as a column, on the column it floats it as a card.',
+      good: 'One click, on the thing itself, and the icon says which state it’s in.',
+      cost: 'A control on a panel that has none of its own today; it sits over the first row’s end.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('t3', { pin: 'pin' }), shift: true }), { w: 1280, h: 800, over: note('Pin: dock it as a column', 'left:1000px;top:8px') }) },
+    { key: 'D', name: 'Drag it out, drag it back', from: 'new; palettes in macOS and Adobe apps',
+      desc: 'Dragging the docked panel by its top edge pulls it out as a card; dragging the card to the thread’s right edge shows where it will dock and docks it on release.',
+      good: 'No setting and no button; it reads as picking the panel up.',
+      cost: 'Undiscoverable, and the panel’s blocks already drag by their grips, so two kinds of drag start in the same place.',
+      mock: () => pnWindow(pnSidebar() + pnThread(), { w: 1280, h: 800, over: pnGhost({ left: 1000, top: 36, w: 280, h: 730, label: 'Dock here' }) + `<div style="position:absolute;left:640px;top:96px;width:304px;height:560px;transform:rotate(-1.5deg)">${pnCard('t3')}</div>` + pnCursor('grab', { left: 800, top: 118 }) }) },
+    { key: 'E', name: 'A menu on the header’s toggle', from: 'Zed’s dock buttons (right-click: Dock Left, Right, Bottom); new on this button',
+      desc: 'The header’s panel button still shows and hides the panel with a click; a right-click on it (or a long press) opens Docked column | Card.',
+      good: 'On the control that already owns the panel, visible even while the panel is hidden.',
+      cost: 'A second gesture on a small icon; nothing hints that it has a menu.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('t3'), shift: true }), { w: 1280, h: 800, over: pnMenu([{ lbl: 'Thread panel' }, { label: 'Docked column', check: false }, { label: 'Card', check: true, hl: true }, '-', { label: 'Hide panel' }], { left: 1040, top: 34, w: 200 }) }) },
+  ],
+});

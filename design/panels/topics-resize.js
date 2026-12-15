@@ -1,0 +1,141 @@
+// Topics 3 to 5: resizing. The handle between panels, what gives way when they don't all fit,
+// and what remembers the widths.
+
+const PN_NOW_SIZES = 'Only two edges drag today. The Changes panel’s left edge (<code>diff-resize-edge</code>, a 6 px strip, <code>RESIZE_EDGE_SIZE</code>, as Zed’s docks; nothing drawn, only the cursor) sets its width from 280 px (<code>MIN_DIFF_PANEL_WIDTH</code>) up to what leaves the thread 320 px (<code>MIN_THREAD_WIDTH</code>); it opens 520 px wide. The terminal drawer’s top edge sets its height from 100 px (<code>MIN_DRAWER_HEIGHT</code>; 280 px to start). Everything else is fixed: the sidebar 290 px (<code>SIDEBAR_WIDTH</code>; ⌘B hides it), the thread panel 280 px (<code>INSPECTOR_WIDTH</code>), a subthread’s side panel 400 px (<code>SIDE_THREAD_WIDTH</code>). In the Workspaces view the panes’ dividers drag (<code>DraggedSplit</code>).';
+
+// The crop every handle option shows: the thread's right side, the agent panel, the tabbed panel.
+const pnHandleCrop = (first, second, over = '') => pnRow(
+  pnThread({ w: 380, conv: 'short' }) + first + pnAgent(pnDetails()) + second + pnTabs({ w: 420, body: pnChanges() }),
+  { w: 1080, h: 560, over });
+
+TOPICS.push({
+  id: 'handles', section: 'Resizing', title: 'The handle between panels',
+  size: 'wide', rec: 'B',
+  ask: 'Every border between two panels drags: sidebar | thread | agent panel | tabbed panel. What does the handle look like, and can a drag fold a panel away? Proposed limits for all of them: sidebar 220–480 (290 to start), agent panel 240–480 (280), tabbed panel from 360 (520), the conversation never under 400.',
+  now: PN_NOW_SIZES + ' Nothing folds by dragging, and a double-click on an edge does nothing.',
+  nowImg: 'img/now-wide-1920.png',
+  issues: ['The sidebar and the thread panel can’t be resized at all.', 'The one edge that drags shows nothing until the cursor changes, so it’s found by accident.'],
+  options: [
+    { key: 'A', name: 'Zed’s invisible edge', from: 'Zed’s docks (dock.rs, RESIZE_HANDLE_SIZE); agentZ’s Changes edge today',
+      desc: 'A 6 px strip over each border, nothing drawn: the cursor turns to ↔ and the border follows the drag. It stops at the panel’s minimum; a double-click puts the panel back to its default width.',
+      good: 'Already how Changes resizes, and how Zed does it; no new pixels.',
+      cost: 'No sign that a border drags; no way to fold a panel with the mouse.',
+      mock: () => pnHandleCrop(pnHandle('edge'), pnHandle('edge', 'hover')) },
+    { key: 'B', name: 't3code’s rail', from: 't3code’s SidebarRail and RightPanelResizeHandle (collapseOnResize)',
+      desc: 'A 4 px rail over each border: a line lights up on hover and turns accent while dragging. Dragged under its minimum the panel folds away (the sidebar as ⌘B does, the others as their toggles do), and a rail at the window’s edge drags it back. A double-click resets the width.',
+      good: 'You see what will move before you press, and folding needs no second control.',
+      cost: 'A panel can fold by an overshoot; the rail at the window’s edge is one more hit area.',
+      mock: () => pnHandleCrop(pnHandle('rail'), pnHandle('rail', 'drag')) },
+    { key: 'C', name: 'VS Code’s sash', from: 'VS Code’s sash',
+      desc: 'Nothing shows until the pointer rests on a border for 300 ms; then a 4 px accent bar. Dragging past half the panel’s minimum snaps it closed and dragging back out reopens it in the same drag. A double-click resets the width.',
+      good: 'The strongest feedback while dragging, none while reading.',
+      cost: 'The delay makes it feel slow to find; a thick accent bar is loud beside thin borders.',
+      mock: () => pnHandleCrop(pnHandle('sash'), pnHandle('sash', 'hover')) },
+    { key: 'D', name: 'A grip you can see', from: 'shadcn/ui’s ResizableHandle (withHandle); macOS split views',
+      desc: 'Each border carries a small grip, 4 × 32 px, at its middle, always shown. Dragging the grip or the border resizes; a double-click on the grip folds the panel or brings it back.',
+      good: 'Says “this drags” without hovering; the fold is one double-click.',
+      cost: 'Three grips are always on screen, on borders that are otherwise hairlines.',
+      mock: () => pnHandleCrop(pnHandle('grip'), pnHandle('grip', 'drag')) },
+    { key: 'E', name: 'Workspaces’ dividers', from: 'agentZ’s Workspaces panes (DraggedSplit); herdr’s TileLayout',
+      desc: 'The columns are one split, as a Workspaces tab’s panes: each divider sets the share of the window its neighbors get, so resizing the window scales every column. The divider turns accent while it drags.',
+      good: 'One resizing behavior in both views, and code that exists.',
+      cost: 'The sidebar and the agent panel are lists: on a big display they’d grow to widths nobody wants, and on a small one shrink under their text.',
+      mock: () => pnHandleCrop(pnHandle('divider'), pnHandle('divider', 'drag'), note('Shares of the window, not pixels', 'left:120px;top:250px')) },
+  ],
+});
+
+TOPICS.push({
+  id: 'fit', section: 'Resizing', title: 'When they don’t all fit',
+  size: 'wide', rec: 'B',
+  ask: 'At their starting widths the four columns need 290 + 560 + 280 + 520 = 1650 px. A 1440 px window (a 14-inch laptop) can’t hold that. What happens when you open the tabbed panel there?',
+  now: 'Each panel has its own rule. The thread panel hides once the conversation would be under 560 px beside it (then its button floats it as a card). A subthread opens in the main view where the 400 px side panel would leave under 400 px. Changes narrows to 280 px, and fills the thread’s area where it would leave the thread under 320 px. The sidebar becomes a drawer in a narrow window. So at 1440 px, opening Changes (520) leaves the thread 630 px and the thread panel hides.',
+  nowImg: 'img/now-changes-1440.png',
+  issues: ['On a laptop, opening Changes takes the thread panel away without saying so.', 'Nothing shrinks to make room: panels are full width or gone.'],
+  options: [
+    { key: 'A', name: 'Hide by rank', from: 'agentZ today, extended to the new panel',
+      desc: 'Panels keep their widths. While the conversation would be under 560 px, they give way in order: the agent panel goes behind its button (a card), then the tabbed panel fills the thread’s area, then the sidebar becomes a drawer.',
+      good: 'Today’s rules, one more panel; what shows is always at the width you set.',
+      cost: 'On a 1440 px window the agent panel and the tabbed panel never show together.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ panelOn: false }) + pnTabs({ body: pnChanges() }), { w: 1440, h: 800, over: note('The agent panel hid; its button floats it', 'left:320px;top:44px') }) },
+    { key: 'B', name: 'Shrink first, then hide', from: 'VS Code’s grid; Zed’s docks clamp before they close',
+      desc: 'Before anything hides, the panels shrink toward their minimums, the tabbed panel first, then the agent panel, then the sidebar (360, 240, 220), and grow back as room returns; the widths you set are kept. Only when the minimums don’t fit does A’s order apply.',
+      good: 'All four columns show on 1440 px: 220 + 620 + 240 + 360.',
+      cost: 'Panels change width when another opens, so things shift; narrow panels truncate more.',
+      mock: () => pnWindow(pnSidebar({ w: 220 }) + pnThread() + pnAgent(pnDetails(), { w: 240 }) + pnTabs({ w: 360, body: pnChanges() }), { w: 1440, h: 800, over: note('220 · 620 · 240 · 360', 'left:250px;top:44px') }) },
+    { key: 'C', name: 'The agent panel turns into its card', from: 't3code (the card goes inline or popover as the right panel takes room); agentZ’s narrow card',
+      desc: 'When the tabbed panel opens and the column no longer fits, the agent panel becomes the card of topic 1 over the conversation’s top right, staying open, and docks again when there’s room.',
+      good: 'The details stay in view on a laptop without narrowing anything.',
+      cost: 'The card covers the conversation’s corner at 630 px; it changes shape as panels open.',
+      mock: () => pnWindow(pnSidebar() + pnThread({ card: pnCard('t3') }) + pnTabs({ body: pnChanges() }), { w: 1440, h: 800 }) },
+    { key: 'D', name: 'The sidebar folds first', from: 'new; Zed’s and VS Code’s habit of closing the left side to read on the right',
+      desc: 'Opening the tabbed panel on a window that can’t hold all four folds the sidebar, as ⌘B does; closing the panel brings it back. ⌘B shows it over the thread meanwhile.',
+      good: 'The thread, its panel and the tabs keep their full widths: 640 + 280 + 520.',
+      cost: 'The thread list, where attention states show, disappears just when you start watching several things.',
+      mock: () => pnWindow(pnThread() + pnAgent(pnDetails()) + pnTabs({ body: pnChanges() }), { w: 1440, h: 800, over: note('Sidebar folded; ⌘B shows it over the thread', 'left:16px;top:44px') }) },
+    { key: 'E', name: 'The tabbed panel slides over', from: 't3code’s RightPanelSheet (its right panel as a sheet under 980 px)',
+      desc: 'Where it doesn’t fit, the tabbed panel opens as a sheet over the window’s right side, covering the agent panel and part of the conversation, with a shadow; Escape or its button closes it. Nothing under it moves.',
+      good: 'No column changes width, and the panel gets its full 520 px.',
+      cost: 'It hides the agent panel anyway, and you can’t type in the thread while reading it.',
+      mock: () => pnWindow(pnSidebar() + pnThread() + pnAgent(pnDetails()) + pnTabs({ sheet: true, body: pnChanges() }), { w: 1440, h: 800 }) },
+  ],
+});
+
+const pnLayout = (sidebar, conv, agent, tabs, names = ['Changes', 'pay.ts']) => [
+  { kind: 'sidebar', w: sidebar }, { kind: 'conv', w: conv }, { kind: 'agent', w: agent }, { kind: 'tabs', w: tabs, tabs: names },
+];
+
+TOPICS.push({
+  id: 'remember', section: 'Resizing', title: 'What remembers the widths',
+  size: 'wide', rec: 'A',
+  ask: 'After you drag a border, where does that width apply, and does it survive a relaunch? (Whose tabs the tabbed panel shows is its own topic.)',
+  now: 'Only the Changes panel has a width to remember, and each thread keeps its own, with whether it’s shown and full screen, for as long as the app runs (<code>Shell::diff_layouts</code>); a relaunch starts every thread at 520 px, closed. The drawer’s height lasts as long as its thread’s view. Whether the sidebar is hidden is saved in the settings (<code>is_sidebar_hidden</code>).',
+  nowImg: 'img/now-drawer-1440.png',
+  issues: ['Nothing you resize survives a relaunch.', 'With four borders, a width per thread would mean setting the same layout again in every thread.'],
+  options: [
+    { key: 'A', name: 'One width per panel, saved', from: 'Zed’s docks; t3code’s chat_thread_sidebar_width and preview-panel-width in local storage',
+      desc: 'The sidebar, the agent panel and the tabbed panel each have one width for the whole app, saved in the settings on this device. Every thread shows them at those widths; which panels a thread has open stays its own.',
+      good: 'Set your layout once. The simplest rule to predict.',
+      cost: 'A thread with a wide diff and a chat share one tabbed-panel width.',
+      mock: () => pnMinis([
+        { label: 'Checkout page…', cols: pnLayout(250, 550, 320, 560), caption: 'You dragged three borders' },
+        { label: 'Fix flaky login test', cols: pnLayout(250, 550, 320, 560, ['Changes']), caption: 'The same widths' },
+        { label: 'After a relaunch', cols: pnLayout(250, 550, 320, 560), caption: 'The same widths' },
+      ], { w: 780, h: 280 }) },
+    { key: 'B', name: 'Each thread’s own, saved', from: 'agentZ’s Changes layout today (Shell::diff_layouts), kept across launches',
+      desc: 'The sidebar has one width; the agent panel and the tabbed panel are remembered per thread, as Changes is now, and saved with the thread so they come back after a relaunch.',
+      good: 'A review thread can keep a wide tabbed panel while others stay narrow.',
+      cost: 'Every new thread starts at the defaults, so the same drag is repeated often.',
+      mock: () => pnMinis([
+        { label: 'Checkout page…', cols: pnLayout(250, 550, 320, 560), caption: 'You dragged three borders' },
+        { label: 'Fix flaky login test', cols: pnLayout(250, 630, 280, 520, ['Changes']), caption: 'Its own: still the defaults' },
+        { label: 'After a relaunch', cols: pnLayout(250, 550, 320, 560), caption: 'Checkout page… as you left it' },
+      ], { w: 780, h: 280 }) },
+    { key: 'C', name: 'Each project’s own', from: 'new',
+      desc: 'The agent panel and the tabbed panel have a width per project, saved; all of a project’s threads share it. The sidebar has one width.',
+      good: 'A project with long diffs gets a wide panel once, for all its threads.',
+      cost: 'A rule nobody expects: the same drag means different things as you change project; chats need their own.',
+      mock: () => pnMinis([
+        { label: 'storefront: Checkout page…', cols: pnLayout(250, 550, 320, 560), caption: 'You dragged three borders' },
+        { label: 'storefront: Upgrade Next.js', cols: pnLayout(250, 550, 320, 560, ['Changes']), caption: 'Same project, same widths' },
+        { label: 'api: Fix flaky login test', cols: pnLayout(250, 630, 280, 520, ['Changes']), caption: 'Another project: its own' },
+      ], { w: 780, h: 280 }) },
+    { key: 'D', name: 'One set per window size', from: 'new; macOS keeps a window’s frame per display arrangement',
+      desc: 'One width per panel, as A, but a set for each size class of the window (under 1500 px, up to 2000 px, wider). Moving to the big display brings back the widths you used there.',
+      good: 'The laptop layout and the desk layout stop fighting.',
+      cost: 'Invisible state: the same window can come back different, and three sets to keep right.',
+      mock: () => pnMinis([
+        { label: 'On the laptop, 1440', cols: pnLayout(220, 620, 240, 360), caption: 'Its own set' },
+        { label: 'On the display, 2560', cols: pnLayout(290, 1090, 320, 860, ['Changes', 'pay.ts', 'Port…']), caption: 'Its own set' },
+        { label: 'Back on the laptop', cols: pnLayout(220, 620, 240, 360), caption: 'As you left it there' },
+      ], { w: 780, h: 280 }) },
+    { key: 'E', name: 'Until the app quits', from: 'agentZ today',
+      desc: 'As Changes today: widths last while the app runs and every launch starts from the defaults (290, 280, 520).',
+      good: 'Nothing to save or migrate; a relaunch is a clean slate.',
+      cost: 'You set your layout again every day.',
+      mock: () => pnMinis([
+        { label: 'Checkout page…', cols: pnLayout(250, 550, 320, 560), caption: 'You dragged three borders' },
+        { label: 'Fix flaky login test', cols: pnLayout(250, 550, 320, 560, ['Changes']), caption: 'The same widths' },
+        { label: 'After a relaunch', cols: pnLayout(290, 590, 280, 520), caption: 'Back to the defaults' },
+      ], { w: 780, h: 280 }) },
+  ],
+});
