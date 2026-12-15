@@ -135,8 +135,19 @@ impl AgentView {
 
     /// The thread's account's window the composer's gauge shows, as the usage setting says.
     pub(super) fn gauged_window(&self, cx: &App) -> Option<LimitWindow> {
-        let agent_id = self.agent_id.as_ref()?;
+        let agent_id = self.agent_id.clone()?;
         let account = self.store.read(cx).thread(self.thread_id)?.account;
+        self.account_window(&agent_id, account, cx)
+    }
+
+    /// An account's window the usage setting picks, for the composer's gauge and the phone
+    /// sheet's "{left}% left" rows.
+    pub(super) fn account_window(
+        &self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        cx: &App,
+    ) -> Option<LimitWindow> {
         let accounts = self.client.read(cx).accounts(agent_id);
         // Its last read is from before it logged out.
         if accounts.logged_in(account) == Some(false) {

@@ -26,6 +26,9 @@ pub struct PickOptions {
     pub multiple: bool,
     /// A folder, whose files come with their paths inside it.
     pub folder: bool,
+    /// The device's camera rather than its files (`capture="environment"`), for the phone's
+    /// Camera tile: browsers ignore it on a desktop, which shows the picker as before.
+    pub capture: bool,
 }
 
 /// Opens the browser's file picker. Call it while handling a click: browsers open it only for
@@ -89,6 +92,11 @@ fn open_picker(
     }
     if options.folder {
         input.set_webkitdirectory(true);
+    }
+    if options.capture {
+        input
+            .set_attribute("capture", "environment")
+            .map_err(js_error)?;
     }
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));

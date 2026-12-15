@@ -140,7 +140,7 @@ impl AgentView {
             .flex_1()
             .min_w_0()
             .gap_1()
-            .text_size(rems_from_px(13_f32))
+            .text_size(self.work_text_size())
             .text_color(work_row_color(cx));
         let line = self.tool_call_line(tool_call, kind, sentence, cx);
         let find = entry.and(self.find.as_ref());

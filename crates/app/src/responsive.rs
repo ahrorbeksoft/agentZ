@@ -3,6 +3,25 @@
 
 use gpui::{Pixels, Window, px};
 
+// Tests of a narrow pane in a desktop window stand a small window in for it: this switch
+// keeps `is_phone`/`is_touch_layout` answering false, as a desktop window that wide would.
+#[cfg(test)]
+thread_local! {
+    static PANE_IN_DESKTOP_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tells `is_phone`/`is_touch_layout` this test's small window stands for a pane of a
+/// desktop window, so they answer false as they would in it.
+#[cfg(test)]
+pub fn stand_in_for_a_desktop_pane() {
+    PANE_IN_DESKTOP_WINDOW.with(|pane| pane.set(true));
+}
+
+#[cfg(test)]
+fn stands_in_for_a_desktop_pane() -> bool {
+    PANE_IN_DESKTOP_WINDOW.with(std::cell::Cell::get)
+}
+
 /// Below this width, the app renders one pane at a time with phone chrome and bottom sheets.
 pub const PHONE_BREAKPOINT: Pixels = px(640.);
 /// Between `PHONE_BREAKPOINT` and this width, the app uses the tablet layout (side-by-side in
@@ -43,6 +62,10 @@ impl ViewportClass {
 }
 
 pub fn is_phone(window: &Window) -> bool {
+    #[cfg(test)]
+    if stands_in_for_a_desktop_pane() {
+        return false;
+    }
     ViewportClass::of(window).is_phone()
 }
 
@@ -61,6 +84,10 @@ pub fn is_touch_layout(window: &Window) -> bool {
         .is_some_and(|mql| mql.matches());
     #[cfg(not(target_family = "wasm"))]
     let coarse = false;
+    #[cfg(test)]
+    if stands_in_for_a_desktop_pane() {
+        return coarse;
+    }
     is_phone(window) || coarse
 }
 

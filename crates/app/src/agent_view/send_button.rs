@@ -2,8 +2,10 @@
 //! - Idle: matched 30 px high-contrast ↑ circle (dimmed when empty or unavailable).
 //! - Working: soft-red 30 px circular ■ Stop button while the composer is empty; once
 //!   something's typed it's the same ↑ Send, which queues (Enter again steers).
+//! On a phone they're bigger (32 px at rest, 36 expanded) and accent-filled
+//! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{AnyElement, Context, Pixels, Window};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
@@ -14,9 +16,34 @@ pub(super) const SEND_BUTTON_SIZE: gpui::Pixels = gpui::px(30.);
 /// Subtle 5% hover scale inside the button's fixed box so the footer never shifts.
 const SEND_BUTTON_HOVER_SCALE: f32 = 1.05;
 
+/// How Send/Stop is drawn: the desktop's 30 px, or the phone's bigger accent circle.
+#[derive(Clone, Copy)]
+pub(super) struct SendButtonStyle {
+    pub size: Pixels,
+    pub phone: bool,
+}
+
+impl Default for SendButtonStyle {
+    fn default() -> Self {
+        Self {
+            size: SEND_BUTTON_SIZE,
+            phone: false,
+        }
+    }
+}
+
 impl AgentView {
     pub(super) fn render_send_controls(
         &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        self.render_send_controls_styled(SendButtonStyle::default(), window, cx)
+    }
+
+    pub(super) fn render_send_controls_styled(
+        &self,
+        style: SendButtonStyle,
         _window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -34,7 +61,7 @@ impl AgentView {
             let stop_button = div()
                 .id("stop-generation")
                 .debug_selector(|| "stop-generation".into())
-                .size(SEND_BUTTON_SIZE)
+                .size(style.size)
                 .flex_none()
                 .flex()
                 .items_center()
@@ -45,11 +72,17 @@ impl AgentView {
                 .border_color(error.opacity(0.32))
                 .cursor_pointer()
                 .hover(|style| style.bg(error.opacity(0.28)))
-                .tooltip(Tooltip::text("Stop Generation"))
+                .when(!style.phone, |button| {
+                    button.tooltip(Tooltip::text("Stop Generation"))
+                })
                 // Stops the turn itself rather than dispatching Escape's Cancel from the
                 // focus: in a browser the press moves focus off the composer first, and the
                 // action then never reached it.
-                .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    // Not also the pill's own grow-click on a phone.
+                    cx.stop_propagation();
+                    this.stop_turn(cx);
+                }))
                 .child(
                     div().debug_selector(|| "ICON-Stop".into()).child(
                         Icon::new(IconName::Stop)
@@ -57,7 +90,11 @@ impl AgentView {
                             .color(Color::Error),
                     ),
                 );
-            return vec![send_box("send-box", stop_button.into_any_element())];
+            return vec![send_box(
+                "send-box",
+                style.size,
+                stop_button.into_any_element(),
+            )];
         }
 
         // agentZ's one button (Stop, or Send once something's typed), the same ↑ while the
@@ -74,16 +111,19 @@ impl AgentView {
         } else {
             "Send Message"
         };
-        vec![send_box("send-box", send_circle(can_send, tooltip, cx))]
+        vec![send_box(
+            "send-box",
+            style.size,
+            send_circle(can_send, tooltip, style, cx),
+        )]
     }
 }
 
-/// The 30 px place Send or Stop sits in, so the footer keeps its height while Send grows on
-/// hover.
-fn send_box(selector: &'static str, button: AnyElement) -> AnyElement {
+/// The place Send or Stop sits in, so the footer keeps its height while Send grows on hover.
+fn send_box(selector: &'static str, size: Pixels, button: AnyElement) -> AnyElement {
     div()
         .debug_selector(move || selector.into())
-        .size(SEND_BUTTON_SIZE)
+        .size(size)
         .flex_none()
         .flex()
         .items_center()
@@ -93,12 +133,27 @@ fn send_box(selector: &'static str, button: AnyElement) -> AnyElement {
 }
 
 /// The high-contrast ↑ circle (design/model-picker-3 topic 7 A), dimmed while it can't send.
-fn send_circle(can_send: bool, tooltip: &'static str, cx: &mut Context<AgentView>) -> AnyElement {
+/// On a phone it's the accent circle of `design/mobile-view` topic 8, without a tooltip.
+fn send_circle(
+    can_send: bool,
+    tooltip: &'static str,
+    style: SendButtonStyle,
+    cx: &mut Context<AgentView>,
+) -> AnyElement {
     // Sends itself rather than dispatching Enter's Confirm from the focus: in a browser the
     // press moves focus off the composer first, and the action then never reached it.
-    let on_send = cx.listener(|this, _, window, cx| this.send(&menu::Confirm, window, cx));
+    let on_send = cx.listener(|this, _, window, cx| {
+        cx.stop_propagation();
+        this.send(&menu::Confirm, window, cx);
+    });
     let colors = cx.theme().colors();
-    let (bg, fg) = if can_send {
+    let (bg, fg) = if style.phone {
+        if can_send {
+            (colors.text_accent, colors.editor_background)
+        } else {
+            (colors.element_selected, colors.text_muted)
+        }
+    } else if can_send {
         (colors.text, colors.background)
     } else {
         (colors.text.opacity(0.10), colors.text_muted.opacity(0.55))
@@ -106,7 +161,7 @@ fn send_circle(can_send: bool, tooltip: &'static str, cx: &mut Context<AgentView
     div()
         .id("send-message")
         .debug_selector(|| "send-message".into())
-        .size(SEND_BUTTON_SIZE)
+        .size(style.size)
         .flex_none()
         .flex()
         .items_center()
@@ -121,15 +176,19 @@ fn send_circle(can_send: bool, tooltip: &'static str, cx: &mut Context<AgentView
             ),
         )
         .when(can_send, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| {
-                    style
+            let button = button.cursor_pointer().on_click(on_send);
+            if style.phone {
+                button
+            } else {
+                button.hover(move |style_| {
+                    style_
                         .bg(colors.text.opacity(0.88))
-                        .size(SEND_BUTTON_SIZE * SEND_BUTTON_HOVER_SCALE)
+                        .size(style.size * SEND_BUTTON_HOVER_SCALE)
                 })
-                .on_click(on_send)
+            }
         })
-        .tooltip(Tooltip::text(tooltip))
+        .when(!style.phone, |button| {
+            button.tooltip(Tooltip::text(tooltip))
+        })
         .into_any_element()
 }

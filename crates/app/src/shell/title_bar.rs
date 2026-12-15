@@ -381,123 +381,18 @@ impl Shell {
     /// with safe-area top padding (topic 15 A) and the slim attention banner for other threads
     /// needing approval or input (topic 11 A).
     fn render_mobile_header(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Before the colors borrow: the banner renders the view mutably.
+        let attention_banner = self.render_mobile_attention_banner(cx);
         let colors = cx.theme().colors();
-        let bg = colors.title_bar_background;
+        let bg = colors.panel_background;
         let border = colors.border;
         let insets = crate::responsive::SafeAreaInsets::current();
         let touch_min = crate::responsive::TOUCH_TARGET_MIN;
         let shell = cx.entity().downgrade();
 
-        let attention_banner = self.other_waiting_thread(cx).map(|(key, text)| {
-            let warn = cx.theme().status().warning;
-            h_flex()
-                .id("mobile-attention-banner")
-                .debug_selector(|| "mobile-attention-banner".into())
-                .w_full()
-                .min_h(px(36.))
-                .px_3()
-                .py_1()
-                .gap_2()
-                .items_center()
-                .justify_between()
-                .bg(warn.opacity(0.14))
-                .border_b_1()
-                .border_color(warn.opacity(0.35))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_thread(key, window, cx);
-                }))
-                .child(
-                    div().flex_1().min_w_0().overflow_hidden().child(
-                        Label::new(text)
-                            .size(LabelSize::Small)
-                            .color(Color::Warning)
-                            .truncate(),
-                    ),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(IconSize::Small)
-                        .color(Color::Warning),
-                )
-        });
-
         // Pushed thread header: Back button + thread title + Changes toggle + avatar.
         if self.view == MainView::Agents && self.mobile_showing_thread {
-            let title = self
-                .active_thread
-                .and_then(|key| self.thread(key, cx))
-                .map(|t| t.title)
-                .unwrap_or_else(|| "Thread".into());
-            let has_diff = self.diff_panel.is_some();
-            return v_flex()
-                .id("mobile-thread-header")
-                .debug_selector(|| "mobile-thread-header".into())
-                .flex_none()
-                .w_full()
-                .bg(bg)
-                .pt(insets.top)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_h(touch_min)
-                        .px_2()
-                        .gap_2()
-                        .items_center()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(
-                            div()
-                                .id("mobile-back-button")
-                                .debug_selector(|| "mobile-back-button".into())
-                                .min_h(touch_min)
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.element_hover))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.mobile_go_back(window, cx)
-                                }))
-                                .child(Icon::new(IconName::ChevronLeft).size(IconSize::Small))
-                                .child(Label::new("Threads").size(LabelSize::Small)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(Label::new(title).truncate()),
-                        )
-                        .child(
-                            div()
-                                .id("mobile-diff-toggle")
-                                .min_w(touch_min)
-                                .min_h(touch_min)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .when(has_diff, |el| el.bg(colors.element_selected))
-                                .hover(|s| s.bg(colors.element_hover))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_diff(&crate::ToggleDiff, window, cx)
-                                }))
-                                .child(Icon::new(IconName::Diff).size(IconSize::Small).color(
-                                    if has_diff {
-                                        Color::Accent
-                                    } else {
-                                        Color::Muted
-                                    },
-                                )),
-                        )
-                        .child(self.render_account_button(cx)),
-                )
-                .children(attention_banner)
-                .into_any_element();
+            return self.render_mobile_thread_header(bg, attention_banner, cx);
         }
 
         // Home / Workspaces two-row header (topic 3 B):

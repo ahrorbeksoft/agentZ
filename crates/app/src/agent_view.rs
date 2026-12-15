@@ -53,6 +53,12 @@ mod new_thread_choices;
 mod notices;
 mod panes;
 mod permissions;
+mod phone;
+mod phone_composer;
+mod phone_docks;
+mod phone_sheet;
+
+pub(crate) use phone_sheet::PhoneSheet;
 mod prompt_history;
 mod prompt_suggestion;
 mod rendered_markdown;
@@ -425,6 +431,16 @@ pub struct AgentView {
     /// the Agents view's thread.
     is_in_pane: bool,
     in_mobile_shell: bool,
+    /// Touch-driven layout (a phone, or a coarse pointer), set at the render's top.
+    touch_layout: bool,
+    /// The phone composer's expanded card: the pill grows once tapped and only collapses
+    /// back on a tap on the conversation while it's empty (`design/mobile-view`, topic 8 A).
+    phone_composer_open: bool,
+    /// The bottom sheet open over the window (topic 9): the phone's replacement for the
+    /// desktop's popover menus.
+    phone_sheet: Option<phone_sheet::PhoneSheet>,
+    /// Where the open sheet's content is scrolled.
+    phone_sheet_scroll: ScrollHandle,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
@@ -829,6 +845,10 @@ impl AgentView {
             is_archived: false,
             is_in_pane: false,
             in_mobile_shell: false,
+            touch_layout: false,
+            phone_composer_open: false,
+            phone_sheet: None,
+            phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
             client,

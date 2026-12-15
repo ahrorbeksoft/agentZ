@@ -11,6 +11,9 @@ use super::*;
 /// title keeps at least 120 px, and at 360 and under the project shows only its icon.
 #[gpui::test]
 fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
+    // Its small window stands for a narrow pane of a desktop window.
+    crate::responsive::stand_in_for_a_desktop_pane();
+
     let mut snapshot = snapshot(Some("Fix the login"));
     snapshot.git_heads = vec![(
         "/tmp/demo".into(),
@@ -362,6 +365,9 @@ fn a_remote_file_link_opens_over_ssh_in_an_editor(cx: &mut TestAppContext) {
 /// Narrow, the floating panel opens the folder in an editor too.
 #[gpui::test]
 fn a_narrow_thread_opens_in_an_editor_from_its_floating_panel(cx: &mut TestAppContext) {
+    // Its small window stands for a narrow pane of a desktop window.
+    crate::responsive::stand_in_for_a_desktop_pane();
+
     let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
     let requests = answer_editors(&client, &["vscode", "zed"], cx);
@@ -426,6 +432,9 @@ fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
 /// topic 3 B, narrowed by the side-panel audit).
 #[gpui::test]
 fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAppContext) {
+    // Its small window stands for a narrow pane of a desktop window.
+    crate::responsive::stand_in_for_a_desktop_pane();
+
     let (view, cx) = open(2, false, cx);
     let mut accounts = first_account(None);
     let work = accounts.add();

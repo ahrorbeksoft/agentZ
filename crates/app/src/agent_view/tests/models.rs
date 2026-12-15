@@ -45,7 +45,7 @@ fn model_options(
     serde_json::from_value(serde_json::Value::Array(options)).expect("options")
 }
 
-fn mock_models(current: &str, with_settings: bool) -> Vec<acp::SessionConfigOption> {
+pub(super) fn mock_models(current: &str, with_settings: bool) -> Vec<acp::SessionConfigOption> {
     model_options(
         &[
             ("opus", "Opus 5.5"),
@@ -66,7 +66,7 @@ fn codex_models() -> Vec<acp::SessionConfigOption> {
 }
 
 /// Installs Mock and Codex, each with one account; Codex's account knows its models.
-fn install_picker_agents(
+pub(super) fn install_picker_agents(
     view: &Entity<AgentView>,
     cx: &mut VisualTestContext,
 ) -> Entity<ServerClient> {
@@ -90,7 +90,7 @@ fn install_picker_agents(
     client
 }
 
-fn offer_models(
+pub(super) fn offer_models(
     view: &Entity<AgentView>,
     options: Vec<acp::SessionConfigOption>,
     cx: &mut VisualTestContext,
@@ -134,7 +134,7 @@ fn record_switch_requests(
     requests
 }
 
-fn config_values_sent(
+pub(super) fn config_values_sent(
     client: &Entity<ServerClient>,
     config_id: &str,
     cx: &mut VisualTestContext,

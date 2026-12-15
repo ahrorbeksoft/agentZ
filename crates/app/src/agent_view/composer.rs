@@ -114,92 +114,14 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.is_phone() {
+            return self.render_phone_message_editor(style, window, cx);
+        }
         let who_answers = self.render_who_answers(style, cx);
         let thread = self.thread.read(cx);
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
         let send_controls = self.render_send_controls(window, cx);
-        let is_phone = self.in_mobile_shell;
-        // Phone composer rests as a compact one-line pill and expands once focused or non-empty
-        // (`design/mobile-view`, topic 8 A).
-        let is_mobile_pill = is_phone
-            && style == ComposerStyle::Thread
-            && !needs_login
-            && !self.composer.focus_handle(cx).is_focused(window)
-            && self.composer.read(cx).text().is_empty()
-            && self.editing.is_none()
-            && self.continue_error.is_none();
-        if is_mobile_pill {
-            return h_flex()
-                .id("mobile-composer-pill")
-                .debug_selector(|| "mobile-composer-pill".into())
-                .w_full()
-                .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                .px_2()
-                .py_1()
-                .gap_1p5()
-                .items_center()
-                .rounded_full()
-                .border_1()
-                .border_color(crate::theme_colors::composer_outline(cx))
-                .bg(crate::theme_colors::composer_background(cx))
-                .child(self.render_add_context_button(cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_ui(cx)
-                        .debug_selector(|| "composer".into())
-                        .child(self.composer.clone()),
-                )
-                .children(send_controls)
-                .into_any_element();
-        }
-        h_flex()
-            .key_context({
-                let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
-                context.add(KEY_CONTEXT);
-                if crate::app_settings::AppSettingsStore::global(cx)
-                    .read(cx)
-                    .settings()
-                    .use_modifier_to_send
-                {
-                    context.add("use_modifier_to_send");
-                }
-                context
-            })
-            .on_action(cx.listener(Self::send))
-            .on_action(cx.listener(Self::stop))
-            .on_action(cx.listener(Self::select_next_command))
-            .on_action(cx.listener(Self::accept_slash_command))
-            // → takes the suggestion before the editor's own Right, which has nothing to move
-            // past in an empty composer (t3code's ArrowRight).
-            .capture_action(cx.listener(|this, _: &text_input::Right, _, cx| {
-                if this.accept_prompt_suggestion(cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_action(cx.listener(Self::select_previous_command))
-            .on_action(cx.listener(|this, _: &IncreaseEffort, _, cx| this.step_effort(true, cx)))
-            .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))
-            .on_action(cx.listener(Self::toggle_model_selector))
-            .on_action(cx.listener(Self::cycle_favorite_models))
-            .on_action(cx.listener(Self::pick_favorite_action))
-            .on_action(cx.listener(Self::cycle_mode))
-            .on_action(cx.listener(Self::paste_raw))
-            // Only while there's a queue, so the command palette lists them only then.
-            .when(
-                !self.thread.read(cx).state.queued_messages.is_empty(),
-                |this| {
-                    this.on_action(cx.listener(Self::send_next_queued_message))
-                        .on_action(cx.listener(Self::edit_first_queued_message))
-                        .on_action(cx.listener(Self::clear_message_queue))
-                },
-            )
-            // Before the composer moves its cursor: at its edges they recall prompts.
-            .capture_action(cx.listener(Self::recall_previous_prompt))
-            .capture_action(cx.listener(Self::recall_next_prompt))
-            .w_full()
-            .justify_center()
+        self.composer_frame(cx)
             .child(
                 v_flex()
                     .w_full()
@@ -238,25 +160,7 @@ impl AgentView {
                     )
                     .children(self.render_edit_chip(cx))
                     .children(self.render_handoff_chips(window, cx))
-                    .child(
-                        v_flex()
-                            .relative()
-                            .w_full()
-                            .pt_1()
-                            .pr_2p5()
-                            .text_ui(cx)
-                            .debug_selector(|| "composer".into())
-                            .child(self.composer.clone())
-                            .children(self.render_command_menu(cx))
-                            .children(self.render_mention_menu(cx))
-                            .children(self.render_composer_menu())
-                            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                                for path in paths.paths() {
-                                    this.mention_path(path.clone(), cx);
-                                }
-                                window.focus(&this.composer.focus_handle(cx), cx);
-                            })),
-                    )
+                    .child(self.render_composer_input(cx).pt_1().pr_2p5().text_ui(cx))
                     .child(self.render_thread_drop_target(cx))
                     // One line in a side panel: who answers gives up its text while the
                     // settings and buttons keep theirs (`design/thread-narrow`, topic 3 B,
@@ -306,9 +210,79 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// The composer's frame: the wrapper carrying its key context and every action, which
+    /// the phone's card shares with the desktop's.
+    pub(super) fn composer_frame(&self, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .key_context({
+                let mut context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
+                context.add(KEY_CONTEXT);
+                if crate::app_settings::AppSettingsStore::global(cx)
+                    .read(cx)
+                    .settings()
+                    .use_modifier_to_send
+                {
+                    context.add("use_modifier_to_send");
+                }
+                context
+            })
+            .on_action(cx.listener(Self::send))
+            .on_action(cx.listener(Self::stop))
+            .on_action(cx.listener(Self::select_next_command))
+            .on_action(cx.listener(Self::accept_slash_command))
+            // → takes the suggestion before the editor's own Right, which has nothing to move
+            // past in an empty composer (t3code's ArrowRight).
+            .capture_action(cx.listener(|this, _: &text_input::Right, _, cx| {
+                if this.accept_prompt_suggestion(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(Self::select_previous_command))
+            .on_action(cx.listener(|this, _: &IncreaseEffort, _, cx| this.step_effort(true, cx)))
+            .on_action(cx.listener(|this, _: &DecreaseEffort, _, cx| this.step_effort(false, cx)))
+            .on_action(cx.listener(Self::toggle_model_selector))
+            .on_action(cx.listener(Self::cycle_favorite_models))
+            .on_action(cx.listener(Self::pick_favorite_action))
+            .on_action(cx.listener(Self::cycle_mode))
+            .on_action(cx.listener(Self::paste_raw))
+            // Only while there's a queue, so the command palette lists them only then.
+            .when(
+                !self.thread.read(cx).state.queued_messages.is_empty(),
+                |this| {
+                    this.on_action(cx.listener(Self::send_next_queued_message))
+                        .on_action(cx.listener(Self::edit_first_queued_message))
+                        .on_action(cx.listener(Self::clear_message_queue))
+                },
+            )
+            // Before the composer moves its cursor: at its edges they recall prompts.
+            .capture_action(cx.listener(Self::recall_previous_prompt))
+            .capture_action(cx.listener(Self::recall_next_prompt))
+            .w_full()
+            .justify_center()
+    }
+
+    /// The composer's text area: the input itself and the menus floating over it. The
+    /// desktop adds its own padding and text size; the phone's card 16 px text (topic 16 D).
+    pub(super) fn render_composer_input(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .relative()
+            .w_full()
+            .debug_selector(|| "composer".into())
+            .child(self.composer.clone())
+            .children(self.render_command_menu(cx))
+            .children(self.render_mention_menu(cx))
+            .children(self.render_composer_menu())
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                for path in paths.paths() {
+                    this.mention_path(path.clone(), cx);
+                }
+                window.focus(&this.composer.focus_handle(cx), cx);
+            }))
+    }
+
     /// Where a thread dragged from the sidebar is let go to mention it, as Zed's agent panel
     /// takes dropped files: over the whole composer, drawn only while one is held over it.
-    fn render_thread_drop_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_thread_drop_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .debug_selector(|| "composer-drop-target".into())
             .invisible()
@@ -337,11 +311,13 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_phone = self.in_mobile_shell;
+        if self.is_phone() {
+            return self.render_phone_thread_composer(window, cx);
+        }
         let insets = crate::responsive::SafeAreaInsets::current();
         h_flex()
             .w_full()
-            .px(if is_phone { px(8.) } else { px(16.) })
+            .px(px(16.))
             .pb(px(12.) + insets.bottom)
             .justify_center()
             .child(
@@ -351,7 +327,7 @@ impl AgentView {
                     .min_w_0()
                     .gap_1p5()
                     .child(self.render_message_editor(ComposerStyle::Thread, window, cx))
-                    .when(self.inspector.is_none() && !is_phone, |this| {
+                    .when(self.inspector.is_none(), |this| {
                         this.child(self.render_composer_strip(ComposerStyle::Thread, cx))
                     }),
             )

@@ -79,12 +79,14 @@ impl AgentView {
     /// composer's own placeholder without one.
     pub(super) fn sync_prompt_suggestion(
         &mut self,
-        placeholder: &'static str,
+        placeholder: SharedString,
         cx: &mut Context<Self>,
     ) {
+        // Touch has no Tab to accept the suggestion with: no keyboard hints (topic 16 B).
         let (placeholder, hint) = match self.offered_prompt_suggestion(cx) {
-            Some(suggestion) => (suggestion, Some(SharedString::from(HINT))),
-            None => (SharedString::from(placeholder), None),
+            Some(suggestion) if !self.touch_layout => (suggestion, Some(SharedString::from(HINT))),
+            Some(suggestion) => (suggestion, None),
+            None => (placeholder, None),
         };
         let composer = self.composer.read(cx);
         if composer.placeholder() == &placeholder && composer.placeholder_hint() == hint.as_ref() {

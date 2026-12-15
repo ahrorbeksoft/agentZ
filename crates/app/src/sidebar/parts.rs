@@ -106,10 +106,14 @@ pub(crate) fn with_regenerate_title(
         .icon(IconName::RefreshTitle)
         .icon_color(Color::Muted)
         .disabled(is_regenerating)
-        .handler(move |_, cx| {
-            client.update(cx, |client, cx| client.regenerate_title(thread, cx));
-        }),
+        .handler(move |_, cx| regenerate_title(&client, thread, cx)),
     )
+}
+
+/// Asks the thread's machine to title it again, as the menus' Regenerate Title row does
+/// (the phone's thread menu sheet calls it too).
+pub(crate) fn regenerate_title(client: &Entity<ServerClient>, thread: ThreadId, cx: &mut App) {
+    client.update(cx, |client, cx| client.regenerate_title(thread, cx));
 }
 
 /// The icon of the agent a thread runs: its logo in its own color (else in `color`), or white

@@ -38,7 +38,8 @@ use crate::thread_entity::AgentThread;
 #[cfg(test)]
 pub(crate) use data::rebuilds_for_test;
 pub(crate) use data::{
-    FavoriteEntry, ModeChoiceValue, PickerTarget, TargetData, resolve_favorite_entries,
+    FavoriteEntry, ModeChoiceValue, ModeSetting, PickerTarget, Setting, SettingKind, TargetData,
+    resolve_favorite_entries,
 };
 #[cfg(test)]
 pub(crate) use render::renders_for_test;
@@ -1029,44 +1030,11 @@ impl ModelPicker {
         value: ModeChoiceValue,
         cx: &mut Context<Self>,
     ) {
-        match value {
-            ModeChoiceValue::ConfigValue { config_id, value } => {
-                self.set_target_setting(
-                    target,
-                    config_id,
-                    acp::SessionConfigOptionValue::value_id(value),
-                    cx,
-                );
-            }
-            ModeChoiceValue::Legacy(mode_id) => {
-                let Some(target) = self.targets.get(target).cloned() else {
-                    return;
-                };
-                if target.has_session {
-                    let already_set = self
-                        .thread
-                        .read(cx)
-                        .modes()
-                        .is_some_and(|modes| modes.current_mode_id == mode_id);
-                    if !already_set {
-                        self.thread
-                            .update(cx, |thread, cx| thread.set_mode(mode_id, cx));
-                    }
-                } else {
-                    self.client.update(cx, |client, cx| {
-                        client.update_account_settings(
-                            &target.agent_id,
-                            target.account,
-                            |settings| {
-                                settings.default_mode = Some(mode_id);
-                            },
-                            cx,
-                        )
-                    });
-                }
-                cx.notify();
-            }
-        }
+        let Some(target) = self.targets.get(target).cloned() else {
+            return;
+        };
+        set_target_mode(&self.thread, &self.client, &target, value, cx);
+        cx.notify();
     }
 
     /// The current target's setting changes its session. Another target has no session here,
@@ -1081,24 +1049,7 @@ impl ModelPicker {
         let Some(target) = self.targets.get(target).cloned() else {
             return;
         };
-        if target.has_session {
-            // A click on what's already set would only ask the agent to set it again.
-            if !has_value(self.thread.read(cx).config_options(), &id, &value) {
-                self.thread
-                    .update(cx, |thread, cx| thread.set_config_option(id, value, cx));
-            }
-        } else {
-            self.client.update(cx, |client, cx| {
-                client.update_account_settings(
-                    &target.agent_id,
-                    target.account,
-                    |settings| {
-                        settings.last_config_options.insert(id.0.to_string(), value);
-                    },
-                    cx,
-                )
-            });
-        }
+        set_target_setting(&self.thread, &self.client, &target, id, value, cx);
         cx.notify();
     }
 
@@ -1114,6 +1065,81 @@ impl ModelPicker {
             .is_some_and(|bounds| bounds.contains(&event.position));
         if !in_flyout {
             cx.emit(DismissEvent);
+        }
+    }
+}
+
+/// [`ModelPicker::set_target_setting`], shared with the phone's thread settings sheet, which
+/// has no picker of its own: the current target's setting changes its session; another
+/// target's account remembers the choice for the session picking one of its models starts.
+pub(crate) fn set_target_setting(
+    thread: &Entity<AgentThread>,
+    client: &Entity<ServerClient>,
+    target: &PickerTarget,
+    id: acp::SessionConfigId,
+    value: acp::SessionConfigOptionValue,
+    cx: &mut App,
+) {
+    if target.has_session {
+        // A click on what's already set would only ask the agent to set it again.
+        if !has_value(thread.read(cx).config_options(), &id, &value) {
+            thread.update(cx, |thread, cx| thread.set_config_option(id, value, cx));
+        }
+    } else {
+        client.update(cx, |client, cx| {
+            client.update_account_settings(
+                &target.agent_id,
+                target.account,
+                |settings| {
+                    settings.last_config_options.insert(id.0.to_string(), value);
+                },
+                cx,
+            )
+        });
+    }
+}
+
+/// [`ModelPicker::set_target_mode`], shared with the phone's sheet: the target's canonical
+/// Mode, either via its ACP `mode` config option or its legacy session modes.
+pub(crate) fn set_target_mode(
+    thread: &Entity<AgentThread>,
+    client: &Entity<ServerClient>,
+    target: &PickerTarget,
+    value: ModeChoiceValue,
+    cx: &mut App,
+) {
+    match value {
+        ModeChoiceValue::ConfigValue { config_id, value } => {
+            set_target_setting(
+                thread,
+                client,
+                target,
+                config_id,
+                acp::SessionConfigOptionValue::value_id(value),
+                cx,
+            );
+        }
+        ModeChoiceValue::Legacy(mode_id) => {
+            if target.has_session {
+                let already_set = thread
+                    .read(cx)
+                    .modes()
+                    .is_some_and(|modes| modes.current_mode_id == mode_id);
+                if !already_set {
+                    thread.update(cx, |thread, cx| thread.set_mode(mode_id, cx));
+                }
+            } else {
+                client.update(cx, |client, cx| {
+                    client.update_account_settings(
+                        &target.agent_id,
+                        target.account,
+                        |settings| {
+                            settings.default_mode = Some(mode_id);
+                        },
+                        cx,
+                    )
+                });
+            }
         }
     }
 }

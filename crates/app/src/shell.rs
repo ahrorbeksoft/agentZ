@@ -49,6 +49,9 @@ mod kept_threads_tests;
 mod mobile_home;
 #[cfg(test)]
 mod mobile_tests;
+mod mobile_thread_header;
+#[cfg(test)]
+mod mobile_thread_header_tests;
 #[cfg(test)]
 mod modal_tests;
 mod modals;

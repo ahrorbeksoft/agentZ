@@ -23,6 +23,10 @@ impl AgentView {
         bordered: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // On a phone the dock shows every request; nothing inline.
+        if self.is_phone() {
+            return None;
+        }
         let request = self.thread.read(cx).permission_request(tool_call_id)?;
         let options = request.options.clone();
         let shows_keys = self
@@ -60,102 +64,6 @@ impl AgentView {
         )
     }
 
-    /// Phone docked approval card above the composer (`design/mobile-view`, topic 10 A):
-    /// keeps the conversation scrollable while placing thumb-reachable 44 px approval buttons
-    /// right over the composer.
-    pub(super) fn render_mobile_docked_permission(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (thread, tool_call_id) = self.first_permission_request(cx)?;
-        let request = thread.read(cx).permission_request(&tool_call_id)?;
-        let title: SharedString = if request.title.is_empty() {
-            "Permission requested".into()
-        } else {
-            one_line(&request.title).into()
-        };
-        let options = request.options.clone();
-        let colors = cx.theme().colors();
-        let warn = cx.theme().status().warning;
-        let view = cx.entity().downgrade();
-
-        let buttons = options.into_iter().enumerate().map(|(ix, option)| {
-            let option_id = option.id.clone();
-            let thread = thread.clone();
-            let tool_call_id = tool_call_id.clone();
-            let view = view.clone();
-            let (style, icon) = match option.kind {
-                acp::PermissionOptionKind::AllowOnce => (
-                    ButtonStyle::Filled,
-                    Icon::new(IconName::Check).size(IconSize::Small),
-                ),
-                acp::PermissionOptionKind::AllowAlways => (
-                    ButtonStyle::Tinted(ui::TintColor::Accent),
-                    Icon::new(IconName::CheckDouble).size(IconSize::Small),
-                ),
-                _ => (
-                    ButtonStyle::Subtle,
-                    Icon::new(IconName::Close)
-                        .size(IconSize::Small)
-                        .color(Color::Error),
-                ),
-            };
-            div().flex_1().min_w(px(96.)).child(
-                Button::new(
-                    SharedString::from(format!("mobile-docked-perm-{ix}")),
-                    option.name,
-                )
-                .full_width()
-                .style(style)
-                .start_icon(icon)
-                .size(ButtonSize::Large)
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.answer_permission(&thread, &tool_call_id, option_id.clone(), cx);
-                    })
-                    .ok();
-                }),
-            )
-        });
-
-        Some(
-            div()
-                .debug_selector(|| "mobile-docked-permission".into())
-                .w_full()
-                .px_2()
-                .pb_2()
-                .child(
-                    v_flex()
-                        .w_full()
-                        .p_3()
-                        .gap_2p5()
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(warn.opacity(0.45))
-                        .bg(colors.elevated_surface_background)
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    Icon::new(IconName::Warning)
-                                        .size(IconSize::Small)
-                                        .color(Color::Warning),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .child(Label::new(title).truncate()),
-                                ),
-                        )
-                        .child(h_flex().w_full().flex_wrap().gap_2().children(buttons)),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// A request's choices as Zed draws them: a check for once, a double check for always, a
     /// red × for no. On the first request waiting, the first choice of each of those kinds
     /// shows its key.
@@ -185,7 +93,9 @@ impl AgentView {
                         .color(Color::Error),
                 };
                 let key_binding = permission_action(option.kind)
-                    .filter(|_| shows_keys && !keyed_kinds.contains(&option.kind))
+                    .filter(|_| {
+                        shows_keys && !self.is_touch() && !keyed_kinds.contains(&option.kind)
+                    })
                     .map(|action| {
                         keyed_kinds.push(option.kind);
                         ui::KeyBinding::for_action_in(action, &focus_handle, cx)
@@ -254,7 +164,7 @@ impl AgentView {
 
     /// Answers a permission request; in this thread, its card then shrinks to the tool call's
     /// row.
-    fn answer_permission(
+    pub(super) fn answer_permission(
         &mut self,
         thread: &Entity<AgentThread>,
         tool_call_id: &acp::ToolCallId,

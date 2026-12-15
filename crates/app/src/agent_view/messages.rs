@@ -106,7 +106,10 @@ impl AgentView {
             .when(expanded, |bubble| bubble.w(relative(0.8)))
             .rounded_xl()
             .bg(user_message_background(cx))
-            .text_ui(cx)
+            .when(!self.is_phone(), |this| this.text_ui(cx))
+            .when(self.is_phone(), |this| {
+                this.text_size(self.message_text_size())
+            })
             .child(
                 h_flex()
                     .id(("folded-message-header", index))
@@ -180,7 +183,7 @@ impl AgentView {
                 self.render_task_results(index, window, cx)
             }
             Entry::UserMessage(_) => {
-                let style = chat_style(window, cx);
+                let style = self.message_style(chat_style(window, cx), true);
                 // Messages from other threads' agents (a subthread's task among them) fold to a
                 // line naming who sent them, as t3code folds `attribution: agent`.
                 let sender = self.message_sender(index, cx);
@@ -193,7 +196,22 @@ impl AgentView {
                 let text = div().children(self.markdown((index, 0), style, cx));
                 let bubble = match sender {
                     Some(sender) => self.render_folded_bubble(index, sender, text, cx),
+                    None if self.is_phone() => div()
+                        .debug_selector(move || format!("user-bubble-{index}"))
+                        .max_w(relative(0.84))
+                        .px(px(13.))
+                        .py(px(9.))
+                        .rounded_tl(px(16.))
+                        .rounded_tr(px(16.))
+                        .rounded_br(px(4.))
+                        .rounded_bl(px(16.))
+                        .bg(user_message_background(cx))
+                        .text_size(self.message_text_size())
+                        .child(text)
+                        .children(self.message_long_press(index, cx))
+                        .into_any_element(),
                     None => div()
+                        .debug_selector(move || format!("user-bubble-{index}"))
                         .max_w(relative(0.8))
                         .px_3()
                         .py_2()
@@ -201,6 +219,7 @@ impl AgentView {
                         .bg(user_message_background(cx))
                         .text_ui(cx)
                         .child(text)
+                        .children(self.message_long_press(index, cx))
                         .into_any_element(),
                 };
                 // t3code's bubble: on the right, soft, at most four fifths wide; its time, Edit
@@ -208,8 +227,8 @@ impl AgentView {
                 let message = v_flex()
                     .id(("user-message", index))
                     .group(group.clone())
-                    .pt_3()
-                    .pb_1()
+                    .when(self.is_phone(), |this| this.py(px(6.)))
+                    .when(!self.is_phone(), |this| this.pt_3().pb_1())
                     .px_5()
                     .w_full()
                     .items_end()
@@ -219,56 +238,66 @@ impl AgentView {
                         h_flex()
                             .h_5()
                             .gap_2()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .visible_on_hover(group)
-                                    .children(sent_at.map(|time| {
-                                        Label::new(time).size(LabelSize::XSmall).color(Color::Muted)
-                                    }))
-                                    .when(self.can_edit_message(index, cx), |row| {
-                                        row.child(
-                                            div()
-                                                .debug_selector(move || {
-                                                    format!("edit-message-{index}")
+                            // Touch has no hover to reveal the time and actions under the
+                            // bubble (a long press opens the message's sheet); render_not_sent
+                            // below stays.
+                            .when(!self.is_touch(), |row| {
+                                row.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .visible_on_hover(group)
+                                        .children(sent_at.map(|time| {
+                                            Label::new(time)
+                                                .size(LabelSize::XSmall)
+                                                .color(Color::Muted)
+                                        }))
+                                        .when(self.can_edit_message(index, cx), |row| {
+                                            row.child(
+                                                div()
+                                                    .debug_selector(move || {
+                                                        format!("edit-message-{index}")
+                                                    })
+                                                    .child(
+                                                        IconButton::new(
+                                                            ("edit-user-message", index),
+                                                            IconName::Pencil,
+                                                        )
+                                                        .icon_size(IconSize::XSmall)
+                                                        .icon_color(Color::Muted)
+                                                        .tooltip(Tooltip::text("Edit from Here"))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, window, cx| {
+                                                                this.edit_message(index, window, cx)
+                                                            },
+                                                        )),
+                                                    ),
+                                            )
+                                        })
+                                        .child({
+                                            let view = cx.weak_entity();
+                                            CopyButton::new(("copy-user-message", index), "")
+                                                .icon_size(IconSize::XSmall)
+                                                .tooltip_label("Copy Message")
+                                                .custom_on_click(move |_, cx| {
+                                                    view.update(cx, |this, cx| {
+                                                        if let Some(Entry::UserMessage(text)) = this
+                                                            .thread
+                                                            .read(cx)
+                                                            .entries()
+                                                            .get(index)
+                                                        {
+                                                            let item = this.copied_message(
+                                                                without_handoff(text),
+                                                                cx,
+                                                            );
+                                                            cx.write_to_clipboard(item);
+                                                        }
+                                                    })
+                                                    .log_err();
                                                 })
-                                                .child(
-                                                    IconButton::new(
-                                                        ("edit-user-message", index),
-                                                        IconName::Pencil,
-                                                    )
-                                                    .icon_size(IconSize::XSmall)
-                                                    .icon_color(Color::Muted)
-                                                    .tooltip(Tooltip::text("Edit from Here"))
-                                                    .on_click(cx.listener(
-                                                        move |this, _, window, cx| {
-                                                            this.edit_message(index, window, cx)
-                                                        },
-                                                    )),
-                                                ),
-                                        )
-                                    })
-                                    .child({
-                                        let view = cx.weak_entity();
-                                        CopyButton::new(("copy-user-message", index), "")
-                                            .icon_size(IconSize::XSmall)
-                                            .tooltip_label("Copy Message")
-                                            .custom_on_click(move |_, cx| {
-                                                view.update(cx, |this, cx| {
-                                                    if let Some(Entry::UserMessage(text)) =
-                                                        this.thread.read(cx).entries().get(index)
-                                                    {
-                                                        let item = this.copied_message(
-                                                            without_handoff(text),
-                                                            cx,
-                                                        );
-                                                        cx.write_to_clipboard(item);
-                                                    }
-                                                })
-                                                .log_err();
-                                            })
-                                    }),
-                            )
+                                        }),
+                                )
+                            })
                             .children(self.render_not_sent(index, cx)),
                     );
                 let mut dividers: Vec<AnyElement> = self
@@ -288,7 +317,7 @@ impl AgentView {
                 }
             }
             Entry::AgentMessage(text) => {
-                let style = reply_style(window, cx);
+                let style = self.message_style(reply_style(window, cx), false);
                 let has_footer =
                     self.has_reply_footer(index, cx) && !self.reply_footer_follows_turn(index);
                 let group = SharedString::from(format!("agent-message-{index}"));
@@ -334,8 +363,12 @@ impl AgentView {
                             .when(has_images, |this| this.gap_2())
                             .when(is_last && !has_footer, |this| this.pb_4())
                             .w_full()
-                            .text_ui(cx)
-                            .children(content),
+                            .when(!self.is_phone(), |this| this.text_ui(cx))
+                            .when(self.is_phone(), |this| {
+                                this.text_size(self.message_text_size())
+                            })
+                            .children(content)
+                            .children(self.message_long_press(index, cx)),
                     )
                     .when(has_footer, |this| {
                         this.child(self.render_reply_footer(index, cx))
@@ -506,6 +539,28 @@ impl AgentView {
 
     /// What copying a sent message gives: its text, its images as the `@Image` the composer's
     /// chips copy as, and with each what pasting it in a composer needs to bring the image back.
+    /// The long-press sensor opening the message's actions sheet on touch (topic 16 A):
+    /// `None` off touch, where hover reveals the same actions.
+    fn message_long_press(&self, index: usize, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.is_touch() {
+            return None;
+        }
+        let view = cx.weak_entity();
+        Some(
+            super::phone::long_press_area(move |window, cx| {
+                view.update(cx, |this, cx| {
+                    this.open_phone_sheet(
+                        super::phone_sheet::PhoneSheet::MessageActions { entry: index },
+                        window,
+                        cx,
+                    );
+                })
+                .log_err();
+            })
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn copied_message(&self, text: &str, cx: &App) -> ClipboardItem {
         let (text, images) = with_image_names(text);
         let machine = self.client.read(cx).machine();

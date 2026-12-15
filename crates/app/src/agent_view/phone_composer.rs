@@ -1,0 +1,314 @@
+//! The phone's composer (`design/mobile-view`, topic 8, mock `composer-A`): at rest one line —
+//! the `+` circle and a pill with the placeholder, the mic and Send — which a tap grows into
+//! the full composer card over the keyboard. The desktop's popovers become the sheets of
+//! `phone_sheet` (topic 9): the model chip opens Thread settings, `+` the Add sheet.
+
+use agentz_protocol::thread::ConnectionStatus;
+use gpui::{AnyElement, Context, Focusable as _, Window, px};
+use ui::prelude::*;
+
+use super::agent_picker::PickerFor;
+use super::composer::ComposerStyle;
+use super::model_settings::is_plan_mode;
+use super::phone_sheet::PhoneSheet;
+use super::send_button::SendButtonStyle;
+use super::{AgentView, MAX_CONTENT_WIDTH};
+
+impl AgentView {
+    /// The dock at the bottom of a sent thread on a phone: the composer's card or pill over
+    /// the safe area, no strip under it.
+    pub(super) fn render_phone_thread_composer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let insets = crate::responsive::SafeAreaInsets::current();
+        let colors = cx.theme().colors();
+        div()
+            .debug_selector(|| "phone-composer-dock".into())
+            .w_full()
+            .px(px(10.))
+            .pt(px(8.))
+            .pb(px(8.) + insets.bottom)
+            .border_t_1()
+            .border_color(colors.border)
+            .bg(colors.editor_background)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(MAX_CONTENT_WIDTH)
+                    .mx_auto()
+                    .child(self.render_phone_message_editor(ComposerStyle::Thread, window, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// Focuses the composer and asks for the keyboard. The tap that opens the composer lands
+    /// on the pill, not the text input, so the keyboard needs the explicit request.
+    fn open_phone_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.phone_composer_open = true;
+        window.focus(&self.composer.focus_handle(cx), cx);
+        window.request_virtual_keyboard();
+        cx.notify();
+    }
+
+    pub(super) fn render_phone_message_editor(
+        &self,
+        style: ComposerStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let placeholder_color = cx.theme().colors().text_placeholder;
+        let fill = crate::theme_colors::composer_background(cx);
+        let outline = crate::theme_colors::composer_outline(cx);
+        let needs_login = self.thread.read(cx).status() == &ConnectionStatus::AuthRequired;
+        let errors = self.render_errors(window, cx);
+        let edit_chip = self.render_edit_chip(cx);
+        let handoff_chips = self.render_handoff_chips(window, cx);
+        let has_chips = errors.is_some() || edit_chip.is_some() || handoff_chips.is_some();
+        // Reading: one line (mock composer-A). Not "the composer isn't focused": the shell
+        // focuses the composer as it opens a thread, and a thread still opens on the pill —
+        // only a tap on the pill opens the card.
+        let rests = style == ComposerStyle::Thread
+            && !needs_login
+            && !self.phone_composer_open
+            && self.composer.read(cx).text().is_empty()
+            && self.editing.is_none()
+            && self.continue_error.is_none()
+            && !has_chips;
+        if rests {
+            let open = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                this.open_phone_composer(window, cx);
+            });
+            let placeholder = self.composer.read(cx).placeholder().clone();
+            return h_flex()
+                .debug_selector(|| "phone-composer-rest".into())
+                .w_full()
+                .gap(px(6.))
+                .child(self.render_phone_add_button(px(40.), true, cx))
+                .child(
+                    h_flex()
+                        .id("phone-composer-pill")
+                        .debug_selector(|| "phone-composer-pill".into())
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(40.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(outline)
+                        .bg(fill)
+                        .pl(px(14.))
+                        .pr(px(4.))
+                        .gap(px(2.))
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(open)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(16.))
+                                .text_color(placeholder_color)
+                                .child(placeholder),
+                        )
+                        .child(self.render_phone_mic(px(32.), cx))
+                        .children(self.render_send_controls_styled(
+                            SendButtonStyle {
+                                size: px(32.),
+                                phone: true,
+                            },
+                            window,
+                            cx,
+                        )),
+                )
+                .into_any_element();
+        }
+
+        // Typing: the full composer over the keyboard.
+        let plan_pill = self
+            .current_mode_id_and_name(cx)
+            .filter(|(id, name)| is_plan_mode(id, name))
+            .map(|(_, name)| self.render_plan_pill(name, cx));
+        let focus_editor = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+            window.focus(&this.composer.focus_handle(cx), cx);
+            window.request_virtual_keyboard();
+            cx.notify();
+        });
+        self.composer_frame(cx)
+            .child(
+                v_flex()
+                    .id("phone-composer-card")
+                    .debug_selector(|| "phone-composer-card".into())
+                    .w_full()
+                    .max_w(MAX_CONTENT_WIDTH)
+                    .min_w_0()
+                    .relative()
+                    .pt(px(10.))
+                    .pr(px(8.))
+                    .pb(px(6.))
+                    .pl(px(14.))
+                    .gap(px(6.))
+                    .rounded(px(20.))
+                    .border_1()
+                    .border_color(outline)
+                    .bg(fill)
+                    // A draft can still be typed, but the composer reads as waiting on the login.
+                    .when(needs_login, |this| this.opacity(0.55))
+                    .children(
+                        errors
+                            .map(|error| div().ml(px(-14.)).mr(px(-8.)).mt(px(-10.)).child(error)),
+                    )
+                    .children(edit_chip)
+                    .children(handoff_chips)
+                    .child(
+                        self.render_composer_input(cx)
+                            .min_h(px(24.))
+                            .text_size(px(16.))
+                            .line_height(px(22.)),
+                    )
+                    .child(self.render_thread_drop_target(cx))
+                    .child(
+                        h_flex()
+                            .debug_selector(|| "phone-composer-footer".into())
+                            .w_full()
+                            .min_w_0()
+                            .ml(px(-6.))
+                            .gap(px(4.))
+                            .items_center()
+                            .child(self.render_phone_add_button(px(36.), false, cx))
+                            .child(self.render_phone_model_chip(style, cx))
+                            .children(plan_pill)
+                            .child(div().flex_1())
+                            .child(self.render_phone_mic(px(36.), cx))
+                            .children(self.render_send_controls_styled(
+                                SendButtonStyle {
+                                    size: px(36.),
+                                    phone: true,
+                                },
+                                window,
+                                cx,
+                            )),
+                    )
+                    // A tap on the card's padding is meant for the text.
+                    .on_click(focus_editor),
+            )
+            .into_any_element()
+    }
+
+    /// The `+` circle: filled and bordered at rest, flat in the expanded card's footer.
+    /// Opens the Add sheet either way.
+    fn render_phone_add_button(
+        &self,
+        size: gpui::Pixels,
+        filled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        div()
+            .id("phone-add")
+            .debug_selector(|| "phone-add".into())
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .when(filled, |this| {
+                this.bg(crate::theme_colors::composer_background(cx))
+                    .border_1()
+                    .border_color(crate::theme_colors::composer_outline(cx))
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.element_hover))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_phone_sheet(PhoneSheet::Add, window, cx);
+            }))
+            .child(
+                Icon::new(IconName::Plus)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+    }
+
+    /// The mic circle: focuses the composer for the keyboard, whose own dictation does the
+    /// listening (topic 9).
+    fn render_phone_mic(&self, size: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("phone-mic")
+            .debug_selector(|| "phone-mic".into())
+            .size(size)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_phone_composer(window, cx);
+            }))
+            .child(
+                Icon::new(IconName::Mic)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+    }
+
+    /// Who answers, as one chip opening the Thread settings sheet: never a PopoverMenu on a
+    /// phone (the desktop's popover is cut off at 390 px, audit item 5).
+    fn render_phone_model_chip(&self, style: ComposerStyle, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let label = self.who_answers_label(cx);
+        let text: SharedString = match &label.rest {
+            Some(rest) => format!("{} {}", label.model_name, rest).into(),
+            None => label.model_name.clone(),
+        };
+        let picker = super::phone_sheet::picker_for(style, self, cx);
+        let disabled = picker == PickerFor::NewThread
+            && self.replacing.is_some()
+            && !self.model_menu.is_open_or_opening();
+        let chip = h_flex()
+            .id("phone-model-chip")
+            .debug_selector(|| "phone-model-chip".into())
+            .flex_shrink_1()
+            .min_w_0()
+            .h(px(32.))
+            .px(px(10.))
+            .gap(px(5.))
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.shown_agent_icon(cx).size(IconSize::Small)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(colors.text_muted)
+                    .child(text),
+            )
+            .child(
+                div().flex_none().child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                ),
+            );
+        if disabled {
+            return chip.opacity(0.5).into_any_element();
+        }
+        chip.cursor_pointer()
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_phone_sheet(PhoneSheet::ThreadSettings { picker }, window, cx);
+            }))
+            .into_any_element()
+    }
+}

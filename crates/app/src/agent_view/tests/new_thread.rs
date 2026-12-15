@@ -60,6 +60,9 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
 /// doesn't fit, rather than being cut off above.
 #[gpui::test]
 fn the_new_thread_screen_fits_a_small_pane(cx: &mut TestAppContext) {
+    // Its small window stands for a narrow pane of a desktop window.
+    crate::responsive::stand_in_for_a_desktop_pane();
+
     let (_, cx) = open(1, false, cx);
     let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(selector)

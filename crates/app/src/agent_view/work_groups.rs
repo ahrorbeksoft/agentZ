@@ -116,10 +116,10 @@ impl AgentView {
             .id(("turn-head", start))
             .debug_selector(move || format!("turn-head-{start}"))
             .group(row_group.clone())
-            .min_h(px(24.))
+            .min_h(self.work_row_height())
             .gap_1()
             .px_1()
-            .text_size(rems_from_px(13_f32))
+            .text_size(self.work_text_size())
             .text_color(colors.text_muted)
             .child(div().min_w_0().truncate().child(label));
         let line = if head.is_running {
@@ -139,7 +139,7 @@ impl AgentView {
                     .size(IconSize::XSmall)
                     .color(Color::Muted),
                 )
-                .children(sent_at.map(|time| {
+                .children((!self.is_touch()).then_some(sent_at).flatten().map(|time| {
                     div()
                         .ml_auto()
                         .flex_none()
@@ -234,7 +234,7 @@ impl AgentView {
             .debug_selector(move || format!("work-group-{start}"))
             .group(row_group.clone())
             .mx_5()
-            .min_h(px(24.))
+            .min_h(self.work_row_height())
             .gap_1p5()
             .px_0p5()
             .rounded_md()
@@ -253,11 +253,16 @@ impl AgentView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(rems_from_px(13_f32))
+                    .text_size(self.work_text_size())
                     .text_color(color)
                     .child(summary),
             )
-            .children(started_at.map(|time| row_time(time, row_group)))
+            .children(
+                (!self.is_touch())
+                    .then_some(started_at)
+                    .flatten()
+                    .map(|time| row_time(time, row_group)),
+            )
             .into_any_element()
     }
 
@@ -305,7 +310,7 @@ impl AgentView {
                 .plain_text();
             let label = shimmering_label(("live-step", start), words, color, cx);
             h_flex()
-                .min_h(px(24.))
+                .min_h(self.work_row_height())
                 .gap_1p5()
                 .child(
                     h_flex()
@@ -329,7 +334,7 @@ impl AgentView {
                     .map_or_else(|| "Thinking".into(), SharedString::from)
             };
             h_flex()
-                .min_h(px(24.))
+                .min_h(self.work_row_height())
                 .gap_1p5()
                 .child(
                     h_flex().w(px(24.)).flex_none().justify_center().child(
@@ -355,7 +360,7 @@ impl AgentView {
             .px_0p5()
             .rounded_md()
             .cursor_pointer()
-            .text_size(rems_from_px(13_f32))
+            .text_size(self.work_text_size())
             .text_color(color)
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
@@ -386,9 +391,9 @@ impl AgentView {
             .debug_selector(|| "thinking-live".into())
             .mx_5()
             .px_0p5()
-            .min_h(px(24.))
+            .min_h(self.work_row_height())
             .gap_1p5()
-            .text_size(rems_from_px(13_f32))
+            .text_size(self.work_text_size())
             .child(
                 h_flex().w(px(24.)).flex_none().justify_center().child(
                     Icon::new(IconName::Brain)
@@ -443,7 +448,7 @@ impl AgentView {
         let row = h_flex()
             .id(("thinking-block", index))
             .debug_selector(|| format!("thinking-row-{index}"))
-            .min_h(px(24.))
+            .min_h(self.work_row_height())
             .gap_1p5()
             .px_0p5()
             .rounded_md()
@@ -469,7 +474,7 @@ impl AgentView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(rems_from_px(13_f32))
+                    .text_size(self.work_text_size())
                     .text_color(color)
                     .child(label),
             );
