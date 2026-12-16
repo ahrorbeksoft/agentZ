@@ -53,6 +53,7 @@ fn scrolling_up_fetches_older_entries(cx: &mut TestAppContext) {
                     entries: all[start..*before].to_vec(),
                     elided: Vec::new(),
                     turns: Vec::new(),
+                    revision: 0,
                 }))
             }
             _ => None,
@@ -121,6 +122,7 @@ fn going_to_an_older_turn_fetches_it(cx: &mut TestAppContext) {
                 entries: all[*from..*before].to_vec(),
                 elided: Vec::new(),
                 turns: Vec::new(),
+                revision: 0,
             })),
             _ => None,
         })
@@ -163,9 +165,10 @@ fn opening_a_cut_short_call_fetches_its_body(cx: &mut TestAppContext) {
         client.answer_for_test(move |request| match (request, &whole) {
             (Request::ToolCallBodies { entries, .. }, Entry::ToolCall(call)) => {
                 asked.borrow_mut().push(entries.clone());
-                Some(Response::ToolCallBodies(
-                    entries.iter().map(|entry| (*entry, call.clone())).collect(),
-                ))
+                Some(Response::ToolCallBodies {
+                    calls: entries.iter().map(|entry| (*entry, call.clone())).collect(),
+                    revision: 0,
+                })
             }
             _ => None,
         })
@@ -219,7 +222,10 @@ fn a_call_opened_before_its_body_comes_says_so(cx: &mut TestAppContext) {
     // Its answer has nothing yet, as one on its way.
     client.update(cx, |client, _| {
         client.answer_for_test(|request| match request {
-            Request::ToolCallBodies { .. } => Some(Response::ToolCallBodies(Vec::new())),
+            Request::ToolCallBodies { .. } => Some(Response::ToolCallBodies {
+                calls: Vec::new(),
+                revision: 0,
+            }),
             _ => None,
         })
     });

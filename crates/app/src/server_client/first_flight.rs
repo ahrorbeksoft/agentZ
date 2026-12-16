@@ -3,14 +3,16 @@
 //! threads open here, and in a browser the thread its address names
 //! (`/<machine>/<thread>`), which opens once the session shows it. A thread's answer is kept
 //! here, with the updates that follow it, until the thread subscribes and takes them; one
-//! nothing takes within [`UNCLAIMED_AFTER`] is let go as a thread only kept here.
+//! nothing takes within [`UNCLAIMED_AFTER`] is let go as a thread only kept here. A thread
+//! the app holds a copy of (open here, or kept in the machine's local copy) resumes from it,
+//! as the session does from the projects it holds.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use agentz_client::ResponseFuture;
 use agentz_protocol::thread::ThreadUpdate;
-use agentz_protocol::{ConnectionId, Request};
+use agentz_protocol::{ConnectionId, ProjectsRevision, Request};
 use gpui::{App, Context, Task};
 
 use super::ServerClient;
@@ -26,6 +28,8 @@ pub(super) struct Prefetched {
 }
 
 struct PrefetchedThread {
+    /// The copy it resumed from, if any.
+    resume: Option<(u64, u64)>,
     response: ResponseFuture,
     /// Updates that came after the answer, in order.
     updates: Vec<ThreadUpdate>,
@@ -37,26 +41,48 @@ struct PrefetchedThread {
 pub(super) struct FirstRequests {
     /// The hash of the registry this client has from before, if it has one.
     pub(super) registry_hash: Option<u64>,
-    pub(super) threads: Vec<ConnectionId>,
+    /// The revision of the projects it has from before, if it has them.
+    pub(super) projects: Option<ProjectsRevision>,
+    /// Each thread with the server's copy it holds and its revision, if it holds one.
+    pub(super) threads: Vec<(ConnectionId, Option<(u64, u64)>)>,
 }
 
 impl FirstRequests {
     /// The session's subscription: a copy of the registry from before goes by its hash, and
-    /// comes again only if it changed.
-    pub(super) fn session_request(registry_hash: Option<u64>) -> Request {
-        match registry_hash {
-            Some(registry_hash) => Request::ResubscribeSession { registry_hash },
-            None => Request::SubscribeSession,
+    /// comes again only if it changed; one of the projects by its revision, and only what
+    /// changed since comes.
+    pub(super) fn session_request(
+        registry_hash: Option<u64>,
+        projects: Option<ProjectsRevision>,
+    ) -> Request {
+        if registry_hash.is_none() && projects.is_none() {
+            return Request::SubscribeSession;
+        }
+        Request::ResubscribeSession {
+            registry_hash,
+            projects,
+        }
+    }
+
+    /// A thread's subscription: resumed from the copy it holds, if any.
+    pub(super) fn thread_request(connection: ConnectionId, resume: Option<(u64, u64)>) -> Request {
+        match resume {
+            Some((copy, revision)) => Request::ResumeThread {
+                connection,
+                copy,
+                revision,
+            },
+            None => Request::SubscribeThread(connection),
         }
     }
 
     /// The session first, then each thread's subscription.
     pub(super) fn requests(&self) -> Vec<Request> {
-        std::iter::once(Self::session_request(self.registry_hash))
+        std::iter::once(Self::session_request(self.registry_hash, self.projects))
             .chain(
                 self.threads
                     .iter()
-                    .map(|thread| Request::SubscribeThread(*thread)),
+                    .map(|(connection, resume)| Self::thread_request(*connection, *resume)),
             )
             .collect()
     }
@@ -77,32 +103,37 @@ impl FirstRequests {
 pub(super) struct FirstAnswers {
     /// `None` where nothing was asked as it opened.
     pub(super) session: Option<ResponseFuture>,
-    pub(super) threads: Vec<(ConnectionId, ResponseFuture)>,
+    pub(super) threads: Vec<((ConnectionId, Option<(u64, u64)>), ResponseFuture)>,
 }
 
 impl ServerClient {
     /// What the next connection asks for as it opens: the threads open here (as they'd
     /// subscribe again once it's up), and in a browser the one its address names.
     pub(super) fn first_requests(&self, cx: &App) -> FirstRequests {
-        let mut threads: Vec<ConnectionId> = self
+        let mut threads: Vec<(ConnectionId, Option<(u64, u64)>)> = self
             .threads
             .iter()
-            .filter(|(connection, thread)| {
-                matches!(connection, ConnectionId::Thread(_))
-                    && thread
-                        .upgrade()
-                        .is_some_and(|thread| thread.read(cx).subscribes_when_connected())
+            .filter(|(connection, _)| matches!(connection, ConnectionId::Thread(_)))
+            .filter_map(|(connection, thread)| {
+                let thread = thread.upgrade()?;
+                let thread = thread.read(cx);
+                thread
+                    .subscribes_when_connected()
+                    .then(|| (*connection, thread.resume_point()))
             })
-            .map(|(connection, _)| *connection)
             .collect();
         if let Some(thread) = self.thread_in_address()
-            && !threads.contains(&thread)
+            && !threads.iter().any(|(connection, _)| *connection == thread)
         {
-            threads.push(thread);
+            let resume = self
+                .local_thread_copy(thread)
+                .map(|copy| (copy.copy, copy.revision));
+            threads.push((thread, resume));
         }
-        threads.sort();
+        threads.sort_by_key(|(connection, _)| *connection);
         FirstRequests {
             registry_hash: self.registry.read(cx).known_hash(),
+            projects: self.projects_revision(),
             threads,
         }
     }
@@ -126,11 +157,11 @@ impl ServerClient {
     /// Keeps the first flight's thread answers until their threads take them.
     pub(super) fn keep_prefetched(
         &mut self,
-        threads: Vec<(ConnectionId, ResponseFuture)>,
+        threads: Vec<((ConnectionId, Option<(u64, u64)>), ResponseFuture)>,
         cx: &mut Context<Self>,
     ) {
         self.prefetched.threads.clear();
-        for (connection, response) in threads {
+        for ((connection, resume), response) in threads {
             let unclaimed = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(UNCLAIMED_AFTER).await;
                 this.update(cx, |this, cx| this.let_go_of_prefetched(connection, cx))
@@ -139,6 +170,7 @@ impl ServerClient {
             self.prefetched.threads.insert(
                 connection,
                 PrefetchedThread {
+                    resume,
                     response,
                     updates: Vec::new(),
                     _unclaimed: unclaimed,
@@ -155,18 +187,26 @@ impl ServerClient {
         }
     }
 
-    /// A thread subscribing: the first flight's answer for it and the updates since, or a
-    /// new subscription.
+    /// A thread subscribing, resuming from the server's copy `resume` if it holds one: the
+    /// first flight's answer for it and the updates since, or a new subscription.
     pub(crate) fn subscribe_thread(
         &mut self,
         connection: ConnectionId,
+        resume: Option<(u64, u64)>,
     ) -> (ResponseFuture, Vec<ThreadUpdate>) {
         match self.prefetched.threads.remove(&connection) {
-            Some(prefetched) => (prefetched.response, prefetched.updates),
-            None => (
-                self.request(Request::SubscribeThread(connection)),
-                Vec::new(),
-            ),
+            Some(prefetched) if prefetched.resume == resume => {
+                (prefetched.response, prefetched.updates)
+            }
+            prefetched => {
+                if prefetched.is_some() {
+                    log::warn!("the thread holds another copy than it was resumed from");
+                }
+                (
+                    self.request(FirstRequests::thread_request(connection, resume)),
+                    Vec::new(),
+                )
+            }
         }
     }
 

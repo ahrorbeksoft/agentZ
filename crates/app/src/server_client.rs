@@ -52,6 +52,7 @@ mod connection;
 mod first_flight;
 mod last_route;
 mod liveness;
+pub(crate) mod local_copy;
 mod machine_load;
 pub(crate) mod network;
 mod relay_access;
@@ -286,6 +287,8 @@ pub struct ServerClient {
     network: network::NetworkState,
     /// The threads the connection subscribed to as it opened, until they take their answers.
     prefetched: first_flight::Prefetched,
+    /// The machine's session and threads as last held, drawn at once and resumed from.
+    local_copy: local_copy::LocalCopy,
     /// The ways the machine is reached, and how each did when last tried.
     routes: routes::RouteState,
     #[cfg(test)]
@@ -379,6 +382,7 @@ impl ServerClient {
                 watches_storage_sent: false,
                 network: Default::default(),
                 prefetched: Default::default(),
+                local_copy: Default::default(),
                 routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),
@@ -897,6 +901,16 @@ impl ServerClient {
             client.spaces = spaces;
         });
         client
+    }
+
+    /// Holds `copy` as if it was read as the client started.
+    #[cfg(test)]
+    pub fn set_local_copy_for_test(
+        &mut self,
+        copy: local_copy::MachineCopy,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_local_copy(copy, cx);
     }
 
     /// New spaces, as the server would send them.

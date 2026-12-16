@@ -1,0 +1,368 @@
+//! A machine's local copy: its session and the threads opened lately, kept so the app draws
+//! them at once as it starts or reconnects, then asks the server only for what changed since
+//! (`Request::ResubscribeSession` with the projects' revision, `Request::ResumeThread` with
+//! each thread's copy and revision). From an internet cafe every round trip costs 300 ms or
+//! more, and a window tens of kilobytes.
+//!
+//! The copy is kept in memory for every machine, so a thread opened again resumes; it's
+//! written to disk only where that's wanted ([`keeps_copy_on_disk`]): a file in the data
+//! directory for a machine other than this Mac (whose server answers at once), and in a
+//! browser IndexedDB, only while what the browser writes outlives the tab (Remember me,
+//! `browser_data.rs`). Delete local data deletes it there.
+//!
+//! What's drawn from it reads as not up to date the way a machine connecting always has
+//! ("Connecting…" until the session is in): nothing new is shown.
+
+#[cfg(target_family = "wasm")]
+pub(crate) mod indexed_db;
+
+use std::time::Duration;
+
+use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
+use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
+use anyhow::{Context as _, Result};
+#[cfg(not(target_family = "wasm"))]
+use gpui::AppContext as _;
+use gpui::{AsyncApp, Context, Task, WeakEntity};
+use serde::{Deserialize, Serialize};
+use util::ResultExt as _;
+
+use super::ServerClient;
+use crate::machines::MachineId;
+
+/// The threads kept per machine: the most recently opened.
+pub(crate) const THREADS_KEPT: usize = 20;
+/// The most a machine's copy takes on disk; the oldest threads go first past it.
+const MOST_BYTES: usize = 16 * 1024 * 1024;
+/// How long after a change the copy is written, so a streaming turn writes it seldom.
+const SAVE_AFTER: Duration = Duration::from_secs(2);
+
+/// What's kept of a machine.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct MachineCopy {
+    /// The session as last taken in, its projects as the app has them now
+    /// (`projects_revision`).
+    #[serde(default)]
+    pub(crate) session: Option<SessionSnapshot>,
+    /// The threads opened lately, most recently opened first.
+    #[serde(default)]
+    pub(crate) threads: Vec<ThreadCopy>,
+}
+
+/// A thread as the app held it, matching the server's copy `copy` at `revision`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadCopy {
+    pub(crate) connection: ConnectionId,
+    pub(crate) copy: u64,
+    pub(crate) revision: u64,
+    pub(crate) view: ThreadView,
+    pub(crate) first_loaded: usize,
+    #[serde(default)]
+    pub(crate) elided: Vec<ElidedBody>,
+    #[serde(default)]
+    pub(crate) outline: Vec<TurnOutline>,
+}
+
+impl MachineCopy {
+    /// Keeps `thread` in its place, or first when it's new, dropping the oldest past
+    /// [`THREADS_KEPT`].
+    pub(crate) fn keep_thread(&mut self, thread: ThreadCopy) {
+        match self
+            .threads
+            .iter_mut()
+            .find(|kept| kept.connection == thread.connection)
+        {
+            Some(kept) => *kept = thread,
+            None => {
+                self.threads.insert(0, thread);
+                self.threads.truncate(THREADS_KEPT);
+            }
+        }
+    }
+
+    /// The thread was opened: it's the most recent.
+    pub(crate) fn opened(&mut self, connection: ConnectionId) {
+        if let Some(index) = self
+            .threads
+            .iter()
+            .position(|thread| thread.connection == connection)
+        {
+            let thread = self.threads.remove(index);
+            self.threads.insert(0, thread);
+        }
+    }
+
+    pub(crate) fn thread(&self, connection: ConnectionId) -> Option<&ThreadCopy> {
+        self.threads
+            .iter()
+            .find(|thread| thread.connection == connection)
+    }
+
+    pub(crate) fn forget_thread(&mut self, connection: ConnectionId) {
+        self.threads
+            .retain(|thread| thread.connection != connection);
+    }
+
+    /// As written: JSON, without the oldest threads past [`MOST_BYTES`].
+    pub(crate) fn to_json(&self) -> Result<String> {
+        let mut copy = self.clone();
+        loop {
+            let json = serde_json::to_string(&copy).context("writing a machine's copy")?;
+            if json.len() <= MOST_BYTES || copy.threads.pop().is_none() {
+                return Ok(json);
+            }
+        }
+    }
+}
+
+/// Whether a machine's copy is written to disk: in a browser while what it writes outlives
+/// the tab (signed in with Remember me, or not signed in, as `localStorage` has always been
+/// kept); in the desktop app for every machine but this Mac.
+pub(crate) fn keeps_copy_on_disk(machine: MachineId, in_browser: bool, remembered: bool) -> bool {
+    if in_browser {
+        remembered
+    } else {
+        machine != MachineId::Local
+    }
+}
+
+fn keeps_on_disk(machine: MachineId) -> bool {
+    #[cfg(target_family = "wasm")]
+    return keeps_copy_on_disk(machine, true, crate::web_storage::is_remembered());
+    #[cfg(not(target_family = "wasm"))]
+    keeps_copy_on_disk(machine, false, true)
+}
+
+/// The machine's copy as the client holds it.
+#[derive(Default)]
+pub(super) struct LocalCopy {
+    pub(super) copy: MachineCopy,
+    /// The projects' revision the app holds, to resume the session from.
+    pub(super) projects_revision: Option<ProjectsRevision>,
+    /// A write waiting for [`SAVE_AFTER`].
+    save: Option<Task<()>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn path(machine: MachineId) -> std::path::PathBuf {
+    paths::data_dir()
+        .join("machines")
+        .join(format!("{}-copy.json", machine.slug()))
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
+    cx.background_spawn(async move {
+        crate::storage::read(&path(machine))?
+            .map(String::from_utf8)
+            .transpose()
+            .context("reading a machine's copy")
+    })
+    .await
+}
+
+#[cfg(target_family = "wasm")]
+async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
+    indexed_db::read(&machine.slug()).await
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()> {
+    cx.background_spawn(async move { crate::storage::write(&path(machine), json.as_bytes()) })
+        .await
+}
+
+#[cfg(target_family = "wasm")]
+async fn write(machine: MachineId, json: String, _: &mut AsyncApp) -> Result<()> {
+    indexed_db::write(&machine.slug(), json).await
+}
+
+impl ServerClient {
+    /// Reads the machine's copy before it first connects, draws it, and has the first
+    /// flight resume from it.
+    pub(super) async fn load_local_copy(this: &WeakEntity<Self>, cx: &mut AsyncApp) {
+        let Ok(machine) = this.read_with(cx, |this, _| this.machine) else {
+            return;
+        };
+        if !keeps_on_disk(machine) {
+            return;
+        }
+        let copy = match read(machine, cx).await {
+            Ok(Some(json)) => serde_json::from_str::<MachineCopy>(&json)
+                .context("reading a machine's copy")
+                .log_err(),
+            Ok(None) => None,
+            Err(error) => {
+                log::error!("{error:#}");
+                None
+            }
+        };
+        if let Some(copy) = copy {
+            this.update(cx, |this, cx| this.restore_local_copy(copy, cx))
+                .ok();
+        }
+    }
+
+    /// Draws `copy` until the server answers: its session, and its threads as they open.
+    pub(crate) fn restore_local_copy(&mut self, copy: MachineCopy, cx: &mut Context<Self>) {
+        // The server answered first: what it said is newer.
+        if self.session_loaded {
+            return;
+        }
+        let MachineCopy { session, threads } = copy;
+        if let Some(session) = session {
+            self.local_copy.projects_revision = Some(session.projects_revision);
+            self.restore_session(session, cx);
+        }
+        // A thread opened meanwhile has its own.
+        for thread in threads.into_iter().rev() {
+            if self.local_copy.copy.thread(thread.connection).is_none() {
+                self.local_copy.copy.threads.insert(0, thread);
+            }
+        }
+        self.local_copy.copy.threads.truncate(THREADS_KEPT);
+        cx.notify();
+    }
+
+    /// The thread as kept here, to draw it at once and resume from.
+    pub(crate) fn local_thread_copy(&self, connection: ConnectionId) -> Option<ThreadCopy> {
+        self.local_copy.copy.thread(connection).cloned()
+    }
+
+    /// The projects' revision the app holds, to resume the session from.
+    pub(super) fn projects_revision(&self) -> Option<ProjectsRevision> {
+        self.local_copy.projects_revision
+    }
+
+    pub(super) fn note_projects_revision(&mut self, revision: ProjectsRevision) {
+        self.local_copy.projects_revision = Some(revision);
+    }
+
+    /// Something kept changed: the copy is written soon.
+    pub(crate) fn local_copy_changed(&mut self, cx: &mut Context<Self>) {
+        if self.local_copy.save.is_some() {
+            return;
+        }
+        self.local_copy.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let Ok(Some(json)) = this.update(cx, |this, cx| {
+                this.local_copy.save = None;
+                this.take_in_local_copy(cx);
+                keeps_on_disk(this.machine)
+                    .then(|| this.local_copy.copy.to_json().log_err())
+                    .flatten()
+                    .map(|json| (this.machine, json))
+            }) else {
+                return;
+            };
+            let (machine, json) = json;
+            write(machine, json, cx).await.log_err();
+        }));
+    }
+
+    /// Takes the session and the open threads as they are now into the copy.
+    fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.local_copy.copy.session
+            && let Some(projects_revision) = self.local_copy.projects_revision
+        {
+            session.projects = self.projects.read(cx).snapshot();
+            session.projects_revision = projects_revision;
+            session.projects_thread_ids = None;
+            let registry = self.registry.read(cx);
+            session.registry = Some((**registry).clone());
+            session.accounts = self.accounts.clone();
+        }
+        let threads: Vec<ThreadCopy> = self
+            .threads
+            .values()
+            .filter_map(|thread| thread.upgrade())
+            .filter_map(|thread| thread.read(cx).local_copy())
+            .collect();
+        for thread in threads {
+            self.local_copy.copy.keep_thread(thread);
+        }
+    }
+
+    /// Keeps the session the server sent, to draw next time.
+    pub(super) fn keep_session(&mut self, session: &SessionSnapshot, cx: &mut Context<Self>) {
+        self.local_copy.copy.session = Some(session.clone());
+        self.local_copy_changed(cx);
+    }
+
+    /// The thread was opened: it's kept first, and dropped last.
+    pub(super) fn local_copy_opened(&mut self, connection: ConnectionId) {
+        self.local_copy.copy.opened(connection);
+    }
+
+    /// The thread is gone on the server.
+    pub(super) fn forget_local_copy(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        self.local_copy.copy.forget_thread(connection);
+        self.local_copy_changed(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agentz_protocol::thread::Entry;
+
+    use super::*;
+
+    fn thread(id: u64) -> ThreadCopy {
+        ThreadCopy {
+            connection: ConnectionId::Thread(projects::ThreadId(id)),
+            copy: id * 10,
+            revision: 1,
+            view: ThreadView {
+                state: Default::default(),
+                entries: vec![Entry::UserMessage(format!("Message {id}"))],
+            },
+            first_loaded: 0,
+            elided: Vec::new(),
+            outline: Vec::new(),
+        }
+    }
+
+    /// The 20 most recently opened threads are kept; opening one again keeps it longest.
+    #[test]
+    fn the_most_recently_opened_threads_are_kept() {
+        let mut copy = MachineCopy::default();
+        for id in 1..=THREADS_KEPT as u64 {
+            copy.keep_thread(thread(id));
+        }
+        copy.opened(ConnectionId::Thread(projects::ThreadId(1)));
+        copy.keep_thread(thread(100));
+        assert_eq!(copy.threads.len(), THREADS_KEPT);
+        assert!(
+            copy.thread(ConnectionId::Thread(projects::ThreadId(1)))
+                .is_some()
+        );
+        assert!(
+            copy.thread(ConnectionId::Thread(projects::ThreadId(2)))
+                .is_none()
+        );
+
+        // Kept again in its place, with what changed.
+        let mut changed = thread(1);
+        changed.revision = 7;
+        copy.keep_thread(changed);
+        assert_eq!(copy.threads[1].revision, 7);
+
+        let read: MachineCopy =
+            serde_json::from_str(&copy.to_json().expect("written")).expect("read");
+        assert_eq!(read, copy);
+    }
+
+    /// A browser keeps a copy only while what it writes outlives the tab; the desktop app
+    /// keeps one for every machine but this Mac.
+    #[test]
+    fn where_a_copy_is_written() {
+        let remote = MachineId::Remote(1);
+        assert!(keeps_copy_on_disk(remote, true, true), "Remember me");
+        assert!(
+            !keeps_copy_on_disk(remote, true, false),
+            "without Remember me"
+        );
+        assert!(keeps_copy_on_disk(remote, false, true));
+        assert!(!keeps_copy_on_disk(MachineId::Local, false, true));
+    }
+}

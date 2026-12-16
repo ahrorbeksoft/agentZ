@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
-    SessionSnapshot,
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::{HashMap, HashSet};
@@ -88,6 +87,7 @@ impl Server {
                         terminals: HashMap::default(),
                         machine_load: false,
                         thread_frames: Default::default(),
+                        copies: HashMap::default(),
                     },
                 );
             }
@@ -111,6 +111,16 @@ impl Server {
                 id,
                 request: Request::SubscribeThread(connection),
             } => self.subscribe_thread(client, id, connection),
+            Input::Request {
+                client,
+                id,
+                request:
+                    Request::ResumeThread {
+                        connection,
+                        copy,
+                        revision,
+                    },
+            } => self.resume_thread(client, id, connection, copy, revision),
             Input::Request {
                 client,
                 id,
@@ -364,6 +374,7 @@ impl Server {
                 self.send(client, ServerMessage::Response { id, result });
             }
             Input::Disconnected(client) => {
+                self.keep_copies(client);
                 self.clients.remove(&client);
                 self.network.client_gone(client);
                 self.relays.client_gone(client);
@@ -413,53 +424,19 @@ impl Server {
     fn handle_request(&mut self, client: ClientId, request: Request) -> Result<Response> {
         match request {
             request @ (Request::SubscribeSession | Request::ResubscribeSession { .. }) => {
-                let known_registry = match request {
-                    Request::ResubscribeSession { registry_hash } => Some(registry_hash),
-                    _ => None,
+                let (known_registry, known_projects) = match request {
+                    Request::ResubscribeSession {
+                        registry_hash,
+                        projects,
+                    } => (registry_hash, projects),
+                    _ => (None, None),
                 };
-                // The other subscribers catch up first, so what's sent from now on is a change
-                // from the snapshot this one gets.
-                self.broadcast_projects();
-                let client = self.client(client)?;
-                let first = !client.subscribed_to_session;
-                client.subscribed_to_session = true;
-                // An app opened: what wasn't read lately is read now, then every 5 minutes.
-                if first {
-                    self.refresh_usage();
-                    // Read only while an app shows them, so they're read now.
-                    self.refresh_favicons();
-                    self.refresh_spaces_git();
-                }
-                self.refresh_storage();
-                Ok(Response::Session(SessionSnapshot {
-                    projects: self.projects_sent.clone(),
-                    registry: Some(self.registry_snapshot())
-                        .filter(|registry| known_registry != Some(registry.content_hash())),
-                    agent_settings: self.agent_settings.all().clone(),
-                    accounts: self.accounts.all().clone(),
-                    skills: self.skills.clone(),
-                    instructions: self.instructions.clone(),
-                    instructions_warnings: self.instructions_warnings.clone(),
-                    mcp_servers: self.mcp_servers.clone(),
-                    spaces: self.spaces.snapshot(),
-                    machine_icon: self.machine_icon.clone(),
-                    title_generation: self.title_generation.clone(),
-                    storage: self.storage.clone(),
-                    artifacts: self.artifacts_snapshot(),
-                    https_exit: self.network.exit_listens(),
-                    model_preferences: self.model_preferences.clone(),
-                    acp_v2: self.acp_v2,
-                    prompt_suggestions: self.prompt_suggestions,
-                    continue_after_restarts: self.restarts.enabled,
-                    native_subagents: self.native_subagents,
-                    subthread_limit: self.subthread_limit,
-                    auto_archive_days: self.auto_archive_days,
-                    design_settings: self.artifacts.design_settings().clone(),
-                    always_allowed_tools: self.always_allowed_tools.clone(),
-                }))
+                self.session_snapshot(client, known_registry, known_projects)
             }
             // Handled by `subscribe_thread`, since it may answer once the transcript is in.
-            Request::SubscribeThread(_) => Err(anyhow!("subscriptions are handled separately")),
+            Request::SubscribeThread(_) | Request::ResumeThread { .. } => {
+                Err(anyhow!("subscriptions are handled separately"))
+            }
             Request::ThreadEntries {
                 connection,
                 before,
@@ -471,9 +448,9 @@ impl Server {
             } => self.tool_call_bodies(client, connection, &entries),
             Request::UnsubscribeThread(connection) => {
                 self.end_waiting_subscription(client, connection);
+                // Kept a while: opening it again resumes from it.
+                self.keep_copy(client, connection);
                 let subscriber = self.client(client)?;
-                subscriber.threads.remove(&connection);
-                subscriber.held_bodies.remove(&connection);
                 subscriber.unwatched.remove(&connection);
                 subscriber.catching_up.remove(&connection);
                 self.sweep_drafts();

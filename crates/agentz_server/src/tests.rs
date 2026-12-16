@@ -97,6 +97,7 @@ mod tasks;
 mod terminal_threads;
 #[cfg(unix)]
 mod terminals;
+mod thread_resume;
 mod thread_streaming;
 mod thread_tools;
 mod thread_watching;
@@ -238,6 +239,8 @@ struct TestClient {
     /// Whether it asks for the bodies of the calls that come cut short as it waits, so its
     /// copy is the whole conversation (the default); off to watch a call held cut short.
     whole_bodies: bool,
+    /// Each thread's copy's id on the server and its revision, to resume from.
+    copies: BTreeMap<ConnectionId, (u64, u64)>,
     terminals: BTreeMap<TerminalKey, TerminalFrame>,
     events: Vec<Event>,
     /// The accounts, from the session's snapshot and the updates since.
@@ -287,6 +290,7 @@ impl TestClient {
             threads: BTreeMap::new(),
             held_bodies: BTreeMap::new(),
             whole_bodies: true,
+            copies: BTreeMap::new(),
             terminals: BTreeMap::new(),
             events: Vec::new(),
             accounts: BTreeMap::new(),
@@ -340,6 +344,7 @@ impl TestClient {
         let (held, bodies) = hold_window(&window);
         self.threads.insert(connection, held);
         self.held_bodies.insert(connection, bodies);
+        self.copies.insert(connection, (window.copy, 0));
         while start > 0 {
             let page = match self
                 .ok(Request::ThreadEntries {
@@ -355,6 +360,7 @@ impl TestClient {
             let held = self.threads.get_mut(&connection).expect("subscribed");
             let bodies = self.held_bodies.entry(connection).or_default();
             hold_page(held, bodies, &page);
+            self.note_revision(connection, page.revision);
             start = page.start;
         }
         let elided: Vec<usize> = self.held_bodies[&connection].keys().copied().collect();
@@ -366,10 +372,11 @@ impl TestClient {
                 })
                 .await
             {
-                Response::ToolCallBodies(calls) => {
+                Response::ToolCallBodies { calls, revision } => {
                     let held = self.threads.get_mut(&connection).expect("subscribed");
                     let bodies = self.held_bodies.entry(connection).or_default();
                     hold_calls(held, bodies, &calls);
+                    self.note_revision(connection, revision);
                 }
                 response => panic!("unexpected response: {response:?}"),
             }
@@ -382,16 +389,26 @@ impl TestClient {
         if !self.whole_bodies {
             return;
         }
-        let cut: Vec<(ConnectionId, Vec<usize>)> = self
-            .held_bodies
-            .iter()
-            .filter(|(_, bodies)| !bodies.is_empty())
-            .map(|(connection, bodies)| (*connection, bodies.keys().copied().collect()))
-            .collect();
+        // Calls that come while it asks are asked for too.
+        for _ in 0..10 {
+            let cut: Vec<(ConnectionId, Vec<usize>)> = self
+                .held_bodies
+                .iter()
+                .filter(|(_, bodies)| !bodies.is_empty())
+                .map(|(connection, bodies)| (*connection, bodies.keys().copied().collect()))
+                .collect();
+            if cut.is_empty() {
+                return;
+            }
+            self.take_bodies(cut).await;
+        }
+    }
+
+    async fn take_bodies(&mut self, cut: Vec<(ConnectionId, Vec<usize>)>) {
         for (connection, entries) in cut {
             // A thread still reading its conversation answers with an error: its bodies are
             // asked for again on the next wait.
-            if let Ok(Response::ToolCallBodies(calls)) = self
+            if let Ok(Response::ToolCallBodies { calls, revision }) = self
                 .request(Request::ToolCallBodies {
                     connection,
                     entries,
@@ -401,7 +418,15 @@ impl TestClient {
             {
                 let bodies = self.held_bodies.entry(connection).or_default();
                 hold_calls(held, bodies, &calls);
+                self.note_revision(connection, revision);
             }
+        }
+    }
+
+    /// The copy of `connection` is at `revision` now, if the server keeps one.
+    fn note_revision(&mut self, connection: ConnectionId, revision: u64) {
+        if let Some((_, kept)) = self.copies.get_mut(&connection) {
+            *kept = (*kept).max(revision);
         }
     }
 
@@ -419,6 +444,7 @@ impl TestClient {
                 if let Some(view) = self.threads.get_mut(connection) {
                     view.apply(update.clone());
                     hold_bodies(self.held_bodies.entry(*connection).or_default(), update);
+                    self.note_revision(*connection, update.revision);
                 }
             }
             Event::TerminalFrame { terminal, frame } => {

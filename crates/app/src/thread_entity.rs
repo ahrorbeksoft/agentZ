@@ -17,6 +17,7 @@ use projects::ThreadId;
 use crate::server_client::ServerClient;
 
 mod pending;
+mod resume;
 mod window;
 
 pub use pending::Delivery;
@@ -36,6 +37,8 @@ pub struct AgentThread {
     held: window::Held,
     /// The messages this app sent that the thread doesn't show yet ([`pending`]).
     local: pending::Local,
+    /// The server's copy of the thread this one is, to resume from ([`resume`]).
+    copy: Option<resume::ServerCopy>,
     /// A revision for each entry, raised when it changes, so views redo only what changed.
     entry_revisions: Vec<u64>,
     next_revision: u64,
@@ -96,6 +99,7 @@ impl AgentThread {
             },
             held: window::Held::default(),
             local: pending::Local::default(),
+            copy: None,
             entry_revisions: Vec::new(),
             next_revision: 0,
             config_revision: 0,
@@ -117,7 +121,12 @@ impl AgentThread {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(client, agent_name);
-        this.attach(ConnectionId::Thread(thread_id), cx);
+        let connection = ConnectionId::Thread(thread_id);
+        // Drawn at once from the copy kept here, then brought up to date.
+        if let Some(copy) = this.client.read(cx).local_thread_copy(connection) {
+            this.restore_copy(copy);
+        }
+        this.attach(connection, cx);
         this
     }
 
@@ -250,8 +259,9 @@ impl AgentThread {
         let client = self.client.clone();
         self.server = client.read(cx).connection().cloned();
         // The connection may have subscribed already, as it opened.
+        let resume = self.resume_point();
         let (response, updates) =
-            client.update(cx, |client, _| client.subscribe_thread(connection));
+            client.update(cx, |client, _| client.subscribe_thread(connection, resume));
         self.queued_updates = Some(updates);
         self._subscribe = cx.spawn(async move |this, cx| {
             let response = response.await;
@@ -282,8 +292,10 @@ impl AgentThread {
                         this.apply_server_update(update);
                     }
                     this.place_local();
+                    this.copy_changed(cx);
                     cx.notify();
                 }
+                Ok(Response::ThreadResumed { copy }) => this.take_resumed(copy, cx),
                 Ok(response) => this.fail(format!("unexpected response: {response:?}"), cx),
                 Err(error) => this.fail(format!("{error:#}"), cx),
             })
@@ -334,6 +346,7 @@ impl AgentThread {
 
     /// Applies an update to the thread as the server sent it, this app's own taken out.
     fn apply_server_update(&mut self, update: ThreadUpdate) {
+        self.note_revision(update.revision);
         let shortened = self.hold_update(&update);
         // The server sends a field only when it changed.
         if update.changes_settings() {

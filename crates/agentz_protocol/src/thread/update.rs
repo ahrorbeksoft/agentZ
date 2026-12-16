@@ -44,6 +44,14 @@ pub struct ThreadUpdate {
     /// index, where that changed: `None` once the client holds the call whole.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elided: Vec<(usize, Option<ElidedBody>)>,
+    /// The client's copy's revision once it has this update ([`crate::Request::ResumeThread`]);
+    /// 0 where the server keeps no revision.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl ThreadUpdate {
@@ -391,6 +399,7 @@ impl ThreadView {
             appended,
             tool_calls,
             elided: Vec::new(),
+            revision: 0,
         }
     }
 

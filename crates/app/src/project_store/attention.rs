@@ -37,6 +37,18 @@ impl ProjectStore {
         self.changed(before, cx);
     }
 
+    /// The projects kept from before, shown until the server's come: they aren't the first
+    /// the server sent, so its changes from them aren't news.
+    pub(crate) fn set_kept_snapshot(&mut self, snapshot: ProjectsSnapshot, cx: &mut Context<Self>) {
+        self.store.replace_with_snapshot(snapshot);
+        cx.notify();
+    }
+
+    /// The projects and threads as the app holds them.
+    pub(crate) fn snapshot(&self) -> ProjectsSnapshot {
+        self.store.snapshot()
+    }
+
     pub(crate) fn set_snapshot(&mut self, snapshot: ProjectsSnapshot, cx: &mut Context<Self>) {
         let before = self.before(snapshot.threads.iter().map(|thread| thread.id));
         self.store.replace_with_snapshot(snapshot);

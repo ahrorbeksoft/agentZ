@@ -336,7 +336,8 @@ From Zed's guidelines, which this code follows:
   ignored `agentz_server` test `web_latency`: the real server with the mock and a long
   thread, a browser's WebSocket through a proxy that delays it (300 ms round trip, 2 Mbit/s),
   then under `tc netem` in a network namespace for TCP's own costs. It prints each phase's
-  time, round trips, and bytes raw and compressed.
+  time, round trips, and bytes raw and compressed, reopening a thread from its copy and
+  reconnecting after a turn ran meanwhile included (`tests/web_latency/resume.rs`).
 - **Server:** `agentz_server` tests run the server in-process over in-memory streams with the
   mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
   test's data directory, where `MOCK_HOME` points) unless the test wrote its own

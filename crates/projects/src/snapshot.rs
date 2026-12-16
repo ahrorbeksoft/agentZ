@@ -77,6 +77,13 @@ pub struct ProjectsUpdate {
     pub changed: ProjectsSnapshot,
     /// Every thread's id, in the store's order: those not listed are gone.
     pub thread_ids: Vec<ThreadId>,
+    /// The server's revision of the projects once this is made (a client resumes from it).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub revision: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl ProjectsSnapshot {
@@ -99,6 +106,7 @@ impl ProjectsSnapshot {
                 ..newer.without_threads()
             },
             thread_ids: newer.threads.iter().map(|thread| thread.id).collect(),
+            revision: 0,
         }
     }
 
@@ -107,6 +115,7 @@ impl ProjectsSnapshot {
         let ProjectsUpdate {
             mut changed,
             thread_ids,
+            revision: _,
         } = update;
         let mut threads: collections::HashMap<ThreadId, Thread> = std::mem::take(&mut self.threads)
             .into_iter()
@@ -132,7 +141,8 @@ impl ProjectsSnapshot {
         self
     }
 
-    fn without_threads(&self) -> ProjectsSnapshot {
+    /// Everything but the threads, which a [`ProjectsUpdate`] sends only as they change.
+    pub fn without_threads(&self) -> ProjectsSnapshot {
         ProjectsSnapshot {
             projects: self.projects.clone(),
             threads: Vec::new(),

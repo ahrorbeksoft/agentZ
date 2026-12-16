@@ -46,8 +46,8 @@ use agentz_protocol::network::{
 };
 use agentz_protocol::thread::{ConnectionStatus, ThreadView};
 use agentz_protocol::{
-    ClientHello, ClientKind, ClientMessage, ConnectionId, Event, PROTOCOL_VERSION, PromptPart,
-    Request, Response, ServerMessage, ServerWelcome,
+    ClientHello, ClientKind, ClientMessage, ConnectionId, Event, PROTOCOL_VERSION,
+    ProjectsRevision, PromptPart, Request, Response, ServerMessage, ServerWelcome,
 };
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_tungstenite::tungstenite::Message;
@@ -63,6 +63,8 @@ use tokio::sync::mpsc;
 mod proxy;
 #[path = "web_latency/report.rs"]
 mod report;
+#[path = "web_latency/resume.rs"]
+mod resume;
 
 use proxy::{Link, Wire, start_proxy};
 
@@ -266,8 +268,33 @@ impl Drop for Server {
 struct Seeded {
     connection: ConnectionId,
     entries: usize,
-    _client: agentz_client::Connection,
+    client: agentz_client::Connection,
+    /// The long thread's finished turns, as this connection sees them.
+    finished_turns: tokio::sync::watch::Receiver<usize>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Seeded {
+    /// Runs a turn on the long thread from the desktop app's connection, as one the agent
+    /// runs while the browser is away.
+    async fn run_turn(&self, text: &str) -> Result<()> {
+        let mut finished_turns = self.finished_turns.clone();
+        let before = *finished_turns.borrow();
+        self.client
+            .request(Request::Prompt {
+                connection: self.connection,
+                prompt: vec![PromptPart::Text(text.into())],
+                message_id: None,
+            })
+            .await?;
+        tokio::time::timeout(
+            TURN_TIMEOUT,
+            finished_turns.wait_for(|turns| *turns > before),
+        )
+        .await
+        .map_err(|_| anyhow!("the turn didn't end"))??;
+        Ok(())
+    }
 }
 
 impl Drop for Seeded {
@@ -370,12 +397,28 @@ async fn seed(socket: &Path, turns: usize, threads: usize) -> Result<Seeded> {
         prompt(&client, &mut event_receiver, connection, &mut view, &text).await?;
     }
     let entries = view.entries.len();
-    // Keeps reading events, so they never pile up for this client.
-    let drain = tokio::spawn(async move { while event_receiver.recv().await.is_some() {} });
+    // Keeps reading events, so they never pile up for this client, and counts the long
+    // thread's turns.
+    let (turns_sender, finished_turns) =
+        tokio::sync::watch::channel(view.state.finished_turns.len());
+    let drain = tokio::spawn(async move {
+        while let Some(event) = event_receiver.recv().await {
+            if let Event::Thread {
+                connection: updated,
+                update,
+            } = event
+                && updated == connection
+            {
+                view.apply(update);
+                turns_sender.send_modify(|turns| *turns = view.state.finished_turns.len());
+            }
+        }
+    });
     Ok(Seeded {
         connection,
         entries,
-        _client: client,
+        client,
+        finished_turns,
         tasks: vec![pump, drain],
     })
 }
@@ -589,6 +632,11 @@ struct WebClient {
     next_id: u64,
     compressor: Option<Compressor>,
     decompressor: Option<Decompressor>,
+    /// The revision of the server's copy of the thread this client holds, from the updates
+    /// it got, to resume from ([`Request::ResumeThread`]).
+    thread_revision: u64,
+    /// The projects' revision, from the session and the updates since.
+    projects_revision: Option<ProjectsRevision>,
 }
 
 impl WebClient {
@@ -648,6 +696,20 @@ impl WebClient {
         let value: Value = serde_json::from_str(&text)?;
         let kind = kind_of(&value);
         self.record(Direction::Down, kind, &text);
+        // As the app notes them: each update's revision of what it holds.
+        if let Some(revision) = value
+            .pointer("/Event/Thread/update/revision")
+            .and_then(Value::as_u64)
+        {
+            self.thread_revision = revision;
+        }
+        if let Some(revision) = value
+            .pointer("/Event/Projects/revision")
+            .and_then(Value::as_u64)
+            && let Some(projects) = &mut self.projects_revision
+        {
+            projects.revision = revision;
+        }
         Ok((text, value))
     }
 
@@ -702,6 +764,27 @@ struct Phase {
     wire: (u64, u64),
 }
 
+impl Phase {
+    fn begin(name: &'static str, wire: &Wire) -> Self {
+        Phase {
+            name,
+            started: Instant::now(),
+            duration: Duration::ZERO,
+            round_trips: 0,
+            modeled_round_trips: 0,
+            milestones: Vec::new(),
+            wire: wire.read(),
+        }
+    }
+
+    fn end(mut self, wire: &Wire) -> Self {
+        self.duration = self.started.elapsed();
+        let (up, down) = wire.read();
+        self.wire = (up - self.wire.0, down - self.wire.1);
+        self
+    }
+}
+
 struct Scenario {
     link: Link,
     simulates_tcp: bool,
@@ -730,91 +813,20 @@ async fn run_scenario(
 ) -> Result<Scenario> {
     let (port, wire) = start_proxy(listen_port, upstream, link).await?;
     let mut phases = Vec::new();
-    let begin = |name: &'static str, wire: &Wire| Phase {
-        name,
-        started: Instant::now(),
-        duration: Duration::ZERO,
-        round_trips: 0,
-        modeled_round_trips: 0,
-        milestones: Vec::new(),
-        wire: wire.read(),
-    };
-    let end = |mut phase: Phase, wire: &Wire| {
-        phase.duration = phase.started.elapsed();
-        let (up, down) = wire.read();
-        phase.wire = (up - phase.wire.0, down - phase.wire.1);
-        phase
-    };
+    let begin = Phase::begin;
+    let end = Phase::end;
 
     // Connecting: TCP, the upgrade, the device's hello, the handshake, then what the app asks
     // at once (`ServerClient::connected`, `learn_routes`, the route's first ping), until the
     // session snapshot that the sidebar shows.
     let mut phase = begin("connect", &wire);
-    let query = format!("?{IDENTITY_FIRST_QUERY}");
-    let (socket, [connected, upgraded]) = open_socket(&format!("127.0.0.1:{port}"), &query).await?;
-    let mut client = WebClient {
-        socket,
-        records: Vec::new(),
-        phase: 0,
-        next_id: 0,
-        compressor: None,
-        decompressor: None,
-    };
     let simulates_tcp = listen_port != 0;
-    phase.round_trips += 2;
-    if !simulates_tcp && link.one_way > Duration::ZERO {
-        phase.modeled_round_trips += 1;
-    }
-    phase.milestones.push(("TCP".into(), connected));
-    phase
-        .milestones
-        .push(("WebSocket upgrade".into(), connected + upgraded));
-    // The server says who it is as the socket opens, in the upgrade's round trip.
-    let (identity, _) = client.receive_raw().await?;
-    match serde_json::from_str(&identity)? {
-        NetworkWelcome::Server(_) => {}
-        other => bail!("the server didn't say who it is: {other:?}"),
-    }
-    phase
-        .milestones
-        .push(("identity".into(), phase.started.elapsed()));
-    // One flight: the token, the handshake, the session and the thread the address names.
-    client
-        .send("NetworkHello::Token", &NetworkHello::Token(token.into()))
-        .await?;
-    client
-        .send(
-            "ClientHello",
-            &ClientHello {
-                protocol_version: PROTOCOL_VERSION,
-                client_version: VERSION.into(),
-                client_kind: ClientKind::App,
-                bare: false,
-                machine: None,
-                compress: true,
-            },
-        )
-        .await?;
-    client.compressor = Some(Compressor::new());
+    let mut client = connect(port, token, &mut phase, link, simulates_tcp, Vec::new(), 0).await?;
     let session_id = client.request(Request::SubscribeSession).await?;
     let thread_id = client
         .request(Request::SubscribeThread(seeded.connection))
         .await?;
-    let (welcome, _) = client.receive_raw().await?;
-    match serde_json::from_str(&welcome)? {
-        NetworkWelcome::Accepted { .. } => {}
-        other => bail!("the device was refused: {other:?}"),
-    }
-    phase.round_trips += 1;
-    phase
-        .milestones
-        .push(("NetworkWelcome".into(), phase.started.elapsed()));
-    let (welcome, _) = client.receive_raw().await?;
-    let _: ServerWelcome = serde_json::from_str(&welcome)?;
-    client.decompressor = Some(Decompressor::new());
-    phase
-        .milestones
-        .push(("ServerWelcome".into(), phase.started.elapsed()));
+    welcome(&mut client, &mut phase).await?;
     // What the app asks once welcomed: its routes and Cloud Relay's status, a round trip.
     let status_id = client
         .request(Request::Network(NetworkRequest::Status))
@@ -822,12 +834,17 @@ async fn run_scenario(
     let ping_id = client.request(Request::Ping).await?;
     let mut answered = BTreeMap::new();
     let mut session = None;
+    let mut registry_hash = None;
     while answered.len() < 4 {
         let (message, value) = client.receive().await?;
-        if let ServerMessage::Response { id, .. } = message {
+        if let ServerMessage::Response { id, result } = message {
             let name = match id {
                 id if id == session_id => {
                     session = value.pointer("/Response/result/Ok/Session").cloned();
+                    if let Ok(Response::Session(snapshot)) = result {
+                        registry_hash = snapshot.registry.map(|registry| registry.content_hash());
+                        client.projects_revision = Some(snapshot.projects_revision);
+                    }
                     "Session (sidebar usable)"
                 }
                 id if id == thread_id => "Thread from the address",
@@ -860,6 +877,9 @@ async fn run_scenario(
     let Response::Thread(window) = response else {
         bail!("expected the thread");
     };
+    // The server's copy of what this client holds starts again with the window.
+    let copy = window.copy;
+    client.thread_revision = 0;
     let mut view = window.into_view();
     let thread = value.pointer("/Response/result/Ok/Thread").cloned();
     phase.round_trips += 1;
@@ -912,6 +932,24 @@ async fn run_scenario(
         .await?;
     phases.push(end(phase, &wire));
 
+    // Opening the long thread again from the copy the app keeps, then connecting again
+    // after a turn ran while the browser was away.
+    let copy = resume::reopen(&mut client, &mut phases, &wire, connection, copy).await?;
+    let mut client = resume::reconnect(
+        client,
+        &mut phases,
+        resume::Reconnect {
+            port,
+            token,
+            wire: &wire,
+            link,
+            simulates_tcp,
+            seeded,
+            registry_hash,
+            copy,
+        },
+    )
+    .await?;
     client.socket.close(None).await.ok();
     let mut records = client.records;
     compress(&mut records);
@@ -924,6 +962,87 @@ async fn run_scenario(
         thread,
         stream: Some(stream),
     })
+}
+
+/// Opens a socket as the page does (TCP, the upgrade, the server saying who it is) and sends
+/// the device's token and the handshake, with the requests the caller adds to the same
+/// flight; [`welcome`] reads the answers.
+async fn connect(
+    port: u16,
+    token: &str,
+    phase: &mut Phase,
+    link: Link,
+    simulates_tcp: bool,
+    records: Vec<Record>,
+    phase_index: usize,
+) -> Result<WebClient> {
+    let query = format!("?{IDENTITY_FIRST_QUERY}");
+    let (socket, [connected, upgraded]) = open_socket(&format!("127.0.0.1:{port}"), &query).await?;
+    let mut client = WebClient {
+        socket,
+        records,
+        phase: phase_index,
+        next_id: 0,
+        compressor: None,
+        decompressor: None,
+        thread_revision: 0,
+        projects_revision: None,
+    };
+    phase.round_trips += 2;
+    if !simulates_tcp && link.one_way > Duration::ZERO {
+        phase.modeled_round_trips += 1;
+    }
+    phase.milestones.push(("TCP".into(), connected));
+    phase
+        .milestones
+        .push(("WebSocket upgrade".into(), connected + upgraded));
+    // The server says who it is as the socket opens, in the upgrade's round trip.
+    let (identity, _) = client.receive_raw().await?;
+    match serde_json::from_str(&identity)? {
+        NetworkWelcome::Server(_) => {}
+        other => bail!("the server didn't say who it is: {other:?}"),
+    }
+    phase
+        .milestones
+        .push(("identity".into(), phase.started.elapsed()));
+    client
+        .send("NetworkHello::Token", &NetworkHello::Token(token.into()))
+        .await?;
+    client
+        .send(
+            "ClientHello",
+            &ClientHello {
+                protocol_version: PROTOCOL_VERSION,
+                client_version: VERSION.into(),
+                client_kind: ClientKind::App,
+                bare: false,
+                machine: None,
+                compress: true,
+            },
+        )
+        .await?;
+    client.compressor = Some(Compressor::new());
+    Ok(client)
+}
+
+/// The device's acceptance and the server's welcome, after [`connect`]'s flight.
+async fn welcome(client: &mut WebClient, phase: &mut Phase) -> Result<()> {
+    let (welcome, _) = client.receive_raw().await?;
+    match serde_json::from_str(&welcome)? {
+        NetworkWelcome::Accepted { .. } => {}
+        other => bail!("the device was refused: {other:?}"),
+    }
+    phase.round_trips += 1;
+    phase
+        .milestones
+        .push(("NetworkWelcome".into(), phase.started.elapsed()));
+    let (welcome, _) = client.receive_raw().await?;
+    let _: ServerWelcome = serde_json::from_str(&welcome)?;
+    client.decompressor = Some(Decompressor::new());
+    phase
+        .milestones
+        .push(("ServerWelcome".into(), phase.started.elapsed()));
+    Ok(())
 }
 
 /// Sends `text` and reads until the turn ends: when its first update came, and its end.

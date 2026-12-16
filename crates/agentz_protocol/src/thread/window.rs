@@ -39,6 +39,10 @@ pub struct ThreadWindow {
     /// the turn rail and going to a turn.
     #[serde(default)]
     pub outline: Vec<TurnOutline>,
+    /// The server's id for the client's copy this window starts, at revision 0, to resume
+    /// from later ([`crate::Request::ResumeThread`]).
+    #[serde(default)]
+    pub copy: u64,
 }
 
 /// A run of a thread's entries, as previews: [`crate::Request::ThreadEntries`]'s answer, and
@@ -55,6 +59,13 @@ pub struct EntryPage {
     /// ([`ThreadView::turns_before_held`]): they go before those it holds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<TurnTime>,
+    /// The client's copy's revision once it holds the page; 0 in a window.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// What was left out of a tool call's body ([`preview_entry`]).
@@ -117,6 +128,7 @@ impl ThreadView {
             entry_count: count,
             page: self.page(start, count),
             outline: self.outline(start),
+            copy: 0,
         }
     }
 
@@ -144,6 +156,7 @@ impl ThreadView {
             entries: Vec::with_capacity(end - start),
             elided: Vec::new(),
             turns: Vec::new(),
+            revision: 0,
         };
         for (index, entry) in self.entries[start..end].iter().enumerate() {
             let (entry, elided) = self.held_entry(start + index, entry);

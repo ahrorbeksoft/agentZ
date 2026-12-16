@@ -10,6 +10,7 @@ use agentz_protocol::{ConnectionId, Response, ServerMessage};
 use anyhow::{Context as _, Result};
 
 use super::client_updates::send_to;
+use super::thread_copies::CopyLog;
 use super::{ClientId, Server};
 
 impl Server {
@@ -31,7 +32,7 @@ impl Server {
         connection: ConnectionId,
     ) -> Result<Option<ThreadWindow>> {
         self.client(client)?;
-        let (window, pending) = self.update_thread(connection, |thread| {
+        let (mut window, pending) = self.update_thread(connection, |thread| {
             let pending = thread.is_transcript_pending();
             ((!pending).then(|| thread.window()), pending)
         })?;
@@ -41,6 +42,16 @@ impl Server {
         let (held, bodies) = window.as_ref().map(hold_window).unwrap_or_default();
         subscriber.threads.insert(connection, held);
         subscriber.held_bodies.insert(connection, bodies);
+        match &mut window {
+            Some(window) => {
+                let copy = CopyLog::new();
+                window.copy = copy.id;
+                subscriber.copies.insert(connection, copy);
+            }
+            None => {
+                subscriber.copies.remove(&connection);
+            }
+        }
         subscriber.unwatched.remove(&connection);
         subscriber.catching_up.remove(&connection);
         let replaced = if pending {
@@ -101,15 +112,19 @@ impl Server {
             };
             client.subscribing.remove(&connection);
             let result = match view {
-                Some(window) => {
+                Some(mut window) => {
                     let (held, bodies) = hold_window(&window);
                     client.threads.insert(connection, held);
                     client.held_bodies.insert(connection, bodies);
+                    let copy = CopyLog::new();
+                    window.copy = copy.id;
+                    client.copies.insert(connection, copy);
                     Ok(Response::Thread(window))
                 }
                 None => {
                     client.threads.remove(&connection);
                     client.held_bodies.remove(&connection);
+                    client.copies.remove(&connection);
                     Err(agentz_protocol::ErrorResponse {
                         message: "the thread closed".to_string(),
                     })
@@ -162,6 +177,9 @@ impl Server {
                 &page,
             );
         }
+        if let Some(copy) = subscriber.copies.get_mut(&connection) {
+            page.revision = copy.note_answer();
+        }
         Ok(Response::ThreadEntries(page))
     }
 
@@ -181,7 +199,12 @@ impl Server {
                 &calls,
             );
         }
-        Ok(Response::ToolCallBodies(calls))
+        let revision = subscriber
+            .copies
+            .get_mut(&connection)
+            .map(CopyLog::note_answer)
+            .unwrap_or_default();
+        Ok(Response::ToolCallBodies { calls, revision })
     }
 
     /// A running thread's or login session's view, with its conversation in. Neither

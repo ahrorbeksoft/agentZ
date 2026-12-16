@@ -562,7 +562,10 @@ async fn a_known_registry_is_left_out_of_the_session() {
         panic!("expected the session");
     };
     let registry = first.registry.expect("the registry");
-    let resubscribe = |registry_hash| Request::ResubscribeSession { registry_hash };
+    let resubscribe = |registry_hash| Request::ResubscribeSession {
+        registry_hash: Some(registry_hash),
+        projects: None,
+    };
     let Response::Session(again) = client.ok(resubscribe(registry.content_hash())).await else {
         panic!("expected the session");
     };

@@ -52,6 +52,7 @@ mod restart_update;
 pub(crate) mod restarts;
 mod server_status;
 mod session_requests;
+mod session_resume;
 mod skill_requests;
 mod space_requests;
 mod startup;
@@ -61,6 +62,7 @@ mod subthread_limit;
 mod terminal_requests;
 mod terminal_shells;
 mod thread_changes;
+mod thread_copies;
 mod thread_frames;
 mod thread_markdown;
 mod thread_watching;
@@ -209,6 +211,8 @@ struct Client {
     machine_load: bool,
     /// When it was last sent its threads' changes, and which it was held back.
     thread_frames: thread_frames::ThreadFrames,
+    /// Each copy in `threads`' id and revision, to resume from (`Request::ResumeThread`).
+    copies: HashMap<ConnectionId, thread_copies::CopyLog>,
 }
 
 impl Client {
@@ -228,6 +232,7 @@ impl Client {
             terminals: Default::default(),
             machine_load: false,
             thread_frames: Default::default(),
+            copies: Default::default(),
         }
     }
 }
@@ -462,6 +467,11 @@ pub(crate) struct Server {
     projects_revision_sent: u64,
     /// The projects as of [`Self::projects_revision_sent`], which updates are made from.
     projects_sent: ProjectsSnapshot,
+    /// Which threads each update since a while changed, for clients that resume their copy
+    /// of the projects.
+    projects_log: session_resume::ProjectsLog,
+    /// Copies of threads clients let go of, for them to resume.
+    kept_copies: thread_copies::KeptCopies,
     spaces_revision_sent: u64,
     registry_sent: RegistrySnapshot,
     agent_settings_revision_sent: u64,

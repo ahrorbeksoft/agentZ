@@ -97,6 +97,10 @@ impl Server {
                 }
                 is_live
             });
+            let threads = &client.threads;
+            client
+                .copies
+                .retain(|connection, _| threads.contains_key(connection));
         }
 
         self.broadcast_projects();
@@ -192,7 +196,9 @@ impl Server {
         }
         self.projects_revision_sent = self.projects.revision();
         let projects = self.projects.snapshot().for_clients();
-        let update = self.projects_sent.update_to(&projects);
+        let mut update = self.projects_sent.update_to(&projects);
+        self.projects_log
+            .note(&mut update, self.projects_revision_sent);
         self.projects_sent = projects;
         self.broadcast(Event::Projects(update));
     }

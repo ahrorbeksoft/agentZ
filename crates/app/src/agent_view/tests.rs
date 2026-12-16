@@ -17,6 +17,7 @@ mod forks;
 mod formatting;
 mod header_and_panel;
 mod limits;
+mod local_copy;
 mod machines;
 mod markdown_lifecycle;
 mod mcp_sign_in;

@@ -87,7 +87,10 @@ impl Server {
             let due_at = frames.sent_at.map(|sent_at| sent_at + FRAME_INTERVAL);
             if urgent || due_at.is_none_or(|due_at| due_at <= now) {
                 frames.sent_at = Some(now);
-                for (connection, _, update) in updates {
+                for (connection, _, mut update) in updates {
+                    if let Some(copy) = client.copies.get_mut(&connection) {
+                        copy.note_update(&mut update);
+                    }
                     if let Some(sent) = client.threads.get_mut(&connection) {
                         hold_update(
                             sent,

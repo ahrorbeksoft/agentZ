@@ -44,14 +44,30 @@ pub enum Request {
     /// As [`Request::SubscribeSession`], from a client that has a copy of the registry from
     /// before, by its [`crate::agents::RegistrySnapshot::content_hash`]: the snapshot leaves
     /// the registry out while it's the same (tens of kilobytes).
+    ///
+    /// With `projects`, the revision of its copy of the projects from before
+    /// ([`crate::SessionSnapshot::projects_revision`]): the snapshot then brings only the
+    /// threads that changed since, when the server still knows which.
     ResubscribeSession {
-        registry_hash: u64,
+        registry_hash: Option<u64>,
+        projects: Option<crate::ProjectsRevision>,
     },
     /// One connection's conversation: a [`Response::Thread`] window of its newest entries
     /// ([`thread::ThreadWindow`]), then [`Event::Thread`]s. Subscribing to a thread starts its
     /// agent if it isn't running; one whose transcript is still being read answers once it's
     /// in, so the window has the conversation.
     SubscribeThread(ConnectionId),
+    /// As [`Request::SubscribeThread`], from a client holding a copy of the thread from before:
+    /// the server's `copy` ([`thread::ThreadWindow::copy`]) at `revision`
+    /// ([`thread::ThreadUpdate::revision`]). While the server still keeps that copy (for a
+    /// while after the client unsubscribed or its connection dropped), it answers
+    /// [`Response::ThreadResumed`] after the updates that bring the copy up to date;
+    /// otherwise a window, as subscribing does.
+    ResumeThread {
+        connection: ConnectionId,
+        copy: u64,
+        revision: u64,
+    },
     /// A subscribed connection's entries before `before`, a page of them, or from `from` when
     /// given, as previews: [`Response::ThreadEntries`].
     ThreadEntries {

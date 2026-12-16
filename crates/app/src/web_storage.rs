@@ -98,20 +98,27 @@ pub fn is_remembered() -> bool {
     DATA.with_borrow(|data| data.is_remembered())
 }
 
-/// Delete local data: every agentZ key in `localStorage` and `sessionStorage`, then a reload
-/// to a clean start. `announce` has the app's other tabs do the same. Cache Storage stays on
-/// purpose: it holds only the app's code (the service worker's content-hashed assets, the
-/// unpacked module) and dictation's downloaded models, nothing of the user's, and the app is
-/// downloaded once. agentZ keeps nothing in IndexedDB, and threads and drafts live on the
-/// machines, so nothing else in the browser holds the account's data.
+/// Delete local data: every agentZ key in `localStorage` and `sessionStorage` and the
+/// machines' copies in IndexedDB (`server_client/local_copy.rs`), then a reload to a clean
+/// start. `announce` has the app's other tabs do the same. Cache Storage stays on purpose: it
+/// holds only the app's code (the service worker's content-hashed assets, the unpacked module)
+/// and dictation's downloaded models, nothing of the user's, and the app is downloaded once.
+/// Threads and drafts live on the machines, so nothing else in the browser holds the
+/// account's data.
 pub fn delete_local_data_and_reload(announce: bool) {
     DATA.with_borrow_mut(|data| data.delete_all(announce))
         .context("deleting agentZ's browser storage")
         .log_err();
-    if let Some(window) = web_sys::window() {
-        // To the app's start, not the thread or page it showed, which needs what's gone.
-        window.location().replace("/").map_err(js_error).log_err();
-    }
+    // Nothing is written from here on (`is_remembered` is false), so the copies stay gone.
+    wasm_bindgen_futures::spawn_local(async {
+        crate::server_client::local_copy::indexed_db::delete_all()
+            .await
+            .log_err();
+        if let Some(window) = web_sys::window() {
+            // To the app's start, not the thread or page it showed, which needs what's gone.
+            window.location().replace("/").map_err(js_error).log_err();
+        }
+    });
 }
 
 /// What a paired machine let this browser in with.

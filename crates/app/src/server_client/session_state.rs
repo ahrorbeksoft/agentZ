@@ -646,6 +646,7 @@ impl ServerClient {
     ) {
         self.threads.retain(|_, thread| thread.upgrade().is_some());
         self.threads.insert(connection, thread);
+        self.local_copy_opened(connection);
     }
 
     /// The terminal's copy, if a view still holds it.

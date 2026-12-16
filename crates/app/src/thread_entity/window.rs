@@ -19,18 +19,18 @@ use super::AgentThread;
 #[derive(Default)]
 pub(super) struct Held {
     /// The entries before it aren't fetched yet.
-    first_loaded: usize,
+    pub(super) first_loaded: usize,
     /// The tool calls whose bodies were left out, by entry.
-    elided: HeldBodies,
+    pub(super) elided: HeldBodies,
     /// The user's messages before `first_loaded`.
-    outline: Vec<TurnOutline>,
+    pub(super) outline: Vec<TurnOutline>,
     /// A page of older entries on its way.
     loading_older: Option<Task<()>>,
     /// Fetching older entries failed: it isn't tried again until the thread is subscribed
     /// to again, so a row drawn each frame doesn't ask each frame.
-    older_failed: bool,
+    pub(super) older_failed: bool,
     /// Tool calls whose bodies are on their way, by entry.
-    loading_bodies: HashSet<usize>,
+    pub(super) loading_bodies: HashSet<usize>,
 }
 
 impl AgentThread {
@@ -67,7 +67,13 @@ impl AgentThread {
             entry_count,
             page,
             outline,
+            copy,
         } = window;
+        // A copy of its own on the server, from revision 0.
+        self.copy = Some(super::resume::ServerCopy {
+            id: copy,
+            revision: 0,
+        });
         let previous_first = self.held.first_loaded;
         let previous_elided = std::mem::take(&mut self.held.elided);
         let previous = std::mem::replace(
@@ -133,6 +139,7 @@ impl AgentThread {
                 this.held.loading_older = None;
                 match response {
                     Ok(Response::ThreadEntries(page)) => {
+                        this.note_revision(page.revision);
                         let opened = opened_before(&page, &this.view, &this.held.elided);
                         let placed = this.place_page(page);
                         this.note_changed(placed);
@@ -206,8 +213,9 @@ impl AgentThread {
                     this.held.loading_bodies.remove(index);
                 }
                 match response {
-                    Ok(Response::ToolCallBodies(bodies)) => {
-                        this.place_bodies(bodies);
+                    Ok(Response::ToolCallBodies { calls, revision }) => {
+                        this.note_revision(revision);
+                        this.place_bodies(calls);
                         cx.notify();
                     }
                     Ok(response) => log::error!("expected tool calls, got {response:?}"),

@@ -69,6 +69,7 @@ impl ProjectStore {
         let ProjectsUpdate {
             mut changed,
             thread_ids,
+            revision: _,
         } = update;
         let mut threads: HashMap<ThreadId, Thread> = std::mem::take(&mut self.threads)
             .into_iter()

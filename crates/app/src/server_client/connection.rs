@@ -13,12 +13,13 @@ use agentz_client::Connection;
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
-use agentz_protocol::{Event, Request, Response};
+use agentz_protocol::{Event, ProjectsRevision, Request, Response, SessionSnapshot};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Fuse, FusedFuture as _};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
+use projects::ProjectsUpdate;
 use web_time::Instant;
 
 use util::ResultExt as _;
@@ -130,8 +131,39 @@ impl ServerClient {
                 return;
             }
         };
-        self.projects
-            .update(cx, |store, cx| store.set_snapshot(session.projects, cx));
+        self.keep_session(&session, cx);
+        self.take_session(session, false, cx);
+        for event in self.queued_session_events.take().unwrap_or_default() {
+            self.handle_event(event, cx);
+        }
+        self.session_loaded = true;
+        cx.notify();
+    }
+
+    /// Draws the session kept in the machine's local copy until the server's comes.
+    pub(super) fn restore_session(&mut self, session: SessionSnapshot, cx: &mut Context<Self>) {
+        self.take_session(session, true, cx);
+    }
+
+    /// Takes in a session snapshot: the server's, or with `kept`, the one kept from before.
+    fn take_session(&mut self, session: SessionSnapshot, kept: bool, cx: &mut Context<Self>) {
+        self.note_projects_revision(session.projects_revision);
+        let projects_revision = session.projects_revision.revision;
+        self.projects.update(cx, |store, cx| {
+            match session.projects_thread_ids {
+                // What changed since the copy this client resumed from.
+                Some(thread_ids) => store.apply_update(
+                    ProjectsUpdate {
+                        changed: session.projects,
+                        thread_ids,
+                        revision: projects_revision,
+                    },
+                    cx,
+                ),
+                None if kept => store.set_kept_snapshot(session.projects, cx),
+                None => store.set_snapshot(session.projects, cx),
+            }
+        });
         // Left out when it's the copy this client has.
         if let Some(registry) = session.registry {
             self.set_registry(registry, cx);
@@ -156,11 +188,6 @@ impl ServerClient {
         self.set_auto_archive_state(session.auto_archive_days, cx);
         self.set_design_settings_state(session.design_settings, cx);
         self.set_always_allowed_tools_state(session.always_allowed_tools, cx);
-        for event in self.queued_session_events.take().unwrap_or_default() {
-            self.handle_event(event, cx);
-        }
-        self.session_loaded = true;
-        cx.notify();
     }
 
     fn set_registry(&mut self, registry: RegistrySnapshot, cx: &mut Context<Self>) {
@@ -203,9 +230,17 @@ impl ServerClient {
             return;
         }
         match event {
-            Event::Projects(update) => self
-                .projects
-                .update(cx, |store, cx| store.apply_update(update, cx)),
+            Event::Projects(update) => {
+                if let Some(revision) = self.projects_revision() {
+                    self.note_projects_revision(ProjectsRevision {
+                        revision: update.revision,
+                        ..revision
+                    });
+                }
+                self.projects
+                    .update(cx, |store, cx| store.apply_update(update, cx));
+                self.local_copy_changed(cx);
+            }
             Event::Registry(registry) => self.set_registry(registry, cx),
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
             Event::Accounts(update) => {
@@ -276,9 +311,11 @@ impl ServerClient {
                 };
                 if let Some(thread) = self.threads.get(&connection).and_then(|t| t.upgrade()) {
                     thread.update(cx, |thread, cx| thread.apply_update(update, cx));
+                    self.local_copy_changed(cx);
                 }
             }
             Event::ConnectionClosed(connection) => {
+                self.forget_local_copy(connection, cx);
                 if let Some(thread) = self.threads.remove(&connection).and_then(|t| t.upgrade()) {
                     thread.update(cx, |thread, cx| thread.closed(cx));
                 }
@@ -350,6 +387,8 @@ pub(super) async fn maintain_connection(
     transport: Transport,
     cx: &mut AsyncApp,
 ) {
+    // The copy kept from before is drawn first, and the first flight resumes from it.
+    ServerClient::load_local_copy(&this, cx).await;
     let connector = Connector::new(cx);
     let (min_delay, max_delay) = match transport {
         Transport::Local => (MIN_RETRY_DELAY, MAX_RETRY_DELAY),
@@ -400,12 +439,16 @@ pub(super) async fn maintain_connection(
                 let session = match session {
                     Some(session) => session,
                     None => {
-                        let registry_hash = this
-                            .read_with(cx, |this, cx| this.registry.read(cx).known_hash())
-                            .ok()
-                            .flatten();
+                        let Ok((registry_hash, projects)) = this.read_with(cx, |this, cx| {
+                            (
+                                this.registry.read(cx).known_hash(),
+                                this.projects_revision(),
+                            )
+                        }) else {
+                            return;
+                        };
                         connection
-                            .request(FirstRequests::session_request(registry_hash))
+                            .request(FirstRequests::session_request(registry_hash, projects))
                             .boxed()
                     }
                 };

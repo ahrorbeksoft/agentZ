@@ -209,6 +209,8 @@ impl Server {
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.snapshot().for_clients(),
+            projects_log: super::session_resume::ProjectsLog::new(projects.revision()),
+            kept_copies: Default::default(),
             registry_sent: RegistrySnapshot::default(),
             agent_settings_revision_sent: agent_settings.revision(),
             accounts_revision_sent: accounts.revision(),

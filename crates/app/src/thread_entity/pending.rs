@@ -310,6 +310,15 @@ impl AgentThread {
         }
     }
 
+    /// The queue in `state` as the server sent it, without this app's own.
+    pub(super) fn restore_server_queue(&self, state: &mut agentz_protocol::thread::ThreadState) {
+        if let Some((queued, steering_queued, steering)) = &self.local.server_queue {
+            state.queued_messages = queued.clone();
+            state.steering_queued = *steering_queued;
+            state.steering_messages = steering.clone();
+        }
+    }
+
     /// Puts this app's own back after what the server sent: the messages it doesn't show yet,
     /// and the steers it hasn't answered.
     pub(super) fn place_local(&mut self) {

@@ -116,7 +116,7 @@ async fn a_long_thread_opens_on_a_window() {
     assert_eq!(page.start + page.entries.len(), start);
     assert!(page.start < start);
     // Opening a call.
-    let Response::ToolCallBodies(bodies) = other
+    let Response::ToolCallBodies { calls: bodies, .. } = other
         .ok(Request::ToolCallBodies {
             connection,
             entries: vec![elided.entry, 0],
@@ -282,7 +282,7 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
     );
 
     // Opened midway.
-    let Response::ToolCallBodies(calls) = other
+    let Response::ToolCallBodies { calls, .. } = other
         .ok(Request::ToolCallBodies {
             connection,
             entries: vec![index],

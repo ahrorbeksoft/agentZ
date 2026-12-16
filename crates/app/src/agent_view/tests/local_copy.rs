@@ -1,0 +1,147 @@
+//! A thread kept in the machine's local copy (`server_client/local_copy.rs`) is drawn at once
+//! as it opens, before the server answers, and resumes from the server's copy it matches.
+
+use agentz_protocol::ConnectionId;
+use agentz_protocol::thread::{ThreadUpdate, ThreadView};
+
+use crate::server_client::local_copy::{MachineCopy, ThreadCopy};
+
+use super::*;
+
+fn kept_entries() -> Vec<Entry> {
+    vec![
+        Entry::UserMessage("Fix the login".into()),
+        Entry::AgentMessage("Fixed: the redirect kept the old token.".into()),
+    ]
+}
+
+/// Opens thread 2 on a client holding a copy of it from before.
+fn open_kept(
+    answer: impl Fn(&Request) -> Option<Response> + 'static,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<AgentView>,
+    Entity<ServerClient>,
+    &mut VisualTestContext,
+) {
+    let copy = MachineCopy {
+        session: None,
+        threads: vec![ThreadCopy {
+            connection: ConnectionId::Thread(ThreadId(2)),
+            copy: 30,
+            revision: 4,
+            view: ThreadView {
+                state: Default::default(),
+                entries: kept_entries(),
+            },
+            first_loaded: 0,
+            elided: Vec::new(),
+            outline: Vec::new(),
+        }],
+    };
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.hold_unanswered_for_test();
+            client.answer_for_test(answer);
+            client.set_local_copy_for_test(copy, cx);
+        });
+        let projects = client.read(cx).projects().clone();
+        projects.update(cx, |store, cx| {
+            store.set_snapshot(snapshot(Some("Fix the login")), cx)
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let thread = AgentThread::shared(&client, ThreadId(2), cx);
+        AgentView::new(
+            ThreadId(2),
+            thread,
+            "New thread".into(),
+            Some(AgentId::new("mock")),
+            cx,
+        )
+    });
+    (view, client, cx)
+}
+
+/// Before the server answers, the conversation shows as it was kept, and the thread asks to
+/// resume from the copy it holds rather than for a window.
+#[gpui::test]
+fn a_kept_thread_is_drawn_before_the_server_answers(cx: &mut TestAppContext) {
+    let (view, client, cx) = open_kept(|_| None, cx);
+    cx.run_until_parked();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    assert_eq!(
+        thread.read_with(cx, |thread, _| thread.entries().to_vec()),
+        kept_entries()
+    );
+    assert!(cx.debug_bounds("user-bubble-0").is_some(), "drawn");
+    let sent = sent(&client, cx);
+    assert!(
+        sent.contains(&Request::ResumeThread {
+            connection: ConnectionId::Thread(ThreadId(2)),
+            copy: 30,
+            revision: 4,
+        }),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|request| matches!(request, Request::SubscribeThread(_)))
+    );
+}
+
+/// The server kept the copy: the updates since, which came before its answer, go onto it,
+/// and the thread resumes from the copy's new id and revision next time.
+#[gpui::test]
+fn a_kept_thread_takes_what_changed_since(cx: &mut TestAppContext) {
+    let (view, client, cx) = open_kept(
+        |request| match request {
+            Request::ResumeThread { .. } => Some(Response::ThreadResumed { copy: 31 }),
+            _ => None,
+        },
+        cx,
+    );
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut entries = kept_entries();
+    entries.push(Entry::UserMessage("And the logout".into()));
+    // Sent before the answer, so it waits for it.
+    let previous = ThreadView {
+        state: Default::default(),
+        entries: kept_entries(),
+    };
+    let now = ThreadView {
+        state: Default::default(),
+        entries: entries.clone(),
+    };
+    let update = ThreadUpdate {
+        revision: 5,
+        ..now.changes_since(&previous).expect("a change")
+    };
+    thread.update(cx, |thread, cx| thread.apply_update(update, cx));
+    cx.run_until_parked();
+    thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.entries(), entries.as_slice());
+        assert_eq!(thread.resume_point(), Some((31, 5)));
+    });
+    // Kept as it is now.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    let kept = client.read_with(cx, |client, _| {
+        client.local_thread_copy(ConnectionId::Thread(ThreadId(2)))
+    });
+    let kept = kept.expect("kept");
+    assert_eq!((kept.copy, kept.revision), (31, 5));
+    assert_eq!(kept.view.entries, entries);
+}

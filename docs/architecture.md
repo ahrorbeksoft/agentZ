@@ -201,6 +201,26 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     the registry out while it's the same. Accounts change as `AccountsUpdate`s (only the accounts that changed, every
     account's id in order), as every usage read changed one and sent them all, with each
     account's model list.
+  - *Resuming from a copy* (`server/thread_copies.rs`, `server/session_resume.rs`, the
+    app's `server_client/local_copy.rs` and `thread_entity/resume.rs`): a window names the
+    server's copy of what the client holds (`ThreadWindow::copy`, random), and every update,
+    page and bodies answer raises its revision (`ThreadUpdate::revision`,
+    `EntryPage::revision`, `Response::ToolCallBodies`' `revision`). The server logs a copy's
+    last 32 updates (`CopyLog`, pages and bodies as gaps), and keeps the copies of a client
+    that unsubscribed or dropped for 2 hours, the 64 newest (`KeptCopies`).
+    `Request::ResumeThread { connection, copy, revision }` takes that copy back (or copies
+    one a connection the server hasn't noticed dropped still holds), sends the logged
+    updates after `revision`, then what changed since compared whole, and answers
+    `ThreadResumed { copy }`; when it can't (a restarted server, a copy too far behind or
+    gone), it answers as `SubscribeThread` does, with a window. The session's projects
+    resume likewise: `SessionSnapshot::projects_revision` (`ProjectsRevision`, an epoch
+    random per server run and the revision of the projects sent), each `ProjectsUpdate`
+    carrying its revision, and `ResubscribeSession { registry_hash, projects }` answered
+    with only the threads that changed since (`ProjectsLog`, the last 512 broadcasts) and
+    every thread's id in order (`projects_thread_ids`), or whole for another epoch.
+    Under `tc netem` at 300 ms (`tooling/web-latency.sh`), opening the long thread again
+    took 0.1 KB in place of a 12 KB window, and reconnecting after a turn 3.5 KB in place of
+    20 KB, the session in 908 ms of the connection's 1.2 s rather than with the window.
 - The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
   `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
   fallbacks: they forced serde to buffer every frame as a generic document before decoding it.
@@ -2924,6 +2944,23 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
   "Steering…" for a steered message, already say so. A pending row has no buttons, and the
   queue's keys skip it.
+- **A local copy of threads** (`app/src/server_client/local_copy.rs`, with
+  `local_copy/indexed_db.rs`; `thread_entity/resume.rs`): the app keeps, for each machine,
+  the session as last taken in and the 20 threads opened most recently (`THREADS_KEPT`, the
+  oldest dropped, and the oldest past 16 MB), each as the thread held it with the server's
+  copy and revision (Resuming from a copy, under Protocol). As it connects or reconnects, it
+  draws the session and an opened thread from the copy at once, then asks in the
+  connection's first flight only for what changed (`ResubscribeSession` with the projects'
+  revision, `ResumeThread` for each thread open). What's drawn from the copy shows as not
+  up to date the way a machine connecting always has, "Connecting…" until the session is in,
+  and sending waits for the connection as before: nothing new is shown. It's kept in memory
+  for every machine, and written (2 seconds after a change) to
+  `machines/<machine>-copy.json` in the data directory for machines other than this Mac,
+  whose server answers at once, and in a browser to IndexedDB (`agentZ-machine-copies`)
+  only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
+  in with Remember me, or not signed in, where the browser keeps its pairings as before).
+  Delete local data deletes the database; a machine whose connection closed for good drops
+  its copy.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -6190,7 +6227,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Cache Storage stays on purpose: it holds only the app's code (`site/web/sw.js`'s
   content-hashed assets, the unpacked `agentz-wasm-*` module) and dictation's downloaded
   models, nothing of the user's, so the app downloads once; the service worker stays
-  registered. agentZ keeps nothing in IndexedDB, and threads and drafts live on the machines.
+  registered. IndexedDB holds only the machines' local copies (A local copy of threads),
+  written only while remembered and deleted with the rest; threads and drafts live on the
+  machines.
   The desktop app's Sign Out is unchanged. Such a browser holds no machine token over Cloud
   Relay, only its access, which the Worker stops signing once its session ends: its
   connections close within five minutes, and nothing it held works afterwards.

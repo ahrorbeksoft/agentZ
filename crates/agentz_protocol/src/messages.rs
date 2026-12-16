@@ -134,10 +134,20 @@ pub enum Response {
     Ok,
     Session(SessionSnapshot),
     Thread(ThreadWindow),
+    /// [`crate::Request::ResumeThread`]'s answer when the copy was kept: the updates that
+    /// bring it up to date went before it. `copy` is the id to resume from next time: a new
+    /// one when the copy was still held by a connection that had dropped.
+    ThreadResumed {
+        copy: u64,
+    },
     /// [`crate::Request::ThreadEntries`]'s answer.
     ThreadEntries(EntryPage),
-    /// [`crate::Request::ToolCallBodies`]'s answer: each call by its entry.
-    ToolCallBodies(Vec<(usize, ToolCall)>),
+    /// [`crate::Request::ToolCallBodies`]'s answer: each call by its entry, and the client's
+    /// copy's revision once it holds them ([`crate::thread::ThreadUpdate::revision`]).
+    ToolCallBodies {
+        calls: Vec<(usize, ToolCall)>,
+        revision: u64,
+    },
     /// Each task's prompt and whole result, for the threads that have tasks.
     TaskDetails(Vec<(projects::ThreadId, TaskDetails)>),
     ThreadCreated(ThreadId),
@@ -241,9 +251,26 @@ pub enum Response {
     },
 }
 
+/// Which copy of the projects a client has: the server's run (`epoch`, random as it
+/// starts) and its revision then ([`projects::ProjectsUpdate::revision`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectsRevision {
+    pub epoch: u64,
+    pub revision: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionSnapshot {
+    /// Every project and thread, or with `projects_thread_ids`, only the threads that changed
+    /// since the copy the client resumed from (the rest whole).
     pub projects: ProjectsSnapshot,
+    /// The copy `projects` brings the client to, to resume from later.
+    #[serde(default)]
+    pub projects_revision: ProjectsRevision,
+    /// Set when `projects` is what changed since the client's copy: every thread's id, in
+    /// order, as a [`projects::ProjectsUpdate`] has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_thread_ids: Option<Vec<ThreadId>>,
     /// `None` when the client said it has this copy ([`Request::ResubscribeSession`]).
     #[serde(default)]
     pub registry: Option<RegistrySnapshot>,
@@ -428,6 +455,7 @@ mod tests {
                 appended: Vec::new(),
                 tool_calls: Vec::new(),
                 elided: Vec::new(),
+                revision: 3,
             },
         });
         let json = serde_json::to_string(&message).expect("encodes");

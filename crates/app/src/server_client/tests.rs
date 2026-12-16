@@ -332,15 +332,27 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
     });
     let open = ConnectionId::Thread(ThreadId(3));
     let unclaimed = ConnectionId::Thread(ThreadId(4));
+    let projects = agentz_protocol::ProjectsRevision {
+        epoch: 9,
+        revision: 12,
+    };
     let first = first_flight::FirstRequests {
         registry_hash: Some(7),
-        threads: vec![open, unclaimed],
+        projects: Some(projects),
+        threads: vec![(open, Some((30, 5))), (unclaimed, None)],
     };
     assert_eq!(
         first.requests(),
         [
-            Request::ResubscribeSession { registry_hash: 7 },
-            Request::SubscribeThread(open),
+            Request::ResubscribeSession {
+                registry_hash: Some(7),
+                projects: Some(projects),
+            },
+            Request::ResumeThread {
+                connection: open,
+                copy: 30,
+                revision: 5,
+            },
             Request::SubscribeThread(unclaimed),
         ]
     );
@@ -360,6 +372,7 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
         appended: Vec::new(),
         tool_calls: Vec::new(),
         elided: Vec::new(),
+        revision: entry_count as u64,
     };
     client.update(cx, |client, cx| {
         client.keep_prefetched(answers.threads, cx);
@@ -371,7 +384,7 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
             Some(update(2))
         );
 
-        let (response, updates) = client.subscribe_thread(open);
+        let (response, updates) = client.subscribe_thread(open, Some((30, 5)));
         assert_eq!(updates, [update(1)]);
         assert!(matches!(response.now_or_never(), Some(Ok(Response::Ok))));
         assert_eq!(client.prefetched_threads_for_test(), [unclaimed]);
@@ -415,7 +428,7 @@ fn a_prefetched_thread_arrives_as_a_window(cx: &mut TestAppContext) {
     assert!(start > 0, "a long thread opens on a window");
     client.update(cx, |client, cx| {
         let answer = futures::future::ready(Ok(Response::Thread(window))).boxed();
-        client.keep_prefetched(vec![(connection, answer)], cx);
+        client.keep_prefetched(vec![((connection, None), answer)], cx);
         let since = ThreadUpdate {
             state: Vec::new(),
             entry_count: 401,
@@ -423,6 +436,7 @@ fn a_prefetched_thread_arrives_as_a_window(cx: &mut TestAppContext) {
             appended: Vec::new(),
             tool_calls: Vec::new(),
             elided: Vec::new(),
+            revision: 1,
         };
         assert_eq!(client.keep_prefetched_update(connection, since), None);
     });
