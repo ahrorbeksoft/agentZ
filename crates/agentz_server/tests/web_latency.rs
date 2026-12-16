@@ -14,7 +14,8 @@
 //! It starts the real `agentz-server` on a scratch data directory with Browsers on, the mock
 //! agent on an account, seeds a project with threads and one long thread, and pairs a
 //! browser. Then, for each scenario, it connects as the browser does (a WebSocket at
-//! `/connect` with agent.1lc.uz's origin and Cloudflare's `cf-ray`; the server says who it is
+//! `/connect` with agent.1lc.uz's origin, paired by token, as Cloud Relay takes only an
+//! account's access, with the same frames; the server says who it is
 //! as it opens, then the device's token, the handshake and the first requests go in one
 //! flight, and frames after the welcome are compressed, binary messages) through a TCP proxy
 //! that delays each chunk
@@ -424,8 +425,9 @@ async fn wait_for(
 
 type Socket = async_tungstenite::WebSocketStream<async_tungstenite::tokio::TokioAdapter<TcpStream>>;
 
-/// A WebSocket to `/connect` (with `query`) as agent.1lc.uz's page opens it, through Cloud
-/// Relay (which adds `cf-ray`): the time to connect, and the time to upgrade.
+/// A WebSocket to `/connect` (with `query`) as agent.1lc.uz's page opens it: the time to
+/// connect, and the time to upgrade. Without Cloud Relay's `cf-ray`, which takes only an
+/// account's short-lived access, not the paired token; the frames are the same.
 async fn open_socket(address: &str, query: &str) -> Result<(Socket, [Duration; 2])> {
     let started = Instant::now();
     let tcp = TcpStream::connect(address).await?;
@@ -435,9 +437,6 @@ async fn open_socket(address: &str, query: &str) -> Result<(Socket, [Duration; 2
     request
         .headers_mut()
         .insert("Origin", HeaderValue::from_static(WEB_APP_ORIGIN));
-    request
-        .headers_mut()
-        .insert("cf-ray", HeaderValue::from_static("8f00000000000000-TAS"));
     let (socket, _) = async_tungstenite::tokio::client_async(request, tcp).await?;
     Ok((socket, [connected, started.elapsed() - connected]))
 }
