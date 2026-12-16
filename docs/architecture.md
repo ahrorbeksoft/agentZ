@@ -805,8 +805,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
-  the chosen CLI on its `PATH` (Codex, Claude or `agy`) for a title from the first message,
-  with t3code's prompt, output schema and arguments, run in an empty temporary folder. Every
+  the chosen CLI on its `PATH` (Codex, Claude or `agy`), on the CLI's own login, for a title
+  from the first message, with t3code's prompt, output schema and arguments, run in an empty
+  temporary folder. A CLI that fails is reported in its own words (`failure_detail`): the
+  message of Claude's error result (`is_error`) or Antigravity's `error`, not their JSON, else
+  its stderr. Every
   agent's threads the user didn't rename get one, once each, as their automatic title, from
   their first non-empty message (one queued as the first turn ended counts too); it replaces a
   title the agent set (ACP's `session_info_update`, which Factory Droid sends), and the
@@ -1815,7 +1818,8 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   Settings. The words are dimmed meanwhile, with "Cleaning up…" and Skip over the mic. The
   answer is kept only if it's the same words corrected (Dictator's checks, `accept`), and
   replaces them as its own undo step, so ⌘Z brings back the words as heard. A failure keeps
-  them, with Retry and Settings.
+  them, with Retry and Settings, and the CLI's own error as titles report it ("Claude failed:
+  API Error: 400 …").
 
 tinyasr is pinned to upstream main of December 11, 2026 (`f50c63d4`), not Telegram's
 `70dc7786`, which predates the library version that loads the Zapformer packs. Its 1.4 GB

@@ -682,20 +682,14 @@ async fn run(
     let child = command
         .spawn()
         .with_context(|| format!("running {}", program.display()))?;
+    let label = settings.provider.label();
     let output = tokio::time::timeout(GENERATION_TIMEOUT, child_process::wait_with_output(child))
         .await
-        .map_err(|_| anyhow!("{} timed out", program.display()))??;
+        .map_err(|_| anyhow!("{label} didn't answer in {}s", GENERATION_TIMEOUT.as_secs()))??;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let detail = if stderr.is_empty() {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        } else {
-            stderr
-        };
         return Err(anyhow!(
-            "{} failed ({}): {detail}",
-            program.display(),
-            output.status
+            "{label} failed: {}",
+            failure_detail(&output.stdout, &output.stderr)
         ));
     }
     match &settings.provider {
@@ -712,17 +706,70 @@ async fn run(
     }
 }
 
-/// Claude's JSON result, or the last result among its messages, as t3code reads it.
-fn claude_output(stdout: &[u8], field: &str) -> Result<String> {
-    let output: Value = serde_json::from_slice(stdout).context("parsing Claude's output")?;
-    let envelope = match &output {
+/// Why a CLI failed, in its own words: the error in Claude's or Antigravity's JSON (Claude's
+/// output is otherwise a dump of its whole result), else what it printed on stderr, else on
+/// stdout.
+fn failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
+    if let Ok(output) = serde_json::from_slice::<Value>(stdout)
+        && let Some(error) = json_error(&output)
+    {
+        return error;
+    }
+    let stderr = String::from_utf8_lossy(stderr).trim().to_string();
+    if stderr.is_empty() {
+        String::from_utf8_lossy(stdout).trim().to_string()
+    } else {
+        stderr
+    }
+}
+
+/// The error a CLI's JSON output reports: Claude's result with `is_error` (its `result` is
+/// the message, such as "API Error: 400 …"), or Antigravity's envelope's `error`.
+fn json_error(output: &Value) -> Option<String> {
+    let envelope = claude_result(output).unwrap_or(output);
+    if envelope["is_error"].as_bool() == Some(true) {
+        let message = match &envelope["result"] {
+            Value::String(message) if !message.trim().is_empty() => message.trim().to_string(),
+            _ => envelope["subtype"]
+                .as_str()
+                .unwrap_or("an error")
+                .to_string(),
+        };
+        return Some(message);
+    }
+    match &envelope["error"] {
+        Value::Null => None,
+        Value::String(error) => Some(error.clone()),
+        error => Some(
+            error["message"]
+                .as_str()
+                .map_or_else(|| error.to_string(), str::to_string),
+        ),
+    }
+}
+
+/// Claude's JSON result: the output itself, or the last result among its messages.
+fn claude_result(output: &Value) -> Option<&Value> {
+    match output {
         Value::Array(messages) => messages
             .iter()
             .rev()
-            .find(|message| message["type"].as_str() == Some("result"))
-            .ok_or_else(|| anyhow!("Claude's output has no result"))?,
-        envelope => envelope,
-    };
+            .find(|message| message["type"].as_str() == Some("result")),
+        envelope => Some(envelope),
+    }
+}
+
+/// Claude's JSON result, or the last result among its messages, as t3code reads it.
+fn claude_output(stdout: &[u8], field: &str) -> Result<String> {
+    let output: Value = serde_json::from_slice(stdout).context("parsing Claude's output")?;
+    let envelope =
+        claude_result(&output).ok_or_else(|| anyhow!("Claude's output has no result"))?;
+    // It can report a failed turn with a successful exit.
+    if envelope["is_error"].as_bool() == Some(true)
+        && let Some(error) = json_error(envelope)
+    {
+        return Err(anyhow!("Claude failed: {error}"));
+    }
     envelope["structured_output"][field]
         .as_str()
         .map(str::to_string)
@@ -732,8 +779,8 @@ fn claude_output(stdout: &[u8], field: &str) -> Result<String> {
 /// Antigravity's headless JSON envelope: its structured output, else its response.
 fn antigravity_output(stdout: &[u8], field: &str) -> Result<String> {
     let envelope: Value = serde_json::from_slice(stdout).context("parsing Antigravity's output")?;
-    if !envelope["error"].is_null() {
-        return Err(anyhow!("Antigravity failed: {}", envelope["error"]));
+    if let Some(error) = json_error(&envelope) {
+        return Err(anyhow!("Antigravity failed: {error}"));
     }
     envelope["structured_output"][field]
         .as_str()
@@ -850,6 +897,46 @@ mod tests {
         );
         assert_eq!(codex_mcp_servers_off(&[]), None);
         assert_eq!(parse_codex_mcp_servers(br#"[{"name": "x"}]"#), None);
+    }
+
+    /// A failed CLI's error reaches the app as its message, not a dump of its JSON.
+    #[test]
+    fn a_failed_clis_error_is_its_message() {
+        let claude = json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": true,
+            "apiKeySource": "apiKeyHelper",
+            "result": "API Error: 400 unknown provider for model claude-haiku-4-5",
+        });
+        assert_eq!(
+            failure_detail(claude.to_string().as_bytes(), b""),
+            "API Error: 400 unknown provider for model claude-haiku-4-5"
+        );
+        let messages = json!([{"type": "system"}, claude]);
+        assert_eq!(
+            failure_detail(messages.to_string().as_bytes(), b"ignored"),
+            "API Error: 400 unknown provider for model claude-haiku-4-5"
+        );
+        let error =
+            claude_output(claude.to_string().as_bytes(), "text").expect_err("an error result");
+        assert_eq!(
+            error.to_string(),
+            "Claude failed: API Error: 400 unknown provider for model claude-haiku-4-5"
+        );
+        assert_eq!(
+            failure_detail(br#"{"error": {"message": "quota exceeded"}}"#, b""),
+            "quota exceeded"
+        );
+        // Text that isn't such JSON stays as the CLI printed it, stderr first.
+        assert_eq!(
+            failure_detail(b"out", b"error: invalid model selection\n"),
+            "error: invalid model selection"
+        );
+        assert_eq!(
+            failure_detail(br#"{"type": "result"}"#, b""),
+            r#"{"type": "result"}"#
+        );
     }
 
     #[test]

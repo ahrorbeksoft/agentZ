@@ -337,3 +337,57 @@ async fn cleans_up_a_dictation_with_the_named_cli() {
         "{prompt}"
     );
 }
+
+/// A clean-up whose CLI fails answers at once with what the CLI said went wrong: Claude's
+/// error result, not a dump of its JSON.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_clean_up_says_why() {
+    use agentz_protocol::title_generation::{TitleGeneration, TitleProvider};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    // As Claude Code answers when its API refuses the model: an error result, exit status 1.
+    let clis = tempfile::tempdir().expect("temp dir");
+    let claude = clis.path().join("claude");
+    std::fs::write(
+        &claude,
+        r#"#!/bin/sh
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":true,"apiKeySource":"apiKeyHelper","result":"API Error: 400 unknown provider for model claude-haiku-4-5"}'
+exit 1
+"#,
+    )
+    .expect("fake CLI");
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut search_path = clis.path().as_os_str().to_owned();
+    search_path.push(":/usr/bin:/bin");
+    let Some(server) = TestServer::start_with_config(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        None,
+        move |config| config.title_generation_path = Some(search_path),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let error = client
+        .request(Request::CleanUpDictation {
+            text: "so um hello".into(),
+            instructions: "Drop the filler words.".into(),
+            generation: TitleGeneration {
+                enabled: true,
+                provider: TitleProvider::Claude,
+                ..TitleGeneration::default()
+            },
+        })
+        .await
+        .expect_err("the CLI failed");
+    assert_eq!(
+        error.message,
+        "Claude failed: API Error: 400 unknown provider for model claude-haiku-4-5"
+    );
+}
