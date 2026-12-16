@@ -543,6 +543,7 @@ async fn a_login_page_while_working_opens_nothing_and_asks_for_the_login() {
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text("relogin"),
+            message_id: None,
         })
         .await
         .expect("prompt");

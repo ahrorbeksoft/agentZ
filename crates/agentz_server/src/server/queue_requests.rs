@@ -159,10 +159,11 @@ impl Queues {
 impl Server {
     pub(super) fn queue_request(&mut self, request: Request) -> Result<Response> {
         match request {
-            Request::QueueMessage { connection, prompt } => {
-                let thread_id = self.queue_thread(connection)?;
-                self.queue_message(connection, thread_id, prompt)?;
-            }
+            Request::QueueMessage {
+                connection,
+                prompt,
+                message_id,
+            } => return self.user_prompt(connection, prompt, message_id, true),
             Request::RemoveQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
                 let (queue, index) = self.queued_message(thread_id, id)?;
@@ -279,11 +280,12 @@ impl Server {
     }
 
     /// Adds a message to the end of the thread's queue.
-    fn queue_message(
+    pub(super) fn queue_message(
         &mut self,
         connection: ConnectionId,
         thread_id: ThreadId,
         prompt: Vec<PromptPart>,
+        message_id: Option<u64>,
     ) -> Result<()> {
         ensure_not_empty(&prompt)?;
         // The agent sends the queue once it's running, and the queue may be all it has to do.
@@ -296,7 +298,11 @@ impl Server {
             .entry(thread_id)
             .or_default()
             .messages
-            .push(QueuedMessage { id, prompt });
+            .push(QueuedMessage {
+                id,
+                prompt,
+                message_id,
+            });
         self.queue_changed(thread_id);
         Ok(())
     }
@@ -326,6 +332,7 @@ impl Server {
                 ConnectionId::Thread(thread_id),
                 message.prompt,
                 Some(message.id),
+                message.message_id,
             )?;
             return Ok(());
         }
@@ -415,8 +422,13 @@ impl Server {
             let message = queue.messages.remove(0);
             queue.clear_steering();
             self.queue_changed(thread_id);
-            self.prompt(ConnectionId::Thread(thread_id), message.prompt, None)
-                .log_err();
+            self.prompt(
+                ConnectionId::Thread(thread_id),
+                message.prompt,
+                None,
+                message.message_id,
+            )
+            .log_err();
         }
     }
 

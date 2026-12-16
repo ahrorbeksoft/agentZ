@@ -364,6 +364,7 @@ async fn hands_agents_to_a_new_server() {
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text("slow"),
+            message_id: None,
         })
         .await
         .expect("prompts");
@@ -412,6 +413,7 @@ async fn hands_agents_to_a_new_server() {
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text("hello"),
+            message_id: None,
         })
         .await
         .expect("prompts");

@@ -141,6 +141,7 @@ pub(super) async fn session_server_entry(
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(format!("mcp-show {name}")),
+            message_id: None,
         })
         .await;
     client

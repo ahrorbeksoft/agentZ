@@ -26,6 +26,7 @@ async fn threads_on_the_agents_own_login_are_kept_to_read() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -68,6 +69,7 @@ async fn threads_on_the_agents_own_login_are_kept_to_read() {
             .request(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("again"),
+                message_id: None,
             })
             .await
             .is_err()
@@ -115,6 +117,7 @@ async fn agents_without_accounts_of_agentzs_dont_run() {
             .request(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("hello"),
+                message_id: None,
             })
             .await
             .is_err()
@@ -138,6 +141,7 @@ async fn switches_a_threads_account_between_turns() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("build the page"),
+            message_id: None,
         })
         .await;
     client
@@ -223,6 +227,7 @@ async fn switches_a_threads_account_between_turns() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("next"),
+            message_id: None,
         })
         .await;
     client
@@ -687,6 +692,7 @@ async fn a_thread_doesnt_teach_its_account_the_same_offers_again() {
     let prompt = |connection, text: &str| Request::Prompt {
         connection,
         prompt: PromptPart::text(text),
+        message_id: None,
     };
     let older = client.create_thread(&server).await;
     let older_connection = ConnectionId::Thread(older);

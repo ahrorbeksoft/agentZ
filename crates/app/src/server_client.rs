@@ -801,6 +801,8 @@ impl ServerClient {
     /// disconnected.
     pub fn request(&self, request: Request) -> BoxFuture<'static, Result<Response>> {
         #[cfg(test)]
+        self.sent_for_test.borrow_mut().push(request.clone());
+        #[cfg(test)]
         if let Some(response) = self
             .answer_for_test
             .as_ref()
@@ -823,8 +825,6 @@ impl ServerClient {
 
     /// Sends a request whose answer only matters if it's an error.
     pub fn send(&self, request: Request, cx: &App) {
-        #[cfg(test)]
-        self.sent_for_test.borrow_mut().push(request.clone());
         let description = request_name(&request);
         let response = self.request(request);
         cx.background_spawn(async move {
@@ -918,7 +918,7 @@ impl ServerClient {
         cx.notify();
     }
 
-    /// What `send` was given, oldest first.
+    /// The requests it was given, oldest first.
     #[cfg(test)]
     pub fn sent_for_test(&self) -> Vec<Request> {
         self.sent_for_test.borrow().clone()

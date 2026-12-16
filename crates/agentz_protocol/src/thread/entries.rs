@@ -278,6 +278,24 @@ pub struct QueuedMessage {
     /// The thread's own id for it, to remove, steer or send it by.
     pub id: u64,
     pub prompt: Vec<PromptPart>,
+    /// The id the client that sent it gave it ([`crate::Request::QueueMessage`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<u64>,
+}
+
+/// Where one of the user's messages a client gave an id ([`crate::Request::Prompt`]) is, for
+/// that client to show its own copy until the thread shows it, and for "Not read yet" under
+/// one the agent hasn't taken in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageMark {
+    pub id: u64,
+    /// The entry it is, once the thread shows it; `None` while the server holds it for the
+    /// agent (what it mentions being read, or a turn to end).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<usize>,
+    /// The agent has taken it in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -156,6 +156,7 @@ async fn a_turn_a_crash_cut_short_is_continued() {
         .request(Request::Prompt {
             connection: thread,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await
         .expect("prompts");

@@ -21,8 +21,9 @@ pub use elicitation::{
     other_field_of, property_title, recommended_choice,
 };
 pub use entries::{
-    BackgroundTask, BackgroundTaskKind, Compaction, Entry, ImageSize, KeyedPlan, ModeSwitch,
-    PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall, ToolLink,
+    BackgroundTask, BackgroundTaskKind, Compaction, Entry, ImageSize, KeyedPlan, MessageMark,
+    ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
+    ToolLink,
 };
 pub use file_diff::{DiffLineKind, FileDiff};
 pub use handoff::{
@@ -47,7 +48,8 @@ pub use text_edit::{TextEdit, TextsEdit};
 pub use update::{ListChange, RawInputChange, StateChange, ThreadUpdate, ToolCallEdit};
 pub use window::{
     ElidedBody, EntryPage, HeldBodies, INLINE_BODY_BYTES, ThreadWindow, TurnOutline, WINDOW_BYTES,
-    WINDOW_ENTRIES, hold_bodies, hold_calls, hold_page, hold_update, hold_window, preview_entry,
+    WINDOW_ENTRIES, hold_bodies, hold_calls, hold_page, hold_page_turns, hold_update, hold_window,
+    preview_entry,
 };
 
 use std::path::PathBuf;
@@ -261,6 +263,11 @@ pub struct ThreadState {
     /// and it goes then.
     #[serde(default)]
     pub steering_queued: bool,
+    /// The user's latest messages that clients gave ids, and those the agent hasn't taken in
+    /// yet, oldest first ([`MessageMark`]): a few read ones, so a client sees its own land,
+    /// and every unread one.
+    #[serde(default)]
+    pub message_marks: Vec<MessageMark>,
     /// Queued messages sent into the agent's turn that it hasn't taken in yet, oldest first.
     /// The queue shows them as steering until they show in the thread.
     #[serde(default)]

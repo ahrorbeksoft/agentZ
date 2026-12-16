@@ -309,6 +309,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         .request(Request::Prompt {
             connection: ConnectionId::Thread(helper),
             prompt: PromptPart::text("more"),
+            message_id: None,
         })
         .await
         .expect("the user messages the subthread");

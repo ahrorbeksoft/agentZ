@@ -17,6 +17,7 @@ async fn stopping_a_turn_stops_its_tool_calls() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     let running = |thread: &ThreadView| {
@@ -53,6 +54,7 @@ async fn an_approved_plan_notes_its_mode_switch() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("plan"),
+            message_id: None,
         })
         .await;
     client
@@ -126,6 +128,7 @@ async fn mentions_go_to_the_agent() {
                 PromptPart::Text(" and ".into()),
                 PromptPart::Thread(earlier),
             ],
+            message_id: None,
         })
         .await;
     let file_uri = format!("file://{}", notes.display());
@@ -177,6 +180,7 @@ async fn conversations_outlive_the_server() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello there"),
+            message_id: None,
         })
         .await;
     client
@@ -263,6 +267,7 @@ async fn threads_that_lost_their_conversation_wait_for_the_user() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -304,6 +309,7 @@ async fn threads_that_lost_their_conversation_wait_for_the_user() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("go on"),
+            message_id: None,
         })
         .await;
     client
@@ -391,6 +397,7 @@ async fn a_thread_waits_for_the_background_command_its_agent_waits_for() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("background-task 60 server"),
+            message_id: None,
         })
         .await;
     client
@@ -489,6 +496,7 @@ async fn images_are_kept_for_the_thread() {
                 PromptPart::Text("see ".into()),
                 PromptPart::Image(id.clone()),
             ],
+            message_id: None,
         })
         .await;
     client
@@ -591,6 +599,7 @@ async fn prompt_suggestions_reach_the_client_while_they_are_on() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("suggest Ship it"),
+            message_id: None,
         })
         .await;
     client
@@ -607,6 +616,7 @@ async fn prompt_suggestions_reach_the_client_while_they_are_on() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client

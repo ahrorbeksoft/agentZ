@@ -29,6 +29,7 @@ impl TestClient {
         self.ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
         self.wait_until(|client| {
@@ -201,6 +202,7 @@ async fn build_output_is_cleaned() {
         .ok(Request::Prompt {
             connection: working_connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client

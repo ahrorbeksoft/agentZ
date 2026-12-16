@@ -301,7 +301,8 @@ impl AgentView {
                                         }),
                                 )
                             })
-                            .children(self.render_not_sent(index, cx)),
+                            .children(self.render_not_sent(index, cx))
+                            .children(self.render_delivery(index, cx)),
                     );
                 let mut dividers: Vec<AnyElement> = self
                     .render_edit_divider(index, window, cx)

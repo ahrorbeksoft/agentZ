@@ -170,6 +170,7 @@ async fn accounts_read_their_identity_and_limits() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -717,6 +718,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -764,6 +766,7 @@ async fn threads_stopped_by_a_limit_continue_at_the_reset() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("again"),
+            message_id: None,
         })
         .await;
     client
@@ -843,6 +846,7 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("background-task 4 limit"),
+            message_id: None,
         })
         .await;
     client

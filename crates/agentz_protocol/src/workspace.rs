@@ -100,6 +100,9 @@ pub struct WorkspaceSetup {
     pub base: String,
     /// The first message's text, shown as the user's until the agent has it.
     pub message: String,
+    /// The id the client that sent it gave it ([`crate::Request::Prompt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<u64>,
     pub steps: Vec<SetupStep>,
     /// Why it stopped. The message waits for [`crate::Request::RetryWorkspaceSetup`] or
     /// [`crate::Request::UseLocal`].
@@ -161,6 +164,7 @@ impl WorkspaceSetup {
                 .collect(),
             error: None,
             remake: false,
+            message_id: None,
         }
     }
 

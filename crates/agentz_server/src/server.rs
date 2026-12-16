@@ -36,6 +36,7 @@ mod mcp_renewal;
 mod mcp_server_requests;
 mod mcp_sign_in;
 mod message_edits;
+mod message_ids;
 mod message_searches;
 mod model_preferences;
 mod native_subagents;
@@ -305,6 +306,8 @@ pub(crate) struct Server {
     pending_tool_calls: Vec<PendingToolCall>,
     /// Messages waiting for the threads they mention to load.
     pending_prompts: Vec<prompt_requests::PendingPrompt>,
+    /// The ids clients gave the messages each thread took, so one sent again goes once.
+    message_ids: message_ids::MessageIds,
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,

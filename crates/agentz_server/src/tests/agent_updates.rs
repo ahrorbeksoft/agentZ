@@ -47,6 +47,7 @@ async fn an_updated_agent_restarts_once_its_thread_is_idle() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client

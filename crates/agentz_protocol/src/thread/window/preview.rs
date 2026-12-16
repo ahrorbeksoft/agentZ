@@ -43,6 +43,25 @@ pub fn preview_entry(index: usize, entry: &Entry) -> (Entry, Option<ElidedBody>)
     }
 }
 
+/// What a client holding a running call by its preview is told of it while it's short enough
+/// to go whole: nothing left out, so it's held cut short from the start and its output's
+/// growth comes as its preview's edits rather than whole. `None` for a call that goes whole
+/// anyway or has ended (it won't grow).
+pub(super) fn tracked_body(index: usize, tool_call: &ToolCall) -> Option<ElidedBody> {
+    let running = matches!(
+        tool_call.status,
+        agent_client_protocol::v1::schema::ToolCallStatus::Pending
+            | agent_client_protocol::v1::schema::ToolCallStatus::InProgress
+    );
+    (running && !keeps_whole(tool_call)).then(|| ElidedBody {
+        entry: index,
+        bytes: (body_bytes(tool_call) + sent_bytes(tool_call)) as u64,
+        complete: true,
+        sent: 0,
+        diff_lines: Vec::new(),
+    })
+}
+
 /// About how many bytes an entry's preview is, to fill a page by.
 pub(super) fn preview_bytes(entry: &Entry) -> usize {
     const ENTRY_BYTES: usize = 64;

@@ -223,6 +223,7 @@ async fn a_tasks_result_steers_its_parents_running_turn() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("background"),
+            message_id: None,
         })
         .await;
     // The prompt's answer ends, then the mock works on in the background for seconds.
@@ -294,6 +295,7 @@ async fn a_tasks_result_stays_out_of_the_queue_and_reaches_a_running_command() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client

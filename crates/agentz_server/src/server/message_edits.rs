@@ -238,6 +238,6 @@ impl Server {
             });
         }
         // Starts the agent in a new session, which takes the handoff from its file.
-        self.prompt(connection, prompt, None)
+        self.prompt(connection, prompt, None, None)
     }
 }

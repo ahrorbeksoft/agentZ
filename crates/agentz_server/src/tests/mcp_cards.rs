@@ -97,6 +97,7 @@ async fn busy_turn(client: &mut TestClient, connection: ConnectionId) {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -324,6 +325,7 @@ async fn a_mid_thread_401_shows_the_card_once_per_turn() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("mcp-http fake echo {}"),
+            message_id: None,
         })
         .await;
     client
@@ -349,6 +351,7 @@ async fn a_mid_thread_401_shows_the_card_once_per_turn() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("mcp-http fake echo {}"),
+            message_id: None,
         })
         .await;
     client

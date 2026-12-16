@@ -152,6 +152,7 @@ impl TestClient {
         self.ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
         self.wait_until(|client| {
@@ -301,6 +302,7 @@ async fn workspaces_are_cleaned_up_by_their_rules() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("again"),
+            message_id: None,
         })
         .await;
     client

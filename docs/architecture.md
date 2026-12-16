@@ -179,6 +179,17 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     and a call held cut short gets its preview's edits, with its new `ElidedBody`
     (`ThreadUpdate::elided`, `None` once it's whole: asked about). A page or body the client
     is answered with is in its copy from then on, so what streams after applies to it.
+    A call added after the thread was opened goes as a window would send it, cut short with
+    its `ElidedBody` (a call the client holds whole stays whole); a running one short
+    enough to go whole is held by its preview all the same (`preview::tracked_body`, an
+    `ElidedBody` with nothing left out), so a command that starts small and prints for
+    minutes sends its preview's edits, not its whole output with each update.
+    A window sends only the finished turns (`ThreadState::finished_turns`) its entries and
+    the outline need: those ending after its first entry (`window::turns_from`). A page
+    brings those before (`EntryPage::turns`, `ThreadView::turns_before_held`), which the
+    client puts in front (`hold_page_turns`, also for a page it drops), and updates compare
+    the turns from the copy's first fetched entry (`changes_since_held`'s `turns` kind).
+    The web harness's 40-turn thread sent 11 KB of them in an 18 KB state.
   - *The session's snapshot*: each subthread's task comes without its prompt (its thread's
     first message) and with only the first line of its result (`Task::make_lean`,
     `ProjectsSnapshot::for_clients`, `summary_cut`); a parent's cards ask for the whole
@@ -2885,6 +2896,34 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
   Linux). They're in the shortcut sheet, and in the command palette only while there's a
   queue. Up in an empty composer edits the last message (see Composer).
+- **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
+  `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
+  a message showed only once the server sent it back, a round trip later (300 ms or more
+  from an internet cafe). The app now puts its own copy where the server's will be (in the
+  conversation, or the queue for a queued one, and a steered queued message where the server
+  will move it), and takes it out before each update and back in after, so updates apply to
+  the thread as the server holds it. Each message carries an id the app made
+  (`Request::Prompt`'s and `QueueMessage`'s `message_id`, random); the thread notes its
+  user messages' ids (`ThreadState::message_marks`: the entry it's at, or none while the
+  server holds it, and whether the agent took it in, the last 8 read kept), the queue's
+  `QueuedMessage::message_id` and a workspace setup's `WorkspaceSetup::message_id` carry it,
+  and the app drops its copy once one of them shows the id. The server's entry at the same
+  index takes the copy's revision, so the row isn't built again and the list doesn't move.
+  The server remembers the last 64 ids per thread (in memory) and answers a message it
+  already took with `Ok`, so sending again after the answer was lost sends once. A `Prompt`
+  that comes while the agent works or others wait joins the queue, as the app would have
+  queued it had it known.
+  Delivery shows only where needed (the user's word of December 16, 2026: "show only the
+  necessary state"): nothing for a message that went through, a faint "Sending…" under it
+  once the server hasn't answered for a second (`pending::SENDING_AFTER`), a faint "Not read
+  yet" while the server has it but the agent hasn't taken it in (a mark unread: the server
+  reads its files first, or it waits for the turn to end), and "Not sent · Retry" with the
+  thread's warning icon in its error color when the request failed (refused, or the
+  connection lost before the answer) or the server took it but lost it. Retry sends it again
+  with the same id; its text stays until then, also across a reconnect. A queued row shows
+  "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
+  "Steering…" for a steered message, already say so. A pending row has no buttons, and the
+  queue's keys skip it.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2

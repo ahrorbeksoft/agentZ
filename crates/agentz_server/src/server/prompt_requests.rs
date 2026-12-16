@@ -30,6 +30,8 @@ pub(super) struct PendingPrompt {
     /// The queued message it is when it goes into the turn the agent is working on
     /// ([`agentz_protocol::Request::SteerQueuedMessage`]).
     steer: Option<u64>,
+    /// The id its client gave it ([`agentz_protocol::thread::MessageMark`]).
+    message_id: Option<u64>,
     deadline: Instant,
 }
 
@@ -44,12 +46,14 @@ pub(super) struct PendingMentionRead {
 
 impl Server {
     /// Sends a message to a thread's agent ([`agentz_protocol::Request::Prompt`]), or, as the
-    /// queued message `steer`, into the turn it's working on.
+    /// queued message `steer`, into the turn it's working on. `message_id` is the id its
+    /// client gave it.
     pub(super) fn prompt(
         &mut self,
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
         steer: Option<u64>,
+        message_id: Option<u64>,
     ) -> Result<Response> {
         if let ConnectionId::Thread(thread_id) = connection {
             self.ensure_takes_messages(thread_id)?;
@@ -65,10 +69,10 @@ impl Server {
                     .thread(thread_id)
                     .and_then(|thread| thread.planned_workspace.clone());
                 if let Some(plan) = plan {
-                    self.set_up_workspace(thread_id, plan, prompt)?;
+                    self.set_up_workspace(thread_id, plan, prompt, message_id)?;
                     return Ok(Response::Ok);
                 }
-                match self.remake_workspace(thread_id, prompt)? {
+                match self.remake_workspace(thread_id, prompt, message_id)? {
                     Some(prompt) => prompt,
                     None => return Ok(Response::Ok),
                 }
@@ -78,6 +82,7 @@ impl Server {
         let steering = steer.map(|id| QueuedMessage {
             id,
             prompt: prompt.clone(),
+            message_id,
         });
         if prompt
             .iter()
@@ -96,15 +101,18 @@ impl Server {
                     thread.show_steering(message);
                     thread.steer(id, text)
                 }
-                None => thread.send(text),
+                None => thread.send_as(text, message_id),
             })?;
         } else {
             // Starts the thread's agent first, as plain text does.
             self.update_thread(connection, |_| ())?;
-            self.queue_prompt(connection, prompt, steer)?;
-            // It shows as steering while what it mentions is read.
-            if let Some(message) = steering {
-                self.update_thread(connection, |thread| thread.show_steering(message))?;
+            self.queue_prompt(connection, prompt, steer, message_id)?;
+            // It shows as steering while what it mentions is read, and otherwise as held.
+            match steering {
+                Some(message) => {
+                    self.update_thread(connection, |thread| thread.show_steering(message))?
+                }
+                None => self.update_thread(connection, |thread| thread.hold_message(message_id))?,
             }
         }
         Ok(Response::Ok)
@@ -117,6 +125,7 @@ impl Server {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
         steer: Option<u64>,
+        message_id: Option<u64>,
     ) -> Result<()> {
         for part in &prompt {
             if let PromptPart::Thread(thread_id) = part {
@@ -136,6 +145,7 @@ impl Server {
             connection,
             prompt,
             steer,
+            message_id,
             deadline,
         });
         self.wake_at(deadline);
@@ -230,7 +240,12 @@ impl Server {
             if is_loading && now < pending.deadline {
                 self.pending_prompts.push(pending);
             } else {
-                self.send_prompt(pending.connection, pending.prompt, pending.steer);
+                self.send_prompt(
+                    pending.connection,
+                    pending.prompt,
+                    pending.steer,
+                    pending.message_id,
+                );
             }
         }
     }
@@ -242,6 +257,7 @@ impl Server {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
         steer: Option<u64>,
+        message_id: Option<u64>,
     ) {
         let attachments = match connection {
             ConnectionId::Thread(thread_id) => Some(self.attachments_for_thread(thread_id)),
@@ -288,7 +304,7 @@ impl Server {
                 server
                     .update_thread(connection, |thread| match steer {
                         Some(id) => thread.steer_message(id, parts),
-                        None => thread.send_after_turn(parts),
+                        None => thread.send_after_turn_as(parts, message_id),
                     })
                     .log_err();
             },

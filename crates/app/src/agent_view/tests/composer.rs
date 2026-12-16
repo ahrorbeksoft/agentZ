@@ -395,6 +395,7 @@ fn messages_typed_while_the_agent_works_queue_on_the_server(cx: &mut TestAppCont
             vec![QueuedMessage {
                 id: 1,
                 prompt: PromptPart::text("Then the docs"),
+                message_id: None,
             }],
             false,
             cx,
@@ -418,10 +419,12 @@ fn enter_in_an_empty_composer_steers_the_next_queued_message(cx: &mut TestAppCon
                     QueuedMessage {
                         id: 3,
                         prompt: PromptPart::text("Then the docs"),
+                        message_id: None,
                     },
                     QueuedMessage {
                         id: 4,
                         prompt: PromptPart::text("And the changelog"),
+                        message_id: None,
                     },
                 ],
                 steering,
@@ -473,6 +476,7 @@ fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAp
             vec![QueuedMessage {
                 id: 3,
                 prompt: PromptPart::text("Use tabs"),
+                message_id: None,
             }],
             cx,
         );
@@ -500,7 +504,9 @@ fn a_steered_message_stays_in_the_queue_until_the_agent_takes_it(cx: &mut TestAp
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("steering-message-0").is_none());
-    assert!(cx.debug_bounds("queued-messages").is_none());
+    // The test's server isn't connected, so the queued message didn't get through: it stays,
+    // to send again.
+    assert!(cx.debug_bounds("queued-delivery-not-sent-0").is_some());
 }
 
 /// The queue shows what the server keeps. Editing a message keeps its place in the queue
@@ -525,6 +531,7 @@ fn editing_a_queued_message_brings_back_its_chips(cx: &mut TestAppContext) {
             vec![QueuedMessage {
                 id: 7,
                 prompt: prompt.clone(),
+                message_id: None,
             }],
             false,
             cx,

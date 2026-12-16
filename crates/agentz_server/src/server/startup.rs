@@ -194,6 +194,7 @@ impl Server {
             pending_session_choices: HashMap::default(),
             pending_tool_calls: Vec::new(),
             pending_prompts: Vec::new(),
+            message_ids: Default::default(),
             pending_mention_reads: Vec::new(),
             workspace_setups: HashMap::default(),
             branches_to_name: HashMap::default(),

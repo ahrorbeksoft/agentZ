@@ -42,6 +42,7 @@ async fn a_streamed_turn_goes_in_few_frames() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("command-stream 200"),
+            message_id: None,
         })
         .await;
     client
@@ -79,6 +80,7 @@ async fn a_permission_request_comes_after_the_text_before_it() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("command-stream 60 permission"),
+            message_id: None,
         })
         .await;
     client

@@ -529,6 +529,7 @@ impl Server {
                     .collect::<Vec<_>>();
                 for thread_id in &threads {
                     self.queues.remove(*thread_id);
+                    self.message_ids.forget_thread(*thread_id);
                 }
                 self.delete_attachments(threads.clone());
                 self.delete_checkpoints(threads);
@@ -668,7 +669,11 @@ impl Server {
                 Ok(Response::Ok)
             }
 
-            Request::Prompt { connection, prompt } => self.prompt(connection, prompt, None),
+            Request::Prompt {
+                connection,
+                prompt,
+                message_id,
+            } => self.user_prompt(connection, prompt, message_id, false),
             Request::Cancel(connection) => {
                 let is_subagent = match connection {
                     ConnectionId::Thread(thread_id) => {

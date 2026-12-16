@@ -15,6 +15,7 @@ fn the_composers_keys_are_in_the_command_palette(cx: &mut TestAppContext) {
             vec![QueuedMessage {
                 id: 3,
                 prompt: PromptPart::text("Then the docs"),
+                message_id: None,
             }],
             false,
             cx,
@@ -62,10 +63,12 @@ fn up_in_an_empty_composer_edits_the_last_queued_message(cx: &mut TestAppContext
                 QueuedMessage {
                     id: 3,
                     prompt: PromptPart::text("Then the docs"),
+                    message_id: None,
                 },
                 QueuedMessage {
                     id: 4,
                     prompt: PromptPart::text("And the changelog"),
+                    message_id: None,
                 },
             ],
             false,
@@ -280,10 +283,12 @@ fn zeds_queue_keys_send_edit_and_clear(cx: &mut TestAppContext) {
                 QueuedMessage {
                     id: 3,
                     prompt: PromptPart::text("Then the docs"),
+                    message_id: None,
                 },
                 QueuedMessage {
                     id: 4,
                     prompt: PromptPart::text("And the changelog"),
+                    message_id: None,
                 },
             ],
             false,

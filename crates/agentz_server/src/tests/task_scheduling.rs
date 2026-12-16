@@ -402,6 +402,7 @@ async fn stopping_a_parent_with_its_subthreads_stops_them_all() {
             .ok(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("running"),
+                message_id: None,
             })
             .await;
         client

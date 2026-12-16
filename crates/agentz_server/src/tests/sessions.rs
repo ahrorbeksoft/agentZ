@@ -36,6 +36,7 @@ async fn forks_the_agents_session_from_the_last_reply() {
             .ok(Request::Prompt {
                 connection: source,
                 prompt: PromptPart::text(prompt),
+                message_id: None,
             })
             .await;
         client
@@ -104,6 +105,7 @@ async fn forks_the_agents_session_from_the_last_reply() {
         .ok(Request::Prompt {
             connection: fork,
             prompt: PromptPart::text("recall"),
+            message_id: None,
         })
         .await;
     client
@@ -143,6 +145,7 @@ async fn forks_the_agents_session_from_the_last_reply() {
         .ok(Request::Prompt {
             connection: early,
             prompt: PromptPart::text("try another way"),
+            message_id: None,
         })
         .await;
     client
@@ -175,6 +178,7 @@ async fn forks_a_thread_from_a_reply_and_merges_it_back() {
             .ok(Request::Prompt {
                 connection: source,
                 prompt: PromptPart::text(prompt),
+                message_id: None,
             })
             .await;
         client
@@ -263,6 +267,7 @@ async fn forks_a_thread_from_a_reply_and_merges_it_back() {
         .ok(Request::Prompt {
             connection: fork,
             prompt: PromptPart::text("try another way"),
+            message_id: None,
         })
         .await;
     client
@@ -293,6 +298,7 @@ async fn forks_a_thread_from_a_reply_and_merges_it_back() {
         .ok(Request::Prompt {
             connection: source,
             prompt: PromptPart::text("keep it"),
+            message_id: None,
         })
         .await;
     client

@@ -41,6 +41,7 @@ async fn a_kept_thread_stops_its_agent_and_catches_up_when_shown_again() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -159,6 +160,7 @@ async fn switching_the_account_keeps_the_clients_conversation() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("build the page"),
+            message_id: None,
         })
         .await;
     client

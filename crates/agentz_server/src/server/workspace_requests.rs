@@ -793,6 +793,7 @@ impl Server {
                 ConnectionId::Thread(subchat),
                 vec![PromptPart::Text(prompt)],
                 None,
+                None,
             )?;
         }
         Ok(subchat)

@@ -539,6 +539,7 @@ async fn a_turn_the_restart_cut_short_continues() {
         .request(Request::Prompt {
             connection: thread,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await
         .expect("prompts");

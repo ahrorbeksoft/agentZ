@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgentUpdate, AuthStatus, BackgroundTask, ConnectionStatus, ContextUsage, EditMark, Elicitation,
-    ElidedBody, Entry, FailedMessage, HandoffMark, KeyedPlan, LostHistory, MadeSkill, ModelChoice,
-    PendingHandoff, PermissionRequest, PlanItem, QueuedMessage, SecretRequest, SessionNotice,
-    SessionRestore, SetupCard, TextEdit, TextsEdit, ThreadState, ThreadView, ToolCall,
-    TurnModelChange, TurnTime,
+    ElidedBody, Entry, FailedMessage, HandoffMark, KeyedPlan, LostHistory, MadeSkill, MessageMark,
+    ModelChoice, PendingHandoff, PermissionRequest, PlanItem, QueuedMessage, SecretRequest,
+    SessionNotice, SessionRestore, SetupCard, TextEdit, TextsEdit, ThreadState, ThreadView,
+    ToolCall, TurnModelChange, TurnTime,
 };
 use crate::agents::AgentCommand;
 use projects::ThreadCreator;
@@ -123,8 +123,8 @@ impl<T: Clone + PartialEq> ListChange<T> {
 }
 
 /// Lists every field of [`ThreadState`], `value` ones sent whole (`boxed` in a box, for a
-/// large one), `list` ones as a [`ListChange`] of their items, and makes [`StateChange`] of
-/// them.
+/// large one), `list` ones as a [`ListChange`] of their items (`turns` of those a copy holds,
+/// from `turns_from`), and makes [`StateChange`] of them.
 macro_rules! state_changes {
     ($($kind:ident $variant:ident $field:ident: $type:ty,)*) => {
         /// One field of a [`ThreadState`] that changed, with its new value.
@@ -136,13 +136,23 @@ macro_rules! state_changes {
         impl ThreadState {
             /// The fields that changed since `previous`.
             pub fn changes_since(&self, previous: &ThreadState) -> Vec<StateChange> {
+                self.changes_since_held(previous, 0)
+            }
+
+            /// The fields that changed since `previous`, a copy that holds the finished turns
+            /// from `turns_from` on ([`ThreadView::held_turns_from`]).
+            pub fn changes_since_held(
+                &self,
+                previous: &ThreadState,
+                turns_from: usize,
+            ) -> Vec<StateChange> {
                 // Every field is named, so one added to the state can't be left out here.
                 let ThreadState { $($field),* } = self;
                 let mut changes = Vec::new();
                 $(
-                    if *$field != previous.$field {
+                    if state_changes!(@differs $kind $field, previous.$field, turns_from) {
                         changes.push(StateChange::$variant(
-                            state_changes!(@change $kind $field, &previous.$field),
+                            state_changes!(@change $kind $field, &previous.$field, turns_from),
                         ));
                     }
                 )*
@@ -160,12 +170,24 @@ macro_rules! state_changes {
     };
     (@type value $type:ty) => { $type };
     (@type list $type:ty) => { ListChange<$type> };
+    (@type turns $type:ty) => { ListChange<$type> };
     (@type boxed $type:ty) => { Box<$type> };
-    (@change value $field:ident, $previous:expr) => { $field.clone() };
-    (@change list $field:ident, $previous:expr) => { ListChange::between($previous, $field) };
-    (@change boxed $field:ident, $previous:expr) => { Box::new($field.clone()) };
+    // The finished turns a copy holds are those from `$from` on.
+    (@differs turns $field:ident, $previous:expr, $from:expr) => {
+        $field[$from.min($field.len())..] != $previous[..]
+    };
+    (@differs $kind:ident $field:ident, $previous:expr, $from:expr) => { *$field != $previous };
+    (@change value $field:ident, $previous:expr, $from:expr) => { $field.clone() };
+    (@change list $field:ident, $previous:expr, $from:expr) => {
+        ListChange::between($previous, $field)
+    };
+    (@change turns $field:ident, $previous:expr, $from:expr) => {
+        ListChange::between($previous, &$field[$from.min($field.len())..])
+    };
+    (@change boxed $field:ident, $previous:expr, $from:expr) => { Box::new($field.clone()) };
     (@apply value $target:expr, $value:ident) => { $target = $value };
     (@apply list $target:expr, $value:ident) => { $value.apply(&mut $target) };
+    (@apply turns $target:expr, $value:ident) => { $value.apply(&mut $target) };
     (@apply boxed $target:expr, $value:ident) => { $target = *$value };
 }
 
@@ -208,7 +230,7 @@ state_changes! {
     value TurnStartedEntries turn_started_entries: usize,
     value TurnStartedOn turn_started_on: Option<ModelChoice>,
     list TurnModelChanges turn_model_changes: TurnModelChange,
-    list FinishedTurns finished_turns: TurnTime,
+    turns FinishedTurns finished_turns: TurnTime,
     value LastStopReason last_stop_reason: Option<acp::StopReason>,
     value TurnError turn_error: Option<SharedString>,
     value VerificationUrl verification_url: Option<SharedString>,
@@ -222,6 +244,7 @@ state_changes! {
     list SentTimes sent_times: (usize, SystemTime),
     list QueuedMessages queued_messages: QueuedMessage,
     value SteeringQueued steering_queued: bool,
+    list MessageMarks message_marks: MessageMark,
     list SteeringMessages steering_messages: QueuedMessage,
     list BackgroundTasks background_tasks: BackgroundTask,
     value WorkspaceSetup workspace_setup: Option<crate::workspace::WorkspaceSetup>,
@@ -316,20 +339,22 @@ impl ThreadView {
     /// Like [`Self::changes_since`], for a view whose entries before `from` are known to be as
     /// they were, so a long conversation isn't compared whole on every update.
     pub fn changes_since_from(&self, previous: &ThreadView, from: usize) -> Option<ThreadUpdate> {
-        let update = self.changes_shown(previous, from, |_, entry, _| Some(Cow::Borrowed(entry)));
+        let update =
+            self.changes_shown(previous, from, 0, |_, entry, _| Some(Cow::Borrowed(entry)));
         (!update.is_empty(previous.entries.len())).then_some(update)
     }
 
     /// The changes since `previous` of each entry as `shown` gives it to the copy that holds
     /// `previous` (given the entry and what the copy holds of it), or of none where it gives
-    /// `None`.
+    /// `None`. The copy holds the finished turns from `turns_from` on.
     pub(super) fn changes_shown<'a>(
         &'a self,
         previous: &ThreadView,
         from: usize,
+        turns_from: usize,
         mut shown: impl FnMut(usize, &'a Entry, Option<&Entry>) -> Option<Cow<'a, Entry>>,
     ) -> ThreadUpdate {
-        let state = self.state.changes_since(&previous.state);
+        let state = self.state.changes_since_held(&previous.state, turns_from);
         let mut entries = Vec::new();
         let mut appended = Vec::new();
         let mut tool_calls = Vec::new();

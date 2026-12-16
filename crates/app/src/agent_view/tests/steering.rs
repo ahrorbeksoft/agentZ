@@ -42,6 +42,7 @@ fn enter_queues_then_enter_again_steers(cx: &mut TestAppContext) {
             vec![QueuedMessage {
                 id: 7,
                 prompt: PromptPart::text("Use tabs"),
+                message_id: None,
             }],
             false,
             cx,
@@ -72,6 +73,7 @@ fn editing_a_queued_message_updates_it_in_place(cx: &mut TestAppContext) {
             vec![QueuedMessage {
                 id: 7,
                 prompt: PromptPart::text("Then the docs"),
+                message_id: None,
             }],
             false,
             cx,
@@ -120,6 +122,7 @@ fn escape_leaves_a_queued_messages_edit(cx: &mut TestAppContext) {
             vec![QueuedMessage {
                 id: 7,
                 prompt: PromptPart::text("Then the docs"),
+                message_id: None,
             }],
             false,
             cx,
@@ -158,6 +161,7 @@ fn an_edit_of_a_message_gone_from_the_queue_sends_normally(cx: &mut TestAppConte
             vec![QueuedMessage {
                 id: 7,
                 prompt: PromptPart::text("Then the docs"),
+                message_id: None,
             }],
             false,
             cx,

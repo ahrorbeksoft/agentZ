@@ -30,6 +30,7 @@ mod checkout_pickers;
 mod composer;
 mod conversation;
 mod delegation;
+mod delivery;
 mod dictation;
 mod drafts;
 mod entries;

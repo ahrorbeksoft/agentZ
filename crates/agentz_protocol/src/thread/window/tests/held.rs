@@ -46,7 +46,8 @@ impl Copies {
     }
 
     fn fetch_page(&mut self, view: &ThreadView, before: usize, from: Option<usize>) -> EntryPage {
-        let page = view.page_before(before, from);
+        let mut page = view.page_before(before, from);
+        page.turns = view.turns_before_held(&self.server.0, page.start);
         let (held, bodies) = &mut self.server;
         hold_page(held, bodies, &page);
         let (held, bodies) = &mut self.client;
@@ -238,4 +239,112 @@ fn shortening_drops_what_was_left_out() {
         .push(Entry::AgentMessage("Something else".into()));
     copies.send(&view);
     assert_eq!(copies.client.0, view);
+}
+
+/// A command started after the thread was opened is sent as a window would send it: held by
+/// its preview while it runs, even while it's short, so its long output never goes whole.
+/// One that ends short is held whole.
+#[test]
+fn a_call_added_after_opening_is_cut_short() {
+    let mut view = ThreadView {
+        state: ThreadState::default(),
+        entries: vec![Entry::UserMessage("build it".into())],
+    };
+    let mut copies = Copies::open(&view);
+    let mut call = running_command(0);
+    call.text = vec!["```\n".into()];
+    call.sent.clear();
+    view.entries.push(Entry::ToolCall(call));
+    copies.send(&view);
+    let held = copies.client.1.get(&1).expect("held by its preview");
+    assert!(held.complete, "nothing left out yet");
+    let chunk = "Compiling another crate with a long name\n";
+    let mut largest = 0;
+    for _ in 0..200 {
+        call_at_mut(&mut view, 1).text[0].push_str(chunk);
+        largest = largest.max(copies.send(&view));
+    }
+    assert!(largest < 1024, "{largest} bytes for a chunk");
+    assert!(!copies.client.1[&1].complete, "cut short once long");
+    assert_eq!(
+        copies.client.0.entries[1],
+        preview_entry(1, &view.entries[1]).0
+    );
+    copies.fetch_calls(&view, &[1]);
+    assert_eq!(copies.client.0, view);
+
+    let mut short = command("ls", 100);
+    short.sent.clear();
+    short.status = acp::ToolCallStatus::Completed;
+    view.entries.push(Entry::ToolCall(short));
+    copies.send(&view);
+    assert!(
+        !copies.client.1.contains_key(&2),
+        "a short ended call goes whole"
+    );
+    assert_eq!(copies.client.0, view);
+}
+
+/// A window sends only the finished turns its entries need, a page brings those before them,
+/// and a turn that ends after goes as one more, not the list again.
+#[test]
+fn finished_turns_go_with_the_entries_that_need_them() {
+    let mut view = long_thread(60, 3, 100);
+    let mut start = 0;
+    for (index, entry) in view.entries.iter().enumerate() {
+        if matches!(entry, Entry::UserMessage(_)) && index > 0 {
+            view.state.finished_turns.push(turn(start, index));
+            start = index;
+        }
+    }
+    let all_turns = view.state.finished_turns.len();
+    let mut copies = Copies::open(&view);
+    let first_loaded = copies
+        .client
+        .0
+        .entries
+        .iter()
+        .position(|entry| *entry != Entry::Unloaded)
+        .expect("a window");
+    let held = &copies.client.0.state.finished_turns;
+    assert!(
+        held.len() < all_turns / 4,
+        "{} of {all_turns} turns",
+        held.len()
+    );
+    assert!(held.iter().all(|turn| turn.entries_end > first_loaded));
+
+    let end = view.entries.len();
+    view.entries.push(Entry::UserMessage("one more".into()));
+    view.entries.push(Entry::AgentMessage("Done.".into()));
+    view.state.finished_turns.push(turn(end, end + 2));
+    let bytes = copies.send(&view);
+    assert!(bytes < 400, "{bytes} bytes for a turn's end");
+
+    copies.fetch_page(&view, first_loaded, Some(0));
+    assert_eq!(
+        copies.client.0.state.finished_turns,
+        view.state.finished_turns
+    );
+    view.state
+        .finished_turns
+        .last_mut()
+        .expect("a turn")
+        .duration = std::time::Duration::from_secs(9);
+    copies.send(&view);
+    assert_eq!(copies.client.0.state, view.state);
+}
+
+fn turn(start: usize, end: usize) -> crate::thread::TurnTime {
+    crate::thread::TurnTime {
+        entries_start: start,
+        entries_end: end,
+        duration: std::time::Duration::from_secs(3),
+        agent: None,
+        model: Some("opus".into()),
+        effort: None,
+        model_changes: Vec::new(),
+        outcome: Default::default(),
+        ended_at: None,
+    }
 }

@@ -169,6 +169,10 @@ impl AgentView {
             return false;
         };
         let id = next.id;
+        // One this app queued is with the server in a moment; it steers once there.
+        if thread.pending_queued(id).is_some() {
+            return false;
+        }
         self.list_state.scroll_to_end();
         self.thread
             .update(cx, |thread, cx| thread.steer_queued_message(id, cx));

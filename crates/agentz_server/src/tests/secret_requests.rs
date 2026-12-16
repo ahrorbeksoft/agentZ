@@ -40,6 +40,7 @@ async fn prompt(client: &mut TestClient, connection: ConnectionId, text: &str) {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(text),
+            message_id: None,
         })
         .await;
 }

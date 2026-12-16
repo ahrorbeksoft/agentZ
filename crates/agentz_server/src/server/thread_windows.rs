@@ -146,7 +146,14 @@ impl Server {
         before: usize,
         from: Option<usize>,
     ) -> Result<Response> {
-        let page = self.open_view(connection)?.page_before(before, from);
+        let view = self.open_view(connection)?;
+        let mut page = view.page_before(before, from);
+        let held_turns = self
+            .clients
+            .get(&client)
+            .and_then(|subscriber| subscriber.threads.get(&connection))
+            .map(|held| view.turns_before_held(held, page.start));
+        page.turns = held_turns.unwrap_or_default();
         let subscriber = self.client(client)?;
         if let Some(held) = subscriber.threads.get_mut(&connection) {
             hold_page(

@@ -317,9 +317,14 @@ pub enum Request {
         push: bool,
     },
 
+    /// Sends a message, or queues it while the agent works. `message_id` is the client's own
+    /// id for it, so a message sent again after its answer was lost goes once
+    /// ([`thread::MessageMark`]).
     Prompt {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
+        #[serde(default)]
+        message_id: Option<u64>,
     },
     Cancel(ConnectionId),
     /// Stops the thread's turn, as [`Request::Cancel`] does, and every subthread it delegated
@@ -330,6 +335,9 @@ pub enum Request {
     QueueMessage {
         connection: ConnectionId,
         prompt: Vec<PromptPart>,
+        /// As [`Request::Prompt`]'s.
+        #[serde(default)]
+        message_id: Option<u64>,
     },
     /// Takes a message out of the queue, unsent: to delete it.
     RemoveQueuedMessage {

@@ -10,9 +10,11 @@ mod preview;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, ThreadState, ThreadView, ToolCall, without_handoff};
+use super::{Entry, ThreadState, ThreadView, ToolCall, TurnTime, without_handoff};
 
-pub use held::{HeldBodies, hold_bodies, hold_calls, hold_page, hold_update, hold_window};
+pub use held::{
+    HeldBodies, hold_bodies, hold_calls, hold_page, hold_page_turns, hold_update, hold_window,
+};
 pub use preview::{INLINE_BODY_BYTES, preview_entry};
 
 /// A window or a page reaches back at most this far, or [`WINDOW_BYTES`], whichever comes
@@ -49,6 +51,10 @@ pub struct EntryPage {
     /// The tool calls among them whose bodies were left out, in order.
     #[serde(default)]
     pub elided: Vec<ElidedBody>,
+    /// The finished turns its entries need that the client doesn't hold yet
+    /// ([`ThreadView::turns_before_held`]): they go before those it holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<TurnTime>,
 }
 
 /// What was left out of a tool call's body ([`preview_entry`]).
@@ -101,8 +107,13 @@ impl ThreadView {
                 start = start.min(index);
             }
         }
+        // The turns before the page are left out: a long thread's are most of its state.
+        let mut state = self.state.clone();
+        state
+            .finished_turns
+            .drain(..turns_from(&state.finished_turns, start));
         ThreadWindow {
-            state: self.state.clone(),
+            state,
             entry_count: count,
             page: self.page(start, count),
             outline: self.outline(start),
@@ -132,9 +143,10 @@ impl ThreadView {
             start,
             entries: Vec::with_capacity(end - start),
             elided: Vec::new(),
+            turns: Vec::new(),
         };
         for (index, entry) in self.entries[start..end].iter().enumerate() {
-            let (entry, elided) = self.shown_entry(start + index, entry);
+            let (entry, elided) = self.held_entry(start + index, entry);
             page.entries.push(entry);
             page.elided.extend(elided);
         }
@@ -203,6 +215,12 @@ fn page_start(entries: &[Entry], end: usize) -> usize {
         }
     }
     if turn_start == 0 { 0 } else { start }
+}
+
+/// The first of `turns` a copy whose entries are fetched from `first_loaded` holds: those
+/// that end after it, which its entries' turn records and rows need.
+fn turns_from(turns: &[TurnTime], first_loaded: usize) -> usize {
+    turns.partition_point(|turn| turn.entries_end <= first_loaded)
 }
 
 /// The start of `text`, at most `limit` bytes of it, ending at a character's boundary.

@@ -89,6 +89,7 @@ async fn a_running_turn_is_continued_after_a_restart() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -191,6 +192,7 @@ async fn turns_waiting_on_the_user_or_with_the_setting_off_are_not_continued() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("permission"),
+            message_id: None,
         })
         .await;
     client
@@ -217,6 +219,7 @@ async fn turns_waiting_on_the_user_or_with_the_setting_off_are_not_continued() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -269,6 +272,7 @@ async fn guards_keep_threads_from_going_on_by_themselves() {
             .ok(Request::Prompt {
                 connection: ConnectionId::Thread(thread_id),
                 prompt: PromptPart::text("hello"),
+                message_id: None,
             })
             .await;
         threads.push(thread_id);
@@ -409,6 +413,7 @@ async fn background_work_the_restart_stopped_is_named() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("background-task 30"),
+            message_id: None,
         })
         .await;
     client
@@ -452,6 +457,7 @@ async fn start_running(client: &mut TestClient, connection: ConnectionId) {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -496,6 +502,7 @@ async fn a_continued_turn_runs_on_the_threads_settings() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("settings"),
+            message_id: None,
         })
         .await;
     client
@@ -611,6 +618,7 @@ async fn a_thread_reads_as_markdown_with_its_agent_running_or_not() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello there"),
+            message_id: None,
         })
         .await;
     client

@@ -440,6 +440,7 @@ impl Server {
             self.transcript_saver.remove(*thread_id);
             self.saved_transcripts.remove(thread_id);
             self.queues.remove(*thread_id);
+            self.message_ids.forget_thread(*thread_id);
         }
         self.delete_agent_sessions(&threads);
         self.delete_attachments(threads.clone());

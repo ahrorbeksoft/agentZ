@@ -13,6 +13,7 @@ use ui::{CommonAnimationExt as _, Disclosure, ScrollAxes, Tooltip, prelude::*};
 use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
 use crate::markdown_text::markdown_text;
+use crate::thread_entity::Delivery;
 use crate::thread_find::FindTarget;
 
 use super::find::found_text;
@@ -260,10 +261,23 @@ impl AgentView {
                     .into_any_element(),
             );
         }
+        let pending: Vec<Option<(u64, Option<Delivery>)>> = {
+            let thread = self.thread.read(cx);
+            messages
+                .iter()
+                .map(|message| {
+                    thread
+                        .pending_queued(message.id)
+                        .map(|pending| (pending.id, pending.delivery()))
+                })
+                .collect()
+        };
         for (index, message) in messages.iter().enumerate() {
             let row = steering_messages.len() + index;
             let is_next = index == 0;
             let id = message.id;
+            // This app's, which the server doesn't show yet: nothing to do with it but wait.
+            let pending = pending[index];
             let text = self.prompt_text(&message.prompt, cx);
             let images = message_images(row, message);
             rows.push(
@@ -317,7 +331,17 @@ impl AgentView {
                                 ),
                         )
                     })
-                    .when(editing != Some(id), |this| {
+                    .when_some(pending, |this, (pending_id, delivery)| {
+                        this.children(delivery.map(|delivery| {
+                            self.render_delivery_label(
+                                delivery,
+                                Some(pending_id),
+                                ("queued-delivery", index),
+                                cx,
+                            )
+                        }))
+                    })
+                    .when(editing != Some(id) && pending.is_none(), |this| {
                         this.child(
                             h_flex()
                                 .when(!is_next, |this| this.visible_on_hover("queue-entry"))
@@ -444,12 +468,13 @@ impl AgentView {
 
     /// The message next in the queue, which Zed's queue keys act on.
     fn first_queued_message(&self, cx: &App) -> Option<u64> {
-        self.thread
-            .read(cx)
+        let thread = self.thread.read(cx);
+        thread
             .state
             .queued_messages
             .first()
             .map(|message| message.id)
+            .filter(|id| thread.pending_queued(*id).is_none())
     }
 
     /// Zed's SendNextQueuedMessage: the queue's Send Now on its next message.

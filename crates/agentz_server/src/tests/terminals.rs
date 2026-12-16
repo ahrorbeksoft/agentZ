@@ -17,6 +17,7 @@ async fn agents_run_commands_in_server_terminals() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("terminal printf 'built %s\\n' \"$PAGER-$GIT_PAGER\"; exit 4"),
+            message_id: None,
         })
         .await;
     client

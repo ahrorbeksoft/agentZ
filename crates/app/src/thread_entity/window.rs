@@ -7,7 +7,7 @@
 
 use agentz_protocol::thread::{
     ElidedBody, Entry, EntryPage, HeldBodies, ThreadUpdate, ThreadView, ThreadWindow, ToolCall,
-    TurnOutline, hold_bodies, hold_calls, hold_page,
+    TurnOutline, hold_bodies, hold_calls, hold_page, hold_page_turns,
 };
 use agentz_protocol::{Request, Response};
 use collections::HashSet;
@@ -164,6 +164,8 @@ impl AgentThread {
             || end > self.view.entries.len()
         {
             log::info!("dropped a page of entries the thread changed under");
+            // The server's copy holds its turns all the same.
+            hold_page_turns(&mut self.view, &page);
             return 0..0;
         }
         hold_page(&mut self.view, &mut self.held.elided, &page);

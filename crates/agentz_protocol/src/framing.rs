@@ -194,6 +194,7 @@ mod tests {
             request: Request::Prompt {
                 connection: ConnectionId::Thread(ThreadId(3)),
                 prompt: PromptPart::text("hello"),
+                message_id: None,
             },
         };
         write_message(&mut client, &hello).await.expect("write");

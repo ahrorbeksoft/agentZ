@@ -255,6 +255,7 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
         thread.show_steering(agentz_protocol::thread::QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("running"),
+            message_id: None,
         });
         thread.steer(1, "running".into());
     });
@@ -270,6 +271,7 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
         thread.show_steering(agentz_protocol::thread::QueuedMessage {
             id: 2,
             prompt: agentz_protocol::PromptPart::text("hello"),
+            message_id: None,
         });
         thread.steer(2, "hello".into());
     });

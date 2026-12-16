@@ -311,6 +311,7 @@ impl Server {
         self.queue_request(Request::QueueMessage {
             connection: ConnectionId::Thread(thread_id),
             prompt,
+            message_id: None,
         })
         .map_err(|error| format!("{error:#}"))?;
         self.artifacts

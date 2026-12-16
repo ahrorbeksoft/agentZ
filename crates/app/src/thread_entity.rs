@@ -16,7 +16,12 @@ use projects::ThreadId;
 
 use crate::server_client::ServerClient;
 
+mod pending;
 mod window;
+
+pub use pending::Delivery;
+#[cfg(test)]
+pub(crate) use pending::SENDING_AFTER;
 
 pub struct AgentThread {
     /// The server of the thread's machine.
@@ -29,6 +34,8 @@ pub struct AgentThread {
     view: ThreadView,
     /// What of a long thread's conversation is held here ([`window`]).
     held: window::Held,
+    /// The messages this app sent that the thread doesn't show yet ([`pending`]).
+    local: pending::Local,
     /// A revision for each entry, raised when it changes, so views redo only what changed.
     entry_revisions: Vec<u64>,
     next_revision: u64,
@@ -88,6 +95,7 @@ impl AgentThread {
                 entries: Vec::new(),
             },
             held: window::Held::default(),
+            local: pending::Local::default(),
             entry_revisions: Vec::new(),
             next_revision: 0,
             config_revision: 0,
@@ -252,6 +260,7 @@ impl AgentThread {
                     // Subscribing again (the server came back, or a kept thread is shown
                     // again), the entries that didn't change keep their revisions, so views
                     // don't build them again.
+                    this.strip_local();
                     let previous = this.take_window(window, cx);
                     if previous.config_options() != this.view.config_options()
                         || previous.modes() != this.view.modes()
@@ -268,9 +277,11 @@ impl AgentThread {
                     for index in changed {
                         this.note_changed(index..index + 1);
                     }
-                    for update in this.queued_updates.take().unwrap_or_default() {
-                        this.apply(update);
+                    let queued = this.queued_updates.take().unwrap_or_default();
+                    for update in queued {
+                        this.apply_server_update(update);
                     }
+                    this.place_local();
                     cx.notify();
                 }
                 Ok(response) => this.fail(format!("unexpected response: {response:?}"), cx),
@@ -316,6 +327,13 @@ impl AgentThread {
     }
 
     fn apply(&mut self, update: ThreadUpdate) {
+        self.strip_local();
+        self.apply_server_update(update);
+        self.place_local();
+    }
+
+    /// Applies an update to the thread as the server sent it, this app's own taken out.
+    fn apply_server_update(&mut self, update: ThreadUpdate) {
         let shortened = self.hold_update(&update);
         // The server sends a field only when it changed.
         if update.changes_settings() {
@@ -424,6 +442,7 @@ impl AgentThread {
         cx: &mut Context<Self>,
     ) {
         self.view.entries = entries;
+        self.local.server_entries = self.view.entries.len();
         self.held = window::Held::default();
         self.entry_revisions.clear();
         self.note_changed(0..self.view.entries.len());
@@ -438,6 +457,7 @@ impl AgentThread {
         cx: &mut Context<Self>,
     ) {
         self.view.entries.push(entry);
+        self.local.server_entries = self.view.entries.len();
         let index = self.view.entries.len() - 1;
         self.note_changed(index..index + 1);
         cx.notify();
@@ -763,10 +783,6 @@ impl AgentThread {
         )
     }
 
-    pub fn send(&mut self, prompt: Vec<agentz_protocol::PromptPart>, cx: &mut Context<Self>) {
-        self.request(|connection| Request::Prompt { connection, prompt }, cx)
-    }
-
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.request(Request::Cancel, cx)
     }
@@ -775,19 +791,6 @@ impl AgentThread {
     /// ones included.
     pub fn cancel_with_subthreads(&mut self, cx: &mut Context<Self>) {
         self.request(Request::CancelWithSubthreads, cx)
-    }
-
-    /// Adds the message to the queue the server keeps for the thread
-    /// ([`ThreadState::queued_messages`]).
-    pub fn queue_message(
-        &mut self,
-        prompt: Vec<agentz_protocol::PromptPart>,
-        cx: &mut Context<Self>,
-    ) {
-        self.request(
-            |connection| Request::QueueMessage { connection, prompt },
-            cx,
-        )
     }
 
     pub fn remove_queued_message(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -810,13 +813,6 @@ impl AgentThread {
                 id,
                 prompt,
             },
-            cx,
-        )
-    }
-
-    pub fn steer_queued_message(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.request(
-            |connection| Request::SteerQueuedMessage { connection, id },
             cx,
         )
     }

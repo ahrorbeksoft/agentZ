@@ -217,6 +217,7 @@ async fn titles_threads_once_their_first_turn_ends() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("slow"),
+            message_id: None,
         })
         .await;
     client
@@ -226,6 +227,7 @@ async fn titles_threads_once_their_first_turn_ends() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("and then this"),
+            message_id: None,
         })
         .await;
     client

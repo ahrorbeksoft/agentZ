@@ -18,6 +18,7 @@ mod hand_off;
 mod inbox;
 mod instructions;
 mod logins;
+mod message_marks;
 mod message_parts;
 mod modes;
 mod own_work;
@@ -331,6 +332,8 @@ struct AfterTurn {
     /// The notice of ended tasks it is ([`AgentThread::send_task_notice`]), marked as one once
     /// the agent has it.
     notice: Option<TaskNotice>,
+    /// The id its client gave it ([`ThreadState::message_marks`]).
+    message_id: Option<u64>,
 }
 
 /// Who a notice of ended tasks is from, and the tasks it announces

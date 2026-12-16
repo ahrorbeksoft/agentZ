@@ -169,6 +169,7 @@ async fn steering_waits_for_a_running_tool_calls_step() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -220,6 +221,7 @@ async fn send_now_cancels_the_turn_and_sends_first() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -290,6 +292,7 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
         [QueuedMessage {
             id,
             prompt: PromptPart::text("later"),
+            message_id: None,
         }]
     );
     let shown_until = tokio::time::timeout(
@@ -336,6 +339,7 @@ async fn steer_reaches_a_v2_agent_while_its_command_runs() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client
@@ -472,6 +476,7 @@ async fn thread_send_steers_in_auto_mode_and_queues_in_queue_mode() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("running"),
+            message_id: None,
         })
         .await;
     client

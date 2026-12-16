@@ -295,6 +295,7 @@ async fn an_accounts_agent_login_check_and_usage_reads_take_its_route() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("connect api.anthropic.com"),
+            message_id: None,
         })
         .await;
     let message = unreachable_message("This Mac");

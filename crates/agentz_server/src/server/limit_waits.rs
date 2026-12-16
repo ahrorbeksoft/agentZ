@@ -187,6 +187,7 @@ impl Server {
         self.queue_request(Request::QueueMessage {
             connection: ConnectionId::Thread(thread_id),
             prompt: PromptPart::text(CONTINUE_MESSAGE),
+            message_id: None,
         })
         .context("continuing at the reset")
         .log_err();

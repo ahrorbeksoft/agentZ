@@ -607,7 +607,12 @@ pub(super) mod tests {
         assert_eq!(shared(cx).title_generation, Some(devbox_titles));
         assert!(cx.debug_bounds("set-on-title-provider").is_none());
         // Shared isn't a machine's own: This Mac takes it once its session has arrived.
-        assert!(local.read_with(cx, |client, _| client.sent_for_test().is_empty()));
+        assert!(local.read_with(cx, |client, _| {
+            !client
+                .sent_for_test()
+                .iter()
+                .any(|request| matches!(request, agentz_protocol::Request::SetTitleGeneration(_)))
+        }));
 
         click("title-provider", cx);
         click("MENU_ITEM-Codex", cx);

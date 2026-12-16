@@ -130,6 +130,7 @@ async fn keeps_the_machine_awake_while_agents_work() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("slow"),
+            message_id: None,
         })
         .await;
     eventually("it's held", || {
@@ -149,6 +150,7 @@ async fn keeps_the_machine_awake_while_agents_work() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("permission"),
+            message_id: None,
         })
         .await;
     client

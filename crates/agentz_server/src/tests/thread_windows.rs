@@ -48,6 +48,7 @@ async fn a_long_thread_opens_on_a_window() {
             .ok(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("big-tool-calls 60 20000"),
+                message_id: None,
             })
             .await;
         client
@@ -163,6 +164,7 @@ async fn an_idle_thread_answers_once_with_its_conversation() {
             .ok(Request::Prompt {
                 connection,
                 prompt: PromptPart::text(prompt),
+                message_id: None,
             })
             .await;
         client
@@ -247,6 +249,7 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("command-stream 1500"),
+            message_id: None,
         })
         .await;
     client
@@ -254,6 +257,7 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
         .await;
 
     let mut other = server.connect().await;
+    other.whole_bodies = false;
     let window = window(&mut other, connection).await;
     let (index, _) = command_output(&window.clone().into_view());
     assert!(

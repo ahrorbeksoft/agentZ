@@ -21,6 +21,7 @@ async fn prompts_a_thread_and_names_it() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello there"),
+            message_id: None,
         })
         .await;
     client
@@ -63,6 +64,7 @@ async fn prompts_a_thread_and_names_it() {
         .request(Request::Prompt {
             connection,
             prompt: PromptPart::text("again"),
+            message_id: None,
         })
         .await;
     assert!(error.is_err());
@@ -84,6 +86,7 @@ async fn retries_a_failed_message() {
         .ok(Request::Prompt {
             connection: old,
             prompt: PromptPart::text("build the page"),
+            message_id: None,
         })
         .await;
     client
@@ -107,6 +110,7 @@ async fn retries_a_failed_message() {
         .ok(Request::Prompt {
             connection: new,
             prompt: PromptPart::text("network-error"),
+            message_id: None,
         })
         .await;
     client
@@ -164,6 +168,7 @@ async fn stops_the_agent_of_an_archived_thread_left_idle() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -229,6 +234,7 @@ async fn keeps_an_agent_that_works_after_its_turn() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("background"),
+            message_id: None,
         })
         .await;
     client
@@ -280,6 +286,7 @@ async fn removes_drafts_left_empty() {
         .ok(Request::Prompt {
             connection: old,
             prompt: PromptPart::text("build the page"),
+            message_id: None,
         })
         .await;
     client
@@ -382,6 +389,7 @@ async fn threads_outlive_their_clients() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("permission"),
+            message_id: None,
         })
         .await;
     client
@@ -456,6 +464,7 @@ async fn threads_waiting_for_input_are_marked() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("form"),
+            message_id: None,
         })
         .await;
     let awaiting_input = move |client: &TestClient| {
@@ -506,6 +515,7 @@ async fn snoozed_threads_wake_when_messaged() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     client
@@ -540,6 +550,7 @@ async fn snoozed_threads_wake_when_messaged() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("form"),
+            message_id: None,
         })
         .await;
     client

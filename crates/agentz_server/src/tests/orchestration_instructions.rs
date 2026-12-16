@@ -274,6 +274,7 @@ async fn steering_into_a_question_is_refused() {
         .ok(Request::Prompt {
             connection: ConnectionId::Thread(asking),
             prompt: PromptPart::text("question"),
+            message_id: None,
         })
         .await;
     client

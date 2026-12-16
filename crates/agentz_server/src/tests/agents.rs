@@ -286,6 +286,7 @@ async fn mcp_servers_go_to_every_session() {
             .ok(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("mcp-servers"),
+                message_id: None,
             })
             .await;
         let expected = if takes_http {
@@ -333,6 +334,7 @@ async fn mcp_servers_go_to_every_session() {
             .ok(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("mcp-servers"),
+                message_id: None,
             })
             .await;
         client
@@ -468,6 +470,7 @@ async fn prompt_for_answer(
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(prompt),
+            message_id: None,
         })
         .await;
     client
@@ -495,6 +498,7 @@ async fn expect_mcp_servers(client: &mut TestClient, server: &TestServer, expect
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("mcp-servers"),
+            message_id: None,
         })
         .await;
     client

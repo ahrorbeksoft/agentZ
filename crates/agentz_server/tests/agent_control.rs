@@ -53,6 +53,7 @@ async fn mcp_call(
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text(text),
+            message_id: None,
         })
         .await
         .expect("prompt");
@@ -406,6 +407,7 @@ async fn the_catalog_runs_through_the_bridge_and_the_cli() {
             prompt: agentz_protocol::PromptPart::text(
                 r#"mcp agentz_skill_delete {"name": "cli-made"}"#,
             ),
+            message_id: None,
         })
         .await
         .expect("prompt");
@@ -479,6 +481,7 @@ async fn cli_call(
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text(text),
+            message_id: None,
         })
         .await
         .expect("prompt");
@@ -595,6 +598,7 @@ async fn mcp_text(
         .request(Request::Prompt {
             connection: thread,
             prompt: agentz_protocol::PromptPart::text(text),
+            message_id: None,
         })
         .await
         .expect("prompt");

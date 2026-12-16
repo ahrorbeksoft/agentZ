@@ -85,6 +85,7 @@ impl AgentThread {
         notice: Option<TaskNotice>,
     ) {
         let parts = trim_message(parts);
+        let message_id = self.steering_message_id(steering);
         if parts.is_empty() || self.runs_in_parent {
             if let Some(id) = steering {
                 self.steering_ended(id);
@@ -96,7 +97,7 @@ impl AgentThread {
                 self.steering_ended(id);
             }
             let index = self.view.entries.len();
-            self.send_message(parts);
+            self.send_message_as(parts, message_id);
             if self.view.entries.len() > index {
                 if let Some(notice) = notice {
                     self.mark_task_notice(index, notice);
@@ -117,6 +118,7 @@ impl AgentThread {
                 steering,
                 from,
                 notice,
+                message_id,
             });
             return;
         };
@@ -172,6 +174,7 @@ impl AgentThread {
         let steering = prompt.steering;
         let from = prompt.from;
         let notice = prompt.notice.take();
+        let message_id = self.steering_message_id(steering);
         if let Some(id) = steering {
             self.steering_ended(id);
         }
@@ -181,6 +184,7 @@ impl AgentThread {
             .sent_times
             .push((entry_index, SystemTime::now()));
         self.push_entry(Entry::UserMessage(message));
+        self.mark_message(message_id, Some(entry_index), true);
         if let Some(notice) = notice {
             self.mark_task_notice(entry_index, notice);
         } else if let Some(from) = from {
@@ -292,6 +296,7 @@ impl AgentThread {
             steering: prompt.steering,
             from: prompt.from,
             notice: prompt.notice,
+            message_id: None,
         });
         if !was_working {
             return;

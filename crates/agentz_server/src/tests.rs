@@ -235,6 +235,9 @@ struct TestClient {
     threads: BTreeMap<ConnectionId, ThreadView>,
     /// What's left out of the calls it holds cut short, as the app keeps it.
     held_bodies: BTreeMap<ConnectionId, HeldBodies>,
+    /// Whether it asks for the bodies of the calls that come cut short as it waits, so its
+    /// copy is the whole conversation (the default); off to watch a call held cut short.
+    whole_bodies: bool,
     terminals: BTreeMap<TerminalKey, TerminalFrame>,
     events: Vec<Event>,
     /// The accounts, from the session's snapshot and the updates since.
@@ -283,6 +286,7 @@ impl TestClient {
             projects: None,
             threads: BTreeMap::new(),
             held_bodies: BTreeMap::new(),
+            whole_bodies: true,
             terminals: BTreeMap::new(),
             events: Vec::new(),
             accounts: BTreeMap::new(),
@@ -372,6 +376,35 @@ impl TestClient {
         }
     }
 
+    /// Asks for the bodies of the calls it holds cut short (calls added after it subscribed
+    /// come so), as the app does when it shows them.
+    async fn take_whole_bodies(&mut self) {
+        if !self.whole_bodies {
+            return;
+        }
+        let cut: Vec<(ConnectionId, Vec<usize>)> = self
+            .held_bodies
+            .iter()
+            .filter(|(_, bodies)| !bodies.is_empty())
+            .map(|(connection, bodies)| (*connection, bodies.keys().copied().collect()))
+            .collect();
+        for (connection, entries) in cut {
+            // A thread still reading its conversation answers with an error: its bodies are
+            // asked for again on the next wait.
+            if let Ok(Response::ToolCallBodies(calls)) = self
+                .request(Request::ToolCallBodies {
+                    connection,
+                    entries,
+                })
+                .await
+                && let Some(held) = self.threads.get_mut(&connection)
+            {
+                let bodies = self.held_bodies.entry(connection).or_default();
+                hold_calls(held, bodies, &calls);
+            }
+        }
+    }
+
     async fn next_message(&mut self) -> ServerMessage {
         read_message(&mut self.reader)
             .await
@@ -405,7 +438,11 @@ impl TestClient {
     /// Reads events until `done` holds.
     async fn wait_until(&mut self, done: impl Fn(&Self) -> bool) {
         let waited = tokio::time::timeout(TIMEOUT, async {
-            while !done(self) {
+            loop {
+                self.take_whole_bodies().await;
+                if done(self) {
+                    break;
+                }
                 match self.next_message().await {
                     ServerMessage::Event(event) => self.apply(event),
                     message => panic!("unexpected message: {message:?}"),
@@ -739,6 +776,7 @@ impl TestClient {
         self.ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(text),
+            message_id: None,
         })
         .await;
         self.wait_until(|client| {
@@ -835,6 +873,7 @@ impl TestClient {
         self.ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("permission"),
+            message_id: None,
         })
         .await;
         self.wait_until(|client| {
@@ -851,6 +890,7 @@ impl TestClient {
         self.ok(Request::QueueMessage {
             connection: ConnectionId::Thread(thread_id),
             prompt: PromptPart::text(text),
+            message_id: None,
         })
         .await;
     }
@@ -949,6 +989,7 @@ async fn prompt_and_wait(client: &mut TestClient, thread_id: ThreadId, prompt: &
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(prompt),
+            message_id: None,
         })
         .await;
     client

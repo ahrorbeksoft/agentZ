@@ -25,6 +25,8 @@ impl AgentThread {
         if self.last_message.is_some() {
             self.view.state.failed_message = Some(reason);
         }
+        // The thread shows why it didn't get through: it isn't waiting to be read.
+        self.read_shown_messages();
     }
 
     /// The message waiting for the session can't go to it: the agent asked for a login before
@@ -74,8 +76,21 @@ impl AgentThread {
         self.send_message(vec![MessagePart::Text(text)]);
     }
 
+    /// Sends the user's message, which its client gave the id `message_id`
+    /// ([`ThreadState::message_marks`]).
+    ///
+    /// [`ThreadState::message_marks`]: crate::ThreadState::message_marks
+    pub fn send_as(&mut self, text: String, message_id: Option<u64>) {
+        self.send_message_as(vec![MessagePart::Text(text)], message_id);
+    }
+
     /// Sends a message of text and what's mentioned in it.
     pub fn send_message(&mut self, parts: Vec<MessagePart>) {
+        self.send_message_as(parts, None);
+    }
+
+    /// [`Self::send_message`], of a message its client gave the id `message_id`.
+    pub(crate) fn send_message_as(&mut self, parts: Vec<MessagePart>, message_id: Option<u64>) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.is_working() || self.runs_in_parent {
             return;
@@ -94,6 +109,7 @@ impl AgentThread {
             .push((self.view.entries.len(), SystemTime::now()));
         let index = self.view.entries.len();
         self.push_entry(Entry::UserMessage(message_markdown(&parts)));
+        self.mark_message(message_id, Some(index), false);
         // The conversation shows where each handoff went, from the first message it goes with.
         for handoff in &self.view.state.pending_handoffs {
             if !self
@@ -153,22 +169,33 @@ impl AgentThread {
                 self.last_message = Some(SentMessage { parts });
                 self.message_failed(FailedMessage::NeedsLogin);
             }
-            ConnectionStatus::Failed(_) => {}
+            ConnectionStatus::Failed(_) => self.read_shown_messages(),
         }
     }
 
     /// Sends a message once no turn is running.
     pub fn send_after_turn(&mut self, parts: Vec<MessagePart>) {
+        self.send_after_turn_as(parts, None);
+    }
+
+    /// [`Self::send_after_turn`], of the user's message its client gave the id `message_id`.
+    pub fn send_after_turn_as(&mut self, parts: Vec<MessagePart>, message_id: Option<u64>) {
         self.send_after(AfterTurn {
             parts,
             steering: None,
             from: None,
             notice: None,
+            message_id,
         });
     }
 
-    pub(crate) fn send_after(&mut self, message: AfterTurn) {
+    pub(crate) fn send_after(&mut self, mut message: AfterTurn) {
+        // A steering message keeps its client's id while the queue shows it.
+        message.message_id = message
+            .message_id
+            .or_else(|| self.steering_message_id(message.steering));
         if self.is_working() {
+            self.mark_message(message.message_id, None, false);
             self.after_turn.push_back(message);
             return;
         }
@@ -181,7 +208,7 @@ impl AgentThread {
             return;
         }
         let index = self.view.entries.len();
-        self.send_message(message.parts);
+        self.send_message_as(message.parts, message.message_id);
         if self.view.entries.len() > index {
             if let Some(notice) = message.notice {
                 self.mark_task_notice(index, notice);
@@ -195,6 +222,7 @@ impl AgentThread {
     /// notices among them, and those sent into the turn, are the server's to tell again.
     pub(crate) fn clear_after_turn(&mut self) {
         for message in std::mem::take(&mut self.after_turn) {
+            self.drop_held_message(message.message_id);
             if let Some(id) = message.steering {
                 self.steering_ended(id);
             }
@@ -259,6 +287,7 @@ impl AgentThread {
             steering: None,
             from: None,
             notice: Some(TaskNotice { from, tasks }),
+            message_id: None,
         });
     }
 
@@ -299,6 +328,7 @@ impl AgentThread {
         if self.session.is_none() {
             return;
         }
+        self.read_shown_messages();
         let mut prompt = self.content_blocks(parts.clone());
         let handoffs = std::mem::take(&mut self.view.state.pending_handoffs);
         let embedded = self

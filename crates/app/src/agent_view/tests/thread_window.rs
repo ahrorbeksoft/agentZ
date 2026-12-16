@@ -52,6 +52,7 @@ fn scrolling_up_fetches_older_entries(cx: &mut TestAppContext) {
                     start,
                     entries: all[start..*before].to_vec(),
                     elided: Vec::new(),
+                    turns: Vec::new(),
                 }))
             }
             _ => None,
@@ -119,6 +120,7 @@ fn going_to_an_older_turn_fetches_it(cx: &mut TestAppContext) {
                 start: *from,
                 entries: all[*from..*before].to_vec(),
                 elided: Vec::new(),
+                turns: Vec::new(),
             })),
             _ => None,
         })

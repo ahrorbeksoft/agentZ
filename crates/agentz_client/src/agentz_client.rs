@@ -842,6 +842,7 @@ mod tests {
             Request::Prompt {
                 connection: thread,
                 prompt: agentz_protocol::PromptPart::text("slow"),
+                message_id: None,
             },
         )
         .await

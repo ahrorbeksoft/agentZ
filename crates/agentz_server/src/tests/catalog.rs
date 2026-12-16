@@ -440,6 +440,7 @@ async fn a_declined_card_refuses_a_retry_until_the_user_speaks() {
     user.ok(Request::Prompt {
         connection,
         prompt: PromptPart::text("go ahead and delete it"),
+        message_id: None,
     })
     .await;
     let id = call_started(
@@ -606,6 +607,7 @@ async fn prompt_answer(client: &mut TestClient, connection: ConnectionId, prompt
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text(prompt),
+            message_id: None,
         })
         .await;
     client

@@ -22,6 +22,7 @@ async fn agents_own_subagents_work_in_subthreads() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("subagents"),
+            message_id: None,
         })
         .await;
     let subagents_of = |client: &TestClient, parent: ThreadId| -> Vec<projects::Thread> {
@@ -116,6 +117,7 @@ async fn agents_own_subagents_work_in_subthreads() {
             .request(Request::Prompt {
                 connection: subthread,
                 prompt: PromptPart::text("more"),
+                message_id: None,
             })
             .await;
         assert!(refused.is_err());
@@ -167,6 +169,7 @@ async fn agents_own_subagents_work_in_subthreads() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("subagents 5"),
+            message_id: None,
         })
         .await;
     client
@@ -256,6 +259,7 @@ async fn acps_subagent_sessions_work_in_subthreads() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("subagents standard resume"),
+            message_id: None,
         })
         .await;
     let subagents_of = |client: &TestClient| -> Vec<projects::Thread> {
@@ -352,6 +356,7 @@ async fn acps_subagent_sessions_work_in_subthreads() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("subagent-stop"),
+            message_id: None,
         })
         .await;
     client

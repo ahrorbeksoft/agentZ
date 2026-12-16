@@ -702,6 +702,7 @@ fn send_from_up_the_conversation(steers: bool, cx: &mut TestAppContext) {
                 vec![QueuedMessage {
                     id: 1,
                     prompt: PromptPart::text("Next"),
+                    message_id: None,
                 }],
                 false,
                 cx,

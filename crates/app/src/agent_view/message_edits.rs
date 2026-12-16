@@ -54,6 +54,7 @@ impl AgentView {
             && self.takes_messages(cx)
             && self.client.read(cx).is_online()
             && !thread.is_working()
+            && thread.pending_at(index).is_none()
             && matches!(thread.entries().get(index), Some(Entry::UserMessage(_)))
             && thread.prompt_sender(index).is_none()
             && !thread.is_task_notice(index)

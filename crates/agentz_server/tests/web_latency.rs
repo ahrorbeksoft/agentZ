@@ -339,6 +339,7 @@ async fn seed(socket: &Path, turns: usize, threads: usize) -> Result<Seeded> {
             .request(Request::Prompt {
                 connection,
                 prompt: vec![PromptPart::Text(text.into())],
+                message_id: None,
             })
             .await?;
         wait_for(events, connection, view, |view| {
@@ -938,6 +939,7 @@ async fn prompt_turn(
         .request(Request::Prompt {
             connection,
             prompt: vec![PromptPart::Text(text.into())],
+            message_id: None,
         })
         .await?;
     let mut first = None;

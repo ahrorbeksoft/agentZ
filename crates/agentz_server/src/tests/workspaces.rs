@@ -790,6 +790,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("fix the login redirect"),
+            message_id: None,
         })
         .await;
     client
@@ -833,6 +834,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
         .ok(Request::Prompt {
             connection,
             prompt: PromptPart::text("hello"),
+            message_id: None,
         })
         .await;
     let is_failed = move |client: &TestClient| {
@@ -857,6 +859,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
             .request(Request::Prompt {
                 connection,
                 prompt: PromptPart::text("again"),
+                message_id: None,
             })
             .await
             .is_err(),

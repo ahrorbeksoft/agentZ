@@ -30,6 +30,7 @@ async fn a_steering_message_on_v1_goes_after_the_turn() {
         thread.show_steering(QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("later"),
+            message_id: None,
         });
         thread.steer(1, "later".into());
     });
@@ -75,6 +76,7 @@ async fn steers_a_message_into_a_v2_turn() {
         thread.show_steering(QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("use tabs"),
+            message_id: None,
         });
         thread.steer(1, "use tabs".into());
     });
@@ -136,6 +138,7 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
         thread.show_steering(QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("use tabs"),
+            message_id: None,
         });
         thread.steer(1, "use tabs".into());
     });
@@ -189,6 +192,7 @@ async fn a_late_answer_doesnt_split_the_reply_to_a_steered_message() {
         thread.show_steering(QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("slow"),
+            message_id: None,
         });
         thread.steer(1, "slow".into());
     });
@@ -279,6 +283,7 @@ async fn steers_a_message_into_an_antigravity_turn_on_v1() {
             thread.show_steering(QueuedMessage {
                 id,
                 prompt: agentz_protocol::PromptPart::text(text),
+                message_id: None,
             });
             thread.steer(id, text.into());
         });
@@ -339,6 +344,7 @@ async fn steers_no_message_into_an_older_antigravity_turn() {
         thread.show_steering(QueuedMessage {
             id: 1,
             prompt: agentz_protocol::PromptPart::text("hello"),
+            message_id: None,
         });
         thread.steer(1, "hello".into());
     });
