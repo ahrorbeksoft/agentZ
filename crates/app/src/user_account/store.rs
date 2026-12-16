@@ -21,9 +21,9 @@ use super::crypto::{
     encrypt_vault, random_salt_b64,
 };
 use super::vault::{
-    SyncCategories, SyncedAgentDefaults, SyncedDesktopToken, SyncedMachines, SyncedWebToken,
-    VaultPayload, apply_vault_to_settings, apply_vault_tokens, capture_local_vault,
-    is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
+    SyncCategories, SyncedAgentDefaults, SyncedMachines, VaultPayload, apply_vault_to_settings,
+    apply_vault_tokens, capture_local_vault, is_self_machine, machine_sync_key, merge_vaults,
+    needs_first_sync_choice,
 };
 
 mod browser;
@@ -89,6 +89,14 @@ struct StoredAccountSession {
     categories: SyncCategories,
     #[serde(default)]
     removed_machines: BTreeMap<String, i64>,
+    /// Signed in with Remember me, as the desktop app always is. A browser signed in without
+    /// it may be anyone's, so it only reads the account: it never changes the vault.
+    #[serde(default = "remembered_by_default")]
+    remembered: bool,
+}
+
+fn remembered_by_default() -> bool {
+    true
 }
 
 pub(crate) struct UserAccountStore {
@@ -371,6 +379,7 @@ impl UserAccountStore {
                 last_synced_at: None,
                 categories: SyncCategories::default(),
                 removed_machines: BTreeMap::new(),
+                remembered: remember,
             };
             if persist {
                 keep_signed_in_data(remember)?;
@@ -381,6 +390,7 @@ impl UserAccountStore {
                 this.status = SyncStatus::Idle;
                 this.last_remote_vault = None;
                 cx.notify();
+                // Nothing goes up from a browser signed in without Remember me.
                 this.push_now(cx);
                 this.refresh_sessions(cx);
             })?;
@@ -432,6 +442,7 @@ impl UserAccountStore {
                 last_synced_at: remote.updated_at,
                 categories: SyncCategories::default(),
                 removed_machines: BTreeMap::new(),
+                remembered: remember,
             };
             if persist {
                 keep_signed_in_data(remember)?;
@@ -446,12 +457,14 @@ impl UserAccountStore {
                     .unwrap_or_default();
                 let local_id = local_machine_id(cx);
                 let needs_choice = match remote_vault {
+                    // A browser that only reads the account takes the cloud's setup as it is.
                     Some(vault)
-                        if needs_first_sync_choice(
-                            &local_settings,
-                            &vault,
-                            local_id.as_deref(),
-                        ) =>
+                        if remember
+                            && needs_first_sync_choice(
+                                &local_settings,
+                                &vault,
+                                local_id.as_deref(),
+                            ) =>
                     {
                         let local_machines = local_settings
                             .machines
@@ -803,7 +816,7 @@ impl UserAccountStore {
     }
 
     pub(crate) fn schedule_push(&mut self, cx: &mut Context<Self>) {
-        if !self.is_signed_in() || self.has_pending_first_sync() {
+        if !self.is_signed_in() || self.has_pending_first_sync() || self.is_read_only() {
             return;
         }
         self.pending_push = Some(cx.spawn(async move |this, cx| {
@@ -828,6 +841,10 @@ impl UserAccountStore {
             );
             return;
         };
+        if !session.remembered {
+            self.pull_only(session, vault_key, cx);
+            return;
+        }
         self.status = SyncStatus::Syncing;
         cx.notify();
         let api = self.api.clone();
@@ -916,7 +933,7 @@ impl UserAccountStore {
         let Some(session) = self.session.clone() else {
             return;
         };
-        if self.has_pending_first_sync() {
+        if self.has_pending_first_sync() || !session.remembered {
             return;
         }
         let Ok(vault_key) = decode_vault_key(&session.vault_key_b64) else {

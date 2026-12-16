@@ -105,6 +105,9 @@ impl Server {
                 );
                 return;
             }
+            NetworkRequest::RenewAccess(credential) => network
+                .renew_access(client, &credential)
+                .map(|()| Response::Ok),
             NetworkRequest::DisableRelay => {
                 self.spawn_then(
                     async move { network.disable_relay().await },

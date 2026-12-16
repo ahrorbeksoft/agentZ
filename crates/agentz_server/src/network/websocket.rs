@@ -1,10 +1,13 @@
 //! Browsers: HTTP upgraded to a WebSocket at `/connect`, let in only from pages at
 //! `https://agent.1lc.uz` and only while Browsers is on. Each WebSocket message carries one
 //! frame's JSON, with no length: first the device's hello and the server's answer, then the
-//! same messages as the socket's.
+//! same messages as the socket's. What comes through Cloud Relay gets in only with the
+//! account's short-lived access (`account_access.rs`).
 
 use agentz_protocol::MAX_FRAME_SIZE;
-use agentz_protocol::network::{DeviceRoute, NetworkHello, NetworkWelcome, WEB_APP_ORIGIN};
+use agentz_protocol::network::{
+    DeviceId, DeviceRoute, NetworkHello, NetworkWelcome, WEB_APP_ORIGIN,
+};
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_tungstenite::tungstenite::Message;
 use async_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -14,6 +17,7 @@ use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use super::Network;
+use super::account_access::AccessClaims;
 use super::listener::{HELLO_TIMEOUT, serve_device};
 
 /// The path browsers connect at.
@@ -24,6 +28,9 @@ const TAILSCALE_USER_HEADER: &str = "Tailscale-User-Login";
 const CF_RAY_HEADER: &str = "cf-ray";
 /// How much a device can have in flight between the WebSocket and the protocol.
 const BRIDGE_BUFFER: usize = 1 << 16;
+/// Why a hello over Cloud Relay other than the account's access is refused.
+const RELAY_TAKES_ACCOUNTS: &str = "Over Cloud Relay, only devices signed in to the agentZ \
+                                    account it's linked to get in. Sign in to reach it.";
 
 #[allow(
     clippy::result_large_err,
@@ -56,12 +63,14 @@ pub(super) async fn serve(
     .await
     .context("its request timed out")?
     .context("refused its request")?;
-    // `tailscale serve` names the tailnet user only on what it hands over to 127.0.0.1.
-    let tailscale_user = tailscale_user.filter(|_| loopback);
-    let route = match (loopback, tailscale_user.is_some(), via_cloudflare_relay) {
+    // `tailscale serve` names the tailnet user only on what it hands over to 127.0.0.1. What
+    // `cloudflared` hands over there came from anywhere on the internet with whatever headers
+    // it chose, a Tailscale login among them, so Cloudflare's mark wins.
+    let tailscale_user = tailscale_user.filter(|_| loopback && !via_cloudflare_relay);
+    let route = match (loopback, via_cloudflare_relay, tailscale_user.is_some()) {
         (false, _, _) => DeviceRoute::ThisNetwork,
-        (true, true, _) => DeviceRoute::Tailscale,
-        (true, false, true) => DeviceRoute::Relay,
+        (true, true, _) => DeviceRoute::Relay,
+        (true, false, true) => DeviceRoute::Tailscale,
         (true, false, false) => DeviceRoute::ThisMachine,
     };
 
@@ -83,28 +92,38 @@ pub(super) async fn serve(
         send_json(&mut socket, &answer).await?;
     };
     let admitted = match (hello, tailscale_user) {
+        (NetworkHello::AccountAccess(credential), _) => network
+            .verify_access(&credential)
+            .map(Admitted::Account)
+            .map_err(|refusal| refusal.message()),
+        // The one route open to the internet takes no long-lived token, which a device may
+        // have had copied out: only the account's short-lived access.
+        (_, _) if route == DeviceRoute::Relay => Err(RELAY_TAKES_ACCOUNTS.to_string()),
         (NetworkHello::Tailnet { name, kind }, Some(login)) => {
             let peer = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
-            network.admit_tailnet(peer, Some(login), name, kind).await
+            network
+                .admit_tailnet(peer, Some(login), name, kind)
+                .await
+                .map(Admitted::Device)
         }
-        (hello, _) => network.admit(hello),
+        (hello, _) => network.admit(hello).map(Admitted::Device),
     };
-    let (device, token) = match admitted {
-        Ok(admitted) => admitted,
+    let welcome = match &admitted {
+        Ok(Admitted::Device((device, token))) => NetworkWelcome::Accepted {
+            device: device.clone(),
+            token: token.clone(),
+        },
+        Ok(Admitted::Account(claims)) => NetworkWelcome::Accepted {
+            device: Network::access_device(claims),
+            token: None,
+        },
         Err(reason) => {
             send_json(&mut socket, &NetworkWelcome::Refused(reason.clone())).await?;
             socket.close(None).await.ok();
             bail!("refused: {reason}");
         }
     };
-    send_json(
-        &mut socket,
-        &NetworkWelcome::Accepted {
-            device: device.clone(),
-            token,
-        },
-    )
-    .await?;
+    send_json(&mut socket, &welcome).await?;
 
     // The protocol runs on one end of a pipe; the other end turns frames into messages and
     // back. A closed WebSocket ends the protocol by ending its stream, and a protocol that
@@ -145,8 +164,27 @@ pub(super) async fn serve(
             log::info!("a browser's connection ended: {error:#}");
         }
     };
-    tokio::join!(bridge, serve_device(&network, &device, route, protocol_end));
+    let serve = async move {
+        match admitted {
+            Ok(Admitted::Device((device, _))) => {
+                serve_device(&network, &device, route, protocol_end).await;
+            }
+            Ok(Admitted::Account(claims)) => {
+                network.serve_access(claims, route, protocol_end).await;
+            }
+            Err(_) => {}
+        }
+    };
+    tokio::join!(bridge, serve);
     Ok(())
+}
+
+/// Who a hello let in.
+enum Admitted {
+    /// A device paired with the machine, by its id and its new token after pairing.
+    Device((DeviceId, Option<String>)),
+    /// A device of the account Cloud Relay is linked to.
+    Account(AccessClaims),
 }
 
 /// Lets in an upgrade at `/connect` from agent.1lc.uz alone, while Browsers is on.

@@ -548,6 +548,7 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
     .expect("timed out waiting for a response")
 }
 
+mod account_access;
 mod pages;
 mod relay;
 mod routes;

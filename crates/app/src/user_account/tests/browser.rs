@@ -23,6 +23,8 @@ struct Heard {
     remember: Vec<Option<bool>>,
     salt: String,
     auth_key: String,
+    /// How many times the vault was written.
+    puts: usize,
 }
 
 fn fake_account(cx: &mut TestAppContext) -> (Arc<Mutex<Heard>>, Arc<AtomicUsize>) {
@@ -86,10 +88,13 @@ fn fake_account(cx: &mut TestAppContext) -> (Arc<Mutex<Heard>>, Arc<AtomicUsize>
                             "revision": 0, "nonce": null, "ciphertext": null, "updated_at": null,
                         }),
                     ),
-                    ("PUT", "/api/sync/vault") => (
-                        StatusCode::OK,
-                        serde_json::json!({ "revision": 1, "updated_at": 1000 }),
-                    ),
+                    ("PUT", "/api/sync/vault") => {
+                        heard.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.puts += 1;
+                        (
+                            StatusCode::OK,
+                            serde_json::json!({ "revision": 1, "updated_at": 1000 }),
+                        )
+                    }
                     _ => (
                         StatusCode::NOT_FOUND,
                         serde_json::json!({ "error": "not found" }),
@@ -145,6 +150,49 @@ async fn signing_in_tells_the_account_whether_to_remember_it(cx: &mut TestAppCon
         .expect("signing in");
     cx.run_until_parked();
     assert_eq!(remembered(&heard), vec![Some(true), Some(false)]);
+}
+
+/// A browser signed in without Remember me may be anyone's: it reads the account and changes
+/// nothing of it, while one signed in with it syncs as before.
+#[gpui::test]
+async fn a_browser_signed_in_without_remember_me_only_reads_the_account(cx: &mut TestAppContext) {
+    let (heard, _) = fake_account(cx);
+    let store = store(cx);
+    let puts = || heard.lock().expect("heard").puts;
+    store
+        .update(cx, |store, cx| {
+            store.register(
+                "alice".into(),
+                "supersecret123".into(),
+                "x".into(),
+                false,
+                cx,
+            )
+        })
+        .await
+        .expect("signing up");
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| assert!(store.is_read_only()));
+    store.update(cx, |store, cx| {
+        store.sync_now(cx);
+        store.push_now(cx);
+        store.schedule_push(cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(puts(), 0, "a read-only session never writes the vault");
+
+    store.update(cx, |store, cx| store.sign_out(cx));
+    store
+        .update(cx, |store, cx| {
+            store.login("alice".into(), "supersecret123".into(), true, cx)
+        })
+        .await
+        .expect("signing in");
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| assert!(!store.is_read_only()));
+    assert_eq!(puts(), 1, "remembered, it uploads its setup");
 }
 
 /// Types the sign-in form's username and password, as the user does.

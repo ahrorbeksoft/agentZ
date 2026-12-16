@@ -51,6 +51,7 @@ mod bare_update;
 mod connection;
 mod machine_load;
 pub(crate) mod network;
+mod relay_access;
 mod route_control;
 mod routes;
 #[cfg(not(target_family = "wasm"))]
@@ -65,6 +66,8 @@ use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use network::{keep_token, this_mac_name};
+#[cfg(target_family = "wasm")]
+pub(crate) use routes::is_relay_address;
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
@@ -656,13 +659,13 @@ impl ServerClient {
             // A server too old to connect to is updated over a bare connection.
             #[cfg(target_family = "wasm")]
             {
-                let plan = self.connection_plan();
+                let plan = self.connection_plan().with_relay_access(cx);
                 return cx.spawn(async move |_| web::hand_off(plan, stop_running_turns).await);
             }
             #[cfg(not(target_family = "wasm"))]
             {
                 let transport = self.transport.clone();
-                let plan = self.connection_plan();
+                let plan = self.connection_plan().with_relay_access(cx);
                 return cx.background_spawn(bare_update::hand_off(
                     transport,
                     plan,
@@ -702,7 +705,7 @@ impl ServerClient {
         steps: mpsc::UnboundedSender<agentz_protocol::bare::UpdateStep>,
         cx: &App,
     ) -> Task<Result<agentz_protocol::bare::BareResult>> {
-        let plan = self.connection_plan();
+        let plan = self.connection_plan().with_relay_access(cx);
         cx.spawn(async move |_| web::update_to(plan, version, stop_running_turns, steps).await)
     }
 
@@ -720,7 +723,7 @@ impl ServerClient {
         cx: &App,
     ) -> Task<Result<agentz_client::bare::BareResult>> {
         let transport = self.transport.clone();
-        let plan = self.connection_plan();
+        let plan = self.connection_plan().with_relay_access(cx);
         cx.background_spawn(bare_update::update_to(
             transport,
             plan,

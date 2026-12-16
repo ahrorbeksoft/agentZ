@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use agentz_protocol::network::{DeviceId, RelayStatus};
+use agentz_protocol::network::RelayStatus;
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
 use gpui::TestAppContext;
@@ -28,8 +28,6 @@ fn grant() -> RelayLinkGrant {
         machine_id: "machine".into(),
         name: "devbox1".into(),
         hostname: "t-0123456789ab.1lc.uz".into(),
-        device: DeviceId("relay".into()),
-        token: "token".into(),
     }
 }
 
@@ -143,7 +141,7 @@ fn signed_in_machines_with_the_relay_off_get_it_turned_on(cx: &mut TestAppContex
         sent => panic!("one automatic enable, not {sent:?}"),
     }
     assert!(enables(&turned_off).is_empty(), "turned off stays off");
-    assert!(enables(&on).is_empty(), "one that's on keeps its token");
+    assert!(enables(&on).is_empty(), "one that's on keeps its link");
     assert_eq!(turned_off.borrow().as_slice(), [NetworkRequest::Status]);
 
     // Once a connection: the machine changing again sends no other enable.

@@ -158,6 +158,19 @@ impl AccountApi {
         })
     }
 
+    /// A short-lived credential for the account's machine at the relay `hostname`, which
+    /// lets this device in over Cloud Relay for a few minutes, for as long as its session
+    /// lasts.
+    pub(crate) async fn relay_access(&self, token: &str, hostname: &str) -> Result<RelayAccess> {
+        self.json_request(
+            Method::POST,
+            "/api/relay/access",
+            Some(token),
+            Some(&RelayAccessRequest { hostname }),
+        )
+        .await
+    }
+
     async fn json_request<B: Serialize, R: DeserializeOwned>(
         &self,
         method: Method,
@@ -341,6 +354,18 @@ pub(crate) struct RemoteVault {
     pub nonce: Option<String>,
     pub ciphertext: Option<String>,
     pub updated_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct RelayAccessRequest<'a> {
+    hostname: &'a str,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RelayAccess {
+    pub credential: String,
+    /// Seconds since the epoch.
+    pub expires_at: i64,
 }
 
 #[derive(Serialize)]

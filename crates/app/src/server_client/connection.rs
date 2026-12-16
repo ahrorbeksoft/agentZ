@@ -14,15 +14,18 @@ use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::agents::RegistrySnapshot;
 use agentz_protocol::artifacts::Artifact;
 use agentz_protocol::{Event, Request, Response};
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Fuse, FusedFuture as _, LocalBoxFuture};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
 use web_time::Instant;
 
+use util::ResultExt as _;
+
 use crate::agent_icons::AgentIconStore;
 
+use super::relay_access;
 #[cfg(target_family = "wasm")]
 use super::web::{Connector, InstallOver};
 use super::{
@@ -430,6 +433,15 @@ pub(super) async fn maintain_connection(
                 let mut probing = connector.probe(&this, &connection, &route, false, cx);
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let mut health_timer = cx.background_executor().timer(HEALTH_INTERVAL).fuse();
+                // Over Cloud Relay the account's access lasts minutes: it's renewed while
+                // connected, and the server closes the connection once it isn't.
+                let mut renew_timer = if route.kind == RouteKind::Relay {
+                    cx.background_executor()
+                        .timer(relay_access::RENEW_INTERVAL)
+                        .fuse()
+                } else {
+                    Fuse::terminated()
+                };
                 let status = loop {
                     // The ping's answer arrives through the events, so they're taken meanwhile.
                     futures::select_biased! {
@@ -449,6 +461,20 @@ pub(super) async fn maintain_connection(
                             if ping.is_terminated() {
                                 ping = ping_within(&connection, cx);
                             }
+                        }
+                        _ = renew_timer => {
+                            renew_timer = cx
+                                .background_executor()
+                                .timer(relay_access::RENEW_INTERVAL)
+                                .fuse();
+                            let (this, route) = (this.clone(), route.clone());
+                            cx.spawn(async move |cx| {
+                                relay_access::renew(&this, &route, cx)
+                                    .await
+                                    .context("renewing Cloud Relay access")
+                                    .log_err();
+                            })
+                            .detach();
                         }
                         _ = check_requests.next() => {
                             ping = ping_within(&connection, cx);

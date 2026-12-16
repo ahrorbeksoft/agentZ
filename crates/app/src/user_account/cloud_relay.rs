@@ -1,10 +1,10 @@
 //! Cloud Relay turned on by itself (the user's decision of December 16, 2026): while the app
 //! is signed in to an agentZ account, every machine it connects to whose relay is off, and
-//! wasn't turned off in Settings › Sharing, gets it turned on, and its route and token are
-//! published to the account, so browsers and other devices reach every machine with no
-//! setup. Once a connection, since every link issues a new token and revokes the one before:
-//! a relay that's on, connecting or failing is left as it is, and the server answers an
-//! enable for the account it's linked to with the token it gave.
+//! wasn't turned off in Settings › Sharing, gets it turned on, and its route is published to
+//! the account, so browsers and other devices reach every machine with no setup, each with
+//! the account's short-lived access. Once a connection: a relay that's on, connecting or
+//! failing is left as it is, and the server answers an enable for the account it's linked to
+//! with the link it has. A browser signed in without Remember me turns on nothing.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -24,7 +24,7 @@ const FIRST_RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
 
 /// Links `client`'s machine to the signed-in account's Cloud Relay and publishes its route
-/// and token to the account, as the switch and [`CloudRelays`] both do. `automatic` is the
+/// to the account, as the switch and [`CloudRelays`] both do. `automatic` is the
 /// app doing it by itself, which the server refuses where someone turned it off.
 pub(crate) fn enable_cloud_relay(
     client: &Entity<ServerClient>,
@@ -115,6 +115,10 @@ impl CloudRelays {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let account = UserAccountStore::try_global(cx).and_then(|store| {
             let store = store.read(cx);
+            // A browser that may be anyone's changes nothing of the account by itself.
+            if store.is_read_only() {
+                return None;
+            }
             let username = store.username()?.to_string();
             Some((store.base_url().to_string(), username))
         });

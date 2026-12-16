@@ -128,6 +128,9 @@ pub(super) struct ConnectionPlan {
     pub(super) token: Option<KeptToken>,
     /// What this Mac is called among a machine's devices.
     pub(super) name: String,
+    /// The signed-in account, which lets the device in over the relay routes
+    /// ([`ConnectionPlan::with_relay_access`]).
+    pub(super) relay_access: Option<super::relay_access::RelayAccess>,
 }
 
 impl ConnectionPlan {
@@ -176,8 +179,14 @@ pub(crate) fn saved_route(address: &str) -> Route {
     Route::new(kind, address, host)
 }
 
+/// Whether `address` is a Cloud Relay tunnel's, which takes the account's access alone.
+#[cfg(target_family = "wasm")]
+pub(crate) fn is_relay_address(address: &str) -> bool {
+    is_relay_host(address_host(address))
+}
+
 /// The host of `host:port`, `[v6]:port` or a URL (`wss://t-abc.1lc.uz/connect`).
-fn address_host(address: &str) -> &str {
+pub(super) fn address_host(address: &str) -> &str {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     if let Some(bracketed) = authority.strip_prefix('[') {
@@ -196,6 +205,7 @@ fn address_host(address: &str) -> &str {
     }
 }
 
+/// A Cloud Relay tunnel's hostname (`t-<id>.1lc.uz`), not the account's own site.
 fn is_relay_host(host: &str) -> bool {
     let lower = host.to_ascii_lowercase();
     lower.ends_with(".1lc.uz") && lower != "agent.1lc.uz"
@@ -465,6 +475,7 @@ impl ServerClient {
                 .collect(),
             token: None,
             name: this_mac_name(),
+            relay_access: None,
         }
     }
 

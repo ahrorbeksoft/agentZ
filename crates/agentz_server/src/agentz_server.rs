@@ -335,6 +335,16 @@ impl ServerHandle {
         stream: impl AsyncRead + AsyncWrite + Send + 'static,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
+        self.serve_client_until(stream, until).1
+    }
+
+    /// [`Self::serve_until`], with the id the client is served as, for what the network
+    /// keeps of its connection (`network/account_access.rs`).
+    pub(crate) fn serve_client_until(
+        &self,
+        stream: impl AsyncRead + AsyncWrite + Send + 'static,
+        until: impl Future<Output = ()> + Send + 'static,
+    ) -> (server::ClientId, impl Future<Output = ()> + Send + 'static) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let welcome = ServerWelcome {
             // Read for each client: a launcher may adopt a server that's running.
@@ -344,13 +354,14 @@ impl ServerHandle {
         };
         let inputs = self.inputs.clone();
         let update = self.update.clone();
-        async move {
+        let serving = async move {
             if let Err(error) =
                 connection::serve(stream, client, welcome, inputs, update, until).await
             {
                 log::warn!("client {client}: {error:#}");
             }
-        }
+        };
+        (client, serving)
     }
 
     /// Stops the agents, saves, and ends the server.

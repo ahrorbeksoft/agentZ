@@ -18,8 +18,10 @@
 //! Each connection is told apart by its first bytes ([`listener`]): TLS, then HTTP or the
 //! framed protocol. Either way it first proves it's a device let in, by token or by pairing
 //! ([`pairing`]), and then runs the same protocol as the socket. Revoking a device closes its
-//! connections.
+//! connections. Over Cloud Relay ([`relay`]), the one route open to the internet, only devices
+//! of the linked agentZ account get in, each with short-lived access ([`account_access`]).
 
+mod account_access;
 mod addresses;
 mod announce;
 mod browser_servers;
@@ -55,6 +57,8 @@ use serde::{Deserialize, Serialize};
 use crate::ServerHandle;
 use crate::server::{ClientId, Input};
 
+#[cfg(test)]
+pub(crate) use account_access::TestSigner;
 use identity::Identity;
 use pairing::{Devices, Offers};
 pub(crate) use pairing::{constant_time_eq, hex, random_text};
@@ -133,8 +137,10 @@ struct Inner {
     state: Mutex<State>,
     exit: Mutex<exit::ExitState>,
     relay: Mutex<relay::RelayRuntime>,
-    /// Linking to the relay and unlinking, one at a time: each link's new device token
-    /// revokes the one before.
+    /// The connections let in by the account's access over Cloud Relay.
+    access: Mutex<account_access::AccessConnections>,
+    /// Linking to the relay and unlinking, one at a time: each link replaces the machine's
+    /// relay credential.
     relay_linking: tokio::sync::Mutex<()>,
 }
 
@@ -234,6 +240,7 @@ impl Network {
                 }),
                 exit: Mutex::new(exit::ExitState::new(&exit_folder)),
                 relay: Mutex::new(relay_runtime),
+                access: Mutex::new(account_access::AccessConnections::default()),
                 relay_linking: tokio::sync::Mutex::new(()),
             }),
         }
@@ -277,6 +284,7 @@ impl Network {
         state.announcement = None;
         state.connections.clear();
         drop(state);
+        self.close_account_access();
         self.stop_exit();
         self.stop_relay();
         self.inner.server.lock().take();
@@ -396,6 +404,10 @@ impl Network {
             // What came in over them goes with them.
             state.connections.clear();
             state.changed = true;
+            state.error = None;
+            drop(state);
+            self.close_account_access();
+            return stopped;
         }
         state.error = None;
         stopped
@@ -545,9 +557,6 @@ impl Network {
         {
             return Ok(url.trim_start_matches("https://").to_string());
         }
-        if browsers && let Some(relay_host) = self.relay_hostname() {
-            return Ok(relay_host);
-        }
         let tailnet_host = (ts_status.state == agentz_protocol::network::TailscaleState::Running)
             .then(|| {
                 ts_status
@@ -675,6 +684,9 @@ impl Network {
             }
             NetworkHello::SyncedLogin { .. } => {
                 Err("A machine's synced login is asked for on its own.".to_string())
+            }
+            NetworkHello::AccountAccess(_) => {
+                Err("Your agentZ account's devices get in over Cloud Relay.".to_string())
             }
             NetworkHello::Pair { code, name, kind } => match state.offers.redeem(&code, now) {
                 Ok(offer) => {
@@ -932,6 +944,12 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.persist(path)
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
+}
+
+/// [`now`], for tests writing what a server finds as it starts.
+#[cfg(test)]
+pub(crate) fn now_for_test() -> u64 {
+    now()
 }
 
 /// Milliseconds since the Unix epoch.

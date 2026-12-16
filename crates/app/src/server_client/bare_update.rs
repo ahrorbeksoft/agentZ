@@ -45,39 +45,43 @@ async fn connect(transport: &Transport, plan: ConnectionPlan) -> Result<BareConn
     })
 }
 
-/// A machine reached over the network alone: its first network route, with its token.
+/// A machine reached over the network alone: its first network route, with its token, or
+/// over Cloud Relay with the account's access.
 async fn connect_network(plan: ConnectionPlan) -> Result<BareConnection> {
     let plan = with_token(plan);
     let machine_id = plan
         .machine_id
         .as_deref()
         .context("it hasn't been connected to before")?;
-    let token = plan
-        .token
-        .clone()
-        .context("this Mac isn't paired with it")?;
+    let token = plan.token.as_ref().map(|kept| kept.token.clone());
     let runtime = reqwest_client::runtime().handle().clone();
     let mut last_error = anyhow!("it wasn't found on this network, tailnet, or Cloud Relay");
     for route in plan.routes.iter().filter(|route| route.kind.is_network()) {
         let attempt = if route.is_websocket() {
-            agentz_client::network_ws::connect_bare_relay(
-                &runtime,
-                &route.address,
-                machine_id,
-                token.token.clone(),
-                ClientKind::App,
-                VERSION.to_string(),
-            )
-            .await
+            match plan.websocket_hello(route, token.clone()).await {
+                Ok(hello) => {
+                    agentz_client::network_ws::connect_bare_relay(
+                        &runtime,
+                        &route.address,
+                        machine_id,
+                        hello,
+                        ClientKind::App,
+                        VERSION.to_string(),
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
         } else {
-            let Some(fingerprint) = plan.fingerprint(route) else {
+            let (Some(fingerprint), Some(token)) = (plan.fingerprint(route), token.clone()) else {
+                last_error = anyhow!("this Mac isn't paired with it");
                 continue;
             };
             agentz_client::network::connect_bare_route(
                 &route.address,
                 machine_id,
                 &fingerprint,
-                Credential::Token(token.token.clone()),
+                Credential::Token(token),
                 ClientKind::App,
                 VERSION.to_string(),
             )

@@ -32,20 +32,21 @@ const BRIDGE_BUFFER: usize = 1 << 16;
 
 type WsStream<S> = WebSocketStream<TokioAdapter<S>>;
 
-/// Connects to a machine over its Cloud Relay WebSocket hostname (or `ws://127.0.0.1:<port>`
-/// in tests), verifies its `machine_id` before sending the device token, and runs the normal
-/// agentZ protocol over the bridged stream.
+/// Connects to a machine over its Cloud Relay WebSocket hostname, a `tailscale serve` name (or
+/// `ws://127.0.0.1:<port>` in tests), verifies its `machine_id` before sending `hello` (the
+/// account's access over Cloud Relay, a device token elsewhere), and runs the normal agentZ
+/// protocol over the bridged stream.
 pub async fn connect_relay(
     runtime: &tokio::runtime::Handle,
     address: &str,
     machine_id: &str,
-    token: String,
+    hello: NetworkHello,
     client_kind: ClientKind,
     client_version: String,
 ) -> Result<NetworkConnection> {
     let url = web_address::connect_url(address)?;
     let (stream, device, granted_token) =
-        connect_ws_and_authenticate(runtime, &url, machine_id, token).await?;
+        connect_ws_and_authenticate(runtime, &url, machine_id, hello).await?;
     let (connection, events) = Connection::new(
         runtime,
         stream,
@@ -68,12 +69,12 @@ pub async fn connect_bare_relay(
     runtime: &tokio::runtime::Handle,
     address: &str,
     machine_id: &str,
-    token: String,
+    hello: NetworkHello,
     client_kind: ClientKind,
     client_version: String,
 ) -> Result<crate::bare::BareConnection> {
     let url = web_address::connect_url(address)?;
-    let (stream, _, _) = connect_ws_and_authenticate(runtime, &url, machine_id, token).await?;
+    let (stream, _, _) = connect_ws_and_authenticate(runtime, &url, machine_id, hello).await?;
     crate::bare::BareConnection::new(
         stream,
         client_kind,
@@ -87,7 +88,7 @@ async fn connect_ws_and_authenticate(
     runtime: &tokio::runtime::Handle,
     url: &str,
     machine_id: &str,
-    token: String,
+    hello: NetworkHello,
 ) -> Result<(tokio::io::DuplexStream, DeviceId, Option<String>)> {
     let (scheme, rest) = url
         .split_once("://")
@@ -126,7 +127,7 @@ async fn connect_ws_and_authenticate(
         .await
         .map_err(|_| anyhow!("WebSocket handshake with {host} timed out"))?
         .with_context(|| format!("WebSocket handshake with {host}"))?;
-        finish_ws_auth(runtime, socket, &host, machine_id, token).await
+        finish_ws_auth(runtime, socket, &host, machine_id, hello).await
     } else {
         let (socket, _) = tokio::time::timeout(
             CONNECT_TIMEOUT,
@@ -135,7 +136,7 @@ async fn connect_ws_and_authenticate(
         .await
         .map_err(|_| anyhow!("WebSocket handshake with {host} timed out"))?
         .with_context(|| format!("WebSocket handshake with {host}"))?;
-        finish_ws_auth(runtime, socket, &host, machine_id, token).await
+        finish_ws_auth(runtime, socket, &host, machine_id, hello).await
     }
 }
 
@@ -144,7 +145,7 @@ async fn finish_ws_auth<S>(
     mut socket: WsStream<S>,
     host: &str,
     machine_id: &str,
-    token: String,
+    hello: NetworkHello,
 ) -> Result<(tokio::io::DuplexStream, DeviceId, Option<String>)>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -153,7 +154,7 @@ where
     if identity.machine_id != machine_id {
         bail!("{host} is another machine's server ({})", identity.name);
     }
-    send_json(&mut socket, &NetworkHello::Token(token)).await?;
+    send_json(&mut socket, &hello).await?;
     let welcome = recv_welcome(&mut socket).await?;
     let (device, granted_token) = match welcome {
         NetworkWelcome::Accepted { device, token } => (device, token),

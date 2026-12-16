@@ -73,10 +73,11 @@ pub(crate) struct SyncedMachines {
     pub profiles: Vec<MachineProfile>,
     /// Machine keys removed on any device (`machine_id`, SSH target, or primary address -> unix secs).
     pub removed: BTreeMap<String, i64>,
-    /// Desktop `machine-tokens.json` entries keyed by server `machine_id`.
+    /// Desktop `machine-tokens.json` entries keyed by server `machine_id`, for the user's
+    /// own computers on the machines' network or tailnet. A browser never keeps them: it may
+    /// be anyone's, and reaches machines over Cloud Relay with the account's short-lived
+    /// access, which takes no token (`server_client/relay_access.rs`).
     pub desktop_tokens: BTreeMap<String, SyncedDesktopToken>,
-    /// Web `localStorage` device tokens keyed by server address.
-    pub web_tokens: BTreeMap<String, SyncedWebToken>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,16 +85,6 @@ pub(crate) struct SyncedDesktopToken {
     pub device: String,
     pub token: String,
     pub fingerprint: String,
-    /// When the machine issued it, in seconds since the epoch (0 before this was kept): the
-    /// newest token for a machine wins wherever tokens meet, so a stale one never replaces it.
-    #[serde(default)]
-    pub issued_at: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SyncedWebToken {
-    pub device: String,
-    pub token: String,
     /// When the machine issued it, in seconds since the epoch (0 before this was kept): the
     /// newest token for a machine wins wherever tokens meet, so a stale one never replaces it.
     #[serde(default)]
@@ -341,111 +332,56 @@ pub(crate) fn load_local_desktop_tokens() -> BTreeMap<String, SyncedDesktopToken
     }
 }
 
-pub(crate) fn load_local_web_tokens() -> BTreeMap<String, SyncedWebToken> {
-    #[cfg(target_family = "wasm")]
-    {
-        crate::web_storage::all_tokens()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(address, kept)| {
-                (
-                    address,
-                    SyncedWebToken {
-                        device: kept.device,
-                        token: kept.token,
-                        issued_at: kept.issued_at,
-                    },
-                )
-            })
-            .collect()
-    }
-    #[cfg(not(target_family = "wasm"))]
-    {
-        BTreeMap::new()
-    }
-}
-
+/// Keeps the vault's tokens for the user's machines in `machine-tokens.json`, a newer one
+/// kept here staying.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategories) {
+    use crate::server_client::network::{KeptToken, load_tokens, save_tokens_map};
+    use agentz_protocol::network::DeviceId;
+
     if !categories.machines {
         return;
     }
     let Some(machines) = &vault.machines else {
         return;
     };
-    #[cfg(not(target_family = "wasm"))]
-    {
-        use crate::server_client::network::{KeptToken, load_tokens, save_tokens_map};
-        use agentz_protocol::network::DeviceId;
-
-        let mut merged = load_tokens().unwrap_or_default();
-        let mut changed = false;
-        for (machine_id, token) in &machines.desktop_tokens {
-            let kept = KeptToken {
-                device: DeviceId(token.device.clone()),
-                token: token.token.clone(),
-                fingerprint: token.fingerprint.clone(),
-                issued_at: token.issued_at,
-            };
-            // One this device got after the vault's stays, and goes up with the next push.
-            if merged
-                .get(machine_id)
-                .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
-            {
-                merged.insert(machine_id.clone(), kept);
-                changed = true;
-            }
-        }
-        if changed && let Err(error) = save_tokens_map(&merged) {
-            log::error!("failed to save synced machine tokens: {error:#}");
+    let mut merged = load_tokens().unwrap_or_default();
+    let mut changed = false;
+    for (machine_id, token) in &machines.desktop_tokens {
+        let kept = KeptToken {
+            device: DeviceId(token.device.clone()),
+            token: token.token.clone(),
+            fingerprint: token.fingerprint.clone(),
+            issued_at: token.issued_at,
+        };
+        // One this device got after the vault's stays, and goes up with the next push.
+        if merged
+            .get(machine_id)
+            .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
+        {
+            merged.insert(machine_id.clone(), kept);
+            changed = true;
         }
     }
-    #[cfg(target_family = "wasm")]
-    {
-        use crate::web_storage::{DeviceToken, all_tokens, replace_tokens};
+    if changed && let Err(error) = save_tokens_map(&merged) {
+        log::error!("failed to save synced machine tokens: {error:#}");
+    }
+}
 
-        let mut merged = all_tokens().unwrap_or_default();
-        let mut changed = false;
-        for (address, token) in &machines.web_tokens {
-            let kept = DeviceToken {
-                device: token.device.clone(),
-                token: token.token.clone(),
-                issued_at: token.issued_at,
-            };
-            // One this browser got after the vault's stays, and goes up with the next push.
-            if merged
-                .get(address)
-                .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
-            {
-                merged.insert(address.clone(), kept);
-                changed = true;
-            }
-        }
-        // Also derive browser tokens from desktop tokens for any synced machine address when
-        // no browser-specific token exists yet.
-        for profile in &machines.profiles {
-            let Some(machine_id) = profile.machine_id.as_deref() else {
-                continue;
-            };
-            let Some(desktop) = machines.desktop_tokens.get(machine_id) else {
-                continue;
-            };
-            for address in &profile.addresses {
-                if !merged.contains_key(address) {
-                    merged.insert(
-                        address.clone(),
-                        DeviceToken {
-                            device: desktop.device.clone(),
-                            token: desktop.token.clone(),
-                            issued_at: desktop.issued_at,
-                        },
-                    );
-                    changed = true;
-                }
-            }
-        }
-        if changed && let Err(error) = replace_tokens(&merged) {
-            log::error!("failed to save synced browser tokens: {error:#}");
-        }
+/// A browser keeps none of the account's tokens, and lets go of the relay tokens browsers
+/// were given before access credentials: the relay takes none now.
+#[cfg(target_family = "wasm")]
+pub(crate) fn apply_vault_tokens(_: &VaultPayload, _: &SyncCategories) {
+    use crate::server_client::is_relay_address;
+    use crate::web_storage::{all_tokens, replace_tokens};
+
+    let mut kept = all_tokens().unwrap_or_default();
+    let before = kept.len();
+    kept.retain(|address, _| !is_relay_address(address));
+    if kept.len() != before
+        && let Err(error) = replace_tokens(&kept)
+    {
+        log::error!("failed to drop the old relay tokens: {error:#}");
     }
 }
 
@@ -472,15 +408,6 @@ pub(crate) fn capture_local_vault(
             load_local_desktop_tokens(),
             |token| token.issued_at,
         );
-        let web_tokens = newest_tokens(
-            previous_remote
-                .and_then(|v| v.machines.as_ref())
-                .map(|m| m.web_tokens.clone())
-                .unwrap_or_default(),
-            load_local_web_tokens(),
-            |token| token.issued_at,
-        );
-
         let mut profiles: Vec<MachineProfile> = settings
             .machines
             .iter()
@@ -512,7 +439,6 @@ pub(crate) fn capture_local_vault(
             profiles,
             removed,
             desktop_tokens,
-            web_tokens,
         })
     } else {
         previous_remote.and_then(|v| v.machines.clone())
@@ -641,18 +567,12 @@ fn merge_machines(
         second.desktop_tokens.clone(),
         |token| token.issued_at,
     );
-    let web_tokens = newest_tokens(
-        first.web_tokens.clone(),
-        second.web_tokens.clone(),
-        |token| token.issued_at,
-    );
 
     Some(SyncedMachines {
         updated_at: local.updated_at.max(remote.updated_at),
         profiles,
         removed,
         desktop_tokens,
-        web_tokens,
     })
 }
 

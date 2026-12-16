@@ -1,8 +1,9 @@
-//! A browser's connection to a paired machine (design/network-access, "The browser"): a
-//! WebSocket to the machine's address with the device token it gave this browser when it
-//! paired, kept in the page's storage (`web_storage.rs`). Pairing itself is [`pair`].
+//! A browser's connection to a machine (design/network-access, "The browser"): a WebSocket to
+//! the machine's address, over Cloud Relay with the signed-in account's short-lived access
+//! (`relay_access.rs`), elsewhere with the device token it gave this browser when it paired,
+//! kept in the page's storage (`web_storage.rs`). Pairing itself is [`pair`].
 
-use agentz_client::routes::Route;
+use agentz_client::routes::{Route, RouteKind};
 use agentz_client::web::{Refused, WebBareConnection, WebConnection};
 use agentz_client::{Connection, ProtocolMismatch};
 use agentz_protocol::Request;
@@ -44,22 +45,40 @@ impl Connector {
         _: &(),
         cx: &mut AsyncApp,
     ) -> Option<Result<Connected, MachineStatus>> {
-        let plan = this.update(cx, |this, _| this.connection_plan()).ok()?;
-        let mut network = plan
+        let plan = this
+            .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
+            .ok()?;
+        let network: Vec<Route> = plan
             .routes
-            .into_iter()
+            .iter()
             .filter(|route| route.kind.is_network())
-            .peekable();
-        if network.peek().is_none() {
+            .cloned()
+            .collect();
+        if network.is_empty() {
             return Some(Err(MachineStatus::Attention {
                 error: "A browser reaches only the machines it's paired with.".into(),
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        // Try each paired network route in priority order (e.g. Tailscale first, then Cloud Relay).
-        let candidates: Vec<(Route, DeviceToken)> = network
-            .filter_map(|route| web_storage::token_for(&route.address).map(|token| (route, token)))
+        // Each route in priority order (e.g. Tailscale first, then Cloud Relay): over the
+        // relay with the account's access, elsewhere with the token it paired with there.
+        let has_relay = network.iter().any(|route| route.kind == RouteKind::Relay);
+        let candidates: Vec<(Route, Option<String>)> = network
+            .into_iter()
+            .filter_map(|route| {
+                if route.kind == RouteKind::Relay {
+                    return plan.relay_access.is_some().then_some((route, None));
+                }
+                let token = web_storage::token_for(&route.address)?;
+                Some((route, Some(token.token)))
+            })
             .collect();
+        if candidates.is_empty() && has_relay {
+            return Some(Err(MachineStatus::Attention {
+                error: "Sign in to your agentZ account to reach it over Cloud Relay.".into(),
+                hint: None,
+            }));
+        }
         if candidates.is_empty() {
             return Some(Err(MachineStatus::Attention {
                 error: "This browser isn't paired with it.".into(),
@@ -68,14 +87,19 @@ impl Connector {
         }
         let mut last_error = None;
         for (route, token) in candidates {
-            match agentz_client::web::connect(
-                &route.address,
-                NetworkHello::Token(token.token),
-                VERSION.to_string(),
-                Some(web_storage::browser_name()),
-            )
-            .await
-            {
+            let connected = match plan.websocket_hello(&route, token).await {
+                Ok(hello) => {
+                    agentz_client::web::connect(
+                        &route.address,
+                        hello,
+                        VERSION.to_string(),
+                        Some(web_storage::browser_name()),
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match connected {
                 Ok(WebConnection {
                     connection, events, ..
                 }) => {
@@ -206,17 +230,24 @@ pub(super) async fn update_to(
         .await
 }
 
-/// A bare connection over the route this browser holds a token for.
+/// A bare connection over the first route this browser gets in at: the relay with the
+/// account's access, or one it holds a token for.
 async fn connect_bare(plan: ConnectionPlan) -> Result<WebBareConnection> {
     let (route, token) = plan
         .routes
         .iter()
         .filter(|route| route.kind.is_network())
-        .find_map(|route| web_storage::token_for(&route.address).map(|token| (route, token)))
+        .find_map(|route| {
+            if route.kind == RouteKind::Relay {
+                return plan.relay_access.is_some().then_some((route, None));
+            }
+            let token = web_storage::token_for(&route.address)?;
+            Some((route, Some(token.token)))
+        })
         .context("this browser isn't paired with it")?;
     agentz_client::web::connect_bare(
         &route.address,
-        NetworkHello::Token(token.token),
+        plan.websocket_hello(route, token).await?,
         VERSION.to_string(),
         Some(web_storage::browser_name()),
     )

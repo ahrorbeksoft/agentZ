@@ -98,7 +98,9 @@ impl Connector {
         upload_progress: &mpsc::UnboundedSender<UploadProgress>,
         cx: &mut AsyncApp,
     ) -> Option<Result<Connected, MachineStatus>> {
-        let plan = this.update(cx, |this, _| this.connection_plan()).ok()?;
+        let plan = this
+            .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
+            .ok()?;
         let routes = plan.routes.clone();
         let http_client = self.http_client.clone();
         let upload_progress = upload_progress.clone();
@@ -294,8 +296,9 @@ async fn connect_route(
     }
 }
 
-/// A Cloud Relay route (`wss://t-<id>.1lc.uz/connect`) authenticated with the device token
-/// stored for this machine, verified against system WebPKI roots (no self-signed cert pin).
+/// A WebSocket route: Cloud Relay's (`wss://t-<id>.1lc.uz/connect`), let in with the
+/// account's short-lived access, or a `tailscale serve` name's, with the device token kept for
+/// the machine. Its certificate is checked against the system's roots, not pinned.
 async fn connect_relay(
     runtime: &tokio::runtime::Handle,
     plan: &ConnectionPlan,
@@ -305,15 +308,16 @@ async fn connect_relay(
         .machine_id
         .as_deref()
         .context("it hasn't been connected to before")?;
-    let kept = plan
-        .token
-        .as_ref()
-        .ok_or_else(|| anyhow::Error::new(NotPaired))?;
+    let token = plan.token.as_ref().map(|kept| kept.token.clone());
+    if route.kind != RouteKind::Relay && token.is_none() {
+        return Err(anyhow::Error::new(NotPaired));
+    }
+    let hello = plan.websocket_hello(route, token).await?;
     agentz_client::network_ws::connect_relay(
         runtime,
         &route.address,
         machine_id,
-        kept.token.clone(),
+        hello,
         ClientKind::App,
         VERSION.to_string(),
     )
@@ -380,7 +384,7 @@ fn start_probe(
     cx: &mut AsyncApp,
 ) -> Fuse<LocalBoxFuture<'static, Probe>> {
     let plan = this
-        .update(cx, |this, _| this.connection_plan())
+        .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
         .unwrap_or_default();
     let ping = connection.request(Request::Ping);
     let timeout = cx.background_executor().timer(PING_TIMEOUT);

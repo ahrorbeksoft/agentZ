@@ -1,16 +1,17 @@
 //! Cloud Relay helpers for [`UserAccountStore`]: exposes account credentials when enabling
-//! Cloud Relay on a machine, and publishes/removes that machine's relay route + device token
-//! in the user's E2E-encrypted vault.
+//! Cloud Relay on a machine and for the relay's short-lived access, and publishes/removes that
+//! machine's relay route in the user's E2E-encrypted vault.
 
 use agentz_protocol::network::RelayLinkGrant;
 use gpui::Context;
+#[cfg(target_family = "wasm")]
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 
 use super::{
-    SyncedDesktopToken, SyncedMachines, SyncedWebToken, UserAccountStore, VaultPayload,
-    is_self_machine, local_machine_id, unix_now,
+    AccountApi, SyncedMachines, UserAccountStore, VaultPayload, is_self_machine, local_machine_id,
+    unix_now,
 };
 
 impl UserAccountStore {
@@ -22,6 +23,12 @@ impl UserAccountStore {
             session.session_token.clone(),
             session.username.clone(),
         ))
+    }
+
+    /// The vault as this device last had it, for the tests.
+    #[cfg(test)]
+    pub(crate) fn last_remote_vault_for_test(&self) -> Option<&VaultPayload> {
+        self.last_remote_vault.as_ref()
     }
 
     /// Signed in as `username`, as a sign-in would leave it, for the tests.
@@ -39,59 +46,29 @@ impl UserAccountStore {
             last_synced_at: None,
             categories: Default::default(),
             removed_machines: Default::default(),
+            remembered: true,
         });
         self.status = super::SyncStatus::Idle;
         cx.notify();
     }
 
-    /// Publishes a newly linked machine's Cloud Relay hostname and device token into the
-    /// E2E-encrypted vault so browsers and other machines signed into this account connect
-    /// automatically.
+    /// What signs this device's access to the account's machines over Cloud Relay: the API
+    /// and this device's session (`server_client/relay_access.rs`).
+    pub(crate) fn relay_access(&self) -> Option<(AccountApi, String)> {
+        let session = self.session.as_ref()?;
+        Some((self.api.clone(), session.session_token.clone()))
+    }
+
+    /// Publishes a newly linked machine's Cloud Relay hostname into the E2E-encrypted vault so
+    /// browsers and other machines signed into this account connect automatically. No token
+    /// goes with it: each device gets in over the relay with the account's short-lived access.
     pub(crate) fn publish_relay_machine(&mut self, grant: RelayLinkGrant, cx: &mut Context<Self>) {
         if !self.is_signed_in() {
             return;
         }
         let local_id = local_machine_id(cx);
         let is_local = local_id.as_deref() == Some(grant.machine_id.as_str());
-        // The relay's token is new: every device's older one for this machine gives way to it.
         let now = unix_now();
-
-        #[cfg(not(target_family = "wasm"))]
-        let preserved_fingerprint = if !is_local {
-            use crate::server_client::network::{KeptToken, load_tokens, save_tokens_map};
-
-            let mut tokens = load_tokens().unwrap_or_default();
-            let fingerprint = tokens
-                .get(&grant.machine_id)
-                .map(|kept| kept.fingerprint.clone())
-                .unwrap_or_default();
-            tokens.insert(
-                grant.machine_id.clone(),
-                KeptToken {
-                    device: grant.device.clone(),
-                    token: grant.token.clone(),
-                    fingerprint: fingerprint.clone(),
-                    issued_at: now,
-                },
-            );
-            save_tokens_map(&tokens).log_err();
-            fingerprint
-        } else {
-            String::new()
-        };
-        #[cfg(target_family = "wasm")]
-        let preserved_fingerprint = {
-            crate::web_storage::keep_token(
-                &grant.hostname,
-                crate::web_storage::DeviceToken {
-                    device: grant.device.0.clone(),
-                    token: grant.token.clone(),
-                    issued_at: now,
-                },
-            )
-            .log_err();
-            String::new()
-        };
 
         // Update local settings when linking a remote machine from this device.
         if !is_local && let Some(settings_store) = AppSettingsStore::try_global(cx) {
@@ -113,7 +90,7 @@ impl UserAccountStore {
         }
 
         // Update the cached remote vault so `capture_local_vault` preserves this desktop
-        // machine's own relay profile (filtered out locally) and its browser/desktop tokens.
+        // machine's own relay profile (filtered out locally).
         let vault = self
             .last_remote_vault
             .get_or_insert_with(VaultPayload::default);
@@ -127,30 +104,6 @@ impl UserAccountStore {
         );
         let machine_key = format!("id:{}", grant.machine_id);
         machines.removed.remove(&machine_key);
-
-        let existing_fp = machines
-            .desktop_tokens
-            .get(&grant.machine_id)
-            .map(|t| t.fingerprint.clone())
-            .filter(|fp| !fp.is_empty())
-            .unwrap_or(preserved_fingerprint);
-        machines.desktop_tokens.insert(
-            grant.machine_id.clone(),
-            SyncedDesktopToken {
-                device: grant.device.0.clone(),
-                token: grant.token.clone(),
-                fingerprint: existing_fp,
-                issued_at: now,
-            },
-        );
-        machines.web_tokens.insert(
-            grant.hostname.clone(),
-            SyncedWebToken {
-                device: grant.device.0,
-                token: grant.token,
-                issued_at: now,
-            },
-        );
 
         if let Some(session) = &mut self.session {
             session.removed_machines.remove(&machine_key);
@@ -177,7 +130,6 @@ impl UserAccountStore {
                     profile.addresses.retain(|addr| addr != hostname);
                 }
             }
-            machines.web_tokens.remove(hostname);
             machines.updated_at = unix_now();
         }
         #[cfg(target_family = "wasm")]

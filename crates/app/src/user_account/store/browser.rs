@@ -1,12 +1,14 @@
 //! What signing out and a session's end do to the browser's data on the web
 //! (`browser_data.rs`), and how a tab hears of other tabs' sign-ins and deletes. The desktop app
-//! keeps its data as it is.
+//! keeps its data as it is. A browser signed in without Remember me only reads the account.
 
 use gpui::Context;
 #[cfg(target_family = "wasm")]
 use gpui::Task;
 
-use super::UserAccountStore;
+use super::{
+    StoredAccountSession, SyncStatus, UserAccountStore, VaultPayload, decrypt_remote_vault,
+};
 
 /// Once the server has ended the session: with Delete local data, everything agentZ keeps in
 /// this browser goes and the page reloads. A tab that kept the account in memory reloads
@@ -120,4 +122,50 @@ pub(crate) fn sign_out_confirmation(
     crate::confirm_dialog::ConfirmRequest::agentz_sign_out(move |delete_local_data, _, cx| {
         store.update(cx, |store, cx| store.sign_out_and(delete_local_data, cx));
     })
+}
+
+impl UserAccountStore {
+    /// Signed in without Remember me, on a browser that may be anyone's: it takes the cloud's
+    /// setup but never changes it (settings, machine removals), nor turns on Cloud Relay by
+    /// itself. The account's Worker refuses such a session's changes too.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| !session.remembered)
+    }
+
+    /// [`Self::sync_now`] for a session that only reads: the cloud's vault, applied as it is.
+    pub(super) fn pull_only(
+        &mut self,
+        session: StoredAccountSession,
+        vault_key: [u8; 32],
+        cx: &mut Context<Self>,
+    ) {
+        self.status = SyncStatus::Syncing;
+        cx.notify();
+        let api = self.api.clone();
+        cx.spawn(async move |this, cx| {
+            let outcome: anyhow::Result<(u64, i64, Option<VaultPayload>)> = async {
+                let remote = api.get_vault(&session.session_token).await?;
+                let vault = if remote.revision > session.last_revision
+                    || this.read_with(cx, |this, _| this.last_remote_vault.is_none())?
+                {
+                    decrypt_remote_vault(&vault_key, &remote).await?
+                } else {
+                    None
+                };
+                Ok((
+                    remote.revision,
+                    remote.updated_at.unwrap_or_else(super::unix_now),
+                    vault,
+                ))
+            }
+            .await;
+            this.update(cx, |this, cx| {
+                this.finish_sync(&session.session_token, outcome, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
 }

@@ -8,8 +8,8 @@ use super::crypto::{
     DEFAULT_KDF_ITERATIONS, decrypt_vault, derive_keys, encrypt_vault, random_salt_b64,
 };
 use super::vault::{
-    SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences, SyncedWebToken,
-    VaultPayload, apply_vault_to_settings, capture_local_vault, machine_sync_key, merge_vaults,
+    SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences, VaultPayload,
+    apply_vault_to_settings, capture_local_vault, machine_sync_key, merge_vaults,
     needs_first_sync_choice, newest_tokens,
 };
 
@@ -100,7 +100,6 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
             profiles: vec![devbox],
             removed: local_removed,
             desktop_tokens: local_tokens,
-            web_tokens: BTreeMap::new(),
         }),
         preferences: Some(SyncedPreferences {
             updated_at: 120,
@@ -128,7 +127,6 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
             profiles: vec![proton, removed_old],
             removed: BTreeMap::new(),
             desktop_tokens: remote_tokens,
-            web_tokens: BTreeMap::new(),
         }),
         preferences: Some(SyncedPreferences {
             updated_at: 190,
@@ -200,54 +198,59 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
     assert!(!captured_machines.removed.contains_key("id:mid-devbox"));
 }
 
-/// A machine's relay enabled again issues a new token and revokes the old: a browser still
-/// holding the old one mustn't put it back over the vault's, and the vault's new one replaces
-/// it, while a token a device got after the vault's goes up.
+/// A machine that gives a device a new token revokes the old: a device still holding the old
+/// one mustn't put it back over the vault's, and the vault's new one replaces it, while a token
+/// a device got after the vault's goes up.
 #[test]
 fn the_newest_token_for_a_machine_wins() {
-    let web = |token: &str, issued_at| SyncedWebToken {
+    let desktop = |token: &str, issued_at| SyncedDesktopToken {
         device: format!("device-{token}"),
         token: token.into(),
+        fingerprint: "fingerprint".into(),
         issued_at,
     };
-    let relay = "t-0123.1lc.uz";
-    let vault = BTreeMap::from([(relay.to_string(), web("new", 200))]);
-    let stale_browser = BTreeMap::from([
-        (relay.to_string(), web("old", 0)),
-        ("laptop.ts.net".to_string(), web("paired-here", 50)),
+    let machine = "machine-devbox";
+    let vault = BTreeMap::from([(machine.to_string(), desktop("new", 200))]);
+    let stale_device = BTreeMap::from([
+        (machine.to_string(), desktop("old", 0)),
+        ("machine-laptop".to_string(), desktop("paired-here", 50)),
     ]);
-    let pushed = newest_tokens(vault.clone(), stale_browser.clone(), |token| {
-        token.issued_at
-    });
-    assert_eq!(pushed[relay].token, "new");
-    assert_eq!(pushed["laptop.ts.net"].token, "paired-here");
+    let pushed = newest_tokens(vault.clone(), stale_device.clone(), |token| token.issued_at);
+    assert_eq!(pushed[machine].token, "new");
+    assert_eq!(pushed["machine-laptop"].token, "paired-here");
 
-    // Pulled, the vault's newer token replaces the browser's.
-    let pulled = newest_tokens(stale_browser, vault, |token| token.issued_at);
-    assert_eq!(pulled[relay].token, "new");
+    // Pulled, the vault's newer token replaces the device's.
+    let pulled = newest_tokens(stale_device, vault, |token| token.issued_at);
+    assert_eq!(pulled[machine].token, "new");
 
     // A device that got a newer token since the vault's last push keeps it and sends it up.
-    let fresh = BTreeMap::from([(relay.to_string(), web("newer", 300))]);
+    let fresh = BTreeMap::from([(machine.to_string(), desktop("newer", 300))]);
     let pushed = newest_tokens(pushed, fresh, |token| token.issued_at);
-    assert_eq!(pushed[relay].token, "newer");
+    assert_eq!(pushed[machine].token, "newer");
 
     // Merging two vaults keeps each machine's newest token, whichever side has it.
-    let machines = |token: SyncedWebToken| SyncedMachines {
-        web_tokens: BTreeMap::from([(relay.to_string(), token)]),
+    let machines = |token: SyncedDesktopToken| SyncedMachines {
+        desktop_tokens: BTreeMap::from([(machine.to_string(), token)]),
         ..SyncedMachines::default()
     };
     let vault_with = |token| VaultPayload {
         machines: Some(machines(token)),
         ..VaultPayload::default()
     };
-    let merged = merge_vaults(&vault_with(web("old", 0)), &vault_with(web("new", 200)));
+    let merged = merge_vaults(
+        &vault_with(desktop("old", 0)),
+        &vault_with(desktop("new", 200)),
+    );
     assert_eq!(
-        merged.machines.expect("machines").web_tokens[relay].token,
+        merged.machines.expect("machines").desktop_tokens[machine].token,
         "new"
     );
-    let merged = merge_vaults(&vault_with(web("new", 200)), &vault_with(web("old", 0)));
+    let merged = merge_vaults(
+        &vault_with(desktop("new", 200)),
+        &vault_with(desktop("old", 0)),
+    );
     assert_eq!(
-        merged.machines.expect("machines").web_tokens[relay].token,
+        merged.machines.expect("machines").desktop_tokens[machine].token,
         "new"
     );
 }

@@ -198,16 +198,19 @@ pub struct RelayStatus {
     pub turned_off_by_user: bool,
 }
 
-/// Returned when a machine enables Cloud Relay so the caller can publish its relay route and
-/// device token to the user's E2E-encrypted vault.
+/// Returned when a machine enables Cloud Relay so the caller can publish its relay route to
+/// the user's E2E-encrypted vault. No token comes with it: every device reaches a relay with
+/// short-lived access from the account ([`NetworkHello::AccountAccess`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayLinkGrant {
     pub machine_id: String,
     pub name: String,
     pub hostname: String,
-    pub device: DeviceId,
-    pub token: String,
 }
+
+/// How long before an account access credential expires a device renews it
+/// ([`NetworkRequest::RenewAccess`]): the Worker gives them for five minutes.
+pub const ACCESS_RENEW_INTERVAL_SECS: u64 = 2 * 60;
 
 /// Where Sharing sends someone without Tailscale (in the app and the web app alike).
 pub const TAILSCALE_INSTALL_URL: &str = "https://tailscale.com/download";
@@ -353,6 +356,10 @@ pub enum NetworkRequest {
     /// Stops this machine's managed `cloudflared` tunnel and deletes its relay allocation,
     /// and keeps it off: apps no longer turn it on by themselves.
     DisableRelay,
+    /// A newer account access credential for the connection asking, which it let in with
+    /// [`NetworkHello::AccountAccess`]: the connection stays open until the newer one
+    /// expires. It must be the same session's, for this machine.
+    RenewAccess(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -382,8 +389,14 @@ pub enum NetworkHello {
     /// lets the device in: an app checks the machine id before it sends its token, and finds
     /// servers on the tailnet with it.
     Identify,
-    /// A device paired before.
+    /// A device paired before. Not over Cloud Relay, which lets in [`Self::AccountAccess`]
+    /// alone.
     Token(String),
+    /// A device signed in to the agentZ account the machine's Cloud Relay is linked to, with
+    /// a short-lived credential the account's Worker signed for this machine and the
+    /// device's session: `{account, session, machine, expiry}`. The connection closes once
+    /// it expires unless it's renewed ([`NetworkRequest::RenewAccess`]).
+    AccountAccess(String),
     /// Over Tailscale, a device of the same Tailscale user as the server's machine, let in
     /// with no code while Trust my Tailscale account is on; it's given a token.
     Tailnet { name: String, kind: DeviceKind },
