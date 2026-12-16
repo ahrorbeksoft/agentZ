@@ -7,7 +7,8 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{
-    ConnectionStatus, SecretAnswer, ThreadState, ThreadUpdate, ThreadView, secret_answer_error,
+    ConnectionStatus, SecretAnswer, StateChange, ThreadState, ThreadUpdate, ThreadView,
+    secret_answer_error,
 };
 use agentz_protocol::{ConnectionId, Request, Response};
 use anyhow::anyhow;
@@ -58,6 +59,10 @@ pub struct AgentThread {
     /// The server lost the subscription while the thread was only kept (it restarted, or the
     /// connection dropped): showing it again subscribes anew.
     needs_subscription: bool,
+    /// The server's status while a failure only this app saw (a request that failed) shows
+    /// in its place: the local copy keeps the server's, and resuming brings it back, since
+    /// the server sends a status only when its own changes.
+    server_status: Option<ConnectionStatus>,
     _subscribe: Task<()>,
 }
 
@@ -109,6 +114,7 @@ impl AgentThread {
             kept_views: 0,
             is_unwatched: false,
             needs_subscription: false,
+            server_status: None,
             _subscribe: Task::ready(()),
         }
     }
@@ -355,6 +361,13 @@ impl AgentThread {
     /// Applies an update to the thread as the server sent it, this app's own taken out.
     fn apply_server_update(&mut self, update: ThreadUpdate) {
         self.note_revision(update.revision);
+        if update
+            .state
+            .iter()
+            .any(|change| matches!(change, StateChange::Status(_)))
+        {
+            self.server_status = None;
+        }
         let shortened = self.hold_update(&update);
         // The server sends a field only when it changed.
         if update.changes_settings() {
@@ -562,6 +575,9 @@ impl AgentThread {
 
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         self.queued_updates = None;
+        if self.server_status.is_none() {
+            self.server_status = Some(self.view.state.status.clone());
+        }
         self.view.state.status = ConnectionStatus::Failed(error.into());
         self.view.state.turn_started_at = None;
         cx.notify();

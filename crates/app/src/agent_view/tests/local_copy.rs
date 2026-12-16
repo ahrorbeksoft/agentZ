@@ -2,7 +2,7 @@
 //! as it opens, before the server answers, and resumes from the server's copy it matches.
 
 use agentz_protocol::ConnectionId;
-use agentz_protocol::thread::{ThreadUpdate, ThreadView};
+use agentz_protocol::thread::{ThreadState, ThreadUpdate, ThreadView};
 
 use crate::server_client::local_copy::{MachineCopy, ThreadCopy};
 
@@ -183,5 +183,42 @@ fn a_kept_thread_waits_for_the_connection(cx: &mut TestAppContext) {
     thread.read_with(cx, |thread, _| {
         assert_eq!(thread.entries(), kept_entries().as_slice());
         assert_eq!(thread.resume_point(), Some((31, 4)));
+    });
+}
+
+/// A failure only this app saw shows over the thread, but the copy it keeps, and the thread
+/// once it resumes, have the server's status: the server sends a status only when its own
+/// changes, so a failure kept in the copy stayed over the thread for good.
+#[gpui::test]
+fn a_failure_seen_here_is_not_kept(cx: &mut TestAppContext) {
+    let (view, client, cx) = open_kept(
+        true,
+        |request| match request {
+            Request::ResumeThread { .. } => Some(Response::Ok),
+            _ => None,
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    assert!(thread.read_with(cx, |thread, _| matches!(
+        thread.state.status,
+        ConnectionStatus::Failed(_)
+    )));
+    let kept = thread
+        .read_with(cx, |thread, _| thread.local_copy())
+        .expect("kept");
+    assert_eq!(kept.view.state.status, ThreadState::default().status);
+
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ResumeThread { .. } => Some(Response::ThreadResumed { copy: 31 }),
+            _ => None,
+        })
+    });
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.state.status, ThreadState::default().status);
     });
 }

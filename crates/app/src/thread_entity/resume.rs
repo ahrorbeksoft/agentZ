@@ -42,6 +42,9 @@ impl AgentThread {
             entries: self.view.entries[..server_entries].to_vec(),
         };
         self.restore_server_queue(&mut view.state);
+        if let Some(status) = &self.server_status {
+            view.state.status = status.clone();
+        }
         Some(ThreadCopy {
             connection: self.connection?,
             copy: copy.id,
@@ -81,6 +84,9 @@ impl AgentThread {
         self.strip_local();
         if let Some(server_copy) = &mut self.copy {
             server_copy.id = copy;
+        }
+        if let Some(status) = self.server_status.take() {
+            self.view.state.status = status;
         }
         // Pages and bodies asked for while the connection was down failed with it.
         self.held.older_failed = false;

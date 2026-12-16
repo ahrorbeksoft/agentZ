@@ -69,6 +69,8 @@ impl AgentThread {
             outline,
             copy,
         } = window;
+        // The window brings the server's status.
+        self.server_status = None;
         // A copy of its own on the server, from revision 0.
         self.copy = Some(super::resume::ServerCopy {
             id: copy,
