@@ -313,6 +313,27 @@ pub(super) fn render_row_with_reset(
     )
 }
 
+/// A row with Reset to Default and a line of its own under the description.
+#[cfg(target_os = "macos")]
+pub(super) fn render_row_with_reset_and_details(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    details: Option<AnyElement>,
+    control: AnyElement,
+    reset: Option<ResetToDefault>,
+    cx: &App,
+) -> AnyElement {
+    render_row_layout(
+        title.into(),
+        None,
+        reset,
+        description.into(),
+        details,
+        Some(control),
+        cx,
+    )
+}
+
 /// A row whose control is too wide to sit beside its words takes a line of its own under them.
 pub(super) fn render_stacked_row(
     title: impl Into<SharedString>,

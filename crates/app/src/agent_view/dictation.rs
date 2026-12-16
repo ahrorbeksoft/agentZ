@@ -16,6 +16,10 @@ use crate::machines::ThreadKey;
 
 use super::{AgentView, KEY_CONTEXT};
 
+mod fn_key;
+
+pub(super) use fn_key::FnKey;
+
 gpui::actions!(
     agent,
     [
@@ -181,12 +185,14 @@ impl AgentView {
     }
 
     /// A modifier of the shortcut came up; macOS reports that as a flags change, not a key-up.
+    /// 🌐 (fn) alone is a gesture of its own ([`FnKey`]).
     pub(super) fn dictation_modifiers_changed(
         &mut self,
         event: &gpui::ModifiersChangedEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.fn_key_modifiers_changed(event.modifiers, window, cx);
         let Some(shortcut) = shortcut_keystroke(cx) else {
             return;
         };

@@ -7,6 +7,8 @@
 //! them. The composer's side is `agent_view/dictation.rs`.
 
 pub mod cleanup;
+#[cfg(target_os = "macos")]
+pub mod fn_key;
 #[cfg(not(target_family = "wasm"))]
 pub mod helper;
 pub mod insertion;

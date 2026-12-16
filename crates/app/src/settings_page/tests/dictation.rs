@@ -93,6 +93,11 @@ fn dictation_rows_write_their_settings(cx: &mut TestAppContext) {
         cx.debug_bounds("dictation-microphone-granted").is_some(),
         cfg!(target_os = "macos")
     );
+    // Only a Mac's keyboard reports 🌐.
+    assert_eq!(
+        cx.debug_bounds("dictation-fn-key").is_some(),
+        cfg!(target_os = "macos")
+    );
 
     click_dropdown_item("dictation-finish", "Send it", cx);
     assert_eq!(dictation_settings(&page, cx).finish, DictationFinish::Send);
@@ -293,4 +298,36 @@ fn clean_up_rows_and_try_it(cx: &mut TestAppContext) {
             "Try It shows the answer"
         );
     });
+}
+
+/// Holding 🌐 is a Mac's only, on by default; while macOS's own "Press 🌐 key to" isn't Do
+/// Nothing, a line under the switch says so, with Keyboard settings beside it.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_fn_key_switch_and_its_macos_setting(cx: &mut TestAppContext) {
+    use crate::dictation::fn_key::{FnUsage, set_usage_for_test};
+
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    assert!(dictation_settings(&page, cx).fn_key);
+    // Until it's read, nothing is said about it.
+    assert!(cx.debug_bounds("dictation-fn-key-usage").is_none());
+    cx.update(|_, cx| set_usage_for_test(Some(FnUsage::ShowEmoji), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-fn-key-usage").is_some());
+    cx.update(|_, cx| set_usage_for_test(Some(FnUsage::DoNothing), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-fn-key-usage").is_none());
+
+    cx.update(|_, cx| set_usage_for_test(Some(FnUsage::StartDictation), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-fn-key-usage").is_some());
+    let switch = cx
+        .debug_bounds("dictation-fn-key")
+        .expect("the 🌐 switch is shown");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!dictation_settings(&page, cx).fn_key);
+    // Off, macOS's setting no longer matters here.
+    assert!(cx.debug_bounds("dictation-fn-key-usage").is_none());
 }

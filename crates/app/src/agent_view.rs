@@ -622,6 +622,8 @@ pub struct AgentView {
     command_menu_dismissed_for: Option<SharedString>,
     /// The sent prompt Up put in the composer, and the draft it replaced.
     prompt_history: Option<prompt_history::PromptHistoryPosition>,
+    /// Where a press of 🌐 (fn) is on its way to a dictation (`dictation/fn_key.rs`).
+    fn_key: dictation::FnKey,
     /// What each subthread changed, for its row.
     subthread_changes: HashMap<ThreadId, ChangeStat>,
     /// The turn completion each subthread's changes were last asked for at.
@@ -991,6 +993,7 @@ impl AgentView {
             command_menu_scroll: Default::default(),
             command_menu_dismissed_for: None,
             prompt_history: None,
+            fn_key: Default::default(),
             subthread_changes: HashMap::default(),
             subthread_changes_asked_for: HashMap::default(),
             _subthread_change_loads: HashMap::default(),

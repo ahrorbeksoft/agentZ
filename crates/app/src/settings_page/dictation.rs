@@ -1,9 +1,11 @@
 //! Settings › Dictation (`design/dictation-2`, topic 5 A): one page after Permissions, with
-//! Languages first ([`languages`]), then Dictation (the shortcut and its mode, what finishing
-//! does, the tones and the microphone), Clean-up ([`cleanup`]), and the microphone's
-//! permission. What other apps need (a push-to-talk key, Accessibility) is Ovoz's.
+//! Languages first ([`languages`]), then Dictation (the shortcut and its mode, holding 🌐 on a
+//! Mac (`fn_key`), what finishing does, the tones and the microphone), Clean-up
+//! ([`cleanup`]), and the microphone's permission. What other apps need (a push-to-talk key, Accessibility) is Ovoz's.
 
 pub(in crate::settings_page) mod cleanup;
+#[cfg(target_os = "macos")]
+mod fn_key;
 mod languages;
 
 pub(super) use cleanup::CleanupTry;
@@ -142,8 +144,11 @@ fn permission_control(status: PermissionStatus) -> AnyElement {
 
 impl SettingsPage {
     /// Reads the microphones and the permission again; it doesn't ask for the permission.
+    /// On a Mac, also what macOS does with 🌐.
     pub(super) fn probe_dictation(&self, cx: &mut Context<Self>) {
         dictation::probe_again(cx);
+        #[cfg(target_os = "macos")]
+        dictation::fn_key::read_again(cx);
     }
 
     /// While the shortcut is recording, the next keystroke with a modifier becomes it;
@@ -181,17 +186,18 @@ impl SettingsPage {
         let settings = self.app_settings.read(cx).settings().dictation.clone();
         let inventory = dictation::inventory(cx);
         let mut sections = self.render_dictation_languages(&settings, window, cx);
-        sections.push(render_section(
-            "Dictation",
-            vec![
-                self.render_shortcut_row(&settings, cx),
-                self.render_shortcut_mode_row(&settings, window, cx),
-                self.render_finish_row(&settings, window, cx),
-                self.render_sounds_row(&settings, cx),
-                self.render_microphone_row(&settings, &inventory, window, cx),
-            ],
-            cx,
-        ));
+        let mut rows = vec![
+            self.render_shortcut_row(&settings, cx),
+            self.render_shortcut_mode_row(&settings, window, cx),
+        ];
+        #[cfg(target_os = "macos")]
+        rows.push(self.render_fn_key_row(&settings, cx));
+        rows.extend([
+            self.render_finish_row(&settings, window, cx),
+            self.render_sounds_row(&settings, cx),
+            self.render_microphone_row(&settings, &inventory, window, cx),
+        ]);
+        sections.push(render_section("Dictation", rows, cx));
         sections.push(self.render_dictation_cleanup(&settings, window, cx));
         // Linux doesn't ask apps for the microphone, and Windows' switch has no answer to read.
         if !cfg!(any(target_os = "macos", target_family = "wasm")) {

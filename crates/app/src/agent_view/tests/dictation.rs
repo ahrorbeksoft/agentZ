@@ -11,6 +11,8 @@ use crate::dictation::{self, PermissionStatus, Support};
 use super::*;
 use crate::dictation::session::{DictationPhase, DictationSession};
 
+mod fn_key;
+
 /// A helper that records some audio, in which the fake recognizer hears "hello", and on `stop`
 /// the rest, after which it hears "Hello world."; with `fail`, its microphone fails instead.
 fn fake_helper(directory: &Path, fail: bool) -> PathBuf {

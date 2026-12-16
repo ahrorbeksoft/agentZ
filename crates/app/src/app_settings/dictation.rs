@@ -124,6 +124,9 @@ pub struct DictationSettings {
     /// A GPUI keystroke, as `secondary-shift-d`.
     pub shortcut: String,
     pub shortcut_mode: DictationShortcutMode,
+    /// Holding 🌐 (fn) alone dictates while it's held, and a double-tap goes hands-free. Only
+    /// macOS reports the key.
+    pub fn_key: bool,
     pub finish: DictationFinish,
     /// The soft rising start and falling finish tones.
     pub sounds: bool,
@@ -141,6 +144,7 @@ impl Default for DictationSettings {
             writing_systems: BTreeMap::new(),
             shortcut: DEFAULT_DICTATION_SHORTCUT.to_string(),
             shortcut_mode: DictationShortcutMode::Auto,
+            fn_key: true,
             finish: DictationFinish::Keep,
             sounds: true,
             microphone: None,

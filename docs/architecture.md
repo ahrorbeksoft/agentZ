@@ -1811,6 +1811,17 @@ listens stops it and leaves the words in the composer to read, and the next Ente
 - **Shortcut** (`agent_view/dictation.rs`): ⌘⇧D by default, recorded anew in Settings and
   bound in the composer's key context (the old keystroke gets `NoAction`). Its mode is t3code's:
   Auto (a tap toggles, a hold of 300 ms or more finishes on release), Hold or Toggle.
+  On macOS, 🌐 (fn) is a key of its own beside it, as Ovoz's default (`design/app`, topic
+  14 B), in the composer only, while agentZ's window has focus: no event tap
+  (`agent_view/dictation/fn_key.rs`, the user's ask of December 16, 2026). GPUI reports
+  🌐 as a modifiers change; held alone for 300 ms it dictates until it's let go, and a key
+  or another modifier before then makes it a shortcut (🌐⌫, 🌐F1). A quick tap then a press
+  within 300 ms goes hands-free, which the next lone tap (or Enter, or the mic) stops. Its
+  switch in Settings › Dictation, "Hold 🌐 (fn) to dictate", is on by default and shown on
+  a Mac only. macOS's own "Press 🌐 key to" (`AppleFnUsageType` in `com.apple.HIToolbox`,
+  read with `defaults` as the page opens and on coming back from Keyboard settings,
+  `dictation/fn_key.rs`) also acts on every press unless it's Do Nothing (0), so the row
+  says so then, with Open Keyboard Settings; agentZ never changes it.
 - **Clean-up** (`dictation/cleanup.rs`, `settings_page/dictation/cleanup.rs`): off by default.
   On, a finished dictation of three words or more is sent with the instructions (built-in or
   the user's) as `CleanUpDictation` to a server, which runs the chosen Codex or Claude CLI
