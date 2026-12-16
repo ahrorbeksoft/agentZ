@@ -1935,7 +1935,11 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   the conversation's rows share their call sites.
 - **Turn rail** (`agent_view/turn_rail.rs`'s `render_turn_rail`; t3code's `TimelineMinimap`): once a
   thread has two of the user's messages, a strip for each sits in the gutter left of the
-  conversation's text, bright while its message is in view. Under the mouse, the strips widen
+  conversation's text, bright while its message is in view. The rail is at most a quarter of
+  the window high (never under 4 rem; the user's word of December 16, 2026, after a long
+  thread's ran down the window), and past a strip every 5 pixels neighbouring turns share
+  one, as t3code's newest minimap groups its marks (`strip_count`, `strip_of`); the pointer
+  still picks single turns. Under the mouse, the strips widen
   around the turn there and a card previews it (the message and the agent's last reply in it);
   a click goes to it, as do Previous turn and Next turn above and below, seen only under the
   mouse. A gutter narrower than 48 pixels shows the rail only under the mouse, one too narrow

@@ -175,7 +175,10 @@ Agents › Mock, or write it to
 - **Every login is agentZ's.** agentZ never runs an agent on its own login, the one its CLI
   shares, nor an agent it can't keep accounts for (the user's word of December 8, 2026):
   threads from before on an agent's own login are kept to read (Accounts in
-  `docs/architecture.md`). Don't bring back an External account or a way around it.
+  `docs/architecture.md`). Don't bring back an External account or a way around it. One-shot
+  CLI runs that aren't agents in threads (thread titles, dictation clean-up) are the exception:
+  they keep using each CLI's own login, never an agentZ account (the user's word of December
+  16, 2026).
 - **ACP v2 is experimental.** Most agents' v2 isn't stable yet, so it's a switch in
   Settings › General › Experimental, off by default, for every agent and machine (the user's
   decision of October 23, 2026, in place of asking every agent for v2 since October 22). On,

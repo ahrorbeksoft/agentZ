@@ -187,6 +187,27 @@ fn the_turn_rail_points_at_the_nearest_strip() {
     assert_eq!(turn_at(px(105.), rail, 0), None);
 }
 
+/// A long thread's rail stays at most a quarter of the window high, and past a strip every
+/// 5 pixels neighbouring turns share one, the first and last turns keeping the ends.
+#[test]
+fn a_long_threads_rail_is_short_and_groups_its_turns() {
+    let rem = px(16.);
+    // A few turns: a strip every 8 pixels, one each.
+    assert_eq!(turn_rail_height(5, px(800.), rem), px(32.));
+    assert_eq!(strip_count(5, px(32.)), 5);
+    assert_eq!(strip_of(3, 5, 5), 3);
+    // Sixty turns in an 800-pixel window: 200 pixels, 41 strips.
+    let height = turn_rail_height(60, px(800.), rem);
+    assert_eq!(height, px(200.));
+    let strips = strip_count(60, height);
+    assert_eq!(strips, 41);
+    assert_eq!(strip_of(0, 60, strips), 0);
+    assert_eq!(strip_of(59, 60, strips), strips - 1);
+    assert!((0..60).all(|turn| strip_of(turn, 60, strips) < strips));
+    // A short window still leaves 4 rem.
+    assert_eq!(turn_rail_height(60, px(100.), rem), px(64.));
+}
+
 /// As in Zed's threads, a mermaid block in a reply is drawn as a diagram.
 #[gpui::test]
 fn a_mermaid_block_in_a_reply_is_a_diagram(cx: &mut TestAppContext) {

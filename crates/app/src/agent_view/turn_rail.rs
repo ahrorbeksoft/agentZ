@@ -72,6 +72,13 @@ impl TurnRailHover {
 // gutter left of the conversation's text, with Previous and Next turn above and below it.
 const TURN_RAIL_MIN_TURNS: usize = 2;
 const TURN_STRIP_SPACING: Pixels = px(8.);
+/// Past a strip every 5 pixels, neighbouring turns share one (t3code's
+/// `TIMELINE_MINIMAP_MIN_MARK_SPACING`).
+const TURN_STRIP_MIN_SPACING: Pixels = px(5.);
+/// The rail is at most a quarter of the window high (and never under 4 rem), so a long
+/// thread's rail stays a short gauge rather than a ladder down the window (the user's word of
+/// December 16, 2026).
+const TURN_RAIL_MAX_HEIGHT_SHARE: f32 = 0.25;
 /// From the conversation's left edge.
 const TURN_RAIL_LEFT: Pixels = px(12.);
 const TURN_RAIL_MAX_WIDTH: Pixels = px(40.);
@@ -114,21 +121,27 @@ impl AgentView {
             .turn_rail_hover
             .previewed()
             .filter(|turn| *turn < count);
-        let height = (TURN_STRIP_SPACING * (count - 1) as f32)
-            .min(window.viewport_size().height - window.rem_size() * 18.)
-            .max(px(1.));
+        let height = turn_rail_height(count, window.viewport_size().height, window.rem_size());
         let colors = cx.theme().colors();
 
-        let strips = in_view.iter().enumerate().map(|(turn, shown)| {
+        // A rail too short for every turn groups neighbours onto one strip; the pointer still
+        // resolves single turns.
+        let strip_count = strip_count(count, height);
+        let mut strip_in_view = vec![false; strip_count];
+        for (turn, shown) in in_view.iter().enumerate() {
+            strip_in_view[strip_of(turn, count, strip_count)] |= *shown;
+        }
+        let previewed_strip = previewed.map(|turn| strip_of(turn, count, strip_count));
+        let strips = strip_in_view.into_iter().enumerate().map(|(strip, shown)| {
             // t3code's fisheye around the turn under the mouse.
-            let distance = previewed.map(|previewed| previewed.abs_diff(turn));
+            let distance = previewed_strip.map(|previewed| previewed.abs_diff(strip));
             let width = match distance {
                 Some(0) => px(24.),
                 Some(1) => px(16.),
                 Some(2) => px(10.),
                 _ => px(8.),
             };
-            let color = if *shown {
+            let color = if shown {
                 colors.text.opacity(0.9)
             } else if distance == Some(0) {
                 colors.text_muted.opacity(0.75)
@@ -136,10 +149,10 @@ impl AgentView {
                 colors.text_muted.opacity(0.35)
             };
             div()
-                .debug_selector(move || format!("turn-strip-{turn}"))
+                .debug_selector(move || format!("turn-strip-{strip}"))
                 .absolute()
                 .left_0()
-                .top(turn_offset(turn, count, height) - px(1.))
+                .top(turn_offset(strip, strip_count, height) - px(1.))
                 .h(px(2.))
                 .w(width)
                 .rounded_full()
@@ -333,6 +346,31 @@ impl AgentView {
 /// and the rows' own padding (`px_5`).
 fn turn_rail_gutter(conversation_width: Pixels, rem_size: Pixels) -> Pixels {
     (conversation_width - conversation_width.min(MAX_CONTENT_WIDTH)) * 0.5 + rem_size * 1.25
+}
+
+/// The rail's height for `count` turns: a strip every 8 pixels, up to a quarter of the
+/// window's `viewport_height`.
+pub(super) fn turn_rail_height(count: usize, viewport_height: Pixels, rem_size: Pixels) -> Pixels {
+    let most = (viewport_height * TURN_RAIL_MAX_HEIGHT_SHARE).max(rem_size * 4.);
+    (TURN_STRIP_SPACING * count.saturating_sub(1) as f32)
+        .min(most)
+        .max(px(1.))
+}
+
+/// How many strips fit a rail `height` high for `count` turns (t3code's
+/// `resolveTimelineMinimapMarkCount`).
+pub(super) fn strip_count(count: usize, height: Pixels) -> usize {
+    let capacity = (height / TURN_STRIP_MIN_SPACING).floor() as usize + 1;
+    count.min(capacity.max(2))
+}
+
+/// The strip nearest a turn's own place on the rail (t3code's
+/// `resolveTimelineMinimapMarkIndex`).
+pub(super) fn strip_of(turn: usize, count: usize, strips: usize) -> usize {
+    if strips >= count || count <= 1 {
+        return turn.min(strips.saturating_sub(1));
+    }
+    ((turn as f32 / (count - 1) as f32) * (strips - 1) as f32).round() as usize
 }
 
 /// How far down the turn rail a turn's strip is: the turns spread evenly over it.

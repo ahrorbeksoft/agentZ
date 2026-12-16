@@ -87,7 +87,7 @@ use super::model_settings::select_choice_name;
 use super::permissions::chosen_words;
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
-use super::turn_rail::{turn_at, turn_preview};
+use super::turn_rail::{strip_count, strip_of, turn_at, turn_preview, turn_rail_height};
 use super::work_groups::{
     format_work_duration, live_thought_line, shimmer_sweep, shimmering_label, summarize_work,
     thought_patterns,
