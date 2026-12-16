@@ -109,6 +109,18 @@ export async function agentzMicrophones() {
   return JSON.stringify({ permission, devices, supported: !!navigator.mediaDevices?.getUserMedia && typeof Worker !== "undefined" });
 }
 
+// The model files the worker keeps (`site/web/dictation-worker.js`'s `cachedNames`), read
+// here so that knowing them doesn't start the worker, which downloads its recognizer.
+export async function agentzDictationFiles() {
+  try {
+    const cache = await caches.open("agentz-dictation-models");
+    const keys = await cache.keys();
+    return JSON.stringify(keys.map((request) => new URL(request.url).pathname.replace("/dictation-models/", "")));
+  } catch {
+    return "[]";
+  }
+}
+
 let worker = null;
 export function agentzDictationWorker(onMessage) {
   if (!worker) {
@@ -139,6 +151,8 @@ extern "C" {
     fn js_record(device_id: Option<String>, on_event: &JsValue) -> JsValue;
     #[wasm_bindgen(js_name = agentzMicrophones)]
     async fn js_microphones() -> JsValue;
+    #[wasm_bindgen(js_name = agentzDictationFiles)]
+    async fn js_dictation_files() -> JsValue;
     #[wasm_bindgen(js_name = agentzDictationWorker)]
     fn js_worker(on_message: &JsValue) -> JsValue;
     #[wasm_bindgen(js_name = agentzPostToWorker)]
@@ -356,6 +370,19 @@ fn serde_wasm_json(message: &JsValue) -> Result<WorkerEvent> {
         .as_string()
         .unwrap_or_default();
     Ok(serde_json::from_str(&json)?)
+}
+
+/// The model files the worker keeps, by their unzipped names, read without starting it: the
+/// app looks for them as it starts, and the worker downloads its recognizer when it starts.
+pub(crate) async fn kept_files() -> Vec<String> {
+    let names = js_dictation_files().await.as_string().unwrap_or_default();
+    match serde_json::from_str(&names) {
+        Ok(names) => names,
+        Err(error) => {
+            log::warn!("couldn't read the dictation models kept: {error}");
+            Vec::new()
+        }
+    }
 }
 
 /// Hears what the worker tells from now on.

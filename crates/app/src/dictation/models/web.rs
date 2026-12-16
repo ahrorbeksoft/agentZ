@@ -15,6 +15,7 @@ use speech::{Pack, Update};
 use super::{Backend, DictationModels, Recognition, Recognizer, model_file};
 use crate::app_settings::DictationSettings;
 use crate::dictation::web::{self as worker, Told, WorkerEvent};
+use util::ResultExt as _;
 
 thread_local! {
     /// The language the last dictation was sure it was in, for the next to start in.
@@ -23,23 +24,30 @@ thread_local! {
 
 pub(super) struct Browser;
 
+/// The packs' files among the worker's kept `names`.
+fn installed(names: &[String]) -> HashSet<&'static str> {
+    names
+        .iter()
+        .filter_map(|name| model_file(name))
+        .map(|file| file.name)
+        .collect()
+}
+
 impl Backend for Browser {
     fn look(&self, cx: &mut Context<DictationModels>) {
         let mut events = worker::listen();
-        worker::post(json!({ "type": "files" }));
-        // Hears the worker for as long as the app runs: its answer to `files`, and every
-        // download's progress and end.
+        // Read from the page, so the worker starts only to download or dictate.
+        cx.spawn(async move |this, cx| {
+            let names = worker::kept_files().await;
+            this.update(cx, |models, cx| models.found(installed(&names), cx))
+                .log_err();
+        })
+        .detach();
+        // Hears the worker for as long as the app runs: every download's progress and end.
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let updated = this.update(cx, |models, cx| match event {
-                    WorkerEvent::Files { names } => {
-                        let installed: HashSet<&'static str> = names
-                            .iter()
-                            .filter_map(|name| model_file(name))
-                            .map(|file| file.name)
-                            .collect();
-                        models.found(installed, cx);
-                    }
+                    WorkerEvent::Files { names } => models.found(installed(&names), cx),
                     WorkerEvent::Progress { name, done, .. } => {
                         if let Some(file) = model_file(&name) {
                             models.progressed(file, done, cx);
