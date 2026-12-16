@@ -149,7 +149,8 @@ EOF
 # module needs 'wasm-unsafe-eval' to compile. It connects to agent.1lc.uz itself, machines'
 # WebSockets (Cloud Relay's `*.1lc.uz`, Tailscale's `*.ts.net` and LAN addresses, which a
 # policy can't name as a range, hence any `wss:`, and plain ones on this computer), GitHub's
-# release list and dictation's models; it plays sounds from `blob:` URLs. Styles stay inline:
+# release list, dictation's models and the images a thread's markdown links to (any `https:`:
+# the scripts are what's locked down); it plays sounds from `blob:` URLs. Styles stay inline:
 # the skeleton's markup has them.
 python3 -I -c '
 import base64, hashlib, re, sys
@@ -163,13 +164,13 @@ policy = "; ".join([
     "default-src '"'"'none'"'"'",
     "script-src '"'"'self'"'"' '"'"'wasm-unsafe-eval'"'"' " + hashes,
     "style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"'",
-    "img-src '"'"'self'"'"' data: blob:",
+    "img-src '"'"'self'"'"' data: blob: https:",
     "font-src '"'"'self'"'"'",
     "media-src '"'"'self'"'"' blob:",
     "worker-src '"'"'self'"'"'",
     "manifest-src '"'"'self'"'"'",
     "connect-src '"'"'self'"'"' wss://*.1lc.uz wss://*.ts.net wss: ws://127.0.0.1:* ws://localhost:* "
-    "https://api.github.com https://raw.githubusercontent.com",
+    "https:",
     "base-uri '"'"'none'"'"'",
     "form-action '"'"'none'"'"'",
     "frame-ancestors '"'"'none'"'"'",

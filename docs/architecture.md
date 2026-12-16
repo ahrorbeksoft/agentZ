@@ -6007,10 +6007,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   page): scripts only from the site and the two inline scripts' SHA-256 hashes (computed after
   the build fills them in), `'wasm-unsafe-eval'` for the app's wasm; connections to the site,
   `wss:` (Cloud Relay's `*.1lc.uz`, Tailscale's `*.ts.net`, LAN addresses with their own
-  certificates), `ws://127.0.0.1` and `ws://localhost`, and GitHub's API and raw files for
-  releases; no frames, objects, forms or base URL; `nosniff` and no referrer. Images load
-  only from the site, `data:` and `blob:`, so a remote image in a thread's markdown isn't
-  shown.
+  certificates), `ws://127.0.0.1` and `ws://localhost`, and any `https:` (releases,
+  dictation's models, and the remote images a thread's markdown shows, also allowed in
+  `img-src`): the scripts are what's locked down. No frames, objects, forms or base URL;
+  `nosniff` and no referrer.
 
 ## Testing against real machines
 
