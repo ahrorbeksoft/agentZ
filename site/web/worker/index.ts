@@ -3,7 +3,13 @@
 // against Cloudflare D1. All synced settings, machines, and device tokens arrive as opaque
 // AES-256-GCM ciphertext; this Worker never sees plaintext passwords or vault contents.
 
-import { deleteAllUserRelayTunnels, handleRelayApi, reclaimIdleTunnels } from "./relay.ts";
+import {
+  deleteAllUserRelayTunnels,
+  handleMachineRelayApi,
+  handleRelayApi,
+  reclaimIdleTunnels,
+} from "./relay.ts";
+import { machineTokenOf } from "./relay_access.ts";
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -35,6 +41,8 @@ export interface Env {
   MAX_TUNNELS_PER_USER?: string;
   RELAY_IDLE_RECLAIM_SECS?: string;
   CF_API_BASE_URL?: string;
+  /** Ed25519 private key (PKCS #8 DER, base64) signing Cloud Relay access (relay_access.ts). */
+  RELAY_SIGNING_KEY?: string;
 }
 
 const SESSION_COOKIE = "agentz_session";
@@ -797,6 +805,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   if (path === "/api/sync/vault" && method === "PUT") {
     const auth = await authenticate(request, env.DB);
     if (auth instanceof Response) return auth;
+    // A sign-in without Remember me (a public computer) reads the vault and never changes it
+    // (the user's decision of December 16, 2026): its settings changes and machine removals
+    // stay in that tab.
+    if (auth.session.remembered === 0) {
+      return errorResponse(
+        403,
+        "This browser was signed in without Remember me, so it can't change your account."
+      );
+    }
     const body = await readJson<{
       expected_revision?: unknown;
       nonce?: unknown;
@@ -854,6 +871,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   if (path.startsWith("/api/relay/")) {
+    // A linked machine's own relay credential, which works on its relay endpoints alone.
+    const machineToken = machineTokenOf(request);
+    if (machineToken) return handleMachineRelayApi(request, env, machineToken);
     const auth = await authenticate(request, env.DB);
     if (auth instanceof Response) return auth;
     return handleRelayApi(request, env, auth.session);
