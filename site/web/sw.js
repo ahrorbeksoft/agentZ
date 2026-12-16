@@ -24,6 +24,22 @@ function isModule(path) {
   return path.startsWith("/wasm/");
 }
 
+// Stores a response with its whole body read into memory first. Chrome's Cache Storage
+// refuses a body it gets as a stream once it's over an eighth of a disk cache it sizes from
+// the free disk: 10 MB on a Mac with 3 GB free, under the 34 MB module. A body in memory is
+// stored whatever its size; a Blob that large is spilled to disk and fails the same way.
+async function keep(cache, path, response) {
+  const body = await response.arrayBuffer();
+  await cache.put(
+    path,
+    new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    }),
+  );
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -41,7 +57,14 @@ self.addEventListener("install", (event) => {
           // A newer deploy than this script: its own script keeps its page.
           continue;
         }
-        await cache.put(path, response);
+        try {
+          await keep(cache, path, response);
+        } catch (error) {
+          // Out of room: this build still takes over, and what it couldn't keep is
+          // downloaded as it's asked for. Failing the install would leave the older build
+          // running for good, every start asking for this one again.
+          console.warn(`keeping ${path}:`, error);
+        }
       }
       await self.skipWaiting();
     })(),
@@ -109,7 +132,7 @@ async function kept(event) {
   const response = await fetch(request);
   if (response.status === 200) {
     // Stored as it streams to the page, which compiles a module as it arrives.
-    event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+    event.waitUntil(keep(cache, request, response.clone()).catch(() => {}));
   }
   return response;
 }

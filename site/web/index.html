@@ -924,9 +924,16 @@
         }
         if (!window.agentzModuleFromWorker && "caches" in window) {
           const forCache = response.clone();
-          caches
-            .open(CACHE)
-            .then((cache) => cache.put("/__AGENTZ_WASM__", forCache))
+          // Read into memory before it's stored: Chrome refuses a streamed body over an
+          // eighth of a disk cache it sizes from the free disk (10 MB with 3 GB free), as
+          // `keep` in `sw.js` says.
+          Promise.all([caches.open(CACHE), forCache.arrayBuffer()])
+            .then(([cache, body]) =>
+              cache.put(
+                "/__AGENTZ_WASM__",
+                new Response(body, { status: forCache.status, headers: forCache.headers }),
+              ),
+            )
             .catch(() => {});
         }
         showProgress(response.clone()).catch(() => {});
