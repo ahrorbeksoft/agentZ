@@ -437,6 +437,13 @@ impl Render for AgentView {
 
         v_flex()
             .key_context(THREAD_KEY_CONTEXT)
+            // Dictation's keys work wherever focus is in the thread, not only in the composer:
+            // 🌐 held in the conversation or the panel dictates into the composer too (the
+            // user's word of December 16, 2026). Modifier changes go only along the focus's
+            // path, so they're heard here, at the thread's root.
+            .on_key_up(cx.listener(Self::dictation_key_up))
+            .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
+            .capture_key_down(cx.listener(Self::dictation_key_down))
             // Otherwise clicking the conversation would take focus from the message editor.
             // On a phone it's tracked too, so a tap on the conversation can collapse the
             // composer onto it.

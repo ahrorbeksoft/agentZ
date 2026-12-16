@@ -156,3 +156,41 @@ fn the_switch_off_leaves_fn_alone(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(phase(cx), DictationPhase::Idle);
 }
+
+/// 🌐 works wherever focus is in the thread, not only in the composer: held with find's
+/// query focused, it dictates into the composer.
+#[gpui::test]
+fn holding_fn_dictates_with_focus_elsewhere_in_the_thread(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open_composer(directory.path(), cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Fix the checkout page".into()),
+                Entry::AgentMessage("Fixed the checkout total.".into()),
+            ],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |view, window, cx| {
+        view.find_in_thread(&crate::agent_view::FindInThread, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-find").is_some());
+    let composer_focused = view.update_in(cx, |view, window, cx| {
+        view.composer.focus_handle(cx).is_focused(window)
+    });
+    assert!(!composer_focused, "find's query has focus");
+
+    fn_down(cx);
+    hold(cx);
+    run_until(&view, cx, "listened", is(DictationPhase::Listening));
+    fn_up(cx);
+    run_until(&view, cx, "finished", is(DictationPhase::Idle));
+    assert_eq!(composer_text(&view, cx), "Hello um world.");
+}

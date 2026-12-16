@@ -1821,7 +1821,10 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   a Mac only. macOS's own "Press 🌐 key to" (`AppleFnUsageType` in `com.apple.HIToolbox`,
   read with `defaults` as the page opens and on coming back from Keyboard settings,
   `dictation/fn_key.rs`) also acts on every press unless it's Do Nothing (0), so the row
-  says so then, with Open Keyboard Settings; agentZ never changes it.
+  says so then, with Open Keyboard Settings; agentZ never changes it. The shortcut's and
+  🌐's key listeners are on the thread's root (`agent_view/layout.rs`), not the composer, so
+  they work wherever focus is in the thread (find's query, the panel, a terminal there):
+  GPUI sends a modifier change only along the focus's path.
 - **Clean-up** (`dictation/cleanup.rs`, `settings_page/dictation/cleanup.rs`): off by default.
   On, a finished dictation of three words or more is sent with the instructions (built-in or
   the user's) as `CleanUpDictation` to a server, which runs the chosen Codex or Claude CLI
