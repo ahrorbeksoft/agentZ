@@ -16,6 +16,7 @@ use crate::tool_calls::commands::{self, Command, Joined};
 
 use super::format::one_line;
 use super::tool_call::tool_output_style;
+use super::tool_call_details::{GUTTER_PADDING, gutter_width};
 use super::{AgentView, AgentViewEvent, SENT_PART};
 
 /// What a command left running gave later: the output read from it, what was typed into it,
@@ -138,13 +139,19 @@ impl AgentView {
             let digits = typed.len().to_string().len();
             v_flex()
                 .children(typed.iter().enumerate().map(|(line, text)| {
+                    // A long line wraps beside its number, which stays on its first row.
                     h_flex()
                         .min_w_0()
+                        .items_start()
                         .child(
                             div()
-                                .w(px(digits as f32 * 7.5 + 6.))
+                                .debug_selector(move || {
+                                    format!("tool-call-line-number-{index}-{}", line + 1)
+                                })
+                                .w(gutter_width(digits))
                                 .flex_none()
-                                .pr(px(8.))
+                                .pr(GUTTER_PADDING)
+                                .whitespace_nowrap()
                                 .text_right()
                                 .text_color(colors.editor_line_number)
                                 .child((line + 1).to_string()),

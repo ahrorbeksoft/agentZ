@@ -130,7 +130,7 @@ impl AgentView {
                                     div()
                                         .w(gutter_width(widest))
                                         .flex_none()
-                                        .pr(px(6.))
+                                        .pr(GUTTER_PADDING)
                                         .text_right()
                                         .text_color(colors.editor_line_number)
                                         .child(
@@ -229,7 +229,11 @@ impl AgentView {
     }
 }
 
-/// The width of a gutter for line numbers of `digits` digits in the 12 px code font.
-fn gutter_width(digits: usize) -> Pixels {
+/// The space between a gutter's line numbers and the lines.
+pub(super) const GUTTER_PADDING: Pixels = px(6.);
+
+/// The width of a gutter for line numbers of `digits` digits in the 12 px code font, with
+/// [`GUTTER_PADDING`] after them.
+pub(super) fn gutter_width(digits: usize) -> Pixels {
     px(digits as f32 * 7.5 + 6.)
 }

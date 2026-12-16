@@ -405,6 +405,45 @@ fn an_opened_command_is_a_terminal_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-status-1").is_some());
 }
 
+/// A script's line numbers take one row each, two digits too, and stay on the first row of
+/// a line that wraps.
+#[gpui::test]
+fn a_scripts_line_numbers_stay_whole(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let long = "word ".repeat(80);
+    let script: Vec<String> = (1..=12)
+        .map(|line| match line {
+            1 => format!("echo {long}"),
+            _ => format!("echo {line}"),
+        })
+        .collect();
+    let mut command = completed_call("script", "bash", acp::ToolKind::Execute, Some("done"));
+    command.raw_input = Some(serde_json::json!({ "command": script.join("\n") }).to_string());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Go".into()), Entry::ToolCall(command)],
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    click("tool-call-row-1", cx);
+    let one = cx
+        .debug_bounds("tool-call-line-number-1-1")
+        .expect("line 1's number");
+    let ten = cx
+        .debug_bounds("tool-call-line-number-1-10")
+        .expect("line 10's number");
+    let two = cx
+        .debug_bounds("tool-call-line-number-1-2")
+        .expect("line 2's number");
+    assert_eq!(ten.size.height, two.size.height, "10 takes one row");
+    assert_eq!(one.size.height, two.size.height, "1 takes one row");
+    // Line 1 wraps, so line 2 starts rows below where 1's number sits.
+    assert!(two.top() - one.top() > one.size.height * 2.);
+}
+
 #[test]
 fn a_read_file_is_one_code_block() {
     assert_eq!(
