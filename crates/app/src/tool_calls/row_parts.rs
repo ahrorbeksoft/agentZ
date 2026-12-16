@@ -364,8 +364,8 @@ pub struct ActionLabel {
 }
 
 impl ActionLabel {
-    /// The line as one run of words, for tests of what a row says.
-    #[cfg(test)]
+    /// The line as one run of words, for a line drawn in one style (the running turn's live
+    /// line, which shimmers).
     pub fn plain_text(&self) -> String {
         self.parts
             .iter()

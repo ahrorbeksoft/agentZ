@@ -98,7 +98,8 @@ fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
     };
     set_entries(claude(acp::ToolCallStatus::InProgress), cx);
 
-    // It's a card: it doesn't fold into the turn's work.
+    // It's a card: it doesn't fold into a run of work.
+    assert!(cx.debug_bounds("work-group-1").is_none());
     assert!(cx.debug_bounds("turn-head-1").is_none());
     for selector in [
         "subthread-card-1",

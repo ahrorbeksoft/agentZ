@@ -336,10 +336,10 @@ fn a_diffs_long_lines_scroll_sideways(cx: &mut TestAppContext) {
     assert_diff_scrolls_sideways(cx);
 }
 
-/// A finished turn folds under one line; opened, it shows every call as a row, a failed one
-/// marked.
+/// A finished turn folds under one line; opened, its run of calls is one line, which opens
+/// to its calls, a failed one marked.
 #[gpui::test]
-fn a_folded_turn_opens_to_its_calls(cx: &mut TestAppContext) {
+fn a_folded_turn_opens_to_its_runs_and_their_calls(cx: &mut TestAppContext) {
     use acp::ToolKind::{Edit, Execute};
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
@@ -360,13 +360,15 @@ fn a_folded_turn_opens_to_its_calls(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    assert!(cx.debug_bounds("work-group-1").is_none());
     click("turn-head-1", cx);
+    assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    click("work-group-1", cx);
     assert!(cx.debug_bounds("tool-call-status-1").is_some());
     assert!(cx.debug_bounds("tool-call-row-2").is_some());
     // The reply stays under the turn's line, folded or not.
     click("turn-head-1", cx);
-    assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    assert!(cx.debug_bounds("work-group-1").is_none());
     assert!(cx.debug_bounds("agent-message-3").is_some());
 }
 
