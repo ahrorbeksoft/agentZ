@@ -154,6 +154,31 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     brings what the client's threads held back, so it never comes before text streamed ahead
     of it. Nothing is merged: the client's copy stays as it was sent, and what goes is the
     difference from it then.
+  - *Opening a thread* (`agentz_protocol/src/thread/window.rs` and `window/`,
+    `agentz_server/src/server/thread_windows.rs`; t3code's bounded thread window): a long
+    thread went whole, 756 KB for the web harness's 205 entries, 650 KB of them tool calls'
+    output nobody was looking at. `SubscribeThread` answers with a `ThreadWindow`: the state,
+    the entry count, a page of the newest entries (back 40 entries or about 20 KB of
+    previews, then to the turn's first message when that's at most half as much again, and
+    always to a call waiting on the user), and an outline of the turns before it (each
+    message's first 160 bytes and its reply's first 320, for the turn rail). A tool call
+    goes as what its collapsed row reads (`window/preview.rs`, `preview_entry`): one whose
+    output, diffs and input are at most 2 KB goes whole but for what it sent its agent
+    (`sent`); a longer one keeps its output's first and last 256 bytes, its input's JSON
+    shape with strings cut to 256 bytes (a command keeping its line count), and its diffs'
+    paths with their line counts in the `ElidedBody` that says what was left out. Running
+    calls are cut too, their output's end sliding as it streams; an agent's subagent and a
+    plan go whole, and so does a call the agent asks permission for. Older entries come as
+    `ThreadEntries` (a page before an index, or from one), bodies as `ToolCallBodies`. A
+    thread still reading its transcript answers once it's in, so an idle thread isn't sent
+    empty and then whole; no updates go to a client meanwhile (`Client::subscribing`).
+    The server keeps each client's copy as it holds the thread (`window/held.rs`): entries
+    not fetched are `Entry::Unloaded`, calls held cut short are their previews, with their
+    `ElidedBody`s beside it (`HeldBodies`). An update is that copy's difference
+    (`changes_for_held`): nothing for an entry not fetched (it comes as it is once fetched),
+    and a call held cut short gets its preview's edits, with its new `ElidedBody`
+    (`ThreadUpdate::elided`, `None` once it's whole: asked about). A page or body the client
+    is answered with is in its copy from then on, so what streams after applies to it.
   - *The session's snapshot*: each subthread's task comes without its prompt (its thread's
     first message) and with only the first line of its result (`Task::make_lean`,
     `ProjectsSnapshot::for_clients`, `summary_cut`); a parent's cards ask for the whole
@@ -1981,7 +2006,19 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
   and sends streamed text as what was appended (`ThreadUpdate::appended`), not the whole message
-  each chunk. A right-click or a long press on a message's text asks for its menu
+  each chunk. The app holds a long thread's window (`thread_entity/window.rs`), its other
+  entries `Entry::Unloaded` so indexes stay the thread's: the list starts with a "Loading
+  earlier messages…" row (`Row::Older`), and a page comes once the top is within 8 rows
+  (measured after layout, as the list measures rows above the view ahead of time), the first
+  row shown staying where it was. Going to an older turn on the turn rail or with the
+  message keys fetches from it, Find in thread fetches everything, and prompt history
+  fetches older entries as it nears the oldest. Opening a cut-short call (or its sent
+  messages) fetches its body, showing "Loading…" in its output until it comes, the row
+  remeasured as it changes. A subscription again (a reconnect) keeps the older entries until
+  their page comes and fetches whole again the calls it had whole. Everything else that walks
+  the whole thread runs on the server (copy and open as Markdown, the thread's diff,
+  handoffs, forks, edits of a message, `agentz_thread_read`, exports). A right-click or a
+  long press on a message's text asks for its menu
   (`markdown`'s `on_context_menu`, `agent_view/message_menu.rs`): Copy Link where the press
   was on one, then Copy of the selection — a long press first selects the word under the
   finger, as the inputs' edit menu does, and the markdown captures what was under the pointer
