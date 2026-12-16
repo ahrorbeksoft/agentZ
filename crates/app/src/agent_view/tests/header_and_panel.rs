@@ -634,14 +634,27 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The foot's usage and machine load bars start at one place. The usage's values are only a
-/// percentage, so their bars run on where the load's wider values begin. The context isn't
-/// among them: it's the composer's ring.
+/// The foot's Context, usage and machine load bars start at one place. The usage's values are
+/// only a percentage, so their bars run on where the load's wider values begin.
 #[gpui::test]
 fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
-    assert!(cx.debug_bounds("inspector-context").is_none());
-    assert!(cx.debug_bounds("panel-usage-0-track").is_some());
+    let context = cx
+        .debug_bounds("inspector-context-track")
+        .expect("the context's track");
+    let first_usage = cx
+        .debug_bounds("panel-usage-0-track")
+        .expect("the usage's track");
+    assert_eq!(
+        context.left(),
+        first_usage.left(),
+        "{context:?} and {first_usage:?}"
+    );
+    assert!(context.bottom() <= first_usage.top());
+    let fill = cx
+        .debug_bounds("inspector-context-fill")
+        .expect("the context's fill");
+    assert!(fill.size.width < context.size.width * 0.3, "229k of 1M");
 
     // The machine's load, under the usage once its server sent a sample, its bars starting
     // with theirs.
@@ -856,8 +869,16 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         .debug_bounds("agent-conversation")
         .expect("the conversation");
     assert!(conversation.right() <= card.left());
-    // The context is the composer's ring, not a bar in the panel.
-    assert!(cx.debug_bounds("inspector-context").is_none());
+    // The context's bar is in the foot, at the panel's bottom under the lineage.
+    let foot = cx.debug_bounds("thread-panel-foot").expect("the foot");
+    let context = cx.debug_bounds("inspector-context").expect("the context");
+    assert!(foot.contains(&context.center()));
+    assert!(
+        cx.debug_bounds("inspector-lineage")
+            .expect("the lineage")
+            .bottom()
+            <= foot.top()
+    );
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
     // The finished subthread is folded under "Previous agents" until it's opened; the subchat
     // is in Chats, a section of its own.

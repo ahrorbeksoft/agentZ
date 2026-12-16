@@ -2071,8 +2071,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  composer's context ring opens a menu with Compact Context, which sends `/compact` (a click
-  alone compacted too easily by accident); otherwise the ring only has its tooltip. `agentz_thread_read` reports compactions with the
+  panel's context bar or the composer's context ring opens a menu with Compact Context, which
+  sends `/compact` (a click alone compacted too easily by accident); otherwise they only have
+  their tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
   `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
@@ -2214,7 +2215,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
   other); clicking the parent opens it full screen. The foot
-  has the account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with
+  has t3code's context bar (`agent_view/thread_panel/context.rs`, the "context" block, back
+  on the user's word of December 16, 2026 after it was dropped for the ring on December 12):
+  "Context ─── 170k / 1M" in the meters' columns, its fill in the accent, amber from 80% and
+  red from 90% (`thread_inspector::context_color`, which the ring shares), "Compacting…" in
+  its value while the agent compacts, "Context: 42% used" in its tooltip. Under it the
+  account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with
   `usage/meters.rs` and `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`):
   a heading that reads as the rows' title, starting where their labels do: the thread's
   account (its color avatar when the agent has several, else the agent's logo) in the rows'
@@ -2247,8 +2253,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   as "Couldn't read usage" in amber with Retry, its error in the tooltip, the spinner
   turning till the read lands or fails again (the server clears the error while it reads);
   and the first read as two grey placeholder rows, OpenUsage's skeleton without its shimmer.
-  The context isn't in the panel: it's the composer's ring
-  (the panel's context bar was removed on the user's word of December 12, 2026). Under them, the Machine load block, shown by default (the
+  Under them, the Machine load block, shown by default (the
   user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
   `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
   "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at

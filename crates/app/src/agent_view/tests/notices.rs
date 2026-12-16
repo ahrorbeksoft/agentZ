@@ -123,9 +123,15 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     });
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
-    // The context is a ring in the composer's footer, not a bar in the details card, and
-    // with the agent's compact command, a click on the ring opens a menu that compacts.
-    assert!(cx.debug_bounds("inspector-context").is_none());
+    // The context is a bar in the details card and a ring in the composer's footer, and
+    // with the agent's compact command, a click on either opens a menu that compacts.
+    let bar = cx
+        .debug_bounds("inspector-context")
+        .expect("the context bar");
+    let card = cx
+        .debug_bounds("thread-inspector")
+        .expect("the details card");
+    assert!(card.contains(&bar.center()));
     let ring = cx.debug_bounds("context-usage").expect("the context ring");
     let footer = cx
         .debug_bounds("composer-footer")
@@ -140,17 +146,36 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         "the ring sits right before the action button"
     );
     click_on("context-usage", cx);
-    let compacts = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {
-        sent(client, cx).iter().any(|request| {
-            matches!(
-                request,
-                Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
-            )
-        })
+    let compactions = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {
+        sent(client, cx)
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::Prompt { prompt, .. } if *prompt == PromptPart::text("/compact")
+                )
+            })
+            .count()
     };
-    assert!(!compacts(&client, cx), "a click alone doesn't compact");
+    assert_eq!(compactions(&client, cx), 0, "a click alone doesn't compact");
     click_on("MENU_ITEM-Compact Context", cx);
-    assert!(compacts(&client, cx));
+    assert_eq!(compactions(&client, cx), 1);
+
+    click_on("inspector-context", cx);
+    assert_eq!(compactions(&client, cx), 1, "a click alone doesn't compact");
+    click_on("MENU_ITEM-Compact Context", cx);
+    assert_eq!(compactions(&client, cx), 2);
+
+    // While the agent compacts, the bar says so.
+    let mut compaction = Compaction::new(acp::CompactionId::new("compaction-now"));
+    compaction.status = acp::CompactionStatus::InProgress;
+    thread.update(cx, |thread, cx| {
+        let mut entries = thread.entries().to_vec();
+        entries.push(Entry::Compaction(compaction));
+        thread.set_entries_for_test(entries, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-context-compacting").is_some());
 }
 
 /// The context ring shows once the context is half full: a shorter arc reads as a spinner.

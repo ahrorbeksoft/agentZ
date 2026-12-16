@@ -293,6 +293,7 @@ fn an_empty_part_takes_a_row_in_its_slot(cx: &mut TestAppContext) {
     has_worked(&view, cx);
     set_parts(
         &[
+            ("context", ThreadPanelPart::Top),
             ("usage", ThreadPanelPart::Top),
             ("machine_load", ThreadPanelPart::Top),
         ],

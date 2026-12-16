@@ -23,8 +23,8 @@ pub(crate) enum BlockGroup {
     Workspace,
     /// Its branch, Commit and its changes.
     VersionControl,
-    /// The thread's bars at the panel's foot: its account's usage. The machine's load is a
-    /// section of its own under them. (The context is the composer's ring.)
+    /// The thread's bars at the panel's foot: its context and its account's usage. The
+    /// machine's load is a section of its own under them.
     Meters,
 }
 
@@ -158,6 +158,17 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         leads_with_icon: true,
         shown_by_default: true,
         render: AgentView::render_chats_block,
+    },
+    PanelBlock {
+        id: "context",
+        label: "Context window",
+        icon: IconName::Compact,
+        group: Some(BlockGroup::Meters),
+        fills: false,
+        is_meter: true,
+        leads_with_icon: false,
+        shown_by_default: true,
+        render: AgentView::render_context_block,
     },
     PanelBlock {
         id: "usage",
@@ -430,8 +441,7 @@ mod tests {
     #[test]
     fn the_saved_order_comes_first_and_new_blocks_keep_their_neighbor() {
         assert_eq!(ids(&resolve_order(&[])), default_ids());
-        // A saved order from before "chats" existed, with unknown ids ("context" was a block
-        // until the composer's ring took its place) and a repeat.
+        // A saved order from before "chats" existed, with an unknown id and a repeat.
         let saved: Vec<String> = [
             "usage", "lineage", "gone", "machine", "open_in", "branch", "commit", "changes",
             "servers", "context", "usage",
@@ -451,7 +461,8 @@ mod tests {
                 "commit",
                 "changes",
                 "servers",
-                "files"
+                "files",
+                "context"
             ]
         );
     }
@@ -471,7 +482,7 @@ mod tests {
         );
         // Back where it was saves as the default.
         let order = resolve_order(&moved);
-        assert!(move_block(&order, "usage", "chats", Place::Below).is_empty());
+        assert!(move_block(&order, "usage", "context", Place::Below).is_empty());
     }
 
     /// Within a part a block lands as dnd-kit's `arrayMove` puts it; from another part, on

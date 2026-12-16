@@ -5,6 +5,7 @@
 
 mod arrange;
 pub(crate) mod blocks;
+mod context;
 mod machine_load;
 pub(super) mod usage;
 
