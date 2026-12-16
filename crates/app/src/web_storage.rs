@@ -44,6 +44,10 @@ pub fn remove(key: &str) -> Result<()> {
 pub struct DeviceToken {
     pub device: String,
     pub token: String,
+    /// When the machine issued it, in seconds since the epoch (0 before this was kept), so
+    /// account sync keeps the newest token for a machine.
+    #[serde(default)]
+    pub issued_at: i64,
 }
 
 fn tokens() -> Result<BTreeMap<String, DeviceToken>> {

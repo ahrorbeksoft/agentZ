@@ -5875,7 +5875,12 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `machine_id` locally while preserving its remote profile in the vault for browsers and other
   devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
   the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
-  the dead session and cross-tab `storage` events keep browser tabs in sync.
+  the dead session and cross-tab `storage` events keep browser tabs in sync. Every kept token
+  carries when the machine issued it (`issued_at`, in `machine-tokens.json`, the browser's
+  tokens and the vault), and wherever tokens meet (a push, a merge, a pull) the newest for a
+  machine wins (`vault::newest_tokens`): enabling a machine's relay again revokes its old
+  token, and a browser still holding it used to push it back over the vault's new one, so
+  every device then got "This device isn't paired with the machine".
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
   `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu

@@ -142,6 +142,10 @@ pub(crate) struct KeptToken {
     pub(crate) device: DeviceId,
     pub(crate) token: String,
     pub(crate) fingerprint: String,
+    /// When the machine issued it, in seconds since the epoch (0 before this was kept), so
+    /// account sync keeps the newest token for a machine.
+    #[serde(default)]
+    pub(crate) issued_at: i64,
 }
 
 fn tokens_path() -> PathBuf {
@@ -186,14 +190,17 @@ pub(crate) fn keep_token(
         return Ok(());
     };
     let mut tokens = load_tokens().unwrap_or_default();
+    if tokens.get(machine_id).is_some_and(|kept| {
+        kept.device == grant.device && kept.token == token && kept.fingerprint == grant.fingerprint
+    }) {
+        return Ok(());
+    }
     let kept = KeptToken {
         device: grant.device,
         token,
         fingerprint: grant.fingerprint,
+        issued_at: chrono::Utc::now().timestamp(),
     };
-    if tokens.get(machine_id) == Some(&kept) {
-        return Ok(());
-    }
     tokens.insert(machine_id.to_string(), kept);
     save_tokens_map(&tokens)
 }

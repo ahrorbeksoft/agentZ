@@ -84,12 +84,20 @@ pub(crate) struct SyncedDesktopToken {
     pub device: String,
     pub token: String,
     pub fingerprint: String,
+    /// When the machine issued it, in seconds since the epoch (0 before this was kept): the
+    /// newest token for a machine wins wherever tokens meet, so a stale one never replaces it.
+    #[serde(default)]
+    pub issued_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SyncedWebToken {
     pub device: String,
     pub token: String,
+    /// When the machine issued it, in seconds since the epoch (0 before this was kept): the
+    /// newest token for a machine wins wherever tokens meet, so a stale one never replaces it.
+    #[serde(default)]
+    pub issued_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -321,6 +329,7 @@ pub(crate) fn load_local_desktop_tokens() -> BTreeMap<String, SyncedDesktopToken
                         device: kept.device.0,
                         token: kept.token,
                         fingerprint: kept.fingerprint,
+                        issued_at: kept.issued_at,
                     },
                 )
             })
@@ -344,6 +353,7 @@ pub(crate) fn load_local_web_tokens() -> BTreeMap<String, SyncedWebToken> {
                     SyncedWebToken {
                         device: kept.device,
                         token: kept.token,
+                        issued_at: kept.issued_at,
                     },
                 )
             })
@@ -374,8 +384,13 @@ pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategori
                 device: DeviceId(token.device.clone()),
                 token: token.token.clone(),
                 fingerprint: token.fingerprint.clone(),
+                issued_at: token.issued_at,
             };
-            if merged.get(machine_id) != Some(&kept) {
+            // One this device got after the vault's stays, and goes up with the next push.
+            if merged
+                .get(machine_id)
+                .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
+            {
                 merged.insert(machine_id.clone(), kept);
                 changed = true;
             }
@@ -394,8 +409,13 @@ pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategori
             let kept = DeviceToken {
                 device: token.device.clone(),
                 token: token.token.clone(),
+                issued_at: token.issued_at,
             };
-            if merged.get(address) != Some(&kept) {
+            // One this browser got after the vault's stays, and goes up with the next push.
+            if merged
+                .get(address)
+                .is_none_or(|local| local != &kept && local.issued_at <= kept.issued_at)
+            {
                 merged.insert(address.clone(), kept);
                 changed = true;
             }
@@ -416,6 +436,7 @@ pub(crate) fn apply_vault_tokens(vault: &VaultPayload, categories: &SyncCategori
                         DeviceToken {
                             device: desktop.device.clone(),
                             token: desktop.token.clone(),
+                            issued_at: desktop.issued_at,
                         },
                     );
                     changed = true;
@@ -440,17 +461,25 @@ pub(crate) fn capture_local_vault(
     now: i64,
 ) -> VaultPayload {
     let machines = if categories.machines {
-        let mut desktop_tokens = previous_remote
-            .and_then(|v| v.machines.as_ref())
-            .map(|m| m.desktop_tokens.clone())
-            .unwrap_or_default();
-        desktop_tokens.extend(load_local_desktop_tokens());
-
-        let mut web_tokens = previous_remote
-            .and_then(|v| v.machines.as_ref())
-            .map(|m| m.web_tokens.clone())
-            .unwrap_or_default();
-        web_tokens.extend(load_local_web_tokens());
+        // A token kept here goes up only when it's newer than the vault's: a device that
+        // missed a machine's new token (its relay enabled again) mustn't put back the old one,
+        // which the machine no longer takes.
+        let desktop_tokens = newest_tokens(
+            previous_remote
+                .and_then(|v| v.machines.as_ref())
+                .map(|m| m.desktop_tokens.clone())
+                .unwrap_or_default(),
+            load_local_desktop_tokens(),
+            |token| token.issued_at,
+        );
+        let web_tokens = newest_tokens(
+            previous_remote
+                .and_then(|v| v.machines.as_ref())
+                .map(|m| m.web_tokens.clone())
+                .unwrap_or_default(),
+            load_local_web_tokens(),
+            |token| token.issued_at,
+        );
 
         let mut profiles: Vec<MachineProfile> = settings
             .machines
@@ -607,11 +636,16 @@ fn merge_machines(
         }
     }
 
-    let mut desktop_tokens = first.desktop_tokens.clone();
-    desktop_tokens.extend(second.desktop_tokens.clone());
-
-    let mut web_tokens = first.web_tokens.clone();
-    web_tokens.extend(second.web_tokens.clone());
+    let desktop_tokens = newest_tokens(
+        first.desktop_tokens.clone(),
+        second.desktop_tokens.clone(),
+        |token| token.issued_at,
+    );
+    let web_tokens = newest_tokens(
+        first.web_tokens.clone(),
+        second.web_tokens.clone(),
+        |token| token.issued_at,
+    );
 
     Some(SyncedMachines {
         updated_at: local.updated_at.max(remote.updated_at),
@@ -620,6 +654,24 @@ fn merge_machines(
         desktop_tokens,
         web_tokens,
     })
+}
+
+/// `base`'s tokens with `incoming`'s added, an incoming one replacing `base`'s for the same
+/// machine only when the machine issued it later.
+pub(crate) fn newest_tokens<T>(
+    mut base: BTreeMap<String, T>,
+    incoming: BTreeMap<String, T>,
+    issued_at: impl Fn(&T) -> i64,
+) -> BTreeMap<String, T> {
+    for (key, token) in incoming {
+        match base.get(&key) {
+            Some(kept) if issued_at(kept) >= issued_at(&token) => {}
+            _ => {
+                base.insert(key, token);
+            }
+        }
+    }
+    base
 }
 
 fn merge_machine_profile(target: &mut MachineProfile, incoming: &MachineProfile) {

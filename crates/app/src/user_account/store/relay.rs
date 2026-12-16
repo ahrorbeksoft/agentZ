@@ -33,6 +33,8 @@ impl UserAccountStore {
         }
         let local_id = local_machine_id(cx);
         let is_local = local_id.as_deref() == Some(grant.machine_id.as_str());
+        // The relay's token is new: every device's older one for this machine gives way to it.
+        let now = unix_now();
 
         #[cfg(not(target_family = "wasm"))]
         let preserved_fingerprint = if !is_local {
@@ -49,6 +51,7 @@ impl UserAccountStore {
                     device: grant.device.clone(),
                     token: grant.token.clone(),
                     fingerprint: fingerprint.clone(),
+                    issued_at: now,
                 },
             );
             save_tokens_map(&tokens).log_err();
@@ -63,6 +66,7 @@ impl UserAccountStore {
                 crate::web_storage::DeviceToken {
                     device: grant.device.0.clone(),
                     token: grant.token.clone(),
+                    issued_at: now,
                 },
             )
             .log_err();
@@ -90,7 +94,6 @@ impl UserAccountStore {
 
         // Update the cached remote vault so `capture_local_vault` preserves this desktop
         // machine's own relay profile (filtered out locally) and its browser/desktop tokens.
-        let now = unix_now();
         let vault = self
             .last_remote_vault
             .get_or_insert_with(VaultPayload::default);
@@ -117,6 +120,7 @@ impl UserAccountStore {
                 device: grant.device.0.clone(),
                 token: grant.token.clone(),
                 fingerprint: existing_fp,
+                issued_at: now,
             },
         );
         machines.web_tokens.insert(
@@ -124,6 +128,7 @@ impl UserAccountStore {
             SyncedWebToken {
                 device: grant.device.0,
                 token: grant.token,
+                issued_at: now,
             },
         );
 

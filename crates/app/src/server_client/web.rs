@@ -254,6 +254,7 @@ pub(crate) async fn pair(address: String, code: String) -> Result<Paired> {
         DeviceToken {
             device: paired.device.0,
             token,
+            issued_at: chrono::Utc::now().timestamp(),
         },
     )?;
     Ok(Paired {
