@@ -28,6 +28,20 @@ fn the_tools_are_the_protocols_in_order() {
     }
 }
 
+/// A command whose text names a tool (a commit message about `request_secret`, in a
+/// checkout of agentZ) is a command, not that tool.
+#[test]
+fn a_command_naming_a_tool_is_a_command() {
+    let mut command = tool_call(
+        "git add crates/agentz_client && git commit -m \"request_secret's value was kept\"",
+        Some(json!({"command": "git commit"})),
+        None,
+    );
+    command.kind = acp::ToolKind::Execute;
+    assert!(matches!(ToolCallKind::of(&command), ToolCallKind::Plain));
+    assert_eq!(own_tool_named_in(&command), None);
+}
+
 #[test]
 fn agentzs_tools_are_known_in_every_spelling() {
     for title in [

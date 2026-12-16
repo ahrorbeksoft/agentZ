@@ -55,6 +55,9 @@ impl ToolCallKind {
             arguments: serde_json::json!({"name": name, "arguments": arguments}),
             output: output(),
         };
+        if is_command_or_file(tool_call) {
+            return Self::Plain;
+        }
         if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
             if let Some(tool) = proxied.own_tool() {
                 return Self::Own {
@@ -109,9 +112,26 @@ impl ToolCallKind {
     }
 }
 
+/// A command or a change to a file, never one of agentZ's tools: its title is the command
+/// or the path, which may name a tool without being one (a commit message that mentions
+/// `request_secret`).
+fn is_command_or_file(tool_call: &ToolCall) -> bool {
+    matches!(
+        tool_call.kind,
+        acp::ToolKind::Execute
+            | acp::ToolKind::Read
+            | acp::ToolKind::Edit
+            | acp::ToolKind::Delete
+            | acp::ToolKind::Move
+    )
+}
+
 /// The one of agentZ's own tools the call is, by its title, or by its input when its title
 /// names a proxy, without reading what it gave back.
 pub fn own_tool_named_in(tool_call: &ToolCall) -> Option<OwnTool> {
+    if is_command_or_file(tool_call) {
+        return None;
+    }
     match ProxiedMcpCall::of(tool_call) {
         Some(proxied) => proxied
             .own_tool()
