@@ -550,7 +550,7 @@ impl RenderOnce for TitleButton {
 }
 
 /// Asks first, as the sidebar does.
-pub(super) fn confirm_delete_thread(
+pub(crate) fn confirm_delete_thread(
     store: &Entity<ProjectStore>,
     thread_id: ThreadId,
     title: &str,

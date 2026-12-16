@@ -1066,3 +1066,59 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
             .any(|request| matches!(request, Request::StopLocalServer { pid: 4242 }))
     );
 }
+
+/// A subchat's row in Chats is where it's deleted: right-click, Delete…, then the same
+/// question the sidebar asks.
+#[gpui::test]
+fn a_subchat_is_deleted_from_its_row(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+
+    let mut snapshot = subthreads_snapshot(&[10]);
+    let mut subchat = thread(12, Some("side"));
+    subchat.title = "A tangent".into();
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 1,
+    });
+    snapshot.threads.push(subchat);
+    let (view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            matches!(request, Request::DeleteThread(_)).then_some(Response::Ok)
+        });
+    });
+    cx.run_until_parked();
+
+    let row = cx
+        .debug_bounds("inspector-subchat-12")
+        .expect("the subchat's row");
+    cx.simulate_mouse_down(
+        row.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        row.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let delete = cx.debug_bounds("MENU_ITEM-Delete…").expect("Delete…");
+    cx.simulate_click(delete.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Delete");
+    cx.run_until_parked();
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::DeleteThread(ThreadId(12)))),
+        "{:?}",
+        requests.borrow()
+    );
+}

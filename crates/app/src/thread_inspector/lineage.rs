@@ -5,11 +5,12 @@
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
 use projects::ThreadId;
-use ui::prelude::*;
+use ui::{ContextMenu, ContextMenuEntry, prelude::*, right_click_menu};
 use util::ResultExt as _;
 
 use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_icons::AgentLogo;
+use crate::agent_view::confirm_delete_thread;
 use crate::project_store::ThreadStatus;
 use crate::sidebar::{DETAILS_DELAY, details_card};
 use crate::subthread_rows::wants_other_place;
@@ -304,6 +305,7 @@ impl ThreadInspector {
             LineageKind::Subchat => (format!("inspector-subchat-{}", id.0), "Open chat"),
         };
         let is_parent = matches!(kind, LineageKind::Parent { .. });
+        let delete_title = title.clone();
         let card = (self.card_row == Some(id)).then(|| {
             details_card(
                 title.clone(),
@@ -327,7 +329,7 @@ impl ThreadInspector {
                 }
             }
         };
-        rows::row_frame(("inspector-lineage-row", id.0))
+        let row = rows::row_frame(("inspector-lineage-row", id.0))
             .debug_selector(move || selector)
             .group(group.clone())
             .relative()
@@ -386,7 +388,29 @@ impl ThreadInspector {
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
                 )
-            }))
+            }));
+        if is_parent {
+            return row.into_any_element();
+        }
+        // A subchat's header has no menu of its own, and the sidebar doesn't list it, so its
+        // row here is where it's deleted, as a thread's card is in the sidebar.
+        let store = self.store.clone();
+        right_click_menu(("inspector-subchat-menu", id.0))
+            .trigger(move |_, _, _| row)
+            .menu(move |window, cx| {
+                let store = store.clone();
+                let title = delete_title.clone();
+                ContextMenu::build(window, cx, move |menu, _, _| {
+                    menu.item(
+                        ContextMenuEntry::new("Delete…")
+                            .icon(IconName::Trash)
+                            .icon_color(Color::Muted)
+                            .handler(move |window, cx| {
+                                confirm_delete_thread(&store, id, &title, window, cx)
+                            }),
+                    )
+                })
+            })
             .into_any_element()
     }
 }

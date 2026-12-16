@@ -91,6 +91,7 @@ pub(crate) use drafts::ComposerDraft;
 use drafts::{UnsentDraft, unsent_prompt};
 pub(crate) use find::found_text;
 pub(crate) use format::{diff_stat, format_elapsed};
+pub(crate) use header::confirm_delete_thread;
 use images::{ComposerImage, HoveredImage};
 pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
 pub(crate) use thread_panel::{ChangeStat, load_change_stat, render_changes_button};

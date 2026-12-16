@@ -2182,7 +2182,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   parent's other children), oldest start first so rows don't jump, then Queued, the ones
   waiting their turn in the order they'll start, labeled Next, #2 and so on. The
   finished ones are folded under "Previous agents", with its count, newest first, folded by
-  default, and the subchats are in a section of their own, "Chats" (one-line rows). Within a
+  default, and the subchats are in a section of their own, "Chats" (one-line rows; a
+  right-click offers Delete…, the only place a subchat is deleted from, and one started with
+  nothing sent isn't listed until its first message). Within a
   group, a subthread whose parent is in the same group stays indented under it, 18 px per level
   up to three levels with a corner line from its parent's logo; otherwise it sits at the group's
   top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
