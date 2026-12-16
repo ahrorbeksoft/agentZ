@@ -5886,47 +5886,91 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   (`0004_session_lifetime.sql`: 2 hours unused, 12 hours at most, where a remembered one slides
   for 30 days). `GET /api/auth/sessions` lists the account's sessions (name, kind, signed in,
   last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own.
-- **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/relay.ts`,
-  `crates/agentz_server/src/network/relay.rs`, `crates/agentz_client/src/network_ws.rs`,
+- **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/{relay,relay_access,relay_cloudflare}.ts`,
+  `0005_relay_credentials.sql`, `crates/agentz_server/src/network/{relay,account_access}.rs`,
+  `crates/agentz_client/src/network_ws.rs`, `crates/app/src/server_client/relay_access.rs`,
   `crates/app/src/settings_page/network_access/relay.rs`,
   `crates/app/src/user_account/store/relay.rs`): allocates a single-level `t-<hex>.1lc.uz`
   Cloudflare Tunnel + proxied CNAME per linked machine (`POST /api/relay/tunnels/ensure`,
   `heartbeat`, `DELETE`, plus scheduled idle reclamation). `agentz-server` runs `cloudflared`
-  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`), marks traffic as
-  `DeviceRoute::Relay`, and returns a device token published into the user's E2E vault. Desktop and
-  web try routes in order (`Local` → `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), with desktop
-  connecting to `wss://t-<hex>.1lc.uz/connect` via WebPKI roots (`network_ws.rs`).
+  pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`) and marks what comes
+  through it (loopback with Cloudflare's `cf-ray`, which wins over a `Tailscale-User-Login`
+  anyone could send) as `DeviceRoute::Relay`. Desktop and web try routes in order (`Local` →
+  `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), the desktop connecting to
+  `wss://t-<hex>.1lc.uz/connect` via WebPKI roots (`network_ws.rs`).
+  **Two credentials, neither a session nor a device token** (the user's decision of December
+  16, 2026, after a review found every browser held the same long-lived token for each machine
+  and each machine kept a user's login session):
+  - *The machine's own* (`azrelay_<random>`, kept in `network/relay.json`, owner-only; the
+    Worker keeps its SHA-256 in `relay_tunnels.machine_token_hash`): linking hands the server
+    an app's session once, and `ensure` answers with it. It works on that machine's
+    `ensure`, `heartbeat` and `DELETE` alone (`handleMachineRelayApi`), every other API
+    answering 401 or 403, is independent of every login session (signing out or a password
+    change leaves it), is replaced by linking again, and goes with the row when Cloud Relay
+    is turned off. A 401 to it unlinks the machine (`relay_link_removed`) so apps link it
+    again by themselves. A link made before it upgrades on the server's first start with the
+    session it kept, once, and the session is dropped (`upgrade_legacy_link`); the Worker
+    still takes a session's heartbeat for a row with no machine credential yet, so an old
+    server stays up until it updates.
+  - *A device's access* (`NetworkHello::AccountAccess`): over the relay a device holds no
+    token. It asks `POST /api/relay/access` with its session for a credential the Worker
+    signs with Ed25519 (`RELAY_SIGNING_KEY`, a `wrangler secret`; PKCS#8 DER in base64):
+    `{typ, v, acct, sess, mach, iat, exp}`, five minutes, as `<payload>.<signature>` in
+    base64url. The machine verifies it with the account's public key and id, which every
+    `ensure` and `heartbeat` answer carries (kept in `relay.json`), against its own machine
+    id (`account_access::verify`, 30 s of clock leeway), and the connection stays open until
+    it expires unless the device renews it on the open connection with
+    `NetworkRequest::RenewAccess` (the same session's, every two minutes,
+    `ACCESS_RENEW_INTERVAL_SECS`; `relay_access::renew` from `maintain_connection`). Ending a
+    session (End, sign-out, expiry, a password change) makes the Worker refuse its asks, so
+    its connections close within five minutes while the account's other devices keep theirs.
+    Turning the relay off or linking it to another account closes them at once. Over the
+    relay nothing else gets in (`RELAY_TAKES_ACCOUNTS`): no device token, pairing code or
+    Tailscale login. A new connection reuses a credential with three minutes left, so
+    checking routes every half minute doesn't ask the Worker each time. The desktop app does
+    the same over the relay, its own device tokens kept for this network and Tailscale only:
+    the vault is open to every browser that signs in, and the relay is the one route open to
+    the internet, so a token copied off a public computer must not work there.
+  **Names that last**: a machine keeps its hostname, row and credential while it stays
+  linked; an idle one only loses its tunnel and DNS record after a week away
+  (`RELAY_IDLE_RECLAIM_SECS`, default 7 days, well under the free plan's DNS record limit at
+  five machines an account), and gets the same name back when it returns.
   **On by itself** (the user's decision of December 16, 2026; `crates/app/src/user_account/cloud_relay.rs`):
-  while the app (desktop or web) is signed in, every machine it connects to (This Mac, SSH,
-  Tailscale or network ones) is asked its `NetworkStatus` once a connection
+  while the app (desktop or web) is signed in with Remember me, every machine it connects to
+  (This Mac, SSH, Tailscale or network ones) is asked its `NetworkStatus` once a connection
   (`ServerClient::connection_number`), and one whose relay is off and wasn't turned off gets
   `EnableRelay { automatic: true }` through the switch's own path (`enable_cloud_relay`, which
-  publishes the grant), tried again with doubling waits (5 s to 5 min) while it fails and the
-  machine stays connected, the status asked again before each try; signing in, out or as someone
-  else looks at every machine again. A relay that's on, connecting or failing is left alone. The
-  switch turning it off keeps `turned_off_by_user` in `network/relay.json` (reported in
-  `RelayStatus`), so no app turns it on again by itself; turning the switch on clears it. The
-  server refuses an automatic enable where it's turned off or linked to another account. Every
-  link issues a new device token and revokes the one before, so the server links one at a time
-  (`relay_linking`) and answers an enable for the account it's already linked to with the grant
-  it gave (the token is kept in `relay.json`, owner-only, beside the session; a newer session
-  replaces the kept one and restarts a supervisor stopped by an expired one): the Mac app and a
-  browser reaching a machine at once both get the one token. A failed link is kept as the
-  status's `error`, shown on the switch's row while it stays off.
+  publishes the machine's route), tried again with doubling waits (5 s to 5 min) while it fails
+  and the machine stays connected, the status asked again before each try; signing in, out or
+  as someone else looks at every machine again. A relay that's on, connecting or failing is
+  left alone. The switch turning it off keeps `turned_off_by_user` in `network/relay.json`
+  (reported in `RelayStatus`), so no app turns it on again by itself; turning the switch on
+  clears it. The server refuses an automatic enable where it's turned off or linked to another
+  account, links one at a time (`relay_linking`), and answers an enable for the account it's
+  already linked to with the link it has. A failed link is kept as the status's `error`, shown
+  on the switch's row while it stays off.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
-  machines/routes/cert-pins/device tokens, appearance & app preferences, default agent behavior,
+  machines/routes/cert-pins/the desktop app's device tokens, appearance & app preferences, default agent behavior,
   and shared skills/instructions/MCP metadata before upload. Desktop filters out its own
   `machine_id` locally while preserving its remote profile in the vault for browsers and other
   devices. First sign-in prompts Merge / Use Cloud / Keep Local only when local state differs from
   the cloud vault; explicit web sign-out clears synced browser machines/tokens; `401` expiry clears
-  the dead session and cross-tab `storage` events keep browser tabs in sync. Every kept token
-  carries when the machine issued it (`issued_at`, in `machine-tokens.json`, the browser's
-  tokens and the vault), and wherever tokens meet (a push, a merge, a pull) the newest for a
-  machine wins (`vault::newest_tokens`): enabling a machine's relay again revokes its old
-  token, and a browser still holding it used to push it back over the vault's new one, so
-  every device then got "This device isn't paired with the machine".
+  the dead session and cross-tab `storage` events keep browser tabs in sync. The vault carries
+  only the desktop app's tokens (`desktop_tokens`, for this network and Tailscale), never a
+  relay's: a browser keeps none of them (`apply_vault_tokens` on the web only drops relay
+  tokens kept from before) and reaches the account's machines over Cloud Relay with its
+  access (above), or where it paired itself. Every kept token carries when the machine issued
+  it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
+  machine wins (`vault::newest_tokens`), so a device holding a revoked one never pushes it
+  back over the vault's new one.
+  **Read-only sessions**: a browser signed in without Remember me may be anyone's, so it only
+  reads the account (`UserAccountStore::is_read_only`, `StoredAccountSession::remembered`):
+  it takes the cloud's setup without the first sign-in choice, never pushes (settings
+  changes and machine removals stay in the tab), and turns on no Cloud Relay by itself. The
+  Worker refuses such a session's vault writes, links and relay removals with 403
+  (`sessions.remembered`); it may still read the vault and ask for relay access.
 - **Account UI** (`crates/app/src/user_account_modal.rs`, `crates/app/src/settings_page/user_account.rs`,
   `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
@@ -5956,11 +6000,17 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   content-hashed assets, the unpacked `agentz-wasm-*` module) and dictation's downloaded
   models, nothing of the user's, so the app downloads once; the service worker stays
   registered. agentZ keeps nothing in IndexedDB, and threads and drafts live on the machines.
-  The desktop app's Sign Out is unchanged. The machine tokens such a browser held stay valid:
-  they're shared through the vault with the user's other devices, so ending its session ends
-  its access by deleting them from it, not by revoking them; a browser that may have had
-  them copied out needs its machines' tokens reissued (Cloud Relay off and on again issues a
-  new one and revokes the old).
+  The desktop app's Sign Out is unchanged. Such a browser holds no machine token over Cloud
+  Relay, only its access, which the Worker stops signing once its session ends: its
+  connections close within five minutes, and nothing it held works afterwards.
+  **Content-Security-Policy** (`tooling/build-web.sh`, written into `_headers` for every
+  page): scripts only from the site and the two inline scripts' SHA-256 hashes (computed after
+  the build fills them in), `'wasm-unsafe-eval'` for the app's wasm; connections to the site,
+  `wss:` (Cloud Relay's `*.1lc.uz`, Tailscale's `*.ts.net`, LAN addresses with their own
+  certificates), `ws://127.0.0.1` and `ws://localhost`, and GitHub's API and raw files for
+  releases; no frames, objects, forms or base URL; `nosniff` and no referrer. Images load
+  only from the site, `data:` and `blob:`, so a remote image in a thread's markdown isn't
+  shown.
 
 ## Testing against real machines
 

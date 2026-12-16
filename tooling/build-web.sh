@@ -143,6 +143,40 @@ cat > "$out/_headers" <<'EOF'
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
 EOF
+# Every page's Content-Security-Policy (the user's decision of December 16, 2026: a cafe's
+# computer may run extensions, so no script runs but the app's own). The page's two inline
+# scripts are let in by their hashes, taken after the build wrote its names into them; the
+# module needs 'wasm-unsafe-eval' to compile. It connects to agent.1lc.uz itself, machines'
+# WebSockets (Cloud Relay's `*.1lc.uz`, Tailscale's `*.ts.net` and LAN addresses, which a
+# policy can't name as a range, hence any `wss:`, and plain ones on this computer), GitHub's
+# release list and dictation's models; it plays sounds from `blob:` URLs. Styles stay inline:
+# the skeleton's markup has them.
+python3 -I -c '
+import base64, hashlib, re, sys
+page = open(sys.argv[1]).read()
+scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", page, re.S)
+hashes = " ".join(
+    "'"'"'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"'"'"
+    for s in scripts
+)
+policy = "; ".join([
+    "default-src '"'"'none'"'"'",
+    "script-src '"'"'self'"'"' '"'"'wasm-unsafe-eval'"'"' " + hashes,
+    "style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"'",
+    "img-src '"'"'self'"'"' data: blob:",
+    "font-src '"'"'self'"'"'",
+    "media-src '"'"'self'"'"' blob:",
+    "worker-src '"'"'self'"'"'",
+    "manifest-src '"'"'self'"'"'",
+    "connect-src '"'"'self'"'"' wss://*.1lc.uz wss://*.ts.net wss: ws://127.0.0.1:* ws://localhost:* "
+    "https://api.github.com https://raw.githubusercontent.com",
+    "base-uri '"'"'none'"'"'",
+    "form-action '"'"'none'"'"'",
+    "frame-ancestors '"'"'none'"'"'",
+    "object-src '"'"'none'"'"'",
+])
+print("/*\n  Content-Security-Policy: " + policy + "\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer")
+' "$out/index.html" >>"$out/_headers"
 cp site/web/manifest.webmanifest "$out/manifest.webmanifest"
 cp site/icon.svg "$out/icon.svg"
 cp site/apple-touch-icon.png "$out/apple-touch-icon.png"
