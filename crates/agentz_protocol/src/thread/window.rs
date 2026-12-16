@@ -1,0 +1,230 @@
+//! What opening a thread sends (t3code's bounded thread window): the thread's state and its
+//! newest entries, enough to fill a tall window, with each long tool call's body left out
+//! ([`preview`]). A client fetches older entries as it scrolls up
+//! ([`crate::Request::ThreadEntries`]) and a tool call's whole body when it's opened
+//! ([`crate::Request::ToolCallBodies`]). Long threads were sent whole, mostly tool calls'
+//! output nobody was looking at: a median of about 500 KB and up to 44 MB.
+
+mod held;
+mod preview;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Entry, ThreadState, ThreadView, ToolCall, without_handoff};
+
+pub use held::{HeldBodies, hold_bodies, hold_calls, hold_page, hold_update, hold_window};
+pub use preview::{INLINE_BODY_BYTES, preview_entry};
+
+/// A window or a page reaches back at most this far, or [`WINDOW_BYTES`], whichever comes
+/// first: a tall window's rows, with earlier turns folded. A first answer of about 30 KB
+/// comes in one round trip and a little more over a slow, far link (Cloud Relay at 300 ms).
+pub const WINDOW_ENTRIES: usize = 40;
+/// The most a window or a page sends of its entries, as their previews, in bytes (about).
+pub const WINDOW_BYTES: usize = 20 * 1024;
+/// A turn's message and its reply as a turn's outline gives them, in bytes: what the turn
+/// rail's preview shows (one line of the message, three of the reply).
+const OUTLINE_MESSAGE_BYTES: usize = 160;
+const OUTLINE_REPLY_BYTES: usize = 320;
+
+/// [`crate::Request::SubscribeThread`]'s answer: the thread's state and its newest entries.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThreadWindow {
+    pub state: ThreadState,
+    /// How many entries the thread has; those before `page.start` aren't sent.
+    pub entry_count: usize,
+    pub page: EntryPage,
+    /// The user's messages before the page, each with the start of its turn's reply, for
+    /// the turn rail and going to a turn.
+    #[serde(default)]
+    pub outline: Vec<TurnOutline>,
+}
+
+/// A run of a thread's entries, as previews: [`crate::Request::ThreadEntries`]'s answer, and
+/// the newest of a [`ThreadWindow`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EntryPage {
+    /// The index of the first of `entries`.
+    pub start: usize,
+    pub entries: Vec<Entry>,
+    /// The tool calls among them whose bodies were left out, in order.
+    #[serde(default)]
+    pub elided: Vec<ElidedBody>,
+}
+
+/// What was left out of a tool call's body ([`preview_entry`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElidedBody {
+    /// The entry the call is.
+    pub entry: usize,
+    /// The whole body's size: its output, diffs, input and what the agent sent, in bytes.
+    pub bytes: u64,
+    /// Its output, diffs and input are whole; only what the agent sent was left out.
+    pub complete: bool,
+    /// How many of the messages the agent sent of it were left out.
+    pub sent: usize,
+    /// Each diff's lines added and removed, when the diffs' texts were left out, so the
+    /// row still reads "+84 −12".
+    #[serde(default)]
+    pub diff_lines: Vec<(usize, usize)>,
+}
+
+/// One of the user's messages outside the entries sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnOutline {
+    pub entry: usize,
+    /// The start of the message, without a handoff it brought.
+    pub message: String,
+    /// The start of the agent's last message in its turn.
+    pub reply: Option<String>,
+}
+
+impl ThreadView {
+    /// The thread's newest entries, whole turns where that's not much more, and every tool
+    /// call waiting on the user.
+    pub fn window(&self) -> ThreadWindow {
+        self.window_from(None)
+    }
+
+    /// [`Self::window`], reaching back to `from` at least: a client subscribing again keeps
+    /// what it had.
+    pub fn window_from(&self, from: Option<usize>) -> ThreadWindow {
+        let count = self.entries.len();
+        let mut start = page_start(&self.entries, count);
+        if let Some(from) = from {
+            start = start.min(from);
+        }
+        // A call waiting on the user is shown wherever it is.
+        for request in &self.state.permission_requests {
+            if let Some(index) = self.entries.iter().position(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id == request.tool_call_id),
+            ) {
+                start = start.min(index);
+            }
+        }
+        ThreadWindow {
+            state: self.state.clone(),
+            entry_count: count,
+            page: self.page(start, count),
+            outline: self.outline(start),
+        }
+    }
+
+    /// The entries before `before`, as many as a page holds, or from `from` when given.
+    pub fn page_before(&self, before: usize, from: Option<usize>) -> EntryPage {
+        let before = before.min(self.entries.len());
+        let start = from.unwrap_or_else(|| page_start(&self.entries, before));
+        self.page(start.min(before), before)
+    }
+
+    /// The tool calls at `entries` whole, for a client that has their previews.
+    pub fn tool_call_bodies(&self, entries: &[usize]) -> Vec<(usize, ToolCall)> {
+        entries
+            .iter()
+            .filter_map(|&index| match self.entries.get(index) {
+                Some(Entry::ToolCall(tool_call)) => Some((index, tool_call.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn page(&self, start: usize, end: usize) -> EntryPage {
+        let mut page = EntryPage {
+            start,
+            entries: Vec::with_capacity(end - start),
+            elided: Vec::new(),
+        };
+        for (index, entry) in self.entries[start..end].iter().enumerate() {
+            let (entry, elided) = self.shown_entry(start + index, entry);
+            page.entries.push(entry);
+            page.elided.extend(elided);
+        }
+        page
+    }
+
+    fn outline(&self, before: usize) -> Vec<TurnOutline> {
+        let mut outline: Vec<TurnOutline> = Vec::new();
+        for (index, entry) in self.entries[..before].iter().enumerate() {
+            match entry {
+                Entry::UserMessage(text) => {
+                    if self.is_task_notice(index) {
+                        continue;
+                    }
+                    outline.push(TurnOutline {
+                        entry: index,
+                        message: cut(without_handoff(text).trim(), OUTLINE_MESSAGE_BYTES),
+                        reply: None,
+                    });
+                }
+                Entry::AgentMessage(text) => {
+                    if let Some(turn) = outline.last_mut() {
+                        turn.reply = Some(cut(text.trim(), OUTLINE_REPLY_BYTES));
+                    }
+                }
+                _ => {}
+            }
+        }
+        outline
+    }
+}
+
+impl ThreadWindow {
+    /// The thread as a client holds it: the entries not sent yet as [`Entry::Unloaded`].
+    pub fn into_view(self) -> ThreadView {
+        let mut entries = Vec::with_capacity(self.entry_count);
+        entries.resize(self.page.start, Entry::Unloaded);
+        entries.extend(self.page.entries);
+        ThreadView {
+            state: self.state,
+            entries,
+        }
+    }
+}
+
+/// Where a page ending at `end` starts: back [`WINDOW_ENTRIES`] or [`WINDOW_BYTES`],
+/// whichever comes first, then to the message its turn starts with when that's at most half
+/// as much again, so the turns it shows are whole.
+fn page_start(entries: &[Entry], end: usize) -> usize {
+    let mut start = end;
+    let mut bytes = 0;
+    while start > 0 && end - start < WINDOW_ENTRIES && bytes < WINDOW_BYTES {
+        start -= 1;
+        bytes += preview::preview_bytes(&entries[start]);
+    }
+    if start == 0 || matches!(entries[start], Entry::UserMessage(_)) {
+        return start;
+    }
+    let mut turn_start = start;
+    let mut more = 0;
+    while turn_start > 0 && start - turn_start < WINDOW_ENTRIES / 2 && more < WINDOW_BYTES / 2 {
+        turn_start -= 1;
+        more += preview::preview_bytes(&entries[turn_start]);
+        if matches!(entries[turn_start], Entry::UserMessage(_)) {
+            return turn_start;
+        }
+    }
+    if turn_start == 0 { 0 } else { start }
+}
+
+/// The start of `text`, at most `limit` bytes of it, ending at a character's boundary.
+fn cut(text: &str, limit: usize) -> String {
+    text[..floor_char_boundary(text, limit)].to_string()
+}
+
+fn floor_char_boundary(text: &str, index: usize) -> usize {
+    if index >= text.len() {
+        return text.len();
+    }
+    (0..=index)
+        .rev()
+        .find(|&index| text.is_char_boundary(index))
+        .unwrap_or(0)
+}
+
+fn ceil_char_boundary(text: &str, index: usize) -> usize {
+    (index..=text.len())
+        .find(|&index| text.is_char_boundary(index))
+        .unwrap_or(text.len())
+}
+
+#[cfg(test)]
+mod tests;

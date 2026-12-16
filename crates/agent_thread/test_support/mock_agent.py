@@ -65,7 +65,9 @@ writes the text and a newline to the file, relative to the session's folder, and
 terminal (ACP's terminal/create), shows it in a tool call, waits for it to exit,
 and replies "Terminal <exit code>: <output>", then releases it. "tool-call <json>" reports
 the tool call (or array of them) in the JSON as completed, as given (title, kind, rawInput,
-content, locations), and ends the turn. "running" starts a command ("sleep 60") that runs
+content, locations), and ends the turn. "big-tool-calls <count> <bytes>" reports that many
+completed commands, each printing that many bytes and "Exit code 0", for a long thread.
+"running" starts a command ("sleep 60") that runs
 until the turn is cancelled, which it then answers as cancelled, without ending the command's
 tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
 agent retrying a request it can't make may; it answers its prompt only once the next prompt
@@ -2066,6 +2068,19 @@ for message in incoming():
                 update(params["sessionId"], {"sessionUpdate": "tool_call",
                                              "toolCallId": f"scripted-{message['id']}-{index}",
                                              "status": "completed", **call})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("big-tool-calls "):
+            count, size = (int(part) for part in prompt_text.split()[1:3])
+            line = "a line the command printed\n"
+            output = line * (size // len(line)) + "Exit code 0"
+            for index in range(count):
+                update(params["sessionId"], {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": f"big-{message['id']}-{index}",
+                    "title": f"cat big-{index}.txt", "kind": "execute", "status": "completed",
+                    "rawInput": {"command": f"cat big-{index}.txt"},
+                    "content": [{"type": "content",
+                                 "content": {"type": "text", "text": output}}]})
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text.startswith("make-skill "):
             name = prompt_text[len("make-skill "):]

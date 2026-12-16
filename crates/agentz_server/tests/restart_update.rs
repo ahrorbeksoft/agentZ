@@ -526,13 +526,14 @@ async fn a_turn_the_restart_cut_short_continues() {
         panic!("expected a thread");
     };
     let thread = ConnectionId::Thread(thread_id);
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     // Its turn runs until it's stopped.
     connection
         .request(Request::Prompt {
@@ -591,13 +592,14 @@ async fn a_turn_the_restart_cut_short_continues() {
         assert!(Instant::now() < deadline, "the new server doesn't answer");
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     wait_for_thread(&mut events, thread, &mut view, |view| {
         view.entries().iter().any(|entry| {
             matches!(entry, Entry::AgentMessage(text)

@@ -14,6 +14,8 @@ use super::AgentView;
 pub(super) struct PromptHistoryPosition {
     /// The prompt shown, by its place among [`AgentView::sent_prompts`], oldest first.
     index: usize,
+    /// How many prompts there were then: older ones fetched since come before it.
+    count: usize,
     /// The composer's text as the prompt left it: once it's edited, Up and Down are the
     /// text's own again.
     recalled: SharedString,
@@ -102,10 +104,12 @@ impl AgentView {
 
     /// The prompt Up brought, while the composer still shows it as it came.
     fn browsed_prompt(&self, cx: &App) -> Option<usize> {
-        self.prompt_history
+        let position = self
+            .prompt_history
             .as_ref()
-            .filter(|position| position.recalled == *self.composer.read(cx).text())
-            .map(|position| position.index)
+            .filter(|position| position.recalled == *self.composer.read(cx).text())?;
+        let fetched_since = self.sent_prompts(cx).len().saturating_sub(position.count);
+        Some(position.index + fetched_since)
     }
 
     fn show_sent_prompt(&mut self, index: usize, draft: Vec<PromptPart>, cx: &mut Context<Self>) {
@@ -117,8 +121,14 @@ impl AgentView {
         // A prompt that was a command doesn't open the command menu, whose keys Up and Down
         // would become.
         self.command_menu_dismissed_for = Some(recalled.clone());
+        let count = self.sent_prompts(cx).len();
+        // Near the oldest prompt held, the older ones are fetched.
+        if index < 2 {
+            self.thread.update(cx, |thread, cx| thread.load_older(cx));
+        }
         self.prompt_history = Some(PromptHistoryPosition {
             index,
+            count,
             recalled,
             draft,
         });

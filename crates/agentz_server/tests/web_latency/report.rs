@@ -188,7 +188,11 @@ impl Scenario {
         }
         if let Some(thread) = &self.thread {
             write_breakdown(out, "Thread snapshot by field", &breakdown(thread, false))?;
-            if let Some(entries) = thread.get("entries") {
+            // A window's entries are its page's.
+            if let Some(entries) = thread
+                .get("entries")
+                .or_else(|| thread.pointer("/page/entries"))
+            {
                 write_breakdown(out, "Its entries by kind", &breakdown(entries, true))?;
             }
             if let Some(state) = thread.get("state") {

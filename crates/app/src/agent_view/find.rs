@@ -70,6 +70,9 @@ impl AgentView {
 
     /// Find's query, opening the bar if it's closed.
     fn open_find(&mut self, cx: &mut Context<Self>) -> Entity<TextInput> {
+        // Find looks through the whole thread: what isn't fetched yet is, and it's searched
+        // again as it comes.
+        self.thread.update(cx, |thread, cx| thread.load_from(0, cx));
         match &self.find {
             Some(find) => find.input.clone(),
             None => {
@@ -272,7 +275,7 @@ impl AgentView {
                         }
                     }
                 }
-                Entry::AgentThought(_) | Entry::Compaction(_) | Entry::Plan => {}
+                Entry::AgentThought(_) | Entry::Compaction(_) | Entry::Plan | Entry::Unloaded => {}
             }
         }
         sources.extend(thread.plan().iter().enumerate().map(|(index, item)| {

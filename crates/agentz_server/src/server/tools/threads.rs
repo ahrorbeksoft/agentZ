@@ -345,7 +345,10 @@ impl Server {
                     item["status"] = serde_json::to_value(&compaction.status).unwrap_or_default();
                     item
                 }
-                Entry::AgentThought(_) | Entry::ToolCall(_) | Entry::Compaction(_) => continue,
+                Entry::AgentThought(_)
+                | Entry::ToolCall(_)
+                | Entry::Compaction(_)
+                | Entry::Unloaded => continue,
             };
             if items.len() == limit {
                 has_more = true;

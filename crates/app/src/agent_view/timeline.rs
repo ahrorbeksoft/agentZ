@@ -19,6 +19,9 @@ use super::is_work;
 pub(super) enum Row {
     /// The space above the first entry.
     Head,
+    /// The entries not fetched yet, above those that are: shown, it fetches them
+    /// (`thread_entity::window`).
+    Older,
     /// An entry with a row of its own: a message, a lone tool call or thought, a card.
     Entry(usize),
     /// The line heading a turn: t3code's working row while it runs, then its turn fold.
@@ -87,6 +90,8 @@ pub(super) struct Timeline {
 
 pub(super) struct Inputs<'a> {
     pub entries: &'a [Entry],
+    /// The first entry fetched: those before it are drawn by [`Row::Older`].
+    pub first_loaded: usize,
     pub is_working: bool,
     /// Something is at work with nothing to show for it yet, unless the turn's last run or
     /// the message being written shows it: t3code's thinking row.
@@ -120,7 +125,14 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         entry_rows: vec![0; inputs.entries.len()],
     };
     let entries = inputs.entries;
-    let mut turn_start = 0;
+    // A turn cut by what's fetched lays out from the first entry fetched.
+    let mut turn_start = inputs.first_loaded.min(entries.len());
+    if turn_start > 0 {
+        layout.rows.push(Row::Older);
+        for entry_row in &mut layout.entry_rows[..turn_start] {
+            *entry_row = 1;
+        }
+    }
     loop {
         let turn_end = entries[turn_start..]
             .iter()
@@ -280,7 +292,7 @@ impl Layout<'_> {
                 Entry::AgentMessage(text) => Reply::Agent { index, text },
                 Entry::AgentThought(_) => Reply::Reasoning,
                 Entry::ToolCall(tool_call) => Reply::of_tool_call(tool_call),
-                Entry::Plan | Entry::Compaction(_) => Reply::OtherWork,
+                Entry::Plan | Entry::Compaction(_) | Entry::Unloaded => Reply::OtherWork,
             };
             if matches!(reply, Reply::Steer) && matches!(replies.last(), Some(Reply::Steer)) {
                 continue;

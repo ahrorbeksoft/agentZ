@@ -41,7 +41,7 @@ pub fn thread_markdown(
                 markdown.push_str(&compaction_markdown(compaction));
             }
             // Zed keeps the plan out of the thread's entries.
-            Entry::Plan => {}
+            Entry::Plan | Entry::Unloaded => {}
         }
     }
     end_assistant(&mut markdown, &mut assistant_chunks);

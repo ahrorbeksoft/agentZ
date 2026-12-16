@@ -21,6 +21,9 @@ pub enum Entry {
     Plan,
     /// Where the agent compacted its context, or is compacting it.
     Compaction(Compaction),
+    /// A client's stand-in for an entry it hasn't fetched yet: a window of a thread sends
+    /// only its newest entries ([`super::ThreadWindow`]). Never on the server, nor saved.
+    Unloaded,
 }
 
 impl Entry {
@@ -29,7 +32,7 @@ impl Entry {
             Entry::UserMessage(text) | Entry::AgentMessage(text) | Entry::AgentThought(text) => {
                 Some(text)
             }
-            Entry::ToolCall(_) | Entry::Plan | Entry::Compaction(_) => None,
+            Entry::ToolCall(_) | Entry::Plan | Entry::Compaction(_) | Entry::Unloaded => None,
         }
     }
 

@@ -184,7 +184,7 @@ impl TestServer {
     }
 
     async fn subscribe(&self, connection: ConnectionId) -> ThreadView {
-        let Response::Thread(view) = self
+        let Response::Thread(window) = self
             .client
             .request(Request::SubscribeThread(connection))
             .await
@@ -192,6 +192,7 @@ impl TestServer {
         else {
             panic!("expected the connection");
         };
+        let view = window.into_view();
         view
     }
 

@@ -661,7 +661,9 @@ pub(super) fn is_work(entry: &Entry) -> bool {
                 && !tool_calls::is_delegation(tool_call)
         }
         Entry::AgentThought(_) | Entry::Plan => true,
-        Entry::UserMessage(_) | Entry::AgentMessage(_) | Entry::Compaction(_) => false,
+        Entry::UserMessage(_) | Entry::AgentMessage(_) | Entry::Compaction(_) | Entry::Unloaded => {
+            false
+        }
     }
 }
 

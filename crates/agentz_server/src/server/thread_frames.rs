@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use agent_thread::AgentThread;
-use agentz_protocol::thread::ThreadUpdate;
+use agentz_protocol::thread::{HeldBodies, ThreadUpdate, hold_update};
 use agentz_protocol::{ConnectionId, Event, ServerMessage};
 use collections::HashMap;
 
@@ -89,7 +89,11 @@ impl Server {
                 frames.sent_at = Some(now);
                 for (connection, _, update) in updates {
                     if let Some(sent) = client.threads.get_mut(&connection) {
-                        sent.apply(update.clone());
+                        hold_update(
+                            sent,
+                            client.held_bodies.entry(connection).or_default(),
+                            &update,
+                        );
                     }
                     send_to(
                         &client.outgoing,
@@ -138,6 +142,10 @@ fn thread_update(
     changed_from: usize,
 ) -> Option<(ThreadUpdate, bool)> {
     let view = view?;
+    // Its window hasn't gone yet.
+    if client.subscribing.contains_key(&connection) {
+        return None;
+    }
     let sent = client.threads.get(&connection)?;
     // A copy kept while the agent stopped is compared whole once the restarted thread has
     // read its transcript: before, the thread has no entries yet.
@@ -149,7 +157,8 @@ fn thread_update(
         client.catching_up.remove(&connection);
     }
     let changed_from = if catching_up { 0 } else { changed_from };
-    let update = view.changes_since_from(sent, changed_from)?;
+    let bodies = client.held_bodies.get(&connection);
+    let update = view.changes_for_held(sent, changed_from, bodies.unwrap_or(&HeldBodies::new()))?;
     let urgent = catching_up || !update.only_streams(sent.entries.len());
     Some((update, urgent))
 }

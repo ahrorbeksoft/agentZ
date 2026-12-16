@@ -164,14 +164,14 @@ fn the_turn_rails_preview_has_the_message_and_the_last_reply() {
         Entry::UserMessage("   ".into()),
     ];
     assert_eq!(
-        turn_preview(&entries, &[0, 3], 0),
+        turn_preview(&entries, &[], &[0, 3], 0),
         (
             SharedString::from("Fix the login"),
             Some(SharedString::from("Fixed it. The test passes."))
         )
     );
     assert_eq!(
-        turn_preview(&entries, &[0, 3], 1),
+        turn_preview(&entries, &[], &[0, 3], 1),
         (SharedString::from("User message"), None)
     );
 }

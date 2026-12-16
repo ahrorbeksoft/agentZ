@@ -41,7 +41,8 @@ impl AgentView {
                 .read(cx)
                 .entries()
                 .iter()
-                .position(|entry| matches!(entry, Entry::UserMessage(_)))
+                // Not fetched, the first entry is the task.
+                .position(|entry| matches!(entry, Entry::UserMessage(_) | Entry::Unloaded))
                 == Some(index)
     }
 
@@ -384,6 +385,8 @@ impl AgentView {
                 self.render_tool_call(index, tool_call, window, cx)
             }
             Entry::Compaction(compaction) => self.render_compaction(index, compaction, window, cx),
+            // Its row is the one above the window ([`timeline::Row::Older`]).
+            Entry::Unloaded => div().into_any_element(),
             Entry::AgentThought(_) | Entry::ToolCall(_) | Entry::Plan => {
                 self.render_work_row(index, entry, is_last, window, cx)
             }

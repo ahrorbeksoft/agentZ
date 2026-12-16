@@ -4,6 +4,7 @@
 //! thread's state is tens of kilobytes (its settings, commands, turns and handoffs), and a long
 //! command's output as much, so neither goes whole with each chunk the agent streams.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AgentUpdate, AuthStatus, BackgroundTask, ConnectionStatus, ContextUsage, EditMark, Elicitation,
-    Entry, FailedMessage, HandoffMark, KeyedPlan, LostHistory, MadeSkill, ModelChoice,
+    ElidedBody, Entry, FailedMessage, HandoffMark, KeyedPlan, LostHistory, MadeSkill, ModelChoice,
     PendingHandoff, PermissionRequest, PlanItem, QueuedMessage, SecretRequest, SessionNotice,
     SessionRestore, SetupCard, TextEdit, TextsEdit, ThreadState, ThreadView, ToolCall,
     TurnModelChange, TurnTime,
@@ -39,6 +40,10 @@ pub struct ThreadUpdate {
     /// only when that changed too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<(usize, ToolCallEdit)>,
+    /// What's left out of the calls the client holds cut short ([`super::window`]), by
+    /// index, where that changed: `None` once the client holds the call whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elided: Vec<(usize, Option<ElidedBody>)>,
 }
 
 impl ThreadUpdate {
@@ -53,6 +58,16 @@ impl ThreadUpdate {
                 .state
                 .iter()
                 .all(|change| matches!(change, StateChange::Usage(_) | StateChange::Cost(_)))
+    }
+
+    /// Whether it changes nothing in a copy of `previous_entry_count` entries.
+    pub fn is_empty(&self, previous_entry_count: usize) -> bool {
+        self.state.is_empty()
+            && self.entries.is_empty()
+            && self.appended.is_empty()
+            && self.tool_calls.is_empty()
+            && self.elided.is_empty()
+            && self.entry_count == previous_entry_count
     }
 
     /// Whether the agent's settings (its config options or modes) changed.
@@ -72,6 +87,7 @@ impl ThreadUpdate {
             .map(|(index, _)| *index)
             .chain(self.appended.iter().map(|(index, _)| *index))
             .chain(self.tool_calls.iter().map(|(index, _)| *index))
+            .chain(self.elided.iter().map(|(index, _)| *index))
     }
 }
 
@@ -300,12 +316,30 @@ impl ThreadView {
     /// Like [`Self::changes_since`], for a view whose entries before `from` are known to be as
     /// they were, so a long conversation isn't compared whole on every update.
     pub fn changes_since_from(&self, previous: &ThreadView, from: usize) -> Option<ThreadUpdate> {
+        let update = self.changes_shown(previous, from, |_, entry, _| Some(Cow::Borrowed(entry)));
+        (!update.is_empty(previous.entries.len())).then_some(update)
+    }
+
+    /// The changes since `previous` of each entry as `shown` gives it to the copy that holds
+    /// `previous` (given the entry and what the copy holds of it), or of none where it gives
+    /// `None`.
+    pub(super) fn changes_shown<'a>(
+        &'a self,
+        previous: &ThreadView,
+        from: usize,
+        mut shown: impl FnMut(usize, &'a Entry, Option<&Entry>) -> Option<Cow<'a, Entry>>,
+    ) -> ThreadUpdate {
         let state = self.state.changes_since(&previous.state);
         let mut entries = Vec::new();
         let mut appended = Vec::new();
         let mut tool_calls = Vec::new();
         for (index, entry) in self.entries.iter().enumerate().skip(from) {
-            let Some(previous) = previous.entries.get(index) else {
+            let held = previous.entries.get(index);
+            let Some(entry) = shown(index, entry, held) else {
+                continue;
+            };
+            let entry = entry.as_ref();
+            let Some(previous) = held else {
                 entries.push((index, entry.clone()));
                 continue;
             };
@@ -325,21 +359,14 @@ impl ThreadView {
                 _ => entries.push((index, entry.clone())),
             }
         }
-        if state.is_empty()
-            && entries.is_empty()
-            && appended.is_empty()
-            && tool_calls.is_empty()
-            && self.entries.len() == previous.entries.len()
-        {
-            return None;
-        }
-        Some(ThreadUpdate {
+        ThreadUpdate {
             state,
             entry_count: self.entries.len(),
             entries,
             appended,
             tool_calls,
-        })
+            elided: Vec::new(),
+        }
     }
 
     pub fn apply(&mut self, update: ThreadUpdate) {

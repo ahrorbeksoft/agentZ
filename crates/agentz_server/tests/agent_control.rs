@@ -187,13 +187,14 @@ async fn set_up() -> Option<Running> {
         panic!("expected a thread");
     };
     let thread = ConnectionId::Thread(thread_id);
-    let Response::Thread(view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribe")
     else {
         panic!("expected the thread");
     };
+    let view = window.into_view();
     Some(Running {
         server,
         socket,
@@ -773,13 +774,14 @@ async fn sign_in_and_thread(
         panic!("expected a thread");
     };
     let thread = ConnectionId::Thread(thread_id);
-    let Response::Thread(view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribe")
     else {
         panic!("expected the thread");
     };
+    let view = window.into_view();
     (connection, events, thread, view)
 }
 

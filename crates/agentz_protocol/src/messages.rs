@@ -21,7 +21,7 @@ use crate::skills::{FoundSkill, ProjectSkill, Skill};
 use crate::spaces::{PaneLocation, SpacesSnapshot};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
-use crate::thread::{ThreadUpdate, ThreadView};
+use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall};
 use crate::usage_stats::UsageStats;
 use crate::workspace::{ProjectGit, RepositoryCheckouts, WorkspaceRemoval};
 use crate::{
@@ -133,7 +133,11 @@ pub struct TaskDetails {
 pub enum Response {
     Ok,
     Session(SessionSnapshot),
-    Thread(ThreadView),
+    Thread(ThreadWindow),
+    /// [`crate::Request::ThreadEntries`]'s answer.
+    ThreadEntries(EntryPage),
+    /// [`crate::Request::ToolCallBodies`]'s answer: each call by its entry.
+    ToolCallBodies(Vec<(usize, ToolCall)>),
     /// Each task's prompt and whole result, for the threads that have tasks.
     TaskDetails(Vec<(projects::ThreadId, TaskDetails)>),
     ThreadCreated(ThreadId),
@@ -423,6 +427,7 @@ mod tests {
                 entries: vec![(0, Entry::AgentMessage("hi".into()))],
                 appended: Vec::new(),
                 tool_calls: Vec::new(),
+                elided: Vec::new(),
             },
         });
         let json = serde_json::to_string(&message).expect("encodes");

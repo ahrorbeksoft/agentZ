@@ -1,7 +1,7 @@
 //! The turn rail beside the conversation: a strip per user message, its hover preview,
 //! and scrolling to a turn from it.
 
-use agentz_protocol::thread::{Entry, without_handoff};
+use agentz_protocol::thread::{Entry, TurnOutline, without_handoff};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontWeight, ListState, MouseMoveEvent, Pixels, Window,
     canvas,
@@ -159,7 +159,8 @@ impl AgentView {
                 .bg(color)
         });
         let preview = previewed.map(|turn| {
-            let (message, reply) = turn_preview(self.thread.read(cx).entries(), &turns, turn);
+            let thread = self.thread.read(cx);
+            let (message, reply) = turn_preview(thread.entries(), thread.outline(), &turns, turn);
             let card = v_flex()
                 .id("turn-preview")
                 .debug_selector(|| "turn-preview".into())
@@ -395,6 +396,7 @@ pub(super) fn turn_at(y: Pixels, rail: Bounds<Pixels>, count: usize) -> Option<u
 /// message before the next turn, each as one run of words (t3code's `compactMinimapPreview`).
 pub(super) fn turn_preview(
     entries: &[Entry],
+    outline: &[TurnOutline],
     turns: &[usize],
     turn: usize,
 ) -> (SharedString, Option<SharedString>) {
@@ -405,6 +407,17 @@ pub(super) fn turn_preview(
     let Some(&start) = turns.get(turn) else {
         return ("User message".into(), None);
     };
+    // A turn above what's fetched, by the start of its message and reply.
+    if let Some(Entry::Unloaded) = entries.get(start)
+        && let Some(turn) = outline.iter().find(|turn| turn.entry == start)
+    {
+        let message = compact(&markdown_text(&with_image_names(&turn.message).0));
+        let reply = turn
+            .reply
+            .as_deref()
+            .and_then(|reply| compact(&markdown_text(&without_image_links(reply))));
+        return (message.unwrap_or_else(|| "User message".into()), reply);
+    }
     let end = turns.get(turn + 1).copied().unwrap_or(entries.len());
     let message = match entries.get(start) {
         Some(Entry::UserMessage(text)) => {

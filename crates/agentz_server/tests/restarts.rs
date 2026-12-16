@@ -144,13 +144,14 @@ async fn a_turn_a_crash_cut_short_is_continued() {
         panic!("expected a thread");
     };
     let thread = ConnectionId::Thread(thread_id);
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     connection
         .request(Request::Prompt {
             connection: thread,
@@ -180,13 +181,14 @@ async fn a_turn_a_crash_cut_short_is_continued() {
 
     let (connection, mut events) = connect_app(&socket).await.expect("connects again");
     assert_ne!(connection.welcome().pid, old_pid);
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     wait_for_thread(&mut events, thread, &mut view, |view| {
         !view.is_working()
             && view

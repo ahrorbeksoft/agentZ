@@ -69,7 +69,7 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                        Some(Response::Thread(login_session(*id == 1)))
+                        Some(Response::Thread(login_session(*id == 1).window()))
                     }
                     Request::AddAccount(_) => {
                         let id = next_id.get();
@@ -351,9 +351,9 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
                     Request::OpenLoginSession { account, .. } => {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
-                    Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                        Some(Response::Thread(login_session(*id == 1 || *id == 3)))
-                    }
+                    Request::SubscribeThread(ConnectionId::LoginSession(id)) => Some(
+                        Response::Thread(login_session(*id == 1 || *id == 3).window()),
+                    ),
                     Request::AddAccount(_) => Some(Response::AccountAdded(AccountId(4))),
                     Request::RemoveAccount { .. }
                     | Request::UpdateAccount { .. }
@@ -710,7 +710,7 @@ fn an_agents_page_lays_out_only_the_account_lines_in_view(cx: &mut TestAppContex
                     Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                 }
                 Request::SubscribeThread(ConnectionId::LoginSession(_)) => {
-                    Some(Response::Thread(login_session(false)))
+                    Some(Response::Thread(login_session(false).window()))
                 }
                 _ => None,
             });

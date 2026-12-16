@@ -63,6 +63,7 @@ mod thread_changes;
 mod thread_frames;
 mod thread_markdown;
 mod thread_watching;
+mod thread_windows;
 mod title_requests;
 mod tools;
 mod usage_reads;
@@ -85,6 +86,7 @@ use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::skills::Skill;
 use agentz_protocol::storage::Storage;
 use agentz_protocol::terminal::{TerminalFrame, TerminalKey};
+use agentz_protocol::thread::HeldBodies;
 use agentz_protocol::title_generation::TitleGenerationState;
 use agentz_protocol::{
     ConnectionId, ErrorResponse, MachineIcon, MachineInfo, Request, Response, ServerMessage,
@@ -185,14 +187,21 @@ struct Client {
     subscribed_to_session: bool,
     /// The client shows Settings › Storage ([`agentz_protocol::Request::WatchStorage`]).
     watches_storage: bool,
-    /// What the client has been sent of each thread it subscribed to.
+    /// What the client has been sent of each thread it subscribed to: as it holds it, its
+    /// entries not fetched yet [`agentz_protocol::thread::Entry::Unloaded`] and its calls held
+    /// cut short as their previews.
     threads: HashMap<ConnectionId, ThreadView>,
+    /// What's left out of the calls the client holds cut short, in each thread.
+    held_bodies: HashMap<ConnectionId, HeldBodies>,
     /// The subscriptions the client keeps without showing them
     /// ([`agentz_protocol::Request::UnwatchThread`]): they don't count as open.
     unwatched: HashSet<ConnectionId>,
     /// Subscriptions shown again whose copy is brought up to date as a whole, once their
     /// thread has read its transcript ([`agentz_protocol::Request::WatchThread`]).
     catching_up: HashSet<ConnectionId>,
+    /// Subscriptions answered once their thread has read its transcript, by the request's id
+    /// ([`agentz_protocol::Request::SubscribeThread`]): no updates go to them meanwhile.
+    subscribing: HashMap<ConnectionId, u64>,
     /// And of each terminal it watches.
     terminals: HashMap<TerminalKey, TerminalFrame>,
     /// It's sent the machine's load ([`Request::SubscribeMachineLoad`]).
@@ -211,8 +220,10 @@ impl Client {
             subscribed_to_session: false,
             watches_storage: false,
             threads: Default::default(),
+            held_bodies: Default::default(),
             unwatched: Default::default(),
             catching_up: Default::default(),
+            subscribing: Default::default(),
             terminals: Default::default(),
             machine_load: false,
             thread_frames: Default::default(),

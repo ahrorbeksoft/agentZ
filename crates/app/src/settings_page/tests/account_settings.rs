@@ -79,7 +79,7 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                        Some(Response::Thread(login_session(*id != 2)))
+                        Some(Response::Thread(login_session(*id != 2).window()))
                     }
                     Request::ListAgentSessions { .. } => {
                         Some(Response::AgentSessions(AgentSessions::Listed(Vec::new())))
@@ -338,7 +338,7 @@ fn accounts_use_shared_settings_unless_they_set_their_own(cx: &mut TestAppContex
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(_)) => {
-                        Some(Response::Thread(login_session(true)))
+                        Some(Response::Thread(login_session(true).window()))
                     }
                     Request::ListAgentSessions { .. } => {
                         Some(Response::AgentSessions(AgentSessions::Listed(Vec::new())))
@@ -715,7 +715,7 @@ fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(_)) => {
-                        Some(Response::Thread(login_session(true)))
+                        Some(Response::Thread(login_session(true).window()))
                     }
                     Request::UpdateAgentSettings { .. } => Some(Response::Ok),
                     _ => None,

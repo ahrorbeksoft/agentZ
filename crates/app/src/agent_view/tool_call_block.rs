@@ -53,6 +53,28 @@ impl Mark {
 }
 
 impl AgentView {
+    /// Fetches the bodies an opened call shows that a window left out: its own, and those
+    /// of the calls after it that read a command it left running.
+    pub(super) fn fetch_tool_call_bodies(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut entries = vec![index];
+        let thread = self.thread.read(cx);
+        for (later, entry) in thread.entries().iter().enumerate().skip(index + 1) {
+            let tool_call = match entry {
+                Entry::ToolCall(tool_call) => tool_call,
+                Entry::UserMessage(_) => break,
+                _ => continue,
+            };
+            match commands::joined(tool_call) {
+                Some(Joined::ShellRead) => entries.push(later),
+                Some(_) => {}
+                None if matches!(tool_call.kind, acp::ToolKind::Execute) => break,
+                None => {}
+            }
+        }
+        self.thread
+            .update(cx, |thread, cx| thread.fetch_bodies(entries, cx));
+    }
+
     /// What came of a command the agent left running, from the calls after it that read it,
     /// typed into it or stopped it, up to the next command or message.
     pub(super) fn later_use(&self, index: usize, cx: &App) -> LaterUse {
@@ -366,7 +388,14 @@ impl AgentView {
         }
         let colors = cx.theme().colors();
         let border = Self::tool_card_border_color(cx);
-        let count = tool_call.sent.len();
+        // A call whose window left them out says how many there are while they come.
+        let count = self
+            .thread
+            .read(cx)
+            .elided(index)
+            .map_or(tool_call.sent.len(), |elided| {
+                elided.sent.max(tool_call.sent.len())
+            });
         let heading = if count == 0 {
             "What the agent sent · its input (older calls kept only that)".to_string()
         } else if count == 1 {
@@ -428,6 +457,7 @@ impl AgentView {
             self.sync_markdown((index, SENT_PART), &json, cx);
         }
         self.shown_sent.insert(tool_call_id.clone());
+        self.fetch_tool_call_bodies(index, cx);
         if self.toggled_tool_calls.insert(tool_call_id.clone()) {
             self.note_toggle(
                 super::tool_call::tool_call_motion_key(&tool_call_id),
@@ -527,7 +557,7 @@ pub(super) fn marks(
 
 /// The messages the agent sent of a call, pretty-printed, one after another; a call from
 /// before agentZ kept them has only its input.
-fn sent_json(tool_call: &ToolCall) -> String {
+pub(super) fn sent_json(tool_call: &ToolCall) -> String {
     if tool_call.sent.is_empty() {
         let input = tool_call.raw_input.as_deref().unwrap_or_default();
         return input

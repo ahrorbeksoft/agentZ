@@ -30,6 +30,7 @@ fn lay_out_entries(
     let opened_groups = opened_groups.iter().copied().collect();
     lay_out(&Inputs {
         entries,
+        first_loaded: 0,
         is_working,
         thinks: is_working,
         shows_thoughts: true,
@@ -118,6 +119,7 @@ fn a_finished_turn_without_a_reply_folds_only_the_work_before_its_last_run() {
     let opened = HashSet::default();
     let timeline = lay_out(&Inputs {
         entries: &entries,
+        first_loaded: 0,
         is_working: false,
         thinks: false,
         shows_thoughts: true,
@@ -287,6 +289,7 @@ fn hidden_thoughts_draw_no_row() {
     let opened = HashSet::default();
     let timeline = lay_out(&Inputs {
         entries: &entries,
+        first_loaded: 0,
         is_working: true,
         thinks: true,
         shows_thoughts: false,
@@ -336,6 +339,7 @@ fn steps_waiting_on_the_user_stay_in_view() {
     let opened = HashSet::default();
     let timeline = lay_out(&Inputs {
         entries: &entries,
+        first_loaded: 0,
         is_working: false,
         thinks: false,
         shows_thoughts: true,
@@ -369,6 +373,7 @@ fn turn_ends_and_updates_follow_their_turns() {
     let opened = HashSet::default();
     let timeline = lay_out(&Inputs {
         entries: &entries,
+        first_loaded: 0,
         is_working: false,
         thinks: false,
         shows_thoughts: true,
@@ -438,6 +443,7 @@ fn lay_out_steered(
     let opened_groups = HashSet::default();
     lay_out(&Inputs {
         entries,
+        first_loaded: 0,
         is_working,
         thinks: is_working,
         shows_thoughts: true,
@@ -673,6 +679,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
     let opened = HashSet::default();
     let timeline = lay_out(&Inputs {
         entries: &entries,
+        first_loaded: 0,
         is_working: true,
         thinks: true,
         shows_thoughts: true,
@@ -705,6 +712,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
     // Before entry 2 arrives, the divider sits at the end of the running turn above Thinking.
     let timeline = lay_out(&Inputs {
         entries: &entries[..2],
+        first_loaded: 0,
         is_working: true,
         thinks: true,
         shows_thoughts: true,

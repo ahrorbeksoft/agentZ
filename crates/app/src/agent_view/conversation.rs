@@ -15,7 +15,32 @@ use super::{
     AgentView, MAX_CONTENT_WIDTH, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage,
 };
 
+/// Scrolled to within this many rows of the top, the conversation fetches the entries
+/// above what's fetched, so they're there by the time it's at the top. Drawing a row
+/// doesn't say it's in view: the list measures rows above the view too.
+const OLDER_PREFETCH_ROWS: usize = 8;
+
 impl AgentView {
+    /// Where the entries not fetched yet are, above those that are: fetched as it shows.
+    fn render_older_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = if self.thread.read(cx).older_failed() {
+            "Couldn't load earlier messages"
+        } else {
+            "Loading earlier messages…"
+        };
+        h_flex()
+            .debug_selector(|| "older-entries".into())
+            .w_full()
+            .justify_center()
+            .py_2()
+            .child(
+                Label::new(label)
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .into_any_element()
+    }
+
     /// t3code's divider at the top of a subagent or side chat (`TimelineSystemDivider`):
     /// "Subthread of · parent" (or an agent's own subagent's "Subagent of · parent"), or a
     /// subchat's "Context from · parent", a pill between two lines that opens the parent.
@@ -110,6 +135,7 @@ impl AgentView {
                 Some(divider) => divider,
                 None => div().pt_2().into_any_element(),
             },
+            Row::Older => self.render_older_row(cx),
             Row::Entry(entry_index) => {
                 let thread = self.thread.read(cx);
                 let is_last = entry_index + 1 == thread.entries().len();
@@ -284,22 +310,41 @@ impl AgentView {
         rows
     }
 
-    /// The entries of the user's own messages: the turns the turn rail goes between.
+    /// The entries of the user's own messages: the turns the turn rail goes between. Those
+    /// above what's fetched come from the thread's outline.
     pub(super) fn user_turns(&self, cx: &App) -> Vec<usize> {
         let thread = self.thread.read(cx);
-        thread
-            .entries()
+        let first_loaded = thread.first_loaded();
+        let outline = thread
+            .outline()
             .iter()
-            .enumerate()
-            .filter(|(index, entry)| {
-                matches!(entry, Entry::UserMessage(_)) && !thread.is_task_notice(*index)
-            })
-            .map(|(index, _)| index)
+            .map(|turn| turn.entry)
+            .filter(|entry| *entry < first_loaded);
+        outline
+            .chain(
+                thread
+                    .entries()
+                    .iter()
+                    .enumerate()
+                    .skip(first_loaded)
+                    .filter(|(index, entry)| {
+                        matches!(entry, Entry::UserMessage(_)) && !thread.is_task_notice(*index)
+                    })
+                    .map(|(index, _)| index),
+            )
             .collect()
     }
 
-    /// Scrolls to a turn's message, which stops following the end of the conversation.
+    /// Scrolls to a turn's message, which stops following the end of the conversation; one
+    /// above what's fetched once it is.
     pub(super) fn scroll_to_turn(&mut self, entry: usize, cx: &mut Context<Self>) {
+        if entry < self.thread.read(cx).first_loaded() {
+            self.turn_to_reveal = Some(entry);
+            self.list_state.pause_following_tail();
+            self.thread
+                .update(cx, |thread, cx| thread.load_from(entry, cx));
+            return;
+        }
         self.list_state.scroll_to(ListOffset {
             item_ix: self.entry_row(entry),
             offset_in_item: px(0.),
@@ -527,8 +572,24 @@ impl AgentView {
         let waiting_row = self.waiting_row(cx);
         let drawn_waiting = Self::waiting_out_of_view(&list_state, waiting_row);
         let drawn_at_end = self.drawn_at_end;
+        let fetches_older = self.thread.read(cx).first_loaded() > 0;
         canvas(
             move |bounds, window, cx| {
+                // Following the end, the list may be drawn from its top before it's laid out at
+                // its end: only a row of what's above in view, or a scroll near it, fetches.
+                let older_in_view = list_state.item_is_above_viewport(1) == Some(false)
+                    && list_state.item_is_below_viewport(1) == Some(false);
+                let near_top = !list_state.is_following_tail()
+                    && list_state.logical_scroll_top().item_ix < OLDER_PREFETCH_ROWS;
+                if fetches_older && (older_in_view || near_top) {
+                    let view = view.clone();
+                    window.defer(cx, move |_, cx| {
+                        view.update(cx, |view, cx| {
+                            view.thread.update(cx, |thread, cx| thread.load_older(cx));
+                        })
+                        .log_err();
+                    });
+                }
                 let width = bounds.size.width;
                 let is_at_end = !Self::is_scrolled_up(&list_state);
                 if width != drawn_width

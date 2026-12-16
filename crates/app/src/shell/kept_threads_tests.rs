@@ -62,7 +62,7 @@ fn answer_subscriptions(
         client.answer_for_test(move |request| match request {
             Request::SubscribeThread(ConnectionId::Thread(thread)) if answering.get() => {
                 subscriptions.set(subscriptions.get() + 1);
-                Some(Response::Thread(conversation(thread.0)))
+                Some(Response::Thread(conversation(thread.0).window()))
             }
             Request::UnwatchThread(_) | Request::WatchThread(_) => Some(Response::Ok),
             Request::CreateThread { .. } => Some(Response::ThreadCreated(ThreadId(10))),

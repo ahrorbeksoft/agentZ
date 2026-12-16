@@ -352,13 +352,14 @@ async fn hands_agents_to_a_new_server() {
         panic!("expected a thread");
     };
     let thread = ConnectionId::Thread(thread_id);
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     let response = connection
         .request(Request::Prompt {
             connection: thread,
@@ -393,13 +394,14 @@ async fn hands_agents_to_a_new_server() {
         assert!(Instant::now() < deadline, "no new server");
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let Response::Thread(mut view) = connection
+    let Response::Thread(window) = connection
         .request(Request::SubscribeThread(thread))
         .await
         .expect("subscribes")
     else {
         panic!("expected the thread");
     };
+    let mut view = window.into_view();
     wait_for_thread(&mut events, thread, &mut view, |view| !view.is_working()).await;
     assert_eq!(agent_text(&view), "One two three four five");
     assert_eq!(view.last_stop_reason(), Some(&acp::StopReason::EndTurn));

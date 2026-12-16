@@ -40,7 +40,8 @@ impl AgentView {
                 .read(cx)
                 .entries()
                 .iter()
-                .any(|entry| matches!(entry, Entry::UserMessage(_)))
+                // An entry not fetched yet is a conversation too.
+                .any(|entry| matches!(entry, Entry::UserMessage(_) | Entry::Unloaded))
     }
 
     /// Copies the composer's images to `thread` on `machine`, made in this one's place, and

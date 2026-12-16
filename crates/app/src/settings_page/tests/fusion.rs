@@ -100,7 +100,7 @@ fn the_fusion_pairing_row_picks_a_lead_and_a_sidekick(cx: &mut TestAppContext) {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(_)) => {
-                        Some(Response::Thread(login_session(true)))
+                        Some(Response::Thread(login_session(true).window()))
                     }
                     _ => None,
                 }
@@ -238,7 +238,7 @@ fn remembered_sidekicks_show_and_forget_while_sharing(cx: &mut TestAppContext) {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
                     Request::SubscribeThread(ConnectionId::LoginSession(id)) => {
-                        Some(Response::Thread(login_session(*id != 2)))
+                        Some(Response::Thread(login_session(*id != 2).window()))
                     }
                     Request::ListAgentSessions { .. } => {
                         Some(Response::AgentSessions(AgentSessions::Listed(Vec::new())))

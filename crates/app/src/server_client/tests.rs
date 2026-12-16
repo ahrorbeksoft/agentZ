@@ -359,6 +359,7 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
         entries: Vec::new(),
         appended: Vec::new(),
         tool_calls: Vec::new(),
+        elided: Vec::new(),
     };
     client.update(cx, |client, cx| {
         client.keep_prefetched(answers.threads, cx);
@@ -382,5 +383,66 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
     client.read_with(cx, |client, _| {
         assert!(client.prefetched_threads_for_test().is_empty());
         assert_eq!(client.sent_for_test(), [Request::UnwatchThread(unclaimed)]);
+    });
+}
+
+/// A thread the first flight subscribed to arrives as a window of its newest entries, as any
+/// subscription's answer does, and the updates since go onto it.
+#[gpui::test]
+fn a_prefetched_thread_arrives_as_a_window(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::{Entry, ThreadUpdate, ThreadView};
+    use agentz_protocol::{ConnectionId, ThreadId};
+    use futures::FutureExt as _;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
+    });
+    let connection = ConnectionId::Thread(ThreadId(3));
+    let view = ThreadView {
+        entries: (0..200)
+            .flat_map(|turn| {
+                [
+                    Entry::UserMessage(format!("Message {turn}")),
+                    Entry::AgentMessage(format!("Reply {turn}")),
+                ]
+            })
+            .collect(),
+        ..ThreadView::default()
+    };
+    let window = view.window();
+    let start = window.page.start;
+    assert!(start > 0, "a long thread opens on a window");
+    client.update(cx, |client, cx| {
+        let answer = futures::future::ready(Ok(Response::Thread(window))).boxed();
+        client.keep_prefetched(vec![(connection, answer)], cx);
+        let since = ThreadUpdate {
+            state: Vec::new(),
+            entry_count: 401,
+            entries: vec![(400, Entry::UserMessage("Since".into()))],
+            appended: Vec::new(),
+            tool_calls: Vec::new(),
+            elided: Vec::new(),
+        };
+        assert_eq!(client.keep_prefetched_update(connection, since), None);
+    });
+    let thread = cx.new(|cx| {
+        crate::thread_entity::AgentThread::open(client.clone(), ThreadId(3), "Mock".into(), cx)
+    });
+    cx.run_until_parked();
+    thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.first_loaded(), start);
+        assert_eq!(thread.entries.len(), 401);
+        assert!(
+            thread.entries[..start]
+                .iter()
+                .all(|entry| *entry == Entry::Unloaded)
+        );
+        assert_eq!(thread.entries[start..400], view.entries[start..]);
+        assert_eq!(thread.entries[400], Entry::UserMessage("Since".into()));
+    });
+    // It took the first flight's answer.
+    client.read_with(cx, |client, _| {
+        assert!(client.prefetched_threads_for_test().is_empty());
     });
 }

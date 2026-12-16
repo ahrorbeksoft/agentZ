@@ -677,7 +677,7 @@ fn handoff_items(view: &ThreadView, since: usize, default_agent: &str) -> Vec<Ha
                     status: Some(status),
                 });
             }
-            Entry::AgentThought(_) | Entry::Plan | Entry::Compaction(_) => {}
+            Entry::AgentThought(_) | Entry::Plan | Entry::Compaction(_) | Entry::Unloaded => {}
         }
     }
     items

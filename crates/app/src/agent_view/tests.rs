@@ -41,6 +41,7 @@ mod steering;
 mod subagents;
 mod subthreads_panel;
 mod thread_markdown;
+mod thread_window;
 mod tool_calls;
 mod turn_marks;
 mod who_answers;

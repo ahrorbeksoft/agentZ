@@ -13,6 +13,7 @@ mod secret_request;
 mod setup_card;
 mod text_edit;
 mod update;
+mod window;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
 pub use elicitation::{
@@ -44,6 +45,10 @@ pub use secret_request::{
 pub use setup_card::{SetupAnswer, SetupCard, SetupKind};
 pub use text_edit::{TextEdit, TextsEdit};
 pub use update::{ListChange, RawInputChange, StateChange, ThreadUpdate, ToolCallEdit};
+pub use window::{
+    ElidedBody, EntryPage, HeldBodies, INLINE_BODY_BYTES, ThreadWindow, TurnOutline, WINDOW_BYTES,
+    WINDOW_ENTRIES, hold_bodies, hold_calls, hold_page, hold_update, hold_window, preview_entry,
+};
 
 use std::path::PathBuf;
 use std::time::SystemTime;

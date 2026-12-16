@@ -16,6 +16,8 @@ use projects::ThreadId;
 
 use crate::server_client::ServerClient;
 
+mod window;
+
 pub struct AgentThread {
     /// The server of the thread's machine.
     client: Entity<ServerClient>,
@@ -25,6 +27,8 @@ pub struct AgentThread {
     /// server keeps with its card.
     owns_login_session: bool,
     view: ThreadView,
+    /// What of a long thread's conversation is held here ([`window`]).
+    held: window::Held,
     /// A revision for each entry, raised when it changes, so views redo only what changed.
     entry_revisions: Vec<u64>,
     next_revision: u64,
@@ -83,6 +87,7 @@ impl AgentThread {
                 },
                 entries: Vec::new(),
             },
+            held: window::Held::default(),
             entry_revisions: Vec::new(),
             next_revision: 0,
             config_revision: 0,
@@ -243,11 +248,11 @@ impl AgentThread {
         self._subscribe = cx.spawn(async move |this, cx| {
             let response = response.await;
             this.update(cx, |this, cx| match response {
-                Ok(Response::Thread(view)) => {
+                Ok(Response::Thread(window)) => {
                     // Subscribing again (the server came back, or a kept thread is shown
                     // again), the entries that didn't change keep their revisions, so views
                     // don't build them again.
-                    let previous = std::mem::replace(&mut this.view, view);
+                    let previous = this.take_window(window, cx);
                     if previous.config_options() != this.view.config_options()
                         || previous.modes() != this.view.modes()
                     {
@@ -311,12 +316,14 @@ impl AgentThread {
     }
 
     fn apply(&mut self, update: ThreadUpdate) {
+        let shortened = self.hold_update(&update);
         // The server sends a field only when it changed.
         if update.changes_settings() {
             self.config_revision += 1;
         }
         let changed: Vec<usize> = update.changed_entries().collect();
         self.view.apply(update);
+        self.held_update(shortened);
         self.entry_revisions.truncate(self.view.entries.len());
         for index in changed {
             self.note_changed(index..index + 1);
@@ -417,6 +424,7 @@ impl AgentThread {
         cx: &mut Context<Self>,
     ) {
         self.view.entries = entries;
+        self.held = window::Held::default();
         self.entry_revisions.clear();
         self.note_changed(0..self.view.entries.len());
         cx.notify();

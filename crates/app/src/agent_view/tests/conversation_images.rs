@@ -249,7 +249,7 @@ fn a_turn_names_its_images_in_its_preview() {
         Entry::UserMessage(format!("Why {} ?", image_id().markdown_link())),
         Entry::AgentMessage(format!("Because.\n\n{}", image_id().markdown_link())),
     ];
-    let (message, reply) = turn_preview(&entries, &[0], 0);
+    let (message, reply) = turn_preview(&entries, &[], &[0], 0);
     assert_eq!(message.as_ref(), "Why @Image ?");
     assert_eq!(reply.as_deref(), Some("Because."));
 }

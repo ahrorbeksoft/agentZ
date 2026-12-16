@@ -5,7 +5,6 @@
 use std::future::Future;
 use std::path::PathBuf;
 
-use agent_thread::ThreadView;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
@@ -82,8 +81,10 @@ impl Server {
                         subscribed_to_session: false,
                         watches_storage: false,
                         threads: HashMap::default(),
+                        held_bodies: HashMap::default(),
                         unwatched: HashSet::default(),
                         catching_up: HashSet::default(),
+                        subscribing: HashMap::default(),
                         terminals: HashMap::default(),
                         machine_load: false,
                         thread_frames: Default::default(),
@@ -105,6 +106,11 @@ impl Server {
                 id,
                 request: Request::ThreadDiff { thread_id, scope },
             } => self.thread_diff(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
+                request: Request::SubscribeThread(connection),
+            } => self.subscribe_thread(client, id, connection),
             Input::Request {
                 client,
                 id,
@@ -452,19 +458,22 @@ impl Server {
                     always_allowed_tools: self.always_allowed_tools.clone(),
                 }))
             }
-            Request::SubscribeThread(connection) => {
-                self.client(client)?;
-                let view = self.update_thread(connection, |thread| ThreadView::clone(thread))?;
-                let subscriber = self.client(client)?;
-                subscriber.threads.insert(connection, view.clone());
-                subscriber.unwatched.remove(&connection);
-                subscriber.catching_up.remove(&connection);
-                self.sweep_drafts();
-                Ok(Response::Thread(view))
-            }
+            // Handled by `subscribe_thread`, since it may answer once the transcript is in.
+            Request::SubscribeThread(_) => Err(anyhow!("subscriptions are handled separately")),
+            Request::ThreadEntries {
+                connection,
+                before,
+                from,
+            } => self.thread_entries(client, connection, before, from),
+            Request::ToolCallBodies {
+                connection,
+                entries,
+            } => self.tool_call_bodies(client, connection, &entries),
             Request::UnsubscribeThread(connection) => {
+                self.end_waiting_subscription(client, connection);
                 let subscriber = self.client(client)?;
                 subscriber.threads.remove(&connection);
+                subscriber.held_bodies.remove(&connection);
                 subscriber.unwatched.remove(&connection);
                 subscriber.catching_up.remove(&connection);
                 self.sweep_drafts();

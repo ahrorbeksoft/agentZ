@@ -517,6 +517,11 @@ pub struct AgentView {
     /// Diff line counts found when each tool call last changed, so a collapsed edit doesn't
     /// split its files' lines again on every frame.
     tool_diff_stats: HashMap<acp::ToolCallId, (usize, usize)>,
+    /// The thread's first fetched entry when the rows were laid out: older ones fetched
+    /// since come in above without moving what's in view.
+    laid_out_first_loaded: usize,
+    /// A turn above what's fetched, to scroll to once it is.
+    turn_to_reveal: Option<usize>,
     /// Tool calls the user opened or closed, relative to their default (those with images
     /// open, others closed).
     toggled_tool_calls: HashSet<acp::ToolCallId>,
@@ -937,6 +942,8 @@ impl AgentView {
             pending_markdown_appends: HashMap::default(),
             markdown_keys_by_entry: HashMap::default(),
             tool_diff_stats: HashMap::default(),
+            laid_out_first_loaded: 0,
+            turn_to_reveal: None,
             toggled_tool_calls: HashSet::default(),
             loading_images: Rc::default(),
             shown_sent: HashSet::default(),

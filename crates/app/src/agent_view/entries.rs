@@ -90,6 +90,15 @@ impl AgentView {
     pub(super) fn lay_out_rows(&mut self, changed: &[usize], cx: &mut Context<Self>) {
         let timeline = self.timeline(&self.opened_turns, cx);
         self.laid_out_thinking = self.thinks(cx);
+        // Older entries fetched while the top is in view come in above it: what was the
+        // first entry stays where it was rather than the oldest fetched taking its place.
+        let first_loaded = self.thread.read(cx).first_loaded();
+        let was_first = self.laid_out_first_loaded;
+        let keep_in_view = (first_loaded < was_first
+            && !self.list_state.is_following_tail()
+            && self.list_state.logical_scroll_top().item_ix <= self.entry_row(was_first))
+        .then_some(was_first);
+        self.laid_out_first_loaded = first_loaded;
         let old = std::mem::replace(&mut self.rows, timeline.rows);
         self.entry_rows = timeline.entry_rows;
         let new = &self.rows;
@@ -111,6 +120,18 @@ impl AgentView {
                 kept_before..old.len() - kept_after,
                 new.len() - kept_before - kept_after,
             );
+        }
+        if let Some(entry) = keep_in_view {
+            self.list_state.scroll_to(gpui::ListOffset {
+                item_ix: self.entry_row(entry),
+                offset_in_item: px(0.),
+            });
+        }
+        if let Some(turn) = self.turn_to_reveal
+            && turn >= first_loaded
+        {
+            self.turn_to_reveal = None;
+            self.scroll_to_turn(turn, cx);
         }
         for &entry in changed {
             self.remeasure_entry(entry);
@@ -189,6 +210,7 @@ impl AgentView {
         let model_changes = thread.model_change_entries();
         timeline::lay_out(&timeline::Inputs {
             entries,
+            first_loaded: thread.first_loaded(),
             is_working: thread.is_working(),
             thinks: self.thinks(app),
             shows_thoughts: self.shows_thoughts,
@@ -297,15 +319,33 @@ impl AgentView {
                     sync_markdown!((index, 0), text);
                 }
                 Entry::ToolCall(tool_call) => {
+                    // A diff whose text a window left out has its counts with it.
+                    let elided_lines = self
+                        .thread
+                        .read(cx)
+                        .elided(index)
+                        .map(|elided| elided.diff_lines.clone())
+                        .filter(|lines| !lines.is_empty());
+                    let lines = match elided_lines {
+                        Some(lines) => lines,
+                        None => tool_call.diffs.iter().map(FileDiff::line_counts).collect(),
+                    };
                     self.tool_diff_stats.insert(
                         tool_call.id.clone(),
-                        tool_call.diffs.iter().map(FileDiff::line_counts).fold(
+                        lines.into_iter().fold(
                             (0, 0),
                             |(added, removed), (more_added, more_removed)| {
                                 (added + more_added, removed + more_removed)
                             },
                         ),
                     );
+                    if self.shown_sent.contains(&tool_call.id) {
+                        let json = format!(
+                            "```json\n{}\n```",
+                            super::tool_call_block::sent_json(tool_call)
+                        );
+                        sync_markdown!((index, super::SENT_PART), &json);
+                    }
                     // A subagent's text is its report and a plan to approve is the plan, both
                     // written in markdown.
                     let kind = ToolCallKind::of(tool_call);
@@ -380,7 +420,7 @@ impl AgentView {
                         sync_markdown!((index, 2), error);
                     }
                 }
-                Entry::Plan => {}
+                Entry::Plan | Entry::Unloaded => {}
             }
             self.markdown_keys_by_entry.insert(index, keys);
         }

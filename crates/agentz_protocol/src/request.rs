@@ -47,9 +47,24 @@ pub enum Request {
     ResubscribeSession {
         registry_hash: u64,
     },
-    /// One connection's conversation: a [`Response::Thread`] snapshot, then
-    /// [`Event::Thread`]s. Subscribing to a thread starts its agent if it isn't running.
+    /// One connection's conversation: a [`Response::Thread`] window of its newest entries
+    /// ([`thread::ThreadWindow`]), then [`Event::Thread`]s. Subscribing to a thread starts its
+    /// agent if it isn't running; one whose transcript is still being read answers once it's
+    /// in, so the window has the conversation.
     SubscribeThread(ConnectionId),
+    /// A subscribed connection's entries before `before`, a page of them, or from `from` when
+    /// given, as previews: [`Response::ThreadEntries`].
+    ThreadEntries {
+        connection: ConnectionId,
+        before: usize,
+        from: Option<usize>,
+    },
+    /// The tool calls at these entries whole, whose bodies a window or a page left out
+    /// ([`thread::ElidedBody`]): [`Response::ToolCallBodies`].
+    ToolCallBodies {
+        connection: ConnectionId,
+        entries: Vec<usize>,
+    },
     UnsubscribeThread(ConnectionId),
     /// These subthreads' tasks' prompts and whole results, which the session's projects leave
     /// out and carry the first line of ([`projects::Task::make_lean`]):

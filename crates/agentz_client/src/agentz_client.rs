@@ -823,7 +823,7 @@ mod tests {
             panic!("expected a thread");
         };
         let thread = ConnectionId::Thread(thread_id);
-        let Ok(Response::Thread(mut view)) = request(
+        let Ok(Response::Thread(window)) = request(
             &connection,
             &mut events,
             &mut received,
@@ -833,6 +833,7 @@ mod tests {
         else {
             panic!("expected the thread's snapshot");
         };
+        let mut view = window.into_view();
         received.clear();
         request(
             &connection,
@@ -853,7 +854,7 @@ mod tests {
         drop((connection, events));
 
         let (connection, mut events) = connect(&server).await;
-        let Ok(Response::Thread(mut view)) = request(
+        let Ok(Response::Thread(window)) = request(
             &connection,
             &mut events,
             &mut received,
@@ -863,6 +864,7 @@ mod tests {
         else {
             panic!("expected the thread's snapshot");
         };
+        let mut view = window.into_view();
         assert!(view.is_working());
         let partial = agent_text(&view);
         assert!(

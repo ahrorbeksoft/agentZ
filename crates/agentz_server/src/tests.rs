@@ -27,8 +27,9 @@ use agentz_protocol::terminal::{
     TerminalSelectionKind, TerminalSelectionUpdate,
 };
 use agentz_protocol::thread::{
-    ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginInput, LostHistory, ModeSwitch,
-    QueuedMessage, SessionRestore, ThreadView, api_key_meta, login_input,
+    ConnectionStatus, Entry, FailedMessage, HandoffSource, HeldBodies, LoginInput, LostHistory,
+    ModeSwitch, QueuedMessage, SessionRestore, ThreadView, api_key_meta, hold_bodies, hold_calls,
+    hold_page, hold_window, login_input,
 };
 use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{
@@ -99,6 +100,7 @@ mod terminals;
 mod thread_streaming;
 mod thread_tools;
 mod thread_watching;
+mod thread_windows;
 mod threads;
 // Their title CLIs are shell scripts.
 #[cfg(unix)]
@@ -231,6 +233,8 @@ struct TestClient {
     next_id: u64,
     projects: Option<ProjectsSnapshot>,
     threads: BTreeMap<ConnectionId, ThreadView>,
+    /// What's left out of the calls it holds cut short, as the app keeps it.
+    held_bodies: BTreeMap<ConnectionId, HeldBodies>,
     terminals: BTreeMap<TerminalKey, TerminalFrame>,
     events: Vec<Event>,
     /// The accounts, from the session's snapshot and the updates since.
@@ -278,6 +282,7 @@ impl TestClient {
             next_id: 1,
             projects: None,
             threads: BTreeMap::new(),
+            held_bodies: BTreeMap::new(),
             terminals: BTreeMap::new(),
             events: Vec::new(),
             accounts: BTreeMap::new(),
@@ -320,11 +325,50 @@ impl TestClient {
     }
 
     async fn subscribe_thread(&mut self, connection: ConnectionId) {
-        match self.ok(Request::SubscribeThread(connection)).await {
-            Response::Thread(view) => {
-                self.threads.insert(connection, view);
-            }
+        let window = match self.ok(Request::SubscribeThread(connection)).await {
+            Response::Thread(window) => window,
             response => panic!("unexpected response: {response:?}"),
+        };
+        // The tests read the whole conversation, as the server has it: older pages and the
+        // bodies the window left out are asked for, as the app does when it shows them.
+        let mut start = window.page.start;
+        // In now: updates that come meanwhile apply to it.
+        let (held, bodies) = hold_window(&window);
+        self.threads.insert(connection, held);
+        self.held_bodies.insert(connection, bodies);
+        while start > 0 {
+            let page = match self
+                .ok(Request::ThreadEntries {
+                    connection,
+                    before: start,
+                    from: None,
+                })
+                .await
+            {
+                Response::ThreadEntries(page) => page,
+                response => panic!("unexpected response: {response:?}"),
+            };
+            let held = self.threads.get_mut(&connection).expect("subscribed");
+            let bodies = self.held_bodies.entry(connection).or_default();
+            hold_page(held, bodies, &page);
+            start = page.start;
+        }
+        let elided: Vec<usize> = self.held_bodies[&connection].keys().copied().collect();
+        if !elided.is_empty() {
+            match self
+                .ok(Request::ToolCallBodies {
+                    connection,
+                    entries: elided,
+                })
+                .await
+            {
+                Response::ToolCallBodies(calls) => {
+                    let held = self.threads.get_mut(&connection).expect("subscribed");
+                    let bodies = self.held_bodies.entry(connection).or_default();
+                    hold_calls(held, bodies, &calls);
+                }
+                response => panic!("unexpected response: {response:?}"),
+            }
         }
     }
 
@@ -341,6 +385,7 @@ impl TestClient {
             Event::Thread { connection, update } => {
                 if let Some(view) = self.threads.get_mut(connection) {
                     view.apply(update.clone());
+                    hold_bodies(self.held_bodies.entry(*connection).or_default(), update);
                 }
             }
             Event::TerminalFrame { terminal, frame } => {

@@ -316,11 +316,11 @@ async fn seed(socket: &Path, turns: usize, threads: usize) -> Result<Seeded> {
             bail!("expected a thread");
         };
         let connection = ConnectionId::Thread(thread_id);
-        let Response::Thread(mut view) =
-            client.request(Request::SubscribeThread(connection)).await?
+        let Response::Thread(window) = client.request(Request::SubscribeThread(connection)).await?
         else {
             bail!("expected the thread");
         };
+        let mut view = window.into_view();
         wait_for(events, connection, &mut view, |view| {
             view.state.status == ConnectionStatus::Ready
         })
@@ -851,15 +851,16 @@ async fn run_scenario(
     phase.round_trips += 1;
     phases.push(end(phase, &wire));
 
-    // Opening the long thread: its whole conversation comes as one snapshot.
+    // Opening the long thread: a window of its newest entries.
     client.phase = 2;
     let mut phase = begin("open long thread", &wire);
     let connection = seeded.connection;
     let id = client.request(Request::SubscribeThread(connection)).await?;
     let (response, value) = client.answer(id, drop).await?;
-    let Response::Thread(mut view) = response else {
+    let Response::Thread(window) = response else {
         bail!("expected the thread");
     };
+    let mut view = window.into_view();
     let thread = value.pointer("/Response/result/Ok/Thread").cloned();
     phase.round_trips += 1;
     phases.push(end(phase, &wire));

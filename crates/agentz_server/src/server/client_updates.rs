@@ -167,6 +167,8 @@ impl Server {
             self.broadcast(Event::ActivityChanged);
         }
 
+        // Before the changes that follow them.
+        self.answer_waiting_subscriptions();
         self.send_thread_changes();
 
         self.send_terminal_frames();

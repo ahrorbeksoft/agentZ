@@ -170,8 +170,16 @@ impl AgentView {
                 )
             });
 
+        // Opened before its body came: the body a window left out is on its way.
+        let body_pending = self
+            .thread
+            .read(cx)
+            .elided(index)
+            .is_some_and(|elided| !elided.complete);
         let mut output = if !shows_details || is_plan || !has_content {
             Vec::new()
+        } else if body_pending {
+            vec![self.render_body_loading(index)]
         } else if let Some(command) = &command {
             self.render_command_block(
                 index, tool_call, command, &later, &terminals, exit, window, cx,
@@ -196,6 +204,7 @@ impl AgentView {
                 let closing = this.toggled_tool_calls.remove(&tool_call_id);
                 if !closing {
                     this.toggled_tool_calls.insert(tool_call_id.clone());
+                    this.fetch_tool_call_bodies(index, cx);
                 }
                 this.note_toggle(motion_key.clone(), closing, Some(index), cx);
                 cx.notify();
@@ -505,6 +514,20 @@ impl AgentView {
     /// edit's diffs, a new or deleted file's lines, a search's matches, a web search's pages, a
     /// command's terminal, or else what the tool sent back, as printed; agentZ's own tools
     /// in words.
+    /// An opened call's output while its body is fetched.
+    fn render_body_loading(&self, index: usize) -> AnyElement {
+        h_flex()
+            .debug_selector(move || format!("tool-call-loading-{index}"))
+            .px(px(10.))
+            .py_1()
+            .child(
+                Label::new("Loading…")
+                    .size(LabelSize::XSmall)
+                    .color(Color::Muted),
+            )
+            .into_any_element()
+    }
+
     fn render_tool_output(
         &self,
         index: usize,

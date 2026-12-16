@@ -220,7 +220,7 @@ impl AgentView {
                 .get(*card)
                 .is_none_or(|card| card.entry > edited),
             Row::ReplyFooter(reply) => *reply > edited,
-            Row::Head | Row::Thinking | Row::Tail => false,
+            Row::Head | Row::Older | Row::Thinking | Row::Tail => false,
         }
     }
 

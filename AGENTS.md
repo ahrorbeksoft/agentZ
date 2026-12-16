@@ -218,8 +218,10 @@ From Zed's guidelines, which this code follows:
 - **Unit and integration:** `agent_thread` tests drive the real mock agent process (login, logout,
   reload, defaults, history replay). Extend the mock when you need a protocol feature; it speaks
   JSON-RPC over stdio in a few lines of Python. Its prompts `permission`, `mcp` (or
-  `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>` and
-  `tool-call <json>` (tool calls as given, as any agent would send them) script different
+  `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>`,
+  `tool-call <json>` (tool calls as given, as any agent would send them) and
+  `big-tool-calls <count> <bytes>` (that many finished commands, each printing that much, for
+  a long thread) script different
   turns (see its docstring), `stream <chunks> [ms] [reads]` streams a long reply with file
   reads through it, its words and files taken from the session folder's (Markdown for the
   words) so turns differ as real ones do, `command-stream [chunks] [permission]` streams a
