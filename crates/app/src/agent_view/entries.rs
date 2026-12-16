@@ -37,6 +37,7 @@ impl AgentView {
         if entry_count < self.synced_revisions.len() {
             self.synced_revisions.truncate(entry_count);
             self.opened_turns.clear();
+            self.opened_groups.clear();
             self.delegated_subthreads
                 .retain(|index, _| *index < entry_count);
             self.markdown_keys_by_entry
@@ -196,6 +197,7 @@ impl AgentView {
                     || matches!(&entries[index], Entry::ToolCall(call) if waiting_calls.contains(call.id.0.as_ref()))
             },
             opened_turns,
+            opened_groups: &self.opened_groups,
             turn_ends: &turn_ends,
             agent_updates: &agent_updates,
             made_skill_marks: &made_skill_marks,

@@ -90,6 +90,7 @@ fn a_secret_card_stands_for_its_row_until_answered(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("secret-card-1").is_some());
     assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    assert!(cx.debug_bounds("work-live-1").is_none());
     assert!(cx.debug_bounds("thinking-live").is_none());
 
     click("secret-field-1-0", cx);

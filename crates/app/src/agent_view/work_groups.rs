@@ -1,5 +1,5 @@
 //! A turn's work, folded under one line over its reply as t3code does: the turn's head, its
-//! tool calls' and thoughts' rows, the thinking row while it works, and the fold's summary.
+//! runs of tool calls and thoughts, the live line while it works, and their summaries.
 
 use std::time::{Duration, SystemTime};
 
@@ -11,11 +11,13 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{LOOPING_ANIMATION_FPS, prelude::*};
 use util::ResultExt as _;
 
+use crate::animated_height::animated_height;
 use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
-use super::timeline::{HeadKind, TurnHead};
+use super::timeline::{Group, HeadKind, TurnHead};
+use super::tool_call::{did_fail, tool_call_icon};
 
 impl AgentView {
     /// A thought's or a tool call's own row; the plan's marker draws none.
@@ -35,10 +37,32 @@ impl AgentView {
         }
     }
 
+    /// Whether an opened run draws a row for `entry`: not for the plan's marker, nor for a
+    /// thought while Show thinking is off.
+    pub(super) fn draws_step(&self, entry: &Entry) -> bool {
+        match entry {
+            Entry::Plan => false,
+            Entry::AgentThought(_) => self.shows_thoughts,
+            _ => true,
+        }
+    }
+
     pub(super) fn awaits_confirmation(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         matches!(thread.entries().get(index), Some(Entry::ToolCall(tool_call))
             if thread.permission_request(&tool_call.id).is_some())
+    }
+
+    /// Opens or closes a run of work to its steps (t3code's work group).
+    fn toggle_group(&mut self, start: usize, cx: &mut Context<Self>) {
+        self.hold_scroll_for_toggle();
+        let closing = self.opened_groups.remove(&start);
+        if !closing {
+            self.opened_groups.insert(start);
+        }
+        self.note_toggle(group_motion_key(start), closing, Some(start), cx);
+        self.lay_out_rows(&[], cx);
+        cx.notify();
     }
 
     /// The line heading a turn, with a hairline under it: t3code's working row while it runs
@@ -139,6 +163,110 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// A run of work between two messages (t3code's work group): one line saying what it did,
+    /// which opens to its steps, then the images it viewed. The running turn's last run shows
+    /// its latest step as a live line instead, and the thought before it.
+    pub(super) fn render_group(
+        &mut self,
+        group: &Group,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let start = group.entries.start;
+        let line = if group.is_live {
+            self.render_live_line(group, cx)
+        } else {
+            self.render_group_line(group, cx)
+        };
+        // Closing, its steps stay while they shrink away.
+        let motion_key = group_motion_key(start);
+        let shows_steps = group.is_open || self.is_closing(&motion_key);
+        let steps = shows_steps.then(|| {
+            let steps: Vec<(usize, Entry)> = self.thread.read(cx).entries()[group.entries.clone()]
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| self.draws_step(entry))
+                .map(|(offset, entry)| (start + offset, entry.clone()))
+                .collect();
+            self.render_group_steps(start, &steps, window, cx)
+        });
+        let steps = animated_height(
+            ("work-group-steps-motion", start),
+            self.content_motion(&motion_key, group.is_open),
+            v_flex().w_full().children(steps),
+        );
+        // Show viewed images as soon as a tool opens them, including during a live running
+        // turn (t3code's `appendActiveWorkRows`): `viewed_work_images` marks running reads
+        // pending so they don't wait for the turn to end or a steer to split the run.
+        let images = self.render_viewed_images(group.entries.clone(), window, cx);
+        v_flex()
+            .w_full()
+            .pb_1()
+            .child(line)
+            .child(steps)
+            .children(images.map(|images| div().mx_5().child(images)))
+            .into_any_element()
+    }
+
+    /// A finished run's line: the icon of what it mostly did and t3code's words for it.
+    fn render_group_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
+        let start = group.entries.start;
+        let thread = self.thread.read(cx);
+        let steps = &thread.entries()[group.entries.clone()];
+        let summary = summarize_work(steps);
+        let icon = group_icon(steps);
+        // t3code tints the line when its latest call failed.
+        let failed = steps
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) => Some(did_fail(tool_call)),
+                _ => None,
+            })
+            .unwrap_or(false);
+        let started_at = steps.iter().find_map(|entry| match entry {
+            Entry::ToolCall(tool_call) => tool_call.started_at,
+            _ => None,
+        });
+        let color = work_row_color(cx);
+        let row_group = SharedString::from(format!("work-group-{start}"));
+        h_flex()
+            .id(("work-group", start))
+            .debug_selector(move || format!("work-group-{start}"))
+            .group(row_group.clone())
+            .mx_5()
+            .min_h(self.work_row_height())
+            .gap_1p5()
+            .px_0p5()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
+            .child(h_flex().w(px(24.)).flex_none().justify_center().child(
+                Icon::new(icon).size(IconSize::Small).color(if failed {
+                    Color::Error
+                } else {
+                    Color::Custom(color)
+                }),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(self.work_text_size())
+                    .text_color(color)
+                    .child(summary),
+            )
+            .children(
+                (!self.is_touch())
+                    .then_some(started_at)
+                    .flatten()
+                    .map(|time| row_time(time, row_group)),
+            )
+            .into_any_element()
+    }
+
     /// The running turn's latest thought since its last message, as its live line (t3code's
     /// `liveAnswerPreview`): what the agent says it's doing, read even while Show thinking hides
     /// thoughts' rows, and so draws none for them in the run. None before the turn has a
@@ -156,6 +284,89 @@ impl AgentView {
                 }
                 _ => None,
             })
+    }
+
+    /// The running turn's last run, folded to a single live line (t3code's `work-live` row): the
+    /// tool call running now, or else the agent's latest thought while it thinks between
+    /// steps. Keeping it to one row avoids height jumps as thoughts and tool calls alternate. A
+    /// click opens the run to all its steps.
+    fn render_live_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
+        let start = group.entries.start;
+        let thread = self.thread.read(cx);
+        let running = thread.entries()[group.entries.clone()]
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) if self.draws_step(entry) && tool_call.is_running() => {
+                    Some(tool_call)
+                }
+                _ => None,
+            });
+        let color = work_row_color(cx);
+        let muted = cx.theme().colors().text_muted;
+        let line = if let Some(tool_call) = running {
+            let (kind, sentence) = self.tool_call_kind(tool_call, cx);
+            let words = self
+                .tool_call_line(tool_call, &kind, sentence.as_ref(), cx)
+                .plain_text();
+            let label = shimmering_label(("live-step", start), words, color, cx);
+            h_flex()
+                .min_h(self.work_row_height())
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .w(px(24.))
+                        .flex_none()
+                        .justify_center()
+                        .child(tool_call_icon(tool_call, &kind, cx)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .into_any_element()
+        } else {
+            let subthreads = self
+                .subthreads_at_work(cx)
+                .map_or(0, |(_, running)| running);
+            let text: SharedString = if subthreads == 1 {
+                "Waiting on 1 subthread".into()
+            } else if subthreads > 1 {
+                format!("Waiting on {subthreads} subthreads").into()
+            } else {
+                self.live_thought(cx)
+                    .map_or_else(|| "Thinking".into(), SharedString::from)
+            };
+            h_flex()
+                .min_h(self.work_row_height())
+                .gap_1p5()
+                .child(
+                    h_flex().w(px(24.)).flex_none().justify_center().child(
+                        Icon::new(IconName::Brain)
+                            .size(IconSize::Small)
+                            .color(Color::Custom(color)),
+                    ),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("work-live-label-{start}"))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(shimmering_label(("live-thinking", start), text, muted, cx)),
+                )
+                .into_any_element()
+        };
+        v_flex()
+            .id(("work-live", start))
+            .debug_selector(move || format!("work-live-{start}"))
+            .mx_5()
+            .px_0p5()
+            .rounded_md()
+            .cursor_pointer()
+            .text_size(self.work_text_size())
+            .text_color(color)
+            .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
+            .child(line)
+            .into_any_element()
     }
 
     /// "Thinking" at the end of a running turn with nothing else to show (t3code's thinking
@@ -461,6 +672,35 @@ pub(super) fn format_work_duration(duration: Duration) -> String {
         0..60 => format!("{seconds}s"),
         60..3_600 => format!("{}m {}s", seconds / 60, seconds % 60),
         _ => format!("{}h {}m", seconds / 3_600, (seconds % 3_600) / 60),
+    }
+}
+
+/// The icon of what a run of work mostly did, as t3code's `toolGroupSummaryIconName`: a run
+/// of thoughts gets the brain, one of mixed tools the hammer.
+/// Names a run of work opening or closing ([`AgentView::note_toggle`]).
+fn group_motion_key(start: usize) -> SharedString {
+    format!("work-group-{start}").into()
+}
+
+fn group_icon(steps: &[Entry]) -> IconName {
+    let mut actions = steps.iter().filter_map(|entry| match entry {
+        Entry::ToolCall(tool_call) => Some(WorkAction::of(tool_call)),
+        _ => None,
+    });
+    let Some(first) = actions.next() else {
+        return IconName::Brain;
+    };
+    if actions.any(|action| action != first) {
+        return IconName::ToolHammer;
+    }
+    match first {
+        WorkAction::Read => IconName::Eye,
+        WorkAction::Edit => IconName::SquarePen,
+        WorkAction::Command => IconName::ToolTerminal,
+        WorkAction::CodeSearch => IconName::MagnifyingGlass,
+        WorkAction::Web => IconName::ToolWeb,
+        WorkAction::Own(_) => IconName::AgentZ,
+        WorkAction::Other => IconName::Wrench,
     }
 }
 

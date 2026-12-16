@@ -247,9 +247,9 @@ fn find_shows_matches_out_of_view_and_in_the_plan(cx: &mut TestAppContext) {
     assert!(line.bottom() <= conversation.bottom());
 }
 
-/// Finding a title deep in a folded turn opens the turn and scrolls to that row.
+/// Finding a title deep in a folded run opens the run and scrolls its steps to that row.
 #[gpui::test]
-fn find_scrolls_to_the_row_in_the_turn_it_opens(cx: &mut TestAppContext) {
+fn find_scrolls_inside_the_run_it_opens(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let mut entries = vec![Entry::UserMessage("Run the checks".into())];
@@ -273,18 +273,12 @@ fn find_scrolls_to_the_row_in_the_turn_it_opens(cx: &mut TestAppContext) {
         })
     );
     cx.run_until_parked();
-    let conversation = cx
-        .debug_bounds("agent-conversation")
-        .expect("the conversation");
+    let steps = cx
+        .debug_bounds("work-group-steps-1")
+        .expect("the opened run's steps");
     let row = cx.debug_bounds("tool-call-row-30").expect("the last step");
-    assert!(
-        row.top() >= conversation.top(),
-        "{row:?} above {conversation:?}"
-    );
-    assert!(
-        row.bottom() <= conversation.bottom(),
-        "{row:?} below {conversation:?}"
-    );
+    assert!(row.top() >= steps.top(), "{row:?} above {steps:?}");
+    assert!(row.bottom() <= steps.bottom(), "{row:?} below {steps:?}");
 }
 
 /// Go To's message opens find on its query at that message, even before the conversation is
