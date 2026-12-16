@@ -727,6 +727,7 @@ impl Server {
         self.relays.remote_tasks.remove(&task);
         self.projects.update_task(task, |task| {
             task.outcome.get_or_insert(TaskOutcome {
+                summary_cut: false,
                 end,
                 summary,
                 ended_at: SystemTime::now(),

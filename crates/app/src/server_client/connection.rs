@@ -129,7 +129,10 @@ impl ServerClient {
         };
         self.projects
             .update(cx, |store, cx| store.set_snapshot(session.projects, cx));
-        self.set_registry(session.registry, cx);
+        // Left out when it's the copy this client has.
+        if let Some(registry) = session.registry {
+            self.set_registry(registry, cx);
+        }
         self.set_agent_settings(session.agent_settings, cx);
         self.set_accounts(session.accounts, cx);
         self.set_skills(session.skills, cx);
@@ -202,7 +205,11 @@ impl ServerClient {
                 .update(cx, |store, cx| store.apply_update(update, cx)),
             Event::Registry(registry) => self.set_registry(registry, cx),
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
-            Event::Accounts(accounts) => self.set_accounts(accounts, cx),
+            Event::Accounts(update) => {
+                let mut accounts = self.accounts.clone();
+                update.apply(&mut accounts);
+                self.set_accounts(accounts, cx)
+            }
             Event::Skills(skills) => self.set_skills(skills, cx),
             Event::Instructions { settings, warnings } => {
                 self.set_instructions(settings, warnings, cx)
@@ -398,7 +405,16 @@ pub(super) async fn maintain_connection(
                 install_over,
             }) => {
                 let connected_at = Instant::now();
-                let session = connection.request(Request::SubscribeSession);
+                // A copy of the registry from before goes by its hash, and comes again only
+                // if it changed.
+                let registry_hash = this
+                    .read_with(cx, |this, cx| this.registry.read(cx).known_hash())
+                    .ok()
+                    .flatten();
+                let session = connection.request(match registry_hash {
+                    Some(registry_hash) => Request::ResubscribeSession { registry_hash },
+                    None => Request::SubscribeSession,
+                });
                 let (check_connection, mut check_requests) = mpsc::unbounded();
                 if this
                     .update(cx, |this, cx| {

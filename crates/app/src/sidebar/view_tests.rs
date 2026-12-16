@@ -1009,6 +1009,7 @@ pub(super) fn subthread(id: u64, end: Option<projects::TaskEnd>) -> Thread {
     let mut task: projects::Task =
         serde_json::from_value(json!({"parent": 1, "prompt": "Look around"})).expect("a task");
     task.outcome = end.map(|end| projects::TaskOutcome {
+        summary_cut: false,
         end,
         summary: None,
         ended_at: crate::clock::now(),

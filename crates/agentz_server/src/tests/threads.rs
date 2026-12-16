@@ -524,7 +524,13 @@ async fn snoozed_threads_wake_when_messaged() {
         .await
         .expect_err("a wake time that has passed");
     assert_eq!(error.message, "the wake time has passed");
-    let until = SystemTime::now() + Duration::from_secs(3600);
+    // Times go to clients in whole milliseconds.
+    let until = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(
+            (SystemTime::now() + Duration::from_secs(3600))
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as u64),
+        );
     client.ok(Request::SnoozeThread { thread_id, until }).await;
     client
         .wait_until(move |client| snoozed_until(client) == Some(until))

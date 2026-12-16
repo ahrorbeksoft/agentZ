@@ -234,10 +234,14 @@ impl TestServer {
         tokio::time::timeout(TIMEOUT, async {
             while found != Some(logged_in) {
                 match self.events.next().await {
-                    Some(Event::Accounts(accounts)) => {
-                        found = accounts
+                    Some(Event::Accounts(update)) => {
+                        if let Some(logged_in) = update
+                            .changed
                             .get(&AgentId::new("mock"))
-                            .and_then(|accounts| accounts.logged_in(Some(ACCOUNT)));
+                            .and_then(|accounts| accounts.logged_in(Some(ACCOUNT)))
+                        {
+                            found = Some(logged_in);
+                        }
                     }
                     Some(_) => {}
                     None => panic!("the server closed the connection"),

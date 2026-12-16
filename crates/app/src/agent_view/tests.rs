@@ -481,6 +481,7 @@ fn subthreads_snapshot(running: &[u64]) -> ProjectsSnapshot {
             prompt: "Look into it".into(),
             client_request_id: None,
             outcome: (!running.contains(&id)).then(|| projects::TaskOutcome {
+                summary_cut: false,
                 end: TaskEnd::Completed,
                 summary: None,
                 ended_at: started_at + Duration::from_secs(134),

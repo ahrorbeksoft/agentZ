@@ -233,6 +233,8 @@ struct TestClient {
     threads: BTreeMap<ConnectionId, ThreadView>,
     terminals: BTreeMap<TerminalKey, TerminalFrame>,
     events: Vec<Event>,
+    /// The accounts, from the session's snapshot and the updates since.
+    accounts: BTreeMap<AgentId, AgentAccounts>,
 }
 
 impl TestClient {
@@ -277,6 +279,7 @@ impl TestClient {
             threads: BTreeMap::new(),
             terminals: BTreeMap::new(),
             events: Vec::new(),
+            accounts: BTreeMap::new(),
         }
     }
 
@@ -292,7 +295,12 @@ impl TestClient {
                     ServerMessage::Response {
                         id: response_id,
                         result,
-                    } if response_id == id => return result,
+                    } if response_id == id => {
+                        if let Ok(Response::Session(session)) = &result {
+                            self.accounts = session.accounts.clone();
+                        }
+                        return result;
+                    }
                     ServerMessage::Event(event) => self.apply(event),
                     message => panic!("unexpected message: {message:?}"),
                 }
@@ -342,6 +350,7 @@ impl TestClient {
             Event::TerminalClosed(terminal) => {
                 self.terminals.remove(terminal);
             }
+            Event::Accounts(update) => update.clone().apply(&mut self.accounts),
             _ => {}
         }
         self.events.push(event);
@@ -363,6 +372,17 @@ impl TestClient {
         }
     }
 
+    /// What the session's projects leave out of a subthread's task: its prompt and whole
+    /// result.
+    async fn task_details(&mut self, thread_id: ThreadId) -> agentz_protocol::TaskDetails {
+        match self.ok(Request::TaskDetails(vec![thread_id])).await {
+            Response::TaskDetails(mut details) => {
+                details.pop().map(|(_, details)| details).expect("a task")
+            }
+            response => panic!("unexpected response: {response:?}"),
+        }
+    }
+
     fn thread(&self, connection: ConnectionId) -> &ThreadView {
         &self.threads[&connection]
     }
@@ -373,14 +393,12 @@ impl TestClient {
             .iter()
             .rev()
             .find_map(|event| match event {
-                Event::Accounts(accounts) => Some(
-                    accounts
-                        .get(&AgentId::new(agent_id))
-                        .cloned()
-                        .unwrap_or_default(),
-                ),
+                Event::Accounts(update) => Some(update),
                 _ => None,
             })
+            .is_some()
+            .then(|| self.accounts.get(&AgentId::new(agent_id)).cloned())
+            .flatten()
             .unwrap_or_default()
     }
 

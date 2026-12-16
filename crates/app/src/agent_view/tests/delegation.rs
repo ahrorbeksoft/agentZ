@@ -191,6 +191,7 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
             match thread.id.0 {
                 10 if !running_10 => {
                     task.outcome = Some(projects::TaskOutcome {
+                        summary_cut: false,
                         end: TaskEnd::Failed,
                         summary: None,
                         ended_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_095),

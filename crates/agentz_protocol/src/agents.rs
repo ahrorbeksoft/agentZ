@@ -148,6 +148,15 @@ pub struct RegistrySnapshot {
 }
 
 impl RegistrySnapshot {
+    /// A hash of the snapshot's contents, the same in every process, for a client to say which
+    /// copy it has ([`crate::Request::ResubscribeSession`]): FNV-1a of its JSON.
+    pub fn content_hash(&self) -> u64 {
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        json.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
     pub fn agents(&self) -> &[AgentListing] {
         &self.agents
     }

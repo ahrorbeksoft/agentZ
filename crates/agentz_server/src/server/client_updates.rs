@@ -2,6 +2,7 @@
 //! stopped, tasks finished and started, queued messages sent), then each client sent what
 //! changed in what it watches. Events and answers go out to one client or all from here too.
 
+use agentz_protocol::accounts::AccountsUpdate;
 use agentz_protocol::{ConnectionId, Event, Response, ServerMessage};
 use futures::channel::mpsc;
 use projects::ThreadId;
@@ -137,7 +138,9 @@ impl Server {
         }
         if self.accounts.revision() != self.accounts_revision_sent {
             self.accounts_revision_sent = self.accounts.revision();
-            self.broadcast(Event::Accounts(self.accounts.all().clone()));
+            let update = AccountsUpdate::between(&self.accounts_sent, self.accounts.all());
+            self.accounts_sent = self.accounts.all().clone();
+            self.broadcast(Event::Accounts(update));
             // Accounts removed or renamed.
             self.sync_exit_routes();
         }
@@ -186,7 +189,7 @@ impl Server {
             return;
         }
         self.projects_revision_sent = self.projects.revision();
-        let projects = self.projects.snapshot();
+        let projects = self.projects.snapshot().for_clients();
         let update = self.projects_sent.update_to(&projects);
         self.projects_sent = projects;
         self.broadcast(Event::Projects(update));

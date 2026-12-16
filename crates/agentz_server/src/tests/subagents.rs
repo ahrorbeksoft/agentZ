@@ -83,10 +83,11 @@ async fn agents_own_subagents_work_in_subthreads() {
         assert_eq!(subagent.created_by, Some(ThreadCreator::Thread(parent)));
         let task = subagent.task.as_ref().expect("a task");
         assert!(task.is_agents_own());
-        assert_eq!(task.prompt, *prompt);
+        let details = client.task_details(subagent.id).await;
+        assert_eq!(details.prompt, *prompt);
         let outcome = task.outcome.as_ref().expect("ended");
         assert_eq!(outcome.end, projects::TaskEnd::Completed);
-        assert_eq!(outcome.summary.as_deref(), Some(*report));
+        assert_eq!(details.summary.as_deref(), Some(*report));
 
         // Its subthread shows its prompt, its steps and its report.
         let subthread = ConnectionId::Thread(subagent.id);
@@ -314,10 +315,11 @@ async fn acps_subagent_sessions_work_in_subthreads() {
         assert!(task.is_agents_own());
         assert!(task.stoppable);
         // The second's prompt was streamed in parts.
-        assert_eq!(task.prompt, *prompt);
+        let details = client.task_details(subagent.id).await;
+        assert_eq!(details.prompt, *prompt);
         let outcome = task.outcome.as_ref().expect("ended");
         assert_eq!(outcome.end, projects::TaskEnd::Completed);
-        assert_eq!(outcome.summary.as_deref(), Some(*report));
+        assert_eq!(details.summary.as_deref(), Some(*report));
         client
             .subscribe_thread(ConnectionId::Thread(subagent.id))
             .await;

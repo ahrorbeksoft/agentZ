@@ -120,6 +120,18 @@ impl ProjectsSnapshot {
         *self = changed;
     }
 
+    /// The snapshot as clients get it, each task lean ([`crate::Task::make_lean`]).
+    pub fn for_clients(mut self) -> ProjectsSnapshot {
+        for task in self
+            .threads
+            .iter_mut()
+            .filter_map(|thread| thread.task.as_mut())
+        {
+            task.make_lean();
+        }
+        self
+    }
+
     fn without_threads(&self) -> ProjectsSnapshot {
         ProjectsSnapshot {
             projects: self.projects.clone(),

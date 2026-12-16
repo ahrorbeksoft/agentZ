@@ -235,6 +235,7 @@ impl Server {
         }
         self.projects.update_task(subthread, |task| {
             task.outcome = Some(TaskOutcome {
+                summary_cut: false,
                 end,
                 summary: report.or(summary),
                 ended_at: SystemTime::now(),

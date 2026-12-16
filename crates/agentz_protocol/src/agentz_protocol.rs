@@ -54,7 +54,7 @@ pub use framing::{MAX_FRAME_SIZE, read_message, write_message};
 pub use machine::{MachineIcon, MachineInfo, MachineKind};
 pub use messages::{
     ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse, Event, Response,
-    ServerMessage, ServerWelcome, SessionSnapshot,
+    ServerMessage, ServerWelcome, SessionSnapshot, TaskDetails,
 };
 pub use prompts::{
     DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus, PromptPart,

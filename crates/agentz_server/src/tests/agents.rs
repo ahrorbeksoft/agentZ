@@ -34,7 +34,11 @@ async fn custom_agents_are_saved_after_they_start() {
     };
     assert_eq!(agent_id, AgentId::new("custom-mock-agent"));
     let snapshot = session(&mut client).await;
-    let listing = snapshot.registry.agent(&agent_id).expect("listed");
+    let listing = snapshot
+        .registry
+        .as_ref()
+        .and_then(|registry| registry.agent(&agent_id))
+        .expect("listed");
     assert_eq!(listing.name().as_ref(), "Mock Agent");
     assert_eq!(listing.version().as_ref(), "1.2.3");
     let command = listing.custom_command.clone().expect("a custom agent");
@@ -96,7 +100,8 @@ async fn custom_agents_are_saved_after_they_start() {
     assert_eq!(
         snapshot
             .registry
-            .agent(&agent_id)
+            .as_ref()
+            .and_then(|registry| registry.agent(&agent_id))
             .map(|agent| agent.name().to_string()),
         Some("Renamed".to_string())
     );
@@ -105,8 +110,9 @@ async fn custom_agents_are_saved_after_they_start() {
         .ok(Request::RemoveCustomAgent(agent_id.clone()))
         .await;
     let snapshot = session(&mut client).await;
-    assert!(snapshot.registry.agent(&agent_id).is_none());
-    assert!(snapshot.registry.agent(&AgentId::new("mock")).is_some());
+    let registry = snapshot.registry.expect("the registry");
+    assert!(registry.agent(&agent_id).is_none());
+    assert!(registry.agent(&AgentId::new("mock")).is_some());
     let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
     assert!(!stored.contains_key(&agent_id));
 }
@@ -145,8 +151,9 @@ async fn a_custom_agent_replaces_the_registry_agent_with_its_id() {
     };
     let loaded =
         |registry: &RegistrySnapshot| registry.agent(&AgentId::new("other-agent")).is_some();
-    let registry = if loaded(&session.registry) {
-        session.registry
+    let session_registry = session.registry.expect("the registry");
+    let registry = if loaded(&session_registry) {
+        session_registry
     } else {
         client
             .wait_until(|client| {
@@ -537,4 +544,28 @@ async fn agents_are_asked_for_acp_v2_only_once_it_is_on() {
     let kept = std::fs::read_to_string(server.data_dir.path().join("acp-v2.json"))
         .expect("the setting is kept");
     assert_eq!(kept.trim(), "true");
+}
+
+/// A client that has the registry from before sends its hash, and the session leaves the
+/// registry out while it's that copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_known_registry_is_left_out_of_the_session() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(first) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected the session");
+    };
+    let registry = first.registry.expect("the registry");
+    let resubscribe = |registry_hash| Request::ResubscribeSession { registry_hash };
+    let Response::Session(again) = client.ok(resubscribe(registry.content_hash())).await else {
+        panic!("expected the session");
+    };
+    assert_eq!(again.registry, None);
+    let Response::Session(changed) = client.ok(resubscribe(registry.content_hash() ^ 1)).await
+    else {
+        panic!("expected the session");
+    };
+    assert_eq!(changed.registry, Some(registry));
 }

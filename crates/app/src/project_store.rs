@@ -29,6 +29,7 @@ use crate::server_client::ServerClient;
 
 mod attention;
 mod rename;
+mod task_summaries;
 mod viewed;
 
 pub use rename::RenameStart;
@@ -95,6 +96,8 @@ pub struct ProjectStore {
     _save_viewed: Option<Task<()>>,
     /// Notifies as the soonest snooze ends ([`Self::schedule_wake`]).
     _wake_timer: Option<Task<()>>,
+    /// Subthreads' whole results, asked for where they're shown.
+    task_summaries: task_summaries::TaskSummaries,
 }
 
 impl EventEmitter<ProjectStoreEvent> for ProjectStore {}
@@ -124,6 +127,7 @@ impl ProjectStore {
             viewed_writes: projects::OrderedWrites::default(),
             _save_viewed: None,
             _wake_timer: None,
+            task_summaries: Default::default(),
         }
     }
 

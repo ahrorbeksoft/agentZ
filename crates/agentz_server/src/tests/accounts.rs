@@ -726,7 +726,11 @@ async fn a_thread_doesnt_teach_its_account_the_same_offers_again() {
     let taught: Vec<Vec<String>> = client.events[learned..]
         .iter()
         .filter_map(|event| match event {
-            Event::Accounts(accounts) => accounts.get(&AgentId::new("mock")).map(known_models),
+            Event::Accounts(update) => update
+                .changed
+                .get(&AgentId::new("mock"))
+                .filter(|accounts| accounts.account(AccountId(1)).is_some())
+                .map(known_models),
             _ => None,
         })
         .collect();

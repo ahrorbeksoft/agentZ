@@ -293,6 +293,7 @@ impl Server {
                 self.left_running_since.remove(&task);
                 self.projects.update_task(task, |task| {
                     task.outcome = Some(TaskOutcome {
+                        summary_cut: false,
                         end,
                         summary,
                         ended_at: SystemTime::now(),

@@ -39,6 +39,11 @@ impl AgentRegistryStore {
         }
     }
 
+    /// The hash of the copy from the server, once it has one.
+    pub(crate) fn known_hash(&self) -> Option<u64> {
+        (self.snapshot != RegistrySnapshot::default()).then(|| self.snapshot.content_hash())
+    }
+
     fn send(&self, request: Request, cx: &App) {
         if let Some(client) = self.client.upgrade() {
             client.read(cx).send(request, cx);

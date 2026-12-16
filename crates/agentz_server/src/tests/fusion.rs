@@ -59,7 +59,8 @@ async fn devin_server(models_file: PathBuf) -> Option<(TestServer, TestClient, T
     client
         .wait_until(|client| {
             client.events.iter().any(|event| match event {
-                Event::Accounts(accounts) => accounts
+                Event::Accounts(update) => update
+                    .changed
                     .get(&AgentId::new("mock"))
                     .and_then(|accounts| accounts.account(AccountId(1)))
                     .is_some_and(|account| !account.settings.known_config_options.is_empty()),

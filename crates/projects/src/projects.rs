@@ -5,6 +5,7 @@
 //! changes through [`ProjectStore::revision`].
 
 pub mod clock;
+pub mod millis;
 mod monogram;
 pub mod order_key;
 mod saving;

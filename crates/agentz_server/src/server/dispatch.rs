@@ -406,7 +406,11 @@ impl Server {
 
     fn handle_request(&mut self, client: ClientId, request: Request) -> Result<Response> {
         match request {
-            Request::SubscribeSession => {
+            request @ (Request::SubscribeSession | Request::ResubscribeSession { .. }) => {
+                let known_registry = match request {
+                    Request::ResubscribeSession { registry_hash } => Some(registry_hash),
+                    _ => None,
+                };
                 // The other subscribers catch up first, so what's sent from now on is a change
                 // from the snapshot this one gets.
                 self.broadcast_projects();
@@ -423,7 +427,8 @@ impl Server {
                 self.refresh_storage();
                 Ok(Response::Session(SessionSnapshot {
                     projects: self.projects_sent.clone(),
-                    registry: self.registry_snapshot(),
+                    registry: Some(self.registry_snapshot())
+                        .filter(|registry| known_registry != Some(registry.content_hash())),
                     agent_settings: self.agent_settings.all().clone(),
                     accounts: self.accounts.all().clone(),
                     skills: self.skills.clone(),
@@ -465,6 +470,22 @@ impl Server {
                 self.sweep_drafts();
                 Ok(Response::Ok)
             }
+            Request::TaskDetails(thread_ids) => Ok(Response::TaskDetails(
+                thread_ids
+                    .into_iter()
+                    .filter_map(|thread_id| {
+                        let task = self.projects.thread(thread_id)?.task.as_ref()?;
+                        let details = agentz_protocol::TaskDetails {
+                            prompt: task.prompt.clone(),
+                            summary: task
+                                .outcome
+                                .as_ref()
+                                .and_then(|outcome| outcome.summary.clone()),
+                        };
+                        Some((thread_id, details))
+                    })
+                    .collect(),
+            )),
             Request::UnwatchThread(connection) => self.unwatch_thread(client, connection),
             Request::WatchThread(connection) => self.watch_thread(client, connection),
 

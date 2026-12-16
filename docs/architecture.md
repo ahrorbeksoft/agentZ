@@ -131,6 +131,17 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     brings what the client's threads held back, so it never comes before text streamed ahead
     of it. Nothing is merged: the client's copy stays as it was sent, and what goes is the
     difference from it then.
+  - *The session's snapshot*: each subthread's task comes without its prompt (its thread's
+    first message) and with only the first line of its result (`Task::make_lean`,
+    `ProjectsSnapshot::for_clients`, `summary_cut`); a parent's cards ask for the whole
+    results they show (`Request::TaskDetails`, which gives the prompt too;
+    `project_store/task_summaries.rs`). Threads and tasks leave out empty, `None` and
+    false fields and write times as integer milliseconds (`projects::millis`, which reads
+    serde's own form of before too, so older files load). A client that has the registry
+    from before asks with its hash (`Request::ResubscribeSession`), and the snapshot leaves
+    the registry out while it's the same. Accounts change as `AccountsUpdate`s (only the accounts that changed, every
+    account's id in order), as every usage read changed one and sent them all, with each
+    account's model list.
 - The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
   `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
   fallbacks: they forced serde to buffer every frame as a generic document before decoding it.

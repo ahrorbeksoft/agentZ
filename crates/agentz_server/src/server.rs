@@ -452,6 +452,8 @@ pub(crate) struct Server {
     registry_sent: RegistrySnapshot,
     agent_settings_revision_sent: u64,
     accounts_revision_sent: u64,
+    /// The accounts as of [`Self::accounts_revision_sent`], which updates are made from.
+    accounts_sent: BTreeMap<AgentId, agentz_protocol::accounts::AgentAccounts>,
     skills_sent: Vec<Skill>,
     instructions_sent: agentz_protocol::instructions::Instructions,
     instructions_warnings_sent: Vec<AgentAccount>,

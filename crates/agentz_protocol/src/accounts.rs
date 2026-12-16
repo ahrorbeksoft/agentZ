@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::account_sync::{LoginSyncSupport, LongLivedLogin, SyncTarget, SyncedFrom};
 use crate::agents::{AgentId, AgentSettings};
 
+mod update;
+pub use update::AccountsUpdate;
+
 /// An agent's accounts, as `agents/accounts.json` keeps them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

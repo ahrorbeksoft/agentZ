@@ -12,6 +12,7 @@ fn subagent_snapshot(running: bool) -> ProjectsSnapshot {
         prompt: "Find the code that draws the login view.".into(),
         client_request_id: None,
         outcome: (!running).then(|| projects::TaskOutcome {
+            summary_cut: false,
             end: TaskEnd::Completed,
             summary: None,
             ended_at: crate::clock::now(),

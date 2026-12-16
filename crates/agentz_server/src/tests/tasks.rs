@@ -292,7 +292,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         Some(ThreadCreator::Thread(parent))
     );
     assert_eq!(
-        helper_thread.task.as_ref().map(|task| task.prompt.as_str()),
+        Some(client.task_details(helper).await.prompt.as_str()),
         Some("hello")
     );
     // The child keeps the parent's mode.
@@ -451,7 +451,7 @@ async fn agents_delegate_tasks_to_subthreads() {
     assert_eq!(started["tasks"][0]["title"], json!("First"));
     assert_eq!(started["tasks"][1]["title"], json!("Second"));
     assert_eq!(
-        client.task(batch_tasks[0]).map(|task| task.prompt.as_str()),
+        Some(client.task_details(batch_tasks[0]).await.prompt.as_str()),
         Some("hello\n\nBe brief.")
     );
     let retried = client.tool(parent, "delegate_tasks", batch).await;

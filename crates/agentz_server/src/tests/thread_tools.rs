@@ -288,7 +288,8 @@ async fn agents_launch_threads_on_an_account() {
     client
         .wait_until(|client| {
             client.events.iter().any(|event| match event {
-                Event::Accounts(accounts) => accounts
+                Event::Accounts(update) => update
+                    .changed
                     .get(&mock)
                     .and_then(|accounts| accounts.account(side))
                     .is_some_and(|account| !account.settings.known_config_options.is_empty()),

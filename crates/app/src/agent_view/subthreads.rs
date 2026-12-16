@@ -146,7 +146,7 @@ impl AgentView {
     pub(super) fn sync_delegated_summaries(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let thread = self.thread.read(cx);
-        let summaries: Vec<(MarkdownKey, String)> = self
+        let subthreads: Vec<(MarkdownKey, ThreadId)> = self
             .delegated_subthreads
             .iter()
             .map(|(index, subthreads)| (*index, subthreads.as_slice()))
@@ -161,19 +161,19 @@ impl AgentView {
                 subthreads
                     .iter()
                     .enumerate()
-                    .filter_map(move |(position, thread_id)| {
-                        let summary = store
-                            .thread(*thread_id)?
-                            .task
-                            .as_ref()?
-                            .outcome
-                            .as_ref()?
-                            .summary
-                            .clone()?;
-                        Some(((index, summary_part(position)), summary))
-                    })
+                    .map(move |(position, thread_id)| ((index, summary_part(position)), *thread_id))
             })
             .collect();
+        let summaries: Vec<(MarkdownKey, String)> = subthreads
+            .iter()
+            .filter_map(|(key, thread_id)| {
+                Some((*key, store.task_summary(*thread_id)?.to_string()))
+            })
+            .collect();
+        // The server sends the start of each; the rest is asked for once shown here.
+        self.store.update(cx, |store, cx| {
+            store.fetch_task_summaries(subthreads.iter().map(|(_, thread_id)| *thread_id), cx)
+        });
         for (key, summary) in summaries {
             self.sync_markdown(key, &summary, cx);
         }

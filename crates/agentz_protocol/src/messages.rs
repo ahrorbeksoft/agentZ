@@ -115,11 +115,22 @@ pub struct ErrorResponse {
     pub message: String,
 }
 
+/// What the session's projects leave out of a subthread's task ([`Response::TaskDetails`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TaskDetails {
+    pub prompt: String,
+    /// Its whole result, once it ended with one.
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Ok,
     Session(SessionSnapshot),
     Thread(ThreadView),
+    /// Each task's prompt and whole result, for the threads that have tasks.
+    TaskDetails(Vec<(projects::ThreadId, TaskDetails)>),
     ThreadCreated(ThreadId),
     ProjectAdded(ProjectId),
     LoginSessionOpened(u64),
@@ -224,7 +235,9 @@ pub enum Response {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionSnapshot {
     pub projects: ProjectsSnapshot,
-    pub registry: RegistrySnapshot,
+    /// `None` when the client said it has this copy ([`Request::ResubscribeSession`]).
+    #[serde(default)]
+    pub registry: Option<RegistrySnapshot>,
     pub agent_settings: BTreeMap<AgentId, AgentSettings>,
     #[serde(default)]
     pub accounts: BTreeMap<AgentId, AgentAccounts>,
@@ -298,7 +311,9 @@ pub enum Event {
     Projects(ProjectsUpdate),
     Registry(RegistrySnapshot),
     AgentSettings(BTreeMap<AgentId, AgentSettings>),
-    Accounts(BTreeMap<AgentId, AgentAccounts>),
+    /// What changed in the accounts since the [`Response::Session`] snapshot or the last of
+    /// these.
+    Accounts(crate::accounts::AccountsUpdate),
     Skills(Vec<Skill>),
     /// The machine's instructions ([`crate::instructions`]) and the accounts whose own
     /// instructions file agentZ left alone because it isn't marked as its own.

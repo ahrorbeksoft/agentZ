@@ -40,124 +40,160 @@ pub struct Thread {
     pub title: String,
     /// The registry id of the thread's agent. It can change between turns
     /// ([`ProjectStore::switch_thread_agent`]).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     /// The agent's account the thread runs on. `None` is the External account, the agent's
     /// own login in its normal home. Accounts share no sessions, so another account goes on
     /// in a session of its own.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountId>,
     /// When the thread was created or its agent last did something.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last_activity_at: Option<SystemTime>,
     /// Orders threads newest first across machines, where ids don't compare. Missing on
     /// threads made before it was recorded.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub created_at: Option<SystemTime>,
     /// The agent's ACP session, so the conversation can be restored after a restart.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     /// The login the agent reported while that session was in use. A session that doesn't
     /// load while the agent reports another one was lost to the account change.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_login: Option<LoginIdentity>,
     /// The sessions of the agents and accounts the thread went on from, to go back to.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_sessions: Vec<AgentSession>,
     /// Set when the thread is archived; archived threads only show in Thread History.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub archived_at: Option<SystemTime>,
     /// Set while the thread is pinned (t3code's `pinnedAt`): the sidebar lists it above the
     /// rest.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pinned_at: Option<SystemTime>,
     /// Where the user put the pinned thread among the pinned ones, as an [`order_key`]. Pinned
     /// threads without one follow those with one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin_order_key: Option<String>,
     /// Where the user put the unpinned thread among the rest, as an [`order_key`]. Those
     /// without one, like new threads, lead.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_order_key: Option<String>,
     /// The user renamed the thread, so automatic titles no longer replace it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_custom_title: bool,
     /// The latest automatic title (from the first prompt, the agent, a shell's folder), kept
     /// while the user's own shows, so clearing that brings it back. Missing on threads from
     /// before it was kept.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_title: Option<String>,
     /// The model last selected in the thread, as the agent names it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// When the agent last finished a turn. A client shows the thread as done until it has
     /// displayed this completion.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub completed_at: Option<SystemTime>,
     /// Set while a limit of the thread's account stopped it and agentZ sends "Continue." when
     /// the limit resets, at this time. A turn that starts by then cancels it.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub continues_at: Option<SystemTime>,
     /// Set while the thread is snoozed (t3code's `snoozedUntil`): it leaves the thread list
     /// until then, unless it needs the user or finishes a turn first
     /// ([`ProjectStore::is_thread_snoozed`]). It stays once the thread wakes, which clients
     /// mark until the user opens it and wakes it for good ([`ProjectStore::wake_thread`]).
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub snoozed_until: Option<SystemTime>,
     /// When the thread was snoozed: a turn it finishes after this wakes it.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub snoozed_at: Option<SystemTime>,
     /// When the user last woke the thread (t3code's `lastSnoozeWakeAt`). Auto-archive counts
     /// its inactivity from then, without moving it in the list as activity would.
-    #[serde(default)]
+    #[serde(
+        default,
+        with = "crate::millis::option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub woke_at: Option<SystemTime>,
     /// Who started the thread, when it wasn't the user.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<ThreadCreator>,
     /// Set on a subthread: a task another thread's agent delegated (t3code's `subagent`
     /// lineage). Subthreads show in their parent rather than in the thread list.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<Task>,
     /// The worktree or pasture the thread works in, one of its project's workspaces, or
     /// another folder inside the project. `None` is the project's own folder. A Workspaces
     /// thread ([`ProjectId::WORKSPACES`]) always has one, any folder.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
     /// The folder a Workspaces thread was started in, when it works in a worktree or pasture
     /// made from that folder's repository, so its draft can go back there.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_in: Option<PathBuf>,
     /// The new worktree or pasture a draft will work in, made from the folder it's in once its
     /// first message is sent.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_workspace: Option<PlannedWorkspace>,
     /// Set on a terminal thread, which runs this instead of an ACP agent.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalCommand>,
     /// The thread this one is a fork of, and where: it began with that thread's conversation up
     /// to there.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<ForkPoint>,
     /// Set on a subchat (t3code's side chat): a conversation the user opened beside another
     /// thread, which goes on there undisturbed, in the same folder. Its first message brings
     /// that thread's conversation. It opens full screen under its parent, as a subthread does.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subchat: Option<Subchat>,
     /// A thread the user started and hasn't sent anything in yet: t3code's draft thread. It's
     /// left out of the thread list, and removed once the user leaves it with nothing typed.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_draft: bool,
     /// What's typed in the thread's composer and not sent yet (t3code's composer draft), kept
     /// while the user is elsewhere. Its mentions are written as their `@name`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsent_text: Option<String>,
     /// The mentions in [`Thread::unsent_text`], in order, so they come back as chips.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsent_mentions: Vec<UnsentMention>,
     /// The agent and account the thread goes on with once its turn ends, picked while the turn
     /// ran (`design/composer-subthreads`, topic 4 A): the turn goes on with the agent it
     /// started on, and the next message goes to this one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_agent: Option<NextAgent>,
 }
 

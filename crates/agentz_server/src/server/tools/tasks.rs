@@ -310,6 +310,7 @@ impl Server {
             self.cancel_elsewhere(thread_id, &summary);
             self.projects.update_task(thread_id, |task| {
                 task.outcome = Some(TaskOutcome {
+                    summary_cut: false,
                     end: TaskEnd::Cancelled,
                     summary: Some(summary),
                     ended_at: SystemTime::now(),
@@ -535,6 +536,7 @@ pub(in crate::server) fn interrupt_unfinished_tasks(
     for task in unfinished {
         projects.update_task(task, |task| {
             task.outcome = Some(TaskOutcome {
+                summary_cut: false,
                 end: TaskEnd::Interrupted,
                 summary: Some("agentZ's server stopped while the task was running.".to_string()),
                 ended_at: SystemTime::now(),
