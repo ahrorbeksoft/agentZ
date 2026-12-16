@@ -805,10 +805,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
-  the chosen CLI on its `PATH` (Codex, Claude or `agy`), on the CLI's own login, for a title
+  the chosen CLI on its `PATH` (Codex or Claude; Antigravity was removed on the user's word
+  of December 16, 2026), on the CLI's own login, for a title
   from the first message, with t3code's prompt, output schema and arguments, run in an empty
   temporary folder. A CLI that fails is reported in its own words (`failure_detail`): the
-  message of Claude's error result (`is_error`) or Antigravity's `error`, not their JSON, else
+  message of Claude's error result (`is_error`), not its JSON, else
   its stderr. Every
   agent's threads the user didn't rename get one, once each, as their automatic title, from
   their first non-empty message (one queued as the first turn ended counts too); it replaces a
@@ -1812,8 +1813,8 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   Auto (a tap toggles, a hold of 300 ms or more finishes on release), Hold or Toggle.
 - **Clean-up** (`dictation/cleanup.rs`, `settings_page/dictation/cleanup.rs`): off by default.
   On, a finished dictation of three words or more is sent with the instructions (built-in or
-  the user's) as `CleanUpDictation` to a server, which runs the chosen Codex, Claude or
-  Antigravity CLI as it does for thread titles (`title_generation::ask`, the `text` field).
+  the user's) as `CleanUpDictation` to a server, which runs the chosen Codex or Claude CLI
+  as it does for thread titles (`title_generation::ask`, the `text` field).
   The Mac app asks its own machine; the web app asks the thread's machine or the one picked in
   Settings. The words are dimmed meanwhile, with "Cleaning up…" and Skip over the mic. The
   answer is kept only if it's the same words corrected (Dictator's checks, `accept`), and

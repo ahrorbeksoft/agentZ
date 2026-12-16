@@ -129,9 +129,11 @@ async fn titles_threads_once_their_first_turn_ends() {
                                 && info.installed
                                 && info.models.iter().any(|model| model.id == "gpt-test")
                         })
-                        && state.providers.iter().any(|info| {
-                            info.provider == TitleProvider::Antigravity && !info.installed
-                        })
+                        && state
+                            .providers
+                            .iter()
+                            .any(|info| info.provider == TitleProvider::Claude && info.installed)
+                        && state.providers.len() == TitleProvider::ALL.len()
                 }
                 _ => false,
             })

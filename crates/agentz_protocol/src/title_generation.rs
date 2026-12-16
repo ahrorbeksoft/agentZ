@@ -12,24 +12,19 @@ pub enum TitleProvider {
     #[default]
     Codex,
     Claude,
-    Antigravity,
-    /// From a newer version.
+    /// From a newer version, or one removed (Antigravity, on the user's word of December 16,
+    /// 2026: Codex and Claude are enough).
     #[serde(untagged)]
     Unknown(serde_json::Value),
 }
 
 impl TitleProvider {
-    pub const ALL: [TitleProvider; 3] = [
-        TitleProvider::Codex,
-        TitleProvider::Claude,
-        TitleProvider::Antigravity,
-    ];
+    pub const ALL: [TitleProvider; 2] = [TitleProvider::Codex, TitleProvider::Claude];
 
     pub fn label(&self) -> &'static str {
         match self {
             TitleProvider::Codex => "Codex",
             TitleProvider::Claude => "Claude",
-            TitleProvider::Antigravity => "Antigravity",
             TitleProvider::Unknown(_) => "Unknown",
         }
     }
@@ -39,7 +34,6 @@ impl TitleProvider {
         match self {
             TitleProvider::Codex => Some("codex"),
             TitleProvider::Claude => Some("claude"),
-            TitleProvider::Antigravity => Some("agy"),
             TitleProvider::Unknown(_) => None,
         }
     }
@@ -49,7 +43,7 @@ impl TitleProvider {
         match self {
             TitleProvider::Codex => "gpt-6-luna",
             TitleProvider::Claude => "claude-haiku-4-5",
-            TitleProvider::Antigravity | TitleProvider::Unknown(_) => ANTIGRAVITY_DEFAULT_MODEL,
+            TitleProvider::Unknown(_) => "",
         }
     }
 
@@ -62,9 +56,6 @@ impl TitleProvider {
         }
     }
 }
-
-/// t3code's "keep the CLI's current model" for Antigravity: no `--model` is passed.
-pub const ANTIGRAVITY_DEFAULT_MODEL: &str = "antigravity-default";
 
 /// What the user chose, as the machine's server keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

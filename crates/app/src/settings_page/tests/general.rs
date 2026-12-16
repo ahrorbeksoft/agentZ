@@ -94,11 +94,6 @@ fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
                 installed: false,
                 models: vec![model("claude-haiku-4-5", "Claude Haiku 4.5", &[])],
             },
-            TitleProviderInfo {
-                provider: TitleProvider::Antigravity,
-                installed: false,
-                models: Vec::new(),
-            },
         ],
     };
     let client = cx.update(|cx| {

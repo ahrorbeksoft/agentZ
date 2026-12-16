@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use agentz_protocol::title_generation::{
-    ANTIGRAVITY_DEFAULT_MODEL, TitleGeneration, TitleModel, TitleProvider, TitleProviderInfo,
+    TitleGeneration, TitleModel, TitleProvider, TitleProviderInfo,
 };
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
@@ -130,7 +130,7 @@ pub(crate) async fn find_providers(search_path: Option<OsString>) -> Vec<TitlePr
             }
             (TitleProvider::Codex, None) => vec![default_codex_model()],
             (TitleProvider::Claude, _) => claude_models(),
-            _ => antigravity_models(),
+            (TitleProvider::Unknown(_), _) => Vec::new(),
         };
         providers.push(TitleProviderInfo {
             provider,
@@ -331,23 +331,6 @@ fn claude_models() -> Vec<TitleModel> {
         efforts: Vec::new(),
     });
     models
-}
-
-/// t3code's Antigravity models, whose names carry their effort, after the CLI's own.
-fn antigravity_models() -> Vec<TitleModel> {
-    [
-        (ANTIGRAVITY_DEFAULT_MODEL, "Default"),
-        ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-        ("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
-        ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
-    ]
-    .into_iter()
-    .map(|(id, name)| TitleModel {
-        id: id.to_string(),
-        name: name.to_string(),
-        efforts: Vec::new(),
-    })
-    .collect()
 }
 
 /// t3code's `limitTitleMessage`: a long message keeps its start and its end.
@@ -612,7 +595,7 @@ async fn run(
         command.env("PATH", search_path);
     }
     let output_path = directory.join("output.json");
-    let stdin = match &settings.provider {
+    match &settings.provider {
         TitleProvider::Codex => {
             let schema_path = directory.join("schema.json");
             std::fs::write(&schema_path, &schema)
@@ -636,7 +619,6 @@ async fn run(
                 .arg("--output-last-message")
                 .arg(&output_path)
                 .arg("-");
-            Some(prompt)
         }
         TitleProvider::Claude => {
             command
@@ -650,30 +632,11 @@ async fn run(
                 .args(["--tools", ""])
                 .args(["--disable-slash-commands", "--strict-mcp-config"])
                 .args(["--permission-mode", "dontAsk"]);
-            Some(prompt)
-        }
-        TitleProvider::Antigravity => {
-            // Its headless mode takes the prompt as `-p`'s argument.
-            command.args([
-                "-p",
-                prompt,
-                "--output-format",
-                "json",
-                "--json-schema",
-                &schema,
-            ]);
-            if settings.model() != ANTIGRAVITY_DEFAULT_MODEL {
-                command.args(["--model", settings.model()]);
-            }
-            None
         }
         TitleProvider::Unknown(_) => return Err(anyhow!("unknown provider")),
-    };
+    }
     // In a file, whose end shows the CLI the prompt is all there.
-    let input = match stdin {
-        Some(prompt) => child_process::input(prompt.as_bytes())?,
-        None => Stdio::null(),
-    };
+    let input = child_process::input(prompt.as_bytes())?;
     command
         .stdin(input)
         .stdout(Stdio::piped())
@@ -702,11 +665,11 @@ async fn run(
                 .unwrap_or(output))
         }
         TitleProvider::Claude => claude_output(&output.stdout, field),
-        _ => antigravity_output(&output.stdout, field),
+        TitleProvider::Unknown(_) => Err(anyhow!("unknown provider")),
     }
 }
 
-/// Why a CLI failed, in its own words: the error in Claude's or Antigravity's JSON (Claude's
+/// Why a CLI failed, in its own words: the error in Claude's JSON or an `error` field (Claude's
 /// output is otherwise a dump of its whole result), else what it printed on stderr, else on
 /// stdout.
 fn failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
@@ -724,7 +687,7 @@ fn failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
 }
 
 /// The error a CLI's JSON output reports: Claude's result with `is_error` (its `result` is
-/// the message, such as "API Error: 400 …"), or Antigravity's envelope's `error`.
+/// the message, such as "API Error: 400 …"), or an envelope's `error`.
 fn json_error(output: &Value) -> Option<String> {
     let envelope = claude_result(output).unwrap_or(output);
     if envelope["is_error"].as_bool() == Some(true) {
@@ -774,19 +737,6 @@ fn claude_output(stdout: &[u8], field: &str) -> Result<String> {
         .as_str()
         .map(str::to_string)
         .ok_or_else(|| anyhow!("Claude returned no {field}"))
-}
-
-/// Antigravity's headless JSON envelope: its structured output, else its response.
-fn antigravity_output(stdout: &[u8], field: &str) -> Result<String> {
-    let envelope: Value = serde_json::from_slice(stdout).context("parsing Antigravity's output")?;
-    if let Some(error) = json_error(&envelope) {
-        return Err(anyhow!("Antigravity failed: {error}"));
-    }
-    envelope["structured_output"][field]
-        .as_str()
-        .or_else(|| envelope["response"].as_str())
-        .map(str::to_string)
-        .ok_or_else(|| anyhow!("Antigravity returned no {field}"))
 }
 
 #[cfg(test)]
