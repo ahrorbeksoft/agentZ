@@ -1,0 +1,25 @@
+[package]
+name = "mermaid_web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+# The web app's Mermaid renderer, a module of its own that the page loads the first time a
+# diagram shows (`mermaid_render`'s `web.rs`), so the app's module doesn't carry merman. Built
+# by `tooling/build-web.sh` for wasm32.
+[lib]
+path = "src/mermaid_web.rs"
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mermaid_svg = { workspace = true, features = ["render"] }
+serde_json.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true

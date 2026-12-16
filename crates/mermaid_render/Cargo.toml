@@ -18,15 +18,19 @@ test-support = []
 [dependencies]
 anyhow.workspace = true
 gpui.workspace = true
-merman = { workspace = true, features = [
-    "all-diagrams",
-    "layout-cytoscape",
-    "layout-dagre",
-    "svg",
-] }
+mermaid_svg.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 ztracing.workspace = true
+
+# Renders here; the web app loads its renderer as a module of its own (`web.rs`).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mermaid_svg = { workspace = true, features = ["render"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
 
 [dev-dependencies]
 assets.workspace = true

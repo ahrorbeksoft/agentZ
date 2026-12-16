@@ -1,7 +1,7 @@
 # What tooling/build-web.sh needs beside Rust: llvm-tools, the wasm-bindgen CLI of the version
-# Cargo.lock builds against, and binaryen's wasm-opt.
+# Cargo.lock builds against, binaryen's wasm-opt and brotli.
 name: Set up the web tools
-description: llvm-tools, wasm-bindgen and binaryen for tooling/build-web.sh
+description: llvm-tools, wasm-bindgen, binaryen and brotli for tooling/build-web.sh
 runs:
   using: composite
   steps:
@@ -19,3 +19,6 @@ runs:
       run: |
         curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/binaryen-version_123/bin" >> "$GITHUB_PATH"
+    - name: Install brotli
+      shell: bash
+      run: command -v brotli || (sudo apt-get update && sudo apt-get install -y brotli)

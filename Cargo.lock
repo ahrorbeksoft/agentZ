@@ -4755,12 +4755,35 @@ dependencies = [
  "anyhow",
  "assets",
  "gpui",
+ "js-sys",
  "mermaid_render",
- "merman",
+ "mermaid_svg",
  "serde_json",
  "tracing",
  "usvg",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "ztracing",
+]
+
+[[package]]
+name = "mermaid_svg"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "merman",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mermaid_web"
+version = "0.6.10"
+dependencies = [
+ "js-sys",
+ "mermaid_svg",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

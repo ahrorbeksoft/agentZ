@@ -17,30 +17,17 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-/// Plays the sound in `bytes` (the asset at `path`) at `volume`, from its start.
-pub fn play_sound(
-    path: &'static str,
-    bytes: impl FnOnce() -> Result<Vec<u8>>,
-    volume: f32,
-) -> Result<()> {
+/// Plays the sound at `path` in the assets at `volume`, from its start. The sounds are served
+/// beside the page (`tooling/build-web.sh`) rather than built into the app's module, so the
+/// browser downloads one only when it first plays (and its service worker keeps it).
+pub fn play_sound(path: &'static str, volume: f32) -> Result<()> {
     let player = PLAYERS.with(|players| -> Result<_> {
         if let Some(player) = players.borrow().get(path) {
             return Ok(player.clone());
         }
-        let mime_type = if path.ends_with(".mp3") {
-            "audio/mpeg"
-        } else {
-            "audio/wav"
-        };
-        let bytes = bytes()?;
-        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes.as_slice()));
-        let properties = web_sys::BlobPropertyBag::new();
-        properties.set_type(mime_type);
-        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &properties)
-            .map_err(js_error)?;
         // Kept for as long as the page: each sound plays from it again.
-        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
-        let player = web_sys::HtmlAudioElement::new_with_src(&url).map_err(js_error)?;
+        let player =
+            web_sys::HtmlAudioElement::new_with_src(&format!("/{path}")).map_err(js_error)?;
         players.borrow_mut().insert(path, player.clone());
         Ok(player)
     })?;

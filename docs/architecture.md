@@ -2050,7 +2050,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   `create_markdown` does): a ` ```mermaid ` block in a message, the agent's or the user's, is
   drawn as a diagram with Preview and Code tabs, a copy button, and Ctrl or Cmd with the wheel
   to zoom (`on_mermaid_zoom` pauses following the tail meanwhile). `merman` turns it into an SVG
-  in the theme's colors on a background thread. A block is code until its fence closes, one that
+  in the theme's colors on a background thread (in the web app, in its Mermaid module, which
+  the page loads the first time: Loading fast under Web app). A block is code until its fence closes, one that
   changes keeps its last diagram until the new one is drawn, and a theme change draws them
   again. The diagram types are Zed's: flowchart, sequence,
   class, state, ER, gantt, pie, git graph, mindmap, timeline, quadrant chart, XY chart and
@@ -5794,10 +5795,45 @@ leaves out): what works, how each was tried, and what's left out and why.
   `site/web/index.html`, `site/web/sw.js` and `_headers` with content-hashed JS/WASM
   filenames into `target/web`. `index.html` paints a route- and sidebar-aware app-shell
   skeleton using the colors `app_settings.rs` persists in `localStorage` (`agentZ:web-theme`)
-  and cross-fades it out once GPUI's canvas paints, while `sw.js` and Cache Storage cache the
-  immutable assets and decompressed WASM module across refreshes.
+  and cross-fades it out once GPUI's canvas paints.
+- **Loading fast** (from an internet cafe, every request costs a round trip to Cloudflare and
+  the link may be slow):
+  - *Smaller module.* Merman, Mermaid's renderer, was about a quarter of the app's code and
+    most visits draw no diagram, so it's a module of its own (`crates/mermaid_web` over the
+    gpui-free `crates/mermaid_svg`), which `mermaid_render/src/web.rs` loads the first time a
+    diagram shows, from the URLs `index.html` names (`globalThis.agentzMermaid`); it measures
+    labels by calling back into the app. The app's module embeds only what its first frame
+    needs (`crates/assets`, `cfg(target_family = "wasm")`): the italic and bold code faces
+    (`assets::DEFERRED_FONTS`) are served beside the page and loaded as the app starts
+    (`web_fonts.rs`), the sounds are played from their URLs (`web_media.rs`), and the
+    themes the app never applies (it offers only the curated ones, falling back to One) are
+    left out.
+  - *Compressed as stored.* The module is over the 25 MiB Cloudflare takes for a static file,
+    so it's stored brotli'd at level 11 (a third smaller than gzip) and gzipped under
+    `/wasm/`, and the Worker (`worker/wasm.ts`, `run_worker_first: /wasm/*`) sends the one
+    the browser takes as stored (`encodeBody: "manual"`), labelled with its encoding: the
+    browser unpacks it natively and `WebAssembly.instantiateStreaming` compiles it as it
+    downloads.
+  - *Started early.* A script in `<head>` starts the module's download (with a
+    `modulepreload` of the JS beside it) as the page is read, rather than after the JS, and
+    preconnects to the machines this browser holds tokens for. The account API is the page's
+    own origin, already connected. While the module downloads, the skeleton's bar fills by
+    how much of it has come (its unpacked size is in the page), then slides while it
+    compiles and starts.
+  - *Cached once.* `sw.js` keeps each build in its own cache, `agentz-assets-<build>`
+    (signing out on the web clears only storage keys, never Cache Storage, which holds only
+    code): the page, the JS, wasm-bindgen's snippets and the unpacked module, which the page
+    itself stores on the first visit (before the service worker runs) and the service worker
+    answers from after, along with fonts, icons and Mermaid's module once fetched. App paths
+    are answered with the cached page at once while the network is asked for a newer one
+    (stale-while-revalidate), so a start after the first sends no request for code. A newer
+    deploy brings a newer `sw.js`, whose install downloads that build in the background while
+    the older one runs, so the start after it is instant too, then drops the older cache
+    (and the `agentz-wasm-*` caches older pages kept). A page from an older build whose
+    module is gone reloads once.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, with no Worker code; unknown paths (`/pair`) load the app. The 1lc.uz zone's
+  agent.1lc.uz, the Worker answering `/api/*` and `/wasm/*`; unknown paths (`/pair`) load
+  the app. The 1lc.uz zone's
   "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
   microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
   allows; a rule after it, for agent.1lc.uz only, sets `microphone=(self)`. That's in

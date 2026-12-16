@@ -10,6 +10,7 @@ import {
   reclaimIdleTunnels,
 } from "./relay.ts";
 import { machineTokenOf } from "./relay_access.ts";
+import { serveWasm } from "./wasm.ts";
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -887,6 +888,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       return handleApi(request, env);
+    }
+    if (url.pathname.startsWith("/wasm/")) {
+      return serveWasm(request, env.ASSETS);
     }
     return env.ASSETS.fetch(request);
   },

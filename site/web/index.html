@@ -81,6 +81,35 @@
         }
       })();
     </script>
+    <link rel="modulepreload" href="/__AGENTZ_JS__" />
+    <script>
+      // Work that needs no WebAssembly starts as the page is read, not once the app's JS has
+      // downloaded: the module's download, which it compiles as it arrives (the service worker
+      // answers it from its cache after the first visit), and connections to the machines this
+      // browser reached before, which the app opens once it runs.
+      window.agentzModuleFromWorker = Boolean(
+        navigator.serviceWorker && navigator.serviceWorker.controller,
+      );
+      window.agentzModule = fetch("/__AGENTZ_WASM__");
+      // Mermaid's renderer, loaded the first time a diagram shows (`mermaid_render`'s `web.rs`).
+      window.agentzMermaid = { js: "/__MERMAID_JS__", wasm: "/__MERMAID_WASM__" };
+      try {
+        const addresses = Object.keys(
+          JSON.parse(localStorage.getItem("agentZ:device-tokens") || "{}"),
+        );
+        for (const address of addresses.slice(0, 6)) {
+          // As `agentz_client::web_address::page_origin` reads an address; loopback needs none.
+          const host = address.replace(/^(wss?|https?):\/\//, "").split("/")[0];
+          if (!host || /^(127\.|localhost|\[::1\])/.test(host) || /^ws:|^http:/.test(address)) {
+            continue;
+          }
+          const link = document.createElement("link");
+          link.rel = "preconnect";
+          link.href = `https://${host}`;
+          document.head.appendChild(link);
+        }
+      } catch (_) {}
+    </script>
     <style>
       :root {
         --bg: #131417;
@@ -183,6 +212,15 @@
         background: var(--accent);
         opacity: 0.85;
         animation: agentz-slide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      /* While the module downloads, the bar fills by how much of it has come. */
+      .sk-progress.determinate .sk-progress-bar {
+        width: 100%;
+        animation: none;
+        transform: scaleX(var(--downloaded, 0));
+        transform-origin: left;
+        transition: transform 160ms linear;
       }
 
       .sk-spacer {
@@ -784,8 +822,11 @@
       const srStatus = document.querySelector("#sr-status");
       const status = document.querySelector("#status");
       const BUILD_HASH = "__BUILD_HASH__";
-      const WASM_CACHE = `agentz-wasm-${BUILD_HASH}`;
-      const WASM_CACHE_KEY = `/agentz_bg.${BUILD_HASH}.wasm`;
+      // The build's cache, which its service worker keeps (`sw.js`).
+      const CACHE = `agentz-assets-${BUILD_HASH}`;
+      // The module's unpacked size, by which the download's progress shows.
+      const MODULE_SIZE = Number("__AGENTZ_WASM_SIZE__");
+      const progress = document.querySelector(".sk-progress");
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -845,51 +886,52 @@
       });
       observer.observe(document.body, { childList: true });
 
-      async function pruneOldWasmCaches() {
-        if (!("caches" in window)) return;
-        const keys = await caches.keys();
-        await Promise.all(
-          keys
-            .filter((key) => key.startsWith("agentz-wasm-") && key !== WASM_CACHE)
-            .map((key) => caches.delete(key)),
-        );
+      // Fills the bar as the module arrives, once it's clearly downloading rather than read
+      // from the cache, then goes back to the sliding bar while it compiles and starts.
+      async function showProgress(response) {
+        if (!progress || !response.body || !(MODULE_SIZE > 0)) return;
+        const started = performance.now();
+        const reader = response.body.getReader();
+        let received = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          if (performance.now() - started > 200) {
+            progress.classList.add("determinate");
+            progress.style.setProperty("--downloaded", String(Math.min(1, received / MODULE_SIZE)));
+          }
+        }
+        progress.classList.remove("determinate");
       }
 
-      // The module is stored gzipped (tooling/build-web.sh): Cloudflare serves files of up to
-      // 25 MiB, and it's larger. First load unpacks and compiles it as it downloads while
-      // caching the unpacked application/wasm Response in Cache Storage so refreshes skip
-      // both the download and decompression.
+      // The module as it downloads, compiled meanwhile by `WebAssembly.instantiateStreaming`:
+      // the Worker sends it compressed and the browser unpacks it (`worker/wasm.ts`). The first
+      // visit, before the service worker runs, keeps it in the build's cache here; after that the
+      // service worker answers from that cache, so it's stored once.
       async function moduleResponse() {
-        if ("caches" in window) {
-          try {
-            const cache = await caches.open(WASM_CACHE);
-            const cached = await cache.match(WASM_CACHE_KEY);
-            if (cached) {
-              srStatus.textContent = "Starting agentZ…";
-              pruneOldWasmCaches().catch(() => {});
-              return cached;
-            }
-          } catch (_) {}
-        }
-
-        const response = await fetch("/__AGENTZ_WASM__");
+        const response = await window.agentzModule;
         if (!response.ok) {
+          // A page kept from an older build whose module is gone: the newer one is cached by
+          // now, or downloads with the reload.
+          const reloaded = `agentz-reloaded-${BUILD_HASH}`;
+          if (!sessionStorage.getItem(reloaded)) {
+            sessionStorage.setItem(reloaded, "1");
+            location.reload();
+            return new Promise(() => {});
+          }
           throw new Error(`__AGENTZ_WASM__: ${response.status}`);
         }
-        srStatus.textContent = "Starting agentZ…";
-        const unpacked = response.body.pipeThrough(new DecompressionStream("gzip"));
-        const headers = { "Content-Type": "application/wasm" };
-
-        if ("caches" in window) {
-          const [forCompile, forCache] = unpacked.tee();
+        if (!window.agentzModuleFromWorker && "caches" in window) {
+          const forCache = response.clone();
           caches
-            .open(WASM_CACHE)
-            .then((cache) => cache.put(WASM_CACHE_KEY, new Response(forCache, { headers })))
-            .then(() => pruneOldWasmCaches())
+            .open(CACHE)
+            .then((cache) => cache.put("/__AGENTZ_WASM__", forCache))
             .catch(() => {});
-          return new Response(forCompile, { headers });
         }
-        return new Response(unpacked, { headers });
+        showProgress(response.clone()).catch(() => {});
+        srStatus.textContent = "Starting agentZ…";
+        return response;
       }
 
       start({ module_or_path: moduleResponse() }).catch((error) => {

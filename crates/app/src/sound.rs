@@ -107,15 +107,7 @@ pub fn play(sound: Sound, cx: &mut App) {
     #[cfg(all(target_family = "wasm", not(test)))]
     {
         let path = sound.asset_path();
-        let assets = cx.asset_source().clone();
-        let bytes = move || -> anyhow::Result<Vec<u8>> {
-            use anyhow::Context as _;
-            Ok(assets
-                .load(path)?
-                .with_context(|| format!("no asset at {path}"))?
-                .into_owned())
-        };
-        if let Err(error) = crate::web_media::play_sound(path, bytes, volume) {
+        if let Err(error) = crate::web_media::play_sound(path, volume) {
             log::error!("couldn't play {path}: {error:#}");
         }
     }

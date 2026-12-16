@@ -62,4 +62,4 @@ jobs:
         with:
           node-version: 24
       - name: Test the accounts Worker
-        run: node --test site/web/worker/worker.test.mjs
+        run: node --test site/web/worker/worker.test.mjs site/web/worker/wasm.test.mjs

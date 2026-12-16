@@ -7,6 +7,7 @@ use gpui::{App, AssetSource, Result, SharedString};
 // runtime so edits show up on the next launch without a rebuild and no
 // build-time path is baked in (which corgi's sandbox rejects). See
 // `util::fs_embed!`.
+#[cfg(not(target_family = "wasm"))]
 util::fs_embed! {
     pub struct Assets,
     crate_relative = "../../assets",
@@ -22,6 +23,46 @@ util::fs_embed! {
     ],
     exclude = ["themes/src/*", "*.DS_Store"],
 }
+
+// The web app's module is downloaded on every first visit, so it embeds only what its first
+// frame needs. `tooling/build-web.sh` serves the rest beside the page: the font faces
+// `DEFERRED_FONTS` names, loaded once the app runs (`app`'s `web_fonts.rs`), and the sounds,
+// played from their URLs (`web_media.rs`). The themes the app never applies (it offers only
+// the curated ones, falling back to One) are left out.
+#[cfg(target_family = "wasm")]
+util::fs_embed! {
+    pub struct Assets,
+    crate_relative = "../../assets",
+    root_relative = "assets",
+    include = [
+        "fonts/**/*",
+        "icons/**/*",
+        "images/**/*",
+        "themes/curated/*",
+        "themes/one/*",
+        "prompts/**/*",
+        "*.md",
+    ],
+    exclude = [
+        "fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf",
+        "fonts/ibm-plex-sans/IBMPlexSans-SemiBoldItalic.ttf",
+        "fonts/lilex/Lilex-Bold.ttf",
+        "fonts/lilex/Lilex-BoldItalic.ttf",
+        "fonts/lilex/Lilex-Italic.ttf",
+        "*.DS_Store",
+    ],
+}
+
+/// The font faces the web app loads from beside its page once it runs, by their paths there
+/// (`tooling/build-web.sh` copies them from `assets/fonts`): italics and bold code, which
+/// its first frame rarely draws.
+pub const DEFERRED_FONTS: &[&str] = &[
+    "/fonts/IBMPlexSans-Italic.ttf",
+    "/fonts/IBMPlexSans-SemiBoldItalic.ttf",
+    "/fonts/Lilex-Bold.ttf",
+    "/fonts/Lilex-BoldItalic.ttf",
+    "/fonts/Lilex-Italic.ttf",
+];
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {

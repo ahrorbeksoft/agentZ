@@ -1,12 +1,19 @@
-//! Render Mermaid diagrams to raster-safe SVG using the editor's colors and font.
+//! Render Mermaid diagrams to raster-safe SVG using the editor's colors and font. merman
+//! renders them (`mermaid_svg`): on this machine in the desktop app, and in the web app in a
+//! module of its own that the page loads the first time a diagram shows (`web.rs`).
 
 mod render;
+#[cfg(target_family = "wasm")]
+mod web;
 
 use anyhow::Result;
 use gpui::Hsla;
-use merman::theme::{Appearance, ThemeCompiler, ThemeSelection};
+use mermaid_svg::DiagramStyle;
 
+#[cfg(not(target_family = "wasm"))]
 pub use render::render_to_svg;
+#[cfg(target_family = "wasm")]
+pub use web::render_in_browser;
 
 #[derive(Debug, Clone)]
 pub struct MermaidTheme {
@@ -23,12 +30,9 @@ pub struct MermaidTheme {
 }
 
 impl MermaidTheme {
-    fn selection(&self) -> Result<ThemeSelection> {
-        let appearance = if self.dark_mode {
-            Appearance::Dark
-        } else {
-            Appearance::Light
-        };
+    /// The theme as merman's Theme v2 document, with the labels' font.
+    fn style(&self) -> Result<DiagramStyle> {
+        let appearance = if self.dark_mode { "dark" } else { "light" };
         // Theme v2 accepts up to eight family names, each at most 64 characters.
         let mut fonts: Vec<_> = self
             .font_family
@@ -71,7 +75,7 @@ impl MermaidTheme {
             },
             "form": { "edge_label_bg": "canvas" },
             "appearances": {
-                (appearance.as_str()): {
+                (appearance): {
                     "data": { "ink": self.accents, "fill": self.accents, "fill_ink": "auto" },
                 },
             },
@@ -80,12 +84,11 @@ impl MermaidTheme {
                 "node_ordinal_palette": true,
             }],
         });
-        let theme = ThemeCompiler::new()
-            // Keep the editor's series fills, but let Merman adjust low-contrast strokes.
-            // For example, Ayu Light's yellow is only 1.89:1 against its canvas.
-            .with_auto_fix_contrast(true)
-            .compile(&serde_json::from_value(document)?, Some(appearance))?;
-        Ok(ThemeSelection::compiled(theme))
+        Ok(DiagramStyle {
+            dark_mode: self.dark_mode,
+            font_family: self.font_family.clone(),
+            theme: document,
+        })
     }
 }
 

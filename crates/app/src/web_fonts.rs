@@ -5,12 +5,19 @@
 //! font with most of Unicode's symbols, from its own origin (`site/web/fonts`, copied there
 //! by `tooling/build-web.sh`), as GPUI's `dynamic_fonts` example does; it's served beside
 //! the app rather than built into it, so a page that never needs it never downloads it.
+//!
+//! The bundled faces the first frame rarely draws (italics and bold code,
+//! `assets::DEFERRED_FONTS`) are served beside the page too, so the module every first visit
+//! downloads is smaller; they're loaded as soon as the app runs, and what was drawn in the
+//! closest face meanwhile is drawn again in its own.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
 use futures::AsyncReadExt as _;
 use gpui::{App, Global, Subscription, Task};
+use http_client::HttpClient;
 use util::ResultExt as _;
 
 const FONT_PATH: &str = "/fonts/JuliaMono-Regular.ttf";
@@ -19,6 +26,7 @@ const FONT_PATH: &str = "/fonts/JuliaMono-Regular.ttf";
 struct FallbackFont {
     _missing_glyphs: Option<Subscription>,
     _download: Option<Task<()>>,
+    _deferred_faces: Task<()>,
 }
 
 impl Global for FallbackFont {}
@@ -38,31 +46,61 @@ pub fn init(cx: &mut App) {
         font._download = Some(download);
         font._missing_glyphs = None;
     });
+    let deferred_faces = load_deferred_faces(cx);
     cx.set_global(FallbackFont {
         _missing_glyphs: Some(subscription),
         _download: None,
+        _deferred_faces: deferred_faces,
     });
+}
+
+fn load_deferred_faces(cx: &mut App) -> Task<()> {
+    let http_client = cx.http_client();
+    cx.spawn(async move |cx| {
+        let downloads = assets::DEFERRED_FONTS
+            .iter()
+            .map(|path| download(http_client.clone(), path));
+        let mut faces = Vec::new();
+        for (path, face) in assets::DEFERRED_FONTS
+            .iter()
+            .zip(futures::future::join_all(downloads).await)
+        {
+            if let Some(face) = face.with_context(|| format!("loading {path}")).log_err() {
+                faces.push(Cow::Owned(face));
+            }
+        }
+        if faces.is_empty() {
+            return;
+        }
+        cx.update(|cx| {
+            if cx.text_system().add_fonts(faces).log_err().is_some() {
+                cx.refresh_windows();
+            }
+        });
+    })
+}
+
+/// The file at `path` on the page's own origin.
+async fn download(http_client: Arc<dyn HttpClient>, path: &str) -> Result<Vec<u8>> {
+    let origin = web_sys::window()
+        .context("no window")?
+        .location()
+        .origin()
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let mut response = http_client
+        .get(&format!("{origin}{path}"), Default::default(), true)
+        .await?;
+    ensure!(response.status().is_success(), "HTTP {}", response.status());
+    let mut bytes = Vec::new();
+    response.body_mut().read_to_end(&mut bytes).await?;
+    ensure!(!bytes.is_empty(), "{path} was empty");
+    Ok(bytes)
 }
 
 fn load(cx: &mut App) -> Task<()> {
     let http_client = cx.http_client();
     cx.spawn(async move |cx| {
-        let bytes: Result<Vec<u8>> = async {
-            let origin = web_sys::window()
-                .context("no window")?
-                .location()
-                .origin()
-                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-            let mut response = http_client
-                .get(&format!("{origin}{FONT_PATH}"), Default::default(), true)
-                .await?;
-            ensure!(response.status().is_success(), "HTTP {}", response.status());
-            let mut bytes = Vec::new();
-            response.body_mut().read_to_end(&mut bytes).await?;
-            ensure!(!bytes.is_empty(), "the font was empty");
-            Ok(bytes)
-        }
-        .await;
+        let bytes = download(http_client, FONT_PATH).await;
         cx.update(|cx| {
             let added = bytes.and_then(|bytes| cx.text_system().add_fonts(vec![Cow::Owned(bytes)]));
             if added

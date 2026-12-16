@@ -220,13 +220,25 @@ impl CachedMermaidDiagram {
             let parsed_svg = parsed_svg.clone();
             let fallback_image = fallback_image.clone();
             async move |this, cx| {
+                // The web app's renderer is a module the page loads the first time, which runs
+                // on the page's thread; only drawing the SVG goes to the background there.
+                #[cfg(target_family = "wasm")]
+                let rendered = mermaid_render::render_in_browser(
+                    &contents.contents,
+                    &mermaid_theme,
+                    &svg_renderer,
+                )
+                .await;
                 let value = cx
                     .background_spawn(async move {
+                        #[cfg(not(target_family = "wasm"))]
                         let svg_string = mermaid_render::render_to_svg(
                             &contents.contents,
                             &mermaid_theme,
                             &svg_renderer,
                         )?;
+                        #[cfg(target_family = "wasm")]
+                        let svg_string = rendered?;
                         let tree = svg_renderer
                             .parse_svg(svg_string.as_bytes())
                             .map_err(|error| anyhow::anyhow!("{error}"))?;

@@ -24,6 +24,8 @@ members = [
     "crates/markdown",
     "crates/menu",
     "crates/mermaid_render",
+    "crates/mermaid_svg",
+    "crates/mermaid_web",
     "crates/path",
     "crates/refineable",
     "crates/refineable/derive_refineable",
@@ -105,6 +107,7 @@ icons = { path = "crates/icons" }
 markdown = { path = "crates/markdown" }
 menu = { path = "crates/menu" }
 mermaid_render = { path = "crates/mermaid_render" }
+mermaid_svg = { path = "crates/mermaid_svg", default-features = false }
 path = { path = "crates/path" }
 perf = { path = "tooling/perf", default-features = false }
 refineable = { path = "crates/refineable" }

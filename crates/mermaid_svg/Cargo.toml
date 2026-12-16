@@ -1,0 +1,32 @@
+[package]
+name = "mermaid_svg"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+# Mermaid diagrams to SVG with merman, without GPUI: `mermaid_render` calls it in the desktop
+# app, and the web app loads it as a module of its own (`mermaid_web`) the first time a diagram
+# shows, so the page's module doesn't carry merman.
+[lints]
+workspace = true
+
+[lib]
+path = "src/mermaid_svg.rs"
+doctest = false
+
+[features]
+default = ["render"]
+# The rendering itself; without it, only the types the page's module shares with `mermaid_web`.
+render = ["dep:anyhow", "dep:merman"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+merman = { workspace = true, optional = true, features = [
+    "all-diagrams",
+    "layout-cytoscape",
+    "layout-dagre",
+    "svg",
+] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
