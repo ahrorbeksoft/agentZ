@@ -173,10 +173,23 @@ impl CloudRelays {
     fn attempt(client: Entity<ServerClient>, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |_, cx| {
             let mut delay = FIRST_RETRY_DELAY;
+            // The first look shares what the connection asked as it opened; later ones ask
+            // again, as another app may have turned it on meanwhile.
+            let mut status_this_connection = Some(
+                cx.update(|cx| client.update(cx, |client, _| client.status_this_connection())),
+            );
             loop {
-                let status =
-                    cx.update(|cx| client.read(cx).network_request(NetworkRequest::Status, cx));
-                let outcome = match status.await {
+                let status = match status_this_connection.take() {
+                    Some(status) => match status.await {
+                        Some(status) => Ok(NetworkResponse::Status(status)),
+                        None => Err(anyhow!("the machine didn't say how its network is")),
+                    },
+                    None => {
+                        cx.update(|cx| client.read(cx).network_request(NetworkRequest::Status, cx))
+                            .await
+                    }
+                };
+                let outcome = match status {
                     Ok(NetworkResponse::Status(status)) if !turns_on_by_itself(&status) => {
                         return;
                     }

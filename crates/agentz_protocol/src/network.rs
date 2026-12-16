@@ -5,12 +5,21 @@
 //! On the network a connection starts with one [`NetworkHello`] and the server's
 //! [`NetworkWelcome`], framed as every message is (over a WebSocket, one message each, with no
 //! length). Once accepted, the [`crate::ClientHello`] and everything after it follow, as on
-//! the socket.
+//! the socket. A device needn't wait for the welcome: it sends its hello, the
+//! `ClientHello` and its first requests in one flight, and the server reads them in order,
+//! answering once it has let the device in (or reading on to the end, so a refused device
+//! still hears why).
 
 use serde::{Deserialize, Serialize};
 
 /// Where pairing links open, and the only page whose WebSockets a server lets in.
 pub const WEB_APP_ORIGIN: &str = "https://agent.1lc.uz";
+/// A WebSocket at `/connect` with this query has the server say who it is
+/// ([`NetworkWelcome::Server`]) as soon as it opens, unasked, so the device checks it and
+/// sends its hello, the protocol's and its first requests in one flight. Without it (pairing
+/// and the bare protocol, which reach servers of any version) it waits for the hello, and
+/// answers [`NetworkHello::Identify`] when asked.
+pub const IDENTITY_FIRST_QUERY: &str = "identity=first";
 
 /// How long a pairing code and its link work, once.
 pub const PAIRING_LIFETIME_MS: u64 = 10 * 60 * 1000;

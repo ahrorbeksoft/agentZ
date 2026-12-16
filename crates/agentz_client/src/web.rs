@@ -1,16 +1,21 @@
 //! Reaching a server from a browser (design/network-access, "The browser"): a WebSocket to
 //! `wss://<address>/connect`, which `tailscale serve` hands to the server's listener. Each
-//! WebSocket message carries one message's JSON as text, with no length. The device's hello
-//! and the server's answer come first ([`NetworkHello`], [`NetworkWelcome`]), then the
-//! ordinary handshake and the same messages as on the socket
-//! (`agentz_server/src/network/websocket.rs`). Browsers is a switch in the machine's
-//! Settings › Sharing, and only `https://agent.1lc.uz` gets in.
+//! WebSocket message carries one frame's body, with no length. The server says who it is as
+//! the socket opens; once it's the machine's, the browser sends its hello
+//! ([`NetworkHello`]), the protocol's and its first requests at once, and the server answers
+//! with its [`NetworkWelcome`], its welcome and the rest: one round trip after the socket
+//! opens. Frames after the welcome are compressed both ways
+//! (`agentz_protocol::framing::compression`; `agentz_server/src/network/websocket.rs`).
+//! Pairing and the bare protocol still wait for each answer, as servers of any version take
+//! them. Browsers is a switch in the machine's Settings › Sharing, and only
+//! `https://agent.1lc.uz` gets in.
 
 use std::time::Duration;
 
 use agentz_protocol::network::{DeviceId, NetworkHello, NetworkWelcome};
 use agentz_protocol::{
-    ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, ServerMessage, ServerWelcome,
+    ClientHello, ClientKind, ClientMessage, MessageReader, MessageWriter, PROTOCOL_VERSION,
+    Request, ServerMessage, ServerWelcome,
 };
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::channel::mpsc;
@@ -24,8 +29,12 @@ mod bare;
 
 pub use bare::{WebBareConnection, WebPairing, connect_bare, pair};
 
-use crate::web_address::connect_url;
-use crate::{Connection, Events, Parts, REMOTE_WELCOME_TIMEOUT, check_welcome};
+pub use crate::Refused;
+use crate::web_address::{connect_url, identity_first_url};
+use crate::{
+    Activity, Connection, Events, Parts, Pipeline, REMOTE_WELCOME_TIMEOUT, ResponseFuture,
+    admitted, check_welcome,
+};
 
 /// How long reaching the machine may take, before any answer.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,58 +46,98 @@ pub struct WebConnection {
     pub device: DeviceId,
     /// The new device's token, after pairing.
     pub token: Option<String>,
+    /// The first requests' answers, in order.
+    pub first_responses: Vec<ResponseFuture>,
 }
 
-/// The server turned the device away: its token was revoked or ran out, or the code was
-/// wrong. Retrying won't help; it must pair again.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refused(pub String);
-
-impl std::fmt::Display for Refused {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "the machine refused this browser: {}", self.0)
-    }
-}
-
-impl std::error::Error for Refused {}
-
-/// Connects to the machine at `address`, says `hello`, and once let in, the ordinary
-/// handshake. `machine` names the browser in the server's list of clients.
+/// Connects to the machine at `address`, checks it's the machine `machine_id` (when known)
+/// before saying `hello`, and sends the protocol's hello and `first_requests` with it.
+/// `hello` is worked out while the socket opens (the account's access is fetched from the
+/// Worker meanwhile). `machine` names the browser in the server's list of clients.
 pub async fn connect(
     address: &str,
-    hello: NetworkHello,
+    machine_id: Option<&str>,
+    hello: impl Future<Output = Result<NetworkHello>>,
     client_version: String,
     machine: Option<String>,
+    first_requests: Vec<Request>,
 ) -> Result<WebConnection> {
-    let (mut socket, device, token) = open_as_device(address, hello).await?;
-    let handshake = async {
-        socket.send(&ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version,
-            client_kind: ClientKind::App,
-            bare: false,
-            machine,
-        })?;
-        socket.receive::<ServerWelcome>().await
+    let url = identity_first_url(address)?;
+    let reach = async {
+        let mut socket = Socket::open(&url)?;
+        let opened = with_timeout(OPEN_TIMEOUT, socket.opened()).await;
+        opened
+            .ok_or_else(|| anyhow!("{address} didn't answer"))?
+            .with_context(|| format!("reaching {address}"))?;
+        let identity = with_timeout(REMOTE_WELCOME_TIMEOUT, socket.receive::<NetworkWelcome>())
+            .await
+            .ok_or_else(|| anyhow!("{address} didn't say who it is in time"))??;
+        match identity {
+            NetworkWelcome::Server(identity) => {
+                if let Some(machine_id) = machine_id
+                    && identity.machine_id != machine_id
+                {
+                    bail!("{address} is another machine's server ({})", identity.name);
+                }
+            }
+            NetworkWelcome::Refused(reason) => bail!("{reason}"),
+            NetworkWelcome::Accepted { .. }
+            | NetworkWelcome::SyncedLogin(_)
+            | NetworkWelcome::SyncStopped => bail!("the machine didn't say who it is"),
+        }
+        anyhow::Ok(socket)
     };
-    let welcome = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
+    let (mut socket, hello) = futures::future::try_join(reach, hello).await?;
+
+    let pipeline = Pipeline::new();
+    let (first_messages, first_responses) = pipeline.first(first_requests);
+    let mut message_writer = MessageWriter::new(true);
+    socket.send(&hello)?;
+    socket.send(&ClientHello {
+        protocol_version: PROTOCOL_VERSION,
+        client_version,
+        client_kind: ClientKind::App,
+        bare: false,
+        machine,
+        compress: true,
+    })?;
+    for message in &first_messages {
+        for body in message_writer.bodies(message)? {
+            socket.send_body(&body)?;
+        }
+    }
+    let handshake = async {
+        let (device, token) = admitted(socket.receive::<NetworkWelcome>().await?)?;
+        let welcome = socket.receive::<ServerWelcome>().await?;
+        anyhow::Ok((device, token, welcome))
+    };
+    let (device, token, welcome) = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
         .await
         .ok_or_else(|| anyhow!("{address} didn't answer in time"))??;
     check_welcome(&welcome)?;
 
     let (outgoing, outgoing_messages) = mpsc::unbounded::<ClientMessage>();
     let (incoming, incoming_receiver) = mpsc::unbounded();
-    wasm_bindgen_futures::spawn_local(pump(socket, outgoing_messages, incoming));
+    wasm_bindgen_futures::spawn_local(pump(
+        socket,
+        message_writer,
+        MessageReader::new(true),
+        pipeline.activity.clone(),
+        outgoing_messages,
+        incoming,
+    ));
     let (connection, events) = Connection::from_parts(Parts {
         welcome,
         outgoing,
         incoming: incoming_receiver,
+        pipeline,
     });
     Ok(WebConnection {
         connection,
         events,
         device,
         token,
+        first_responses,
     })
 }
 
@@ -125,6 +174,9 @@ async fn open_as_device(
 /// connection was closed or dropped), which closes the socket.
 async fn pump(
     mut socket: Socket,
+    mut writer: MessageWriter,
+    mut reader: MessageReader,
+    activity: Activity,
     mut outgoing: mpsc::UnboundedReceiver<ClientMessage>,
     incoming: mpsc::UnboundedSender<crate::Incoming>,
 ) {
@@ -132,19 +184,24 @@ async fn pump(
         futures::select_biased! {
             message = outgoing.next() => {
                 let Some(message) = message else { break };
-                if let Err(error) = socket.send(&message) {
+                let sent = writer.bodies(&message).and_then(|bodies| {
+                    bodies.iter().try_for_each(|body| socket.send_body(body))
+                });
+                if let Err(error) = sent {
                     log::warn!("failed to write to the server: {error:#}");
                     break;
                 }
             }
             event = socket.events.next() => match event {
                 Some(SocketEvent::Message(body)) => {
-                    match serde_json::from_slice::<ServerMessage>(&body) {
-                        Ok(message) => {
+                    activity.touch();
+                    match reader.decode::<ServerMessage>(&body) {
+                        Ok(Some(message)) => {
                             if incoming.unbounded_send(message.into()).is_err() {
                                 break;
                             }
                         }
+                        Ok(None) => {}
                         Err(error) => {
                             log::warn!("failed to read from the server: {error:#}");
                             break;
@@ -244,6 +301,13 @@ impl Socket {
         let text = serde_json::to_string(message).context("encoding a message")?;
         self.socket
             .send_with_str(&text)
+            .map_err(|error| js_error("sending", error))
+    }
+
+    /// Sends a frame's body as a binary message: compressed frames aren't text.
+    fn send_body(&self, body: &[u8]) -> Result<()> {
+        self.socket
+            .send_with_u8_array(body)
             .map_err(|error| js_error("sending", error))
     }
 

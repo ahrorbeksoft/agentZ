@@ -50,7 +50,10 @@ mod tool_calls;
 pub mod usage_stats;
 pub mod workspace;
 
-pub use framing::{MAX_FRAME_SIZE, read_message, write_message};
+pub use framing::{
+    MAX_FRAME_SIZE, MessageReader, MessageWriter, compression, read_frame, read_message,
+    write_message,
+};
 pub use machine::{MachineIcon, MachineInfo, MachineKind};
 pub use messages::{
     ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse, Event, Response,
@@ -72,7 +75,7 @@ pub use projects::ThreadId;
 /// Raised by hand when frames change in a way the other side would refuse (a request, response
 /// or event it doesn't know, a field changed or removed). A client and server whose versions
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].
 pub const CAPABILITY_THREAD_DIFF: &str = "thread_diff";

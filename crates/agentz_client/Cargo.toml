@@ -23,6 +23,8 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# Clocks that work in a browser too, for when a frame last came in.
+web-time.workspace = true
 
 # What a browser lacks: sockets, processes and SSH.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

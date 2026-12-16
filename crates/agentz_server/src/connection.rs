@@ -3,8 +3,8 @@
 
 use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
-    ClientHello, ClientMessage, PROTOCOL_VERSION, ServerMessage, ServerWelcome, read_message,
-    write_message,
+    ClientHello, ClientMessage, MessageReader, MessageWriter, PROTOCOL_VERSION, ServerMessage,
+    ServerWelcome, read_message, write_message,
 };
 use std::sync::Arc;
 
@@ -61,10 +61,14 @@ pub(crate) async fn serve(
     }
     write_message(&mut writer, &welcome).await?;
     log::info!(
-        "client {client} connected: {:?} {}",
+        "client {client} connected: {:?} {}{}",
         hello.client_kind,
-        hello.client_version
+        hello.client_version,
+        if hello.compress { ", compressed" } else { "" }
     );
+    // From here on, both ways.
+    let mut message_writer = MessageWriter::new(hello.compress);
+    let mut message_reader = MessageReader::new(hello.compress);
 
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ServerMessage>();
     inputs
@@ -81,12 +85,15 @@ pub(crate) async fn serve(
 
     let write = async {
         while let Some(message) = outgoing_messages.next().await {
-            write_message(&mut writer, &message).await?;
+            message_writer.write(&mut writer, &message).await?;
         }
         anyhow::Ok(())
     };
     let read = async {
-        while let Some(message) = read_message::<ClientMessage>(&mut reader).await? {
+        while let Some(message) = message_reader
+            .read::<ClientMessage>(&mut reader, &mut || {})
+            .await?
+        {
             match message {
                 ClientMessage::Request { id, request } => {
                     if inputs

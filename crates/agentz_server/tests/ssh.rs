@@ -73,6 +73,7 @@ async fn connect_as<ServerBinary: Future<Output = anyhow::Result<PathBuf>>>(
         connection,
         mut events,
         is_outdated,
+        ..
     } = tokio::time::timeout(
         TIMEOUT,
         agentz_client::ssh::connect(ssh, version, server_binary, ClientKind::App, |update| {
@@ -329,6 +330,7 @@ async fn connects_to_a_real_machine() {
             connection,
             mut events,
             is_outdated,
+            ..
         } = tokio::time::timeout(
             Duration::from_secs(300),
             agentz_client::ssh::connect(

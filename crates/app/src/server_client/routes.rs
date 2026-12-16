@@ -111,6 +111,8 @@ pub(super) struct RouteState {
     pub(super) prefer_answered: bool,
     /// Reconnect closed the connection (topic 10 E).
     pub(super) reconnect_asked: bool,
+    /// The route the machine was last reached over, once read (`last_route.rs`).
+    pub(super) last_used: Option<Option<SavedRoute>>,
 }
 
 /// What one attempt at connecting takes: the routes in order, and what lets the app in on the
@@ -131,6 +133,8 @@ pub(super) struct ConnectionPlan {
     /// The signed-in account, which lets the device in over the relay routes
     /// ([`ConnectionPlan::with_relay_access`]).
     pub(super) relay_access: Option<super::relay_access::RelayAccess>,
+    /// The route the machine was last reached over, by its index in `routes`: tried first.
+    pub(super) first: Option<usize>,
 }
 
 impl ConnectionPlan {
@@ -476,7 +480,16 @@ impl ServerClient {
             token: None,
             name: this_mac_name(),
             relay_access: None,
+            first: None,
         }
+    }
+
+    /// [`Self::connection_plan`] for an attempt at connecting: with the route the machine was
+    /// last reached over to try first.
+    pub(super) fn plan_for_attempt(&mut self) -> ConnectionPlan {
+        let mut plan = self.connection_plan();
+        plan.first = self.last_route_index(&plan.routes);
+        plan
     }
 
     /// Notes what a route did: whether it answered, its round trip, and why not.

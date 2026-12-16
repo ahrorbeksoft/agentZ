@@ -47,6 +47,7 @@ pub mod launcher {
             client_kind: ClientKind::Cli,
             bare: false,
             machine: agentz_client::hostname(),
+            compress: false,
         };
         write_message(&mut writer, &hello).await.ok()?;
         let welcome: ServerWelcome = read_message(&mut reader).await.ok()??;

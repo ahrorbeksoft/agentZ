@@ -43,6 +43,11 @@ pub struct ClientHello {
     /// The hostname of the machine the client runs on, which `agentz-server status` lists.
     #[serde(default)]
     pub machine: Option<String>,
+    /// Every frame after the welcome, both ways, is compressed
+    /// ([`crate::framing::compression`]): asked for over a network or SSH, not on this
+    /// machine's socket. A bare connection never is.
+    #[serde(default)]
+    pub compress: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

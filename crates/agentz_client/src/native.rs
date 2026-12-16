@@ -4,16 +4,20 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentz_protocol::network::NetworkWelcome;
 use agentz_protocol::{
-    ClientHello, ClientKind, ClientMessage, PROTOCOL_VERSION, ServerMessage, ServerWelcome,
-    read_message, write_message,
+    ClientHello, ClientKind, ClientMessage, MessageReader, MessageWriter, PROTOCOL_VERSION,
+    ServerMessage, ServerWelcome, read_message,
 };
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
-use crate::{Connection, Events, LOCAL_WELCOME_TIMEOUT, Parts, check_welcome};
+use crate::{
+    Connection, Events, Handshake, LOCAL_WELCOME_TIMEOUT, Parts, Pipeline, Started, admitted,
+    check_welcome,
+};
 
 impl Connection {
     /// Says hello over the stream and, if the server accepts within `welcome_timeout`, starts
@@ -25,26 +29,78 @@ impl Connection {
         client_version: String,
         welcome_timeout: Duration,
     ) -> Result<(Self, Events)> {
+        let started = Self::start(
+            runtime,
+            stream,
+            Handshake::new(client_kind, client_version, welcome_timeout),
+        )
+        .await?;
+        Ok((started.connection, started.events))
+    }
+
+    /// Sends the handshake's flight at once (the device's hello, the protocol's, the first
+    /// requests) and, once the server welcomes it within the handshake's timeout, starts
+    /// reading and writing on the runtime.
+    pub async fn start(
+        runtime: &tokio::runtime::Handle,
+        stream: impl AsyncRead + AsyncWrite + Send + 'static,
+        handshake: Handshake,
+    ) -> Result<Started> {
         let (mut reader, mut writer) = tokio::io::split(stream);
+        let pipeline = Pipeline::new();
+        let (first_messages, first_responses) = pipeline.first(handshake.first_requests);
         let hello = ClientHello {
             protocol_version: PROTOCOL_VERSION,
-            client_version,
-            client_kind,
+            client_version: handshake.client_version,
+            client_kind: handshake.client_kind,
             bare: false,
             machine: hostname(),
+            compress: handshake.compress,
         };
-        let welcome = runtime
+        // The hellos are plain; what follows the welcome is compressed when asked.
+        let mut flight = Vec::new();
+        if let Some(device) = &handshake.device {
+            flight.extend(MessageWriter::Plain.frames(device)?);
+        }
+        flight.extend(MessageWriter::Plain.frames(&hello)?);
+        let mut message_writer = MessageWriter::new(handshake.compress);
+        for message in &first_messages {
+            flight.extend(message_writer.frames(message)?);
+        }
+        let says_who = handshake.device.is_some();
+        let welcome_timeout = handshake.welcome_timeout;
+        let answered = runtime
             .spawn(async move {
-                let handshake = async {
-                    write_message(&mut writer, &hello).await?;
-                    let welcome: ServerWelcome = read_message(&mut reader)
-                        .await?
-                        .context("the server closed the connection")?;
-                    anyhow::Ok(welcome)
+                let exchange = async {
+                    let write = async {
+                        writer.write_all(&flight).await?;
+                        writer.flush().await?;
+                        anyhow::Ok(())
+                    };
+                    let read = async {
+                        let device = if says_who {
+                            let welcome: NetworkWelcome = read_message(&mut reader)
+                                .await?
+                                .context("the server closed the connection")?;
+                            Some(admitted(welcome)?)
+                        } else {
+                            None
+                        };
+                        let welcome: ServerWelcome = read_message(&mut reader)
+                            .await?
+                            .context("the server closed the connection")?;
+                        anyhow::Ok((device, welcome))
+                    };
+                    // A refusal may come while the flight is still being written; it's what
+                    // the device is told, not the write's failure.
+                    let (written, read) = futures::join!(write, read);
+                    let answer = read?;
+                    written?;
+                    anyhow::Ok(answer)
                 };
                 // The whole answer, not each read: a server that sends part of it and stalls
                 // would otherwise hold the connection forever.
-                let welcome = tokio::time::timeout(welcome_timeout, handshake)
+                let answer = tokio::time::timeout(welcome_timeout, exchange)
                     .await
                     .map_err(|_| {
                         anyhow!(
@@ -52,26 +108,32 @@ impl Connection {
                             welcome_timeout.as_secs()
                         )
                     })??;
-                anyhow::Ok((welcome, reader, writer))
+                anyhow::Ok((answer, reader, writer))
             })
             .await
             .context("the connection task ended")?;
-        let (welcome, mut reader, mut writer) = welcome?;
+        let ((device, welcome), mut reader, mut writer) = answered?;
         check_welcome(&welcome)?;
 
         let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ClientMessage>();
         let (incoming, incoming_receiver) = mpsc::unbounded();
         let writing = runtime.spawn(async move {
             while let Some(message) = outgoing_messages.next().await {
-                if let Err(error) = write_message(&mut writer, &message).await {
+                if let Err(error) = message_writer.write(&mut writer, &message).await {
                     log::warn!("failed to write to the server: {error:#}");
                     break;
                 }
             }
         });
+        let activity = pipeline.activity.clone();
+        let mut message_reader = MessageReader::new(handshake.compress);
         let reading = runtime.spawn(async move {
+            let mut on_frame = move || activity.touch();
             loop {
-                let message = match read_message::<ServerMessage>(&mut reader).await {
+                let message = match message_reader
+                    .read::<ServerMessage>(&mut reader, &mut on_frame)
+                    .await
+                {
                     Ok(Some(message)) => message.into(),
                     Ok(None) => break,
                     Err(error) => {
@@ -85,14 +147,21 @@ impl Connection {
             }
         });
 
-        Ok(Self::from_parts(
+        let (connection, events) = Self::from_parts(
             Parts {
                 welcome,
                 outgoing,
                 incoming: incoming_receiver,
+                pipeline,
             },
             Arc::new([writing.abort_handle(), reading.abort_handle()]),
-        ))
+        );
+        Ok(Started {
+            connection,
+            events,
+            first_responses,
+            device,
+        })
     }
 }
 

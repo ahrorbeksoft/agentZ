@@ -17,6 +17,8 @@ pub struct Connected {
     /// The server was already running from an older binary than the one installed now. It
     /// keeps running until someone stops it, since stopping it stops its agents.
     pub is_outdated: bool,
+    /// The first requests' answers, in order.
+    pub first_responses: Vec<crate::ResponseFuture>,
 }
 
 /// How much of the server ssh has taken while installing it on a machine.
@@ -45,12 +47,38 @@ pub async fn connect<ServerBinary>(
 where
     ServerBinary: Future<Output = Result<PathBuf>>,
 {
+    connect_with(
+        ssh,
+        version,
+        server_binary,
+        client_kind,
+        on_upload_progress,
+        Vec::new(),
+    )
+    .await
+}
+
+/// [`connect`], sending `first_requests` with the hello. Frames stay plain: ssh runs with
+/// `-C` (for the server's upload too), a zlib stream across every message already, which
+/// frames deflated here would only cost a second pass over.
+pub async fn connect_with<ServerBinary>(
+    ssh: &Ssh,
+    version: &str,
+    server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
+    client_kind: ClientKind,
+    on_upload_progress: impl Fn(UploadProgress) + Send + Sync,
+    first_requests: Vec<agentz_protocol::Request>,
+) -> Result<Connected, SshError>
+where
+    ServerBinary: Future<Output = Result<PathBuf>>,
+{
     connect_inner(
         ssh,
         version,
         server_binary,
         client_kind,
         &on_upload_progress,
+        first_requests,
     )
     .await
     .map_err(|error| SshError::classify(ssh.terminal_command(), &error))
@@ -62,18 +90,30 @@ async fn connect_inner<ServerBinary>(
     server_binary: impl FnOnce(RemotePlatform) -> ServerBinary,
     client_kind: ClientKind,
     on_upload_progress: &(dyn Fn(UploadProgress) + Send + Sync),
+    first_requests: Vec<agentz_protocol::Request>,
 ) -> Result<Connected>
 where
     ServerBinary: Future<Output = Result<PathBuf>>,
 {
     let hash = install_inner(ssh, version, server_binary, on_upload_progress).await?;
     let stream = ssh.proxy().await?;
-    let (connection, events) = Connection::new(
+    let crate::Started {
+        connection,
+        events,
+        first_responses,
+        ..
+    } = Connection::start(
         &tokio::runtime::Handle::current(),
         stream,
-        client_kind,
-        version.to_string(),
-        crate::REMOTE_WELCOME_TIMEOUT,
+        crate::Handshake {
+            compress: false,
+            first_requests,
+            ..crate::Handshake::new(
+                client_kind,
+                version.to_string(),
+                crate::REMOTE_WELCOME_TIMEOUT,
+            )
+        },
     )
     .await?;
     let is_outdated = connection.welcome().build.as_deref() != Some(hash.as_str());
@@ -88,6 +128,7 @@ where
         connection,
         events,
         is_outdated,
+        first_responses,
     })
 }
 

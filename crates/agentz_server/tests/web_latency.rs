@@ -14,8 +14,10 @@
 //! It starts the real `agentz-server` on a scratch data directory with Browsers on, the mock
 //! agent on an account, seeds a project with threads and one long thread, and pairs a
 //! browser. Then, for each scenario, it connects as the browser does (a WebSocket at
-//! `/connect` with agent.1lc.uz's origin and Cloudflare's `cf-ray`, the device's token, the
-//! handshake, one JSON message per text frame) through a TCP proxy that delays each chunk
+//! `/connect` with agent.1lc.uz's origin and Cloudflare's `cf-ray`; the server says who it is
+//! as it opens, then the device's token, the handshake and the first requests go in one
+//! flight, and frames after the welcome are compressed, binary messages) through a TCP proxy
+//! that delays each chunk
 //! one way, and paces it to a bandwidth cap, and prints each phase's time, the round trips
 //! the client waited on, and the messages and bytes each way, raw and compressed.
 //!
@@ -37,8 +39,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::compression::{Compressor, Decompressor};
 use agentz_protocol::network::{
-    DeviceKind, NetworkHello, NetworkRequest, NetworkWelcome, WEB_APP_ORIGIN,
+    DeviceKind, IDENTITY_FIRST_QUERY, NetworkHello, NetworkRequest, NetworkWelcome, WEB_APP_ORIGIN,
 };
 use agentz_protocol::thread::{ConnectionStatus, ThreadView};
 use agentz_protocol::{
@@ -225,7 +228,7 @@ impl Server {
         })
         .await??;
         let port: u16 = address.rsplit(':').next().context("a port")?.parse()?;
-        let (mut socket, _) = open_socket(&format!("127.0.0.1:{port}")).await?;
+        let (mut socket, _) = open_socket(&format!("127.0.0.1:{port}"), "").await?;
         let hello = NetworkHello::Pair {
             code,
             name: "Chrome on macOS".into(),
@@ -421,14 +424,14 @@ async fn wait_for(
 
 type Socket = async_tungstenite::WebSocketStream<async_tungstenite::tokio::TokioAdapter<TcpStream>>;
 
-/// A WebSocket to `/connect` as agent.1lc.uz's page opens it, through Cloud Relay (which adds
-/// `cf-ray`): the time to connect, and the time to upgrade.
-async fn open_socket(address: &str) -> Result<(Socket, [Duration; 2])> {
+/// A WebSocket to `/connect` (with `query`) as agent.1lc.uz's page opens it, through Cloud
+/// Relay (which adds `cf-ray`): the time to connect, and the time to upgrade.
+async fn open_socket(address: &str, query: &str) -> Result<(Socket, [Duration; 2])> {
     let started = Instant::now();
     let tcp = TcpStream::connect(address).await?;
     tcp.set_nodelay(true)?;
     let connected = started.elapsed();
-    let mut request = format!("ws://{address}/connect").into_client_request()?;
+    let mut request = format!("ws://{address}/connect{query}").into_client_request()?;
     request
         .headers_mut()
         .insert("Origin", HeaderValue::from_static(WEB_APP_ORIGIN));
@@ -440,10 +443,17 @@ async fn open_socket(address: &str) -> Result<(Socket, [Duration; 2])> {
 }
 
 async fn next_text(socket: &mut Socket) -> Result<Option<String>> {
+    Ok(next_body(socket)
+        .await?
+        .map(String::from_utf8)
+        .transpose()?)
+}
+
+async fn next_body(socket: &mut Socket) -> Result<Option<Vec<u8>>> {
     while let Some(message) = socket.next().await {
         match message? {
-            Message::Text(text) => return Ok(Some(text.to_string())),
-            Message::Binary(bytes) => return Ok(Some(String::from_utf8(bytes.to_vec())?)),
+            Message::Text(text) => return Ok(Some(text.as_bytes().to_vec())),
+            Message::Binary(bytes) => return Ok(Some(bytes.to_vec())),
             Message::Close(_) => return Ok(None),
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
         }
@@ -570,12 +580,15 @@ fn kind_of(value: &Value) -> String {
     variant(value)
 }
 
-/// A browser's connection that records every message it sends and receives.
+/// A browser's connection that records every message it sends and receives, as JSON; once
+/// welcomed, what goes on the wire is compressed.
 struct WebClient {
     socket: Socket,
     records: Vec<Record>,
     phase: usize,
     next_id: u64,
+    compressor: Option<Compressor>,
+    decompressor: Option<Decompressor>,
 }
 
 impl WebClient {
@@ -606,15 +619,32 @@ impl WebClient {
         let text = serde_json::to_string(&message)?;
         let kind = kind_of(&serde_json::from_str(&text)?);
         self.record(Direction::Up, kind, &text);
-        self.socket.send(Message::Text(text.into())).await?;
+        match &mut self.compressor {
+            Some(compressor) => {
+                for body in compressor.encode(text.as_bytes())? {
+                    self.socket.send(Message::binary(body)).await?;
+                }
+            }
+            None => self.socket.send(Message::Text(text.into())).await?,
+        }
         Ok(id)
     }
 
     /// The next message, recorded, with its JSON.
     async fn receive_raw(&mut self) -> Result<(String, Value)> {
-        let text = next_text(&mut self.socket)
-            .await?
-            .context("the server closed the connection")?;
+        let text = loop {
+            let body = next_body(&mut self.socket)
+                .await?
+                .context("the server closed the connection")?;
+            match &mut self.decompressor {
+                Some(decompressor) => {
+                    if let Some(json) = decompressor.decode(&body)? {
+                        break String::from_utf8(json)?;
+                    }
+                }
+                None => break String::from_utf8(body)?,
+            }
+        };
         let value: Value = serde_json::from_str(&text)?;
         let kind = kind_of(&value);
         self.record(Direction::Down, kind, &text);
@@ -720,12 +750,15 @@ async fn run_scenario(
     // at once (`ServerClient::connected`, `learn_routes`, the route's first ping), until the
     // session snapshot that the sidebar shows.
     let mut phase = begin("connect", &wire);
-    let (socket, [connected, upgraded]) = open_socket(&format!("127.0.0.1:{port}")).await?;
+    let query = format!("?{IDENTITY_FIRST_QUERY}");
+    let (socket, [connected, upgraded]) = open_socket(&format!("127.0.0.1:{port}"), &query).await?;
     let mut client = WebClient {
         socket,
         records: Vec::new(),
         phase: 0,
         next_id: 0,
+        compressor: None,
+        decompressor: None,
     };
     let simulates_tcp = listen_port != 0;
     phase.round_trips += 2;
@@ -736,8 +769,36 @@ async fn run_scenario(
     phase
         .milestones
         .push(("WebSocket upgrade".into(), connected + upgraded));
+    // The server says who it is as the socket opens, in the upgrade's round trip.
+    let (identity, _) = client.receive_raw().await?;
+    match serde_json::from_str(&identity)? {
+        NetworkWelcome::Server(_) => {}
+        other => bail!("the server didn't say who it is: {other:?}"),
+    }
+    phase
+        .milestones
+        .push(("identity".into(), phase.started.elapsed()));
+    // One flight: the token, the handshake, the session and the thread the address names.
     client
         .send("NetworkHello::Token", &NetworkHello::Token(token.into()))
+        .await?;
+    client
+        .send(
+            "ClientHello",
+            &ClientHello {
+                protocol_version: PROTOCOL_VERSION,
+                client_version: VERSION.into(),
+                client_kind: ClientKind::App,
+                bare: false,
+                machine: None,
+                compress: true,
+            },
+        )
+        .await?;
+    client.compressor = Some(Compressor::new());
+    let session_id = client.request(Request::SubscribeSession).await?;
+    let thread_id = client
+        .request(Request::SubscribeThread(seeded.connection))
         .await?;
     let (welcome, _) = client.receive_raw().await?;
     match serde_json::from_str(&welcome)? {
@@ -748,32 +809,20 @@ async fn run_scenario(
     phase
         .milestones
         .push(("NetworkWelcome".into(), phase.started.elapsed()));
-    client
-        .send(
-            "ClientHello",
-            &ClientHello {
-                protocol_version: PROTOCOL_VERSION,
-                client_version: VERSION.into(),
-                client_kind: ClientKind::App,
-                bare: false,
-                machine: None,
-            },
-        )
-        .await?;
     let (welcome, _) = client.receive_raw().await?;
     let _: ServerWelcome = serde_json::from_str(&welcome)?;
-    phase.round_trips += 1;
+    client.decompressor = Some(Decompressor::new());
     phase
         .milestones
         .push(("ServerWelcome".into(), phase.started.elapsed()));
-    let session_id = client.request(Request::SubscribeSession).await?;
+    // What the app asks once welcomed: its routes and Cloud Relay's status, a round trip.
     let status_id = client
         .request(Request::Network(NetworkRequest::Status))
         .await?;
     let ping_id = client.request(Request::Ping).await?;
     let mut answered = BTreeMap::new();
     let mut session = None;
-    while answered.len() < 3 {
+    while answered.len() < 4 {
         let (message, value) = client.receive().await?;
         if let ServerMessage::Response { id, .. } = message {
             let name = match id {
@@ -781,6 +830,7 @@ async fn run_scenario(
                     session = value.pointer("/Response/result/Ok/Session").cloned();
                     "Session (sidebar usable)"
                 }
+                id if id == thread_id => "Thread from the address",
                 id if id == status_id => "Network status",
                 id if id == ping_id => "Ping",
                 _ => continue,
@@ -791,7 +841,6 @@ async fn run_scenario(
                 .push((name.into(), phase.started.elapsed()));
         }
     }
-    phase.round_trips += 1;
     phases.push(end(phase, &wire));
 
     // The thread list again on a live connection: the sidebar's snapshot alone.

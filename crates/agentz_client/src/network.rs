@@ -1,7 +1,9 @@
 //! Connecting to a server's network listener (design/network-access): TLS that trusts the
 //! server's own certificate by its pinned SHA-256 rather than a certificate authority, then
 //! the device's hello ([`NetworkHello`]) before the ordinary handshake. Pairing learns the
-//! fingerprint as it connects; later connections check it.
+//! fingerprint as it connects; later connections check it. The pinned certificate is the
+//! machine's own key, so the device's hello, the protocol's and the first requests go in one
+//! flight, compressed after the welcome.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +12,7 @@ use agentz_protocol::account_sync::{SyncPull, SyncedLogin};
 use agentz_protocol::network::{
     DeviceId, DeviceKind, NetworkHello, NetworkWelcome, ServerIdentity,
 };
-use agentz_protocol::{ClientKind, read_message, write_message};
+use agentz_protocol::{ClientKind, Request, read_message, write_message};
 use anyhow::{Context as _, Result, anyhow, bail};
 use parking_lot::Mutex;
 use rustls::DigitallySignedStruct;
@@ -21,7 +23,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-use crate::{Connection, Events};
+use crate::{Connection, Events, Handshake, ResponseFuture, Started};
 
 /// How long connecting and the TLS handshake may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,6 +39,45 @@ pub struct NetworkConnection {
     pub token: Option<String>,
     /// The server's certificate's fingerprint, to pin from now on.
     pub fingerprint: String,
+    /// The first requests' answers, in order.
+    pub first_responses: Vec<ResponseFuture>,
+}
+
+/// Says `hello`, the protocol's hello and `first_requests` at once over `stream`.
+async fn start_as_device(
+    runtime: &tokio::runtime::Handle,
+    stream: impl AsyncRead + AsyncWrite + Send + 'static,
+    hello: NetworkHello,
+    client_kind: ClientKind,
+    client_version: String,
+    first_requests: Vec<Request>,
+    fingerprint: String,
+) -> Result<NetworkConnection> {
+    let Started {
+        connection,
+        events,
+        first_responses,
+        device,
+    } = Connection::start(
+        runtime,
+        stream,
+        Handshake {
+            device: Some(hello),
+            compress: true,
+            first_requests,
+            ..Handshake::new(client_kind, client_version, crate::REMOTE_WELCOME_TIMEOUT)
+        },
+    )
+    .await?;
+    let (device, token) = device.context("the server didn't let the device in")?;
+    Ok(NetworkConnection {
+        connection,
+        events,
+        device,
+        token,
+        fingerprint,
+        first_responses,
+    })
 }
 
 /// Connects to `address` (`host:port`) over TLS, checking the server's certificate against
@@ -50,23 +91,17 @@ pub async fn connect(
     client_kind: ClientKind,
     client_version: String,
 ) -> Result<NetworkConnection> {
-    let (mut stream, fingerprint) = connect_tls(address, fingerprint).await?;
-    let (device, token) = say_hello(&mut stream, &hello).await?;
-    let (connection, events) = Connection::new(
+    let (stream, fingerprint) = connect_tls(address, fingerprint).await?;
+    start_as_device(
         runtime,
         stream,
+        hello,
         client_kind,
         client_version,
-        crate::REMOTE_WELCOME_TIMEOUT,
-    )
-    .await?;
-    Ok(NetworkConnection {
-        connection,
-        events,
-        device,
-        token,
+        Vec::new(),
         fingerprint,
-    })
+    )
+    .await
 }
 
 /// How a device that paired before is let in on a route.
@@ -81,8 +116,11 @@ pub enum Credential {
 }
 
 /// Connects over a network route to the machine `machine_id`, whose certificate is
-/// `fingerprint`: the server's machine id is checked before the credential is sent, since a
-/// route is only a hint (t3code), and another server may answer at that address.
+/// `fingerprint`, sending `first_requests` with the hellos. A route is only a hint (t3code),
+/// and another server may answer at that address: the pinned certificate is what keeps the
+/// credential from any server but the machine's, checked in the TLS handshake before anything
+/// is sent, and its welcome's machine id is checked too.
+#[allow(clippy::too_many_arguments)]
 pub async fn connect_route(
     runtime: &tokio::runtime::Handle,
     address: &str,
@@ -91,12 +129,9 @@ pub async fn connect_route(
     credential: Credential,
     client_kind: ClientKind,
     client_version: String,
+    first_requests: Vec<Request>,
 ) -> Result<NetworkConnection> {
-    let (mut stream, fingerprint) = connect_tls(address, Some(fingerprint)).await?;
-    let identity = identify(&mut stream).await?;
-    if identity.machine_id != machine_id {
-        bail!("{address} is another machine's server ({})", identity.name);
-    }
+    let (stream, fingerprint) = connect_tls(address, Some(fingerprint)).await?;
     let hello = match credential {
         Credential::Token(token) => NetworkHello::Token(token),
         Credential::Tailnet { name } => NetworkHello::Tailnet {
@@ -104,22 +139,25 @@ pub async fn connect_route(
             kind: DeviceKind::App,
         },
     };
-    let (device, token) = say_hello(&mut stream, &hello).await?;
-    let (connection, events) = Connection::new(
+    let connected = start_as_device(
         runtime,
         stream,
+        hello,
         client_kind,
         client_version,
-        crate::REMOTE_WELCOME_TIMEOUT,
+        first_requests,
+        fingerprint,
     )
     .await?;
-    Ok(NetworkConnection {
-        connection,
-        events,
-        device,
-        token,
-        fingerprint,
-    })
+    let welcome = &connected.connection.welcome().machine;
+    if welcome.id != machine_id {
+        connected.connection.close();
+        bail!(
+            "{address} is another machine's server ({})",
+            welcome.hostname
+        );
+    }
+    Ok(connected)
 }
 
 /// [`connect_route`] for the bare protocol, which updates a server whatever protocol it

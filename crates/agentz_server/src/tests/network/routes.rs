@@ -63,6 +63,7 @@ async fn connect_with(
         Credential::Token(token.to_string()),
         ClientKind::App,
         "0.0.0-test".into(),
+        Vec::new(),
     )
     .await
 }

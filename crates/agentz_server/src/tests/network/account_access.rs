@@ -62,6 +62,7 @@ async fn handshake(socket: &mut Socket) {
             client_kind: ClientKind::App,
             bare: false,
             machine: None,
+            compress: false,
         },
     )
     .await;

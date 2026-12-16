@@ -15,7 +15,7 @@ use std::time::Duration;
 use agentz_protocol::network::{DeviceId, DeviceRoute, NetworkHello, NetworkWelcome};
 use agentz_protocol::{read_message, write_message};
 use anyhow::{Context as _, Result, bail};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::{Network, pages_proxy, websocket};
@@ -219,8 +219,27 @@ async fn framed(
         }
         Err(reason) => {
             write_message(&mut stream, &NetworkWelcome::Refused(reason.clone())).await?;
+            drain(stream).await;
             bail!("refused: {reason}")
         }
+    }
+}
+
+/// Ends a refused device's connection, reading what it sent behind its hello (its first
+/// requests) until it closes too: closing with that unread would reset the connection, and
+/// the refusal could be lost with it.
+async fn drain(mut stream: impl AsyncRead + AsyncWrite + Unpin) {
+    if let Err(error) = stream.shutdown().await {
+        log::debug!("ending a refused device's connection: {error}");
+        return;
+    }
+    let drained = tokio::time::timeout(
+        websocket::DRAIN_TIMEOUT,
+        tokio::io::copy(&mut stream, &mut tokio::io::sink()),
+    )
+    .await;
+    if drained.is_err() {
+        log::debug!("a refused device kept its connection open");
     }
 }
 

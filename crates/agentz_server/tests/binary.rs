@@ -76,6 +76,7 @@ fn starts_proxies_and_stops() {
             client_kind: ClientKind::App,
             bare: false,
             machine: None,
+            compress: false,
         }))
         .expect("hello");
     let mut stdout = proxy.stdout.take().expect("stdout");

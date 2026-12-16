@@ -16,7 +16,7 @@ use agentz_protocol::artifacts::Artifact;
 use agentz_protocol::{Event, Request, Response};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
-use futures::future::{Fuse, FusedFuture as _, LocalBoxFuture};
+use futures::future::{Fuse, FusedFuture as _};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{AsyncApp, Context, WeakEntity};
 use web_time::Instant;
@@ -25,13 +25,15 @@ use util::ResultExt as _;
 
 use crate::agent_icons::AgentIconStore;
 
+use super::first_flight::{FirstAnswers, FirstRequests};
+use super::liveness::{CHECK_INTERVAL, Liveness, Verdict};
 use super::relay_access;
 #[cfg(target_family = "wasm")]
 use super::web::{Connector, InstallOver};
 use super::{
-    ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, PING_TIMEOUT,
-    REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
-    ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    ATTENTION_RETRY_DELAY, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, REMOTE_MAX_RETRY_DELAY,
+    REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient, ServerClientEvent,
+    Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
 };
 #[cfg(not(target_family = "wasm"))]
 use native::{Connector, InstallOver};
@@ -104,6 +106,7 @@ impl ServerClient {
         let changed = self.connection.is_some() || self.status != status || uploading;
         self.connection = None;
         self.check_connection = None;
+        self.drop_prefetched();
         self.status = status;
         self.queued_session_events = None;
         self.session_loaded = false;
@@ -268,6 +271,9 @@ impl ServerClient {
                 cx.emit(ServerClientEvent::ShowThread { machine, thread_id })
             }
             Event::Thread { connection, update } => {
+                let Some(update) = self.keep_prefetched_update(connection, update) else {
+                    return;
+                };
                 if let Some(thread) = self.threads.get(&connection).and_then(|t| t.upgrade()) {
                     thread.update(cx, |thread, cx| thread.apply_update(update, cx));
                 }
@@ -307,20 +313,6 @@ impl ServerClient {
     }
 }
 
-/// A ping that's answered within [`PING_TIMEOUT`], or not.
-fn ping_within(connection: &Connection, cx: &mut AsyncApp) -> Fuse<LocalBoxFuture<'static, bool>> {
-    let answer = connection.request(Request::Ping);
-    let timeout = cx.background_executor().timer(PING_TIMEOUT);
-    async move {
-        futures::select_biased! {
-            answer = answer.fuse() => answer.is_ok(),
-            _ = timeout.fuse() => false,
-        }
-    }
-    .boxed_local()
-    .fuse()
-}
-
 /// How often, while connected, the round trip is measured and the routes above the one in
 /// use are tried (t3code moves back up as a route answers).
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
@@ -334,6 +326,8 @@ pub(super) struct Connected {
     /// On a network route of a machine with SSH: where its server is installed, as SSH
     /// connecting would, which then tells whether the one running is outdated.
     pub(super) install_over: Option<InstallOver>,
+    /// The answers to what was asked as it opened.
+    pub(super) first: FirstAnswers,
 }
 
 /// What one route did when tried while connected.
@@ -350,10 +344,6 @@ pub(super) struct Probe {
     /// A higher route that connected, to move to.
     pub(super) moved: Option<Connected>,
 }
-
-/// How often the route in use is pinged, so one that stalls is left within ten seconds
-/// (`design/connections`, topic 5 A; herdr's health check).
-const HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) async fn maintain_connection(
     this: WeakEntity<ServerClient>,
@@ -403,18 +393,22 @@ pub(super) async fn maintain_connection(
                 is_outdated,
                 route,
                 install_over,
+                first,
             }) => {
                 let connected_at = Instant::now();
-                // A copy of the registry from before goes by its hash, and comes again only
-                // if it changed.
-                let registry_hash = this
-                    .read_with(cx, |this, cx| this.registry.read(cx).known_hash())
-                    .ok()
-                    .flatten();
-                let session = connection.request(match registry_hash {
-                    Some(registry_hash) => Request::ResubscribeSession { registry_hash },
-                    None => Request::SubscribeSession,
-                });
+                let FirstAnswers { session, threads } = first;
+                let session = match session {
+                    Some(session) => session,
+                    None => {
+                        let registry_hash = this
+                            .read_with(cx, |this, cx| this.registry.read(cx).known_hash())
+                            .ok()
+                            .flatten();
+                        connection
+                            .request(FirstRequests::session_request(registry_hash))
+                            .boxed()
+                    }
+                };
                 let (check_connection, mut check_requests) = mpsc::unbounded();
                 if this
                     .update(cx, |this, cx| {
@@ -427,7 +421,9 @@ pub(super) async fn maintain_connection(
                             let text = this.connected_over_text(&route);
                             this.note_route_change(text, cx);
                         }
-                        this.connected(connection.clone(), is_outdated, cx)
+                        this.connected(connection.clone(), is_outdated, cx);
+                        this.keep_prefetched(threads, cx);
+                        this.remember_route(&route, cx);
                     })
                     .is_err()
                 {
@@ -444,11 +440,11 @@ pub(super) async fn maintain_connection(
                 if let Some(install_over) = install_over {
                     connector.install_over(&this, install_over, &connection, upload_progress, cx);
                 }
-                let mut ping: Fuse<LocalBoxFuture<'static, bool>> = Fuse::terminated();
+                let mut liveness = Liveness::new(route.kind);
                 // The first measures the round trip at once.
                 let mut probing = connector.probe(&this, &connection, &route, false, cx);
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
-                let mut health_timer = cx.background_executor().timer(HEALTH_INTERVAL).fuse();
+                let mut health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
                 // Over Cloud Relay the account's access lasts minutes: it's renewed while
                 // connected, and the server closes the connection once it isn't.
                 let mut renew_timer = if route.kind == RouteKind::Relay {
@@ -473,9 +469,15 @@ pub(super) async fn maintain_connection(
                             }
                         }
                         _ = health_timer => {
-                            health_timer = cx.background_executor().timer(HEALTH_INTERVAL).fuse();
-                            if ping.is_terminated() {
-                                ping = ping_within(&connection, cx);
+                            health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
+                            // Any frame shows it's alive; a ping goes only after a quiet spell.
+                            match liveness.check(connection.since_last_frame(), Instant::now()) {
+                                Verdict::Fine => {}
+                                Verdict::Ping => drop(connection.request(Request::Ping)),
+                                Verdict::Dead => {
+                                    connection.close();
+                                    break "agentz-server stopped answering";
+                                }
                             }
                         }
                         _ = renew_timer => {
@@ -493,12 +495,8 @@ pub(super) async fn maintain_connection(
                             .detach();
                         }
                         _ = check_requests.next() => {
-                            ping = ping_within(&connection, cx);
-                        }
-                        answered = ping => {
-                            if !answered {
-                                connection.close();
-                                break "agentz-server stopped answering";
+                            if liveness.ping_now(Instant::now()) {
+                                drop(connection.request(Request::Ping));
                             }
                         }
                         full = probe_requests.next() => {

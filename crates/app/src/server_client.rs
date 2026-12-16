@@ -49,6 +49,9 @@ mod agent_behavior;
 #[cfg(not(target_family = "wasm"))]
 mod bare_update;
 mod connection;
+mod first_flight;
+mod last_route;
+mod liveness;
 mod machine_load;
 pub(crate) mod network;
 mod relay_access;
@@ -281,6 +284,8 @@ pub struct ServerClient {
     watches_storage_sent: bool,
     /// The machine's network access, for Settings › Sharing.
     network: network::NetworkState,
+    /// The threads the connection subscribed to as it opened, until they take their answers.
+    prefetched: first_flight::Prefetched,
     /// The ways the machine is reached, and how each did when last tried.
     routes: routes::RouteState,
     #[cfg(test)]
@@ -373,6 +378,7 @@ impl ServerClient {
                 watches_storage: false,
                 watches_storage_sent: false,
                 network: Default::default(),
+                prefetched: Default::default(),
                 routes: Default::default(),
                 #[cfg(test)]
                 sent_for_test: Default::default(),

@@ -21,6 +21,7 @@ use http_client::HttpClient;
 use ui::SharedString;
 use util::ResultExt as _;
 
+use super::super::first_flight::FirstRequests;
 use super::super::network::{keep_token, load_tokens};
 use super::super::routes::{ConnectionPlan, RouteFailure};
 use super::super::server_binary::{remote_server_binary, server_binary};
@@ -98,8 +99,13 @@ impl Connector {
         upload_progress: &mpsc::UnboundedSender<UploadProgress>,
         cx: &mut AsyncApp,
     ) -> Option<Result<Connected, MachineStatus>> {
-        let plan = this
-            .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
+        let (plan, first) = this
+            .update(cx, |this, cx| {
+                (
+                    this.plan_for_attempt().with_relay_access(cx),
+                    this.first_requests(cx),
+                )
+            })
             .ok()?;
         let routes = plan.routes.clone();
         let http_client = self.http_client.clone();
@@ -108,14 +114,20 @@ impl Connector {
             .runtime
             .spawn(async move {
                 let plan = with_token(plan);
-                agentz_client::routes::connect_first(&plan.routes, |_, route| {
-                    connect_route(
-                        plan.clone(),
-                        route.clone(),
-                        http_client.clone(),
-                        upload_progress.clone(),
-                    )
-                })
+                agentz_client::routes::connect_first(
+                    &plan.routes,
+                    plan.first,
+                    |_, route| {
+                        connect_route(
+                            plan.clone(),
+                            route.clone(),
+                            http_client.clone(),
+                            upload_progress.clone(),
+                            first.clone(),
+                        )
+                    },
+                    tokio::time::sleep,
+                )
                 .await
             })
             .await;
@@ -223,38 +235,43 @@ fn failure_status(error: Option<&anyhow::Error>) -> MachineStatus {
     }
 }
 
-/// Connects over one route. Call it on the runtime.
+/// Connects over one route, asking for `first` as it opens. Call it on the runtime.
 async fn connect_route(
     plan: ConnectionPlan,
     route: Route,
     http_client: Arc<dyn HttpClient>,
     upload_progress: mpsc::UnboundedSender<UploadProgress>,
+    first: FirstRequests,
 ) -> Result<Connected> {
     let runtime = tokio::runtime::Handle::current();
+    let first_requests = first.requests();
     match route.kind {
         RouteKind::Local => {
-            let (connection, events) = connect_local(&runtime).await.map_err(|error| {
-                anyhow::Error::new(SshError {
-                    message: format!("{error:#}"),
-                    needs_attention: false,
-                    hint: None,
-                    protocol_mismatch: error
-                        .downcast_ref::<agentz_client::ProtocolMismatch>()
-                        .cloned(),
-                })
-            })?;
-            let is_outdated = local_server_is_outdated(&connection);
+            let started = connect_local(&runtime, first_requests)
+                .await
+                .map_err(|error| {
+                    anyhow::Error::new(SshError {
+                        message: format!("{error:#}"),
+                        needs_attention: false,
+                        hint: None,
+                        protocol_mismatch: error
+                            .downcast_ref::<agentz_client::ProtocolMismatch>()
+                            .cloned(),
+                    })
+                })?;
+            let is_outdated = local_server_is_outdated(&started.connection);
             Ok(Connected {
-                connection,
-                events,
+                connection: started.connection,
+                events: started.events,
                 is_outdated,
                 route,
                 install_over: None,
+                first: first.answers(started.first_responses),
             })
         }
         RouteKind::Ssh => {
             let ssh = Ssh::new(&route.address)?;
-            let connected = agentz_client::ssh::connect(
+            let connected = agentz_client::ssh::connect_with(
                 &ssh,
                 VERSION,
                 move |platform| remote_server_binary(http_client, platform),
@@ -262,6 +279,7 @@ async fn connect_route(
                 move |update| {
                     upload_progress.unbounded_send(update).ok();
                 },
+                first_requests,
             )
             .await
             .map_err(anyhow::Error::new)?;
@@ -271,13 +289,14 @@ async fn connect_route(
                 is_outdated: connected.is_outdated,
                 route,
                 install_over: None,
+                first: first.answers(connected.first_responses),
             })
         }
         RouteKind::ThisNetwork | RouteKind::Tailscale | RouteKind::Relay => {
             let connected = if route.is_websocket() {
-                connect_relay(&runtime, &plan, &route).await?
+                connect_relay(&runtime, &plan, &route, first_requests).await?
             } else {
-                connect_network(&runtime, &plan, &route).await?
+                connect_network(&runtime, &plan, &route, first_requests).await?
             };
             let install_over = plan
                 .routes
@@ -291,6 +310,7 @@ async fn connect_route(
                 is_outdated: false,
                 route,
                 install_over,
+                first: first.answers(connected.first_responses),
             })
         }
     }
@@ -303,6 +323,7 @@ async fn connect_relay(
     runtime: &tokio::runtime::Handle,
     plan: &ConnectionPlan,
     route: &Route,
+    first_requests: Vec<Request>,
 ) -> Result<agentz_client::network::NetworkConnection> {
     let machine_id = plan
         .machine_id
@@ -312,14 +333,14 @@ async fn connect_relay(
     if route.kind != RouteKind::Relay && token.is_none() {
         return Err(anyhow::Error::new(NotPaired));
     }
-    let hello = plan.websocket_hello(route, token).await?;
     agentz_client::network_ws::connect_relay(
         runtime,
         &route.address,
         machine_id,
-        hello,
+        plan.websocket_hello(route, token),
         ClientKind::App,
         VERSION.to_string(),
+        first_requests,
     )
     .await
 }
@@ -330,6 +351,7 @@ async fn connect_network(
     runtime: &tokio::runtime::Handle,
     plan: &ConnectionPlan,
     route: &Route,
+    first_requests: Vec<Request>,
 ) -> Result<agentz_client::network::NetworkConnection> {
     let machine_id = plan
         .machine_id
@@ -353,6 +375,7 @@ async fn connect_network(
         credential,
         ClientKind::App,
         VERSION.to_string(),
+        first_requests,
     )
     .await?;
     if let Some(token) = &connected.token {
@@ -383,8 +406,13 @@ fn start_probe(
     full: bool,
     cx: &mut AsyncApp,
 ) -> Fuse<LocalBoxFuture<'static, Probe>> {
-    let plan = this
-        .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
+    let (plan, first) = this
+        .update(cx, |this, cx| {
+            (
+                this.connection_plan().with_relay_access(cx),
+                this.first_requests(cx),
+            )
+        })
         .unwrap_or_default();
     let ping = connection.request(Request::Ping);
     let timeout = cx.background_executor().timer(PING_TIMEOUT);
@@ -420,14 +448,20 @@ fn start_probe(
                 let plan = with_token(plan);
                 // Nothing is installed over SSH while probing: it's the lowest route.
                 let (upload_progress, _) = mpsc::unbounded();
-                let attempt = agentz_client::routes::move_up(&plan.routes, current, |_, route| {
-                    connect_route(
-                        plan.clone(),
-                        route.clone(),
-                        http_client.clone(),
-                        upload_progress.clone(),
-                    )
-                })
+                let attempt = agentz_client::routes::move_up(
+                    &plan.routes,
+                    current,
+                    |_, route| {
+                        connect_route(
+                            plan.clone(),
+                            route.clone(),
+                            http_client.clone(),
+                            upload_progress.clone(),
+                            first.clone(),
+                        )
+                    },
+                    tokio::time::sleep,
+                )
                 .await;
                 let mut notes: Vec<ProbeNote> = attempt
                     .failures
@@ -519,7 +553,7 @@ async fn check_websocket_route(
 ) -> ProbeNote {
     let started = Instant::now();
     let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
-    let connected = tokio::time::timeout(deadline, connect_relay(runtime, plan, route))
+    let connected = tokio::time::timeout(deadline, connect_relay(runtime, plan, route, Vec::new()))
         .await
         .unwrap_or_else(|_| {
             Err(anyhow::anyhow!(
@@ -655,16 +689,31 @@ pub(in crate::server_client) fn runs_elsewhere(
     (executable != own).then_some(executable)
 }
 
-/// Connects to this Mac's server, starting it first if nothing is listening.
+/// Connects to this Mac's server, starting it first if nothing is listening, asking for
+/// `first_requests` as it opens.
 async fn connect_local(
     runtime: &tokio::runtime::Handle,
-) -> Result<(Connection, agentz_client::Events)> {
+    first_requests: Vec<Request>,
+) -> Result<agentz_client::Started> {
     let socket = paths::server_socket();
-    let version = VERSION.to_string();
-    match agentz_client::connect_local(runtime, &socket, ClientKind::App, version.clone()).await {
-        Ok(connected) => return Ok(connected),
+    let handshake = || agentz_client::Handshake {
+        first_requests: first_requests.clone(),
+        ..agentz_client::Handshake::new(
+            ClientKind::App,
+            VERSION.to_string(),
+            agentz_client::LOCAL_WELCOME_TIMEOUT,
+        )
+    };
+    let connect = async |handshake| {
+        let stream = agentz_client::connect_local_stream(&socket)
+            .await
+            .with_context(|| format!("connecting to {}", socket.display()))?;
+        Connection::start(runtime, stream, handshake).await
+    };
+    match connect(handshake()).await {
+        Ok(started) => return Ok(started),
         Err(error) => log::info!("starting agentz-server ({error:#})"),
     }
     agentz_client::start_local_server(runtime, &server_binary()?).await?;
-    agentz_client::connect_local(runtime, &socket, ClientKind::App, version).await
+    connect(handshake()).await
 }

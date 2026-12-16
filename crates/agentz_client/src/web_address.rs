@@ -28,6 +28,16 @@ pub fn connect_url(address: &str) -> Result<String> {
     Ok(format!("{scheme}://{host}{CONNECT_PATH}"))
 }
 
+/// [`connect_url`] for a full connection: the server says who it is as the socket opens
+/// ([`agentz_protocol::network::IDENTITY_FIRST_QUERY`]).
+pub fn identity_first_url(address: &str) -> Result<String> {
+    Ok(format!(
+        "{}?{}",
+        connect_url(address)?,
+        agentz_protocol::network::IDENTITY_FIRST_QUERY
+    ))
+}
+
 /// Where a browser opens the machine's pages (artifacts' documents and designs), which its
 /// network listener passes to its pages server: the origin [`connect_url`]'s WebSocket is at,
 /// as `https://host` or `http://host`.

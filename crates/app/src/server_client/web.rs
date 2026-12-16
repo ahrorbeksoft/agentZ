@@ -38,16 +38,25 @@ impl Connector {
     /// A browser installs nothing, so there's no progress to show.
     pub(super) fn show_upload_progress(&self, _: &WeakEntity<ServerClient>, _: &mut AsyncApp) {}
 
-    /// Nothing once the client is gone.
+    /// Nothing once the client is gone. Tries the routes this browser can get in at (the
+    /// relay with the account's access, elsewhere with the token it paired with there), the
+    /// one last used first, each next after a head start
+    /// (`agentz_client::routes::connect_first`).
     pub(super) async fn connect(
         &self,
         this: &WeakEntity<ServerClient>,
         _: &(),
         cx: &mut AsyncApp,
     ) -> Option<Result<Connected, MachineStatus>> {
-        let plan = this
-            .update(cx, |this, cx| this.connection_plan().with_relay_access(cx))
+        let (plan, first) = this
+            .update(cx, |this, cx| {
+                (
+                    this.plan_for_attempt().with_relay_access(cx),
+                    this.first_requests(cx),
+                )
+            })
             .ok()?;
+        let first_route = plan.first.and_then(|index| plan.routes.get(index).cloned());
         let network: Vec<Route> = plan
             .routes
             .iter()
@@ -60,8 +69,6 @@ impl Connector {
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        // Each route in priority order (e.g. Tailscale first, then Cloud Relay): over the
-        // relay with the account's access, elsewhere with the token it paired with there.
         let has_relay = network.iter().any(|route| route.kind == RouteKind::Relay);
         let candidates: Vec<(Route, Option<String>)> = network
             .into_iter()
@@ -85,49 +92,69 @@ impl Connector {
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        let mut last_error = None;
-        for (route, token) in candidates {
-            let connected = match plan.websocket_hello(&route, token).await {
-                Ok(hello) => {
+        let routes: Vec<Route> = candidates.iter().map(|(route, _)| route.clone()).collect();
+        let first_index =
+            first_route.and_then(|first| routes.iter().position(|route| *route == first));
+        let machine_id = plan.machine_id.clone();
+        let executor = cx.background_executor().clone();
+        let attempt = agentz_client::routes::connect_first(
+            &routes,
+            first_index,
+            |index, route| {
+                let token = candidates[index].1.clone();
+                let machine_id = machine_id.clone();
+                let requests = first.requests();
+                let plan = &plan;
+                let route = route.clone();
+                async move {
                     agentz_client::web::connect(
                         &route.address,
-                        hello,
+                        machine_id.as_deref(),
+                        plan.websocket_hello(&route, token),
                         VERSION.to_string(),
                         Some(web_storage::browser_name()),
+                        requests,
                     )
                     .await
                 }
-                Err(error) => Err(error),
+            },
+            |duration| executor.timer(duration),
+        )
+        .await;
+        for (index, error) in &attempt.failures {
+            let failure = super::routes::RouteFailure {
+                reason: format!("{error:#}"),
+                needs_pairing: error.downcast_ref::<Refused>().is_some(),
             };
-            match connected {
-                Ok(WebConnection {
-                    connection, events, ..
-                }) => {
-                    return Some(Ok(Connected {
-                        connection,
-                        events,
-                        // A browser never sees the binary installed there.
-                        is_outdated: false,
-                        route,
-                        install_over: None,
-                    }));
-                }
-                Err(error) => {
-                    let failure = super::routes::RouteFailure {
-                        reason: format!("{error:#}"),
-                        needs_pairing: error.downcast_ref::<Refused>().is_some(),
-                    };
-                    this.update(cx, |this, cx| {
-                        this.note_route(&route, false, None, Some(failure), cx)
-                    })
-                    .ok()?;
-                    last_error = Some(error);
-                }
-            }
+            this.update(cx, |this, cx| {
+                this.note_route(&routes[*index], false, None, Some(failure), cx)
+            })
+            .ok()?;
         }
-        Some(Err(status_after(
-            &last_error.unwrap_or_else(|| anyhow!("No network route connected.")),
-        )))
+        match attempt.connected {
+            Some((
+                index,
+                WebConnection {
+                    connection,
+                    events,
+                    first_responses,
+                    ..
+                },
+            )) => Some(Ok(Connected {
+                connection,
+                events,
+                // A browser never sees the binary installed there.
+                is_outdated: false,
+                route: routes[index].clone(),
+                install_over: None,
+                first: first.answers(first_responses),
+            })),
+            None => Some(Err(status_after(
+                attempt
+                    .error()
+                    .unwrap_or(&anyhow!("No network route connected.")),
+            ))),
+        }
     }
 
     /// Measures the round trip of the route in use with a ping. A browser tries no other

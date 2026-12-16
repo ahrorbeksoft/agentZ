@@ -9,8 +9,7 @@ use std::time::Duration;
 use agentz_client::routes::Route;
 #[cfg(test)]
 use agentz_client::routes::RouteKind;
-use agentz_protocol::network::{NetworkRequest, NetworkResponse, NetworkStatus};
-use agentz_protocol::{Request, Response};
+use agentz_protocol::network::NetworkStatus;
 use anyhow::{Result, anyhow};
 use gpui::{Context, Task};
 use web_time::Instant;
@@ -136,18 +135,10 @@ impl ServerClient {
         if self.transport == Transport::Local {
             return;
         }
-        let status = self.request(Request::Network(NetworkRequest::Status));
+        let status = self.status_this_connection();
         cx.spawn(async move |this, cx| {
-            let status = match status.await {
-                Ok(Response::Network(NetworkResponse::Status(status))) => status,
-                Ok(response) => {
-                    log::warn!("learning routes: unexpected response {response:?}");
-                    return;
-                }
-                Err(error) => {
-                    log::info!("learning routes: {error:#}");
-                    return;
-                }
+            let Some(status) = status.await else {
+                return;
             };
             let addresses = learned_addresses(&status);
             this.update(cx, |_, cx| {

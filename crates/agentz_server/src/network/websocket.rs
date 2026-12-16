@@ -1,12 +1,14 @@
 //! Browsers: HTTP upgraded to a WebSocket at `/connect`, let in only from pages at
 //! `https://agent.1lc.uz` and only while Browsers is on. Each WebSocket message carries one
-//! frame's JSON, with no length: first the device's hello and the server's answer, then the
-//! same messages as the socket's. What comes through Cloud Relay gets in only with the
-//! account's short-lived access (`account_access.rs`).
+//! frame's body, with no length: first the device's hello and the server's answer, then the
+//! same frames as the socket's, binary (compressed ones aren't text). Asked with
+//! [`IDENTITY_FIRST_QUERY`], the server says who it is as the socket opens, so the device
+//! sends its hello and everything after it at once. What comes through Cloud Relay gets in
+//! only with the account's short-lived access (`account_access.rs`).
 
 use agentz_protocol::MAX_FRAME_SIZE;
 use agentz_protocol::network::{
-    DeviceId, DeviceRoute, NetworkHello, NetworkWelcome, WEB_APP_ORIGIN,
+    DeviceId, DeviceRoute, IDENTITY_FIRST_QUERY, NetworkHello, NetworkWelcome, WEB_APP_ORIGIN,
 };
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_tungstenite::tungstenite::Message;
@@ -14,6 +16,7 @@ use async_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use async_tungstenite::tungstenite::http::StatusCode;
 use async_tungstenite::tungstenite::protocol::WebSocketConfig;
 use futures::{SinkExt as _, StreamExt as _};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use super::Network;
@@ -31,6 +34,9 @@ const BRIDGE_BUFFER: usize = 1 << 16;
 /// Why a hello over Cloud Relay other than the account's access is refused.
 const RELAY_TAKES_ACCOUNTS: &str = "Over Cloud Relay, only devices signed in to the agentZ \
                                     account it's linked to get in. Sign in to reach it.";
+/// How long a refused device's last messages are read, so its socket closes cleanly and the
+/// refusal reaches it rather than a reset: it sent its first requests behind its hello.
+pub(super) const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[allow(
     clippy::result_large_err,
@@ -44,7 +50,12 @@ pub(super) async fn serve(
     let browsers = network.settings().browsers;
     let mut tailscale_user: Option<String> = None;
     let mut via_cloudflare_relay = false;
+    let mut identity_first = false;
     let check = |request: &Request, response: Response| {
+        identity_first = request
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|part| part == IDENTITY_FIRST_QUERY));
         tailscale_user = request
             .headers()
             .get(TAILSCALE_USER_HEADER)
@@ -74,6 +85,15 @@ pub(super) async fn serve(
         (true, false, false) => DeviceRoute::ThisMachine,
     };
 
+    if identity_first {
+        let identity = server_identity(&network);
+        let starting = matches!(identity, NetworkWelcome::Refused(_));
+        send_json(&mut socket, &identity).await?;
+        if starting {
+            close_and_drain(socket).await;
+            bail!("refused: the server is starting");
+        }
+    }
     // Asked which server this is first (another server finding the tailnet's servers for a
     // browser), it says, and waits for the hello.
     let hello = loop {
@@ -85,11 +105,7 @@ pub(super) async fn serve(
         if hello != NetworkHello::Identify {
             break hello;
         }
-        let answer = match network.server_identity() {
-            Some(identity) => NetworkWelcome::Server(identity),
-            None => NetworkWelcome::Refused("The server is starting.".into()),
-        };
-        send_json(&mut socket, &answer).await?;
+        send_json(&mut socket, &server_identity(&network)).await?;
     };
     let admitted = match (hello, tailscale_user) {
         (NetworkHello::AccountAccess(credential), _) => network
@@ -119,7 +135,7 @@ pub(super) async fn serve(
         },
         Err(reason) => {
             send_json(&mut socket, &NetworkWelcome::Refused(reason.clone())).await?;
-            socket.close(None).await.ok();
+            close_and_drain(socket).await;
             bail!("refused: {reason}");
         }
     };
@@ -150,8 +166,7 @@ pub(super) async fn serve(
                 anyhow::ensure!(length <= MAX_FRAME_SIZE, "a frame over the limit");
                 let mut body = vec![0; length];
                 from_protocol.read_exact(&mut body).await?;
-                let text = String::from_utf8(body).context("a frame that isn't JSON")?;
-                sink.send(Message::text(text)).await?;
+                sink.send(Message::binary(body)).await?;
             }
             sink.close(None).await.ok();
             anyhow::Ok(())
@@ -185,6 +200,31 @@ enum Admitted {
     Device((DeviceId, Option<String>)),
     /// A device of the account Cloud Relay is linked to.
     Account(AccessClaims),
+}
+
+/// Which server this is, or that it isn't ready to say.
+fn server_identity(network: &Network) -> NetworkWelcome {
+    match network.server_identity() {
+        Some(identity) => NetworkWelcome::Server(identity),
+        None => NetworkWelcome::Refused("The server is starting.".into()),
+    }
+}
+
+/// Closes a refused device's socket, reading what it sent meanwhile until it closes too.
+async fn close_and_drain<S>(mut socket: async_tungstenite::WebSocketStream<S>)
+where
+    S: futures::AsyncRead + futures::AsyncWrite + Unpin,
+{
+    if let Err(error) = socket.close(None).await {
+        log::debug!("closing a refused device's socket: {error}");
+    }
+    let drained = tokio::time::timeout(DRAIN_TIMEOUT, async {
+        while let Some(Ok(_)) = socket.next().await {}
+    })
+    .await;
+    if drained.is_err() {
+        log::debug!("a refused device kept its socket open");
+    }
 }
 
 /// Lets in an upgrade at `/connect` from agent.1lc.uz alone, while Browsers is on.

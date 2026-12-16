@@ -247,6 +247,7 @@ pub async fn answering_pid(socket: &Path) -> Option<u32> {
             client_kind: ClientKind::Cli,
             bare: false,
             machine: None,
+            compress: false,
         };
         write_message(&mut writer, &hello).await.ok()?;
         read_message::<ServerWelcome>(&mut reader).await.ok()?

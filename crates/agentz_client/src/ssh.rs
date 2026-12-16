@@ -23,7 +23,7 @@ mod stream;
 mod tests;
 mod windows_host;
 
-pub use connect::{Connected, UploadProgress, connect, connect_bare, install};
+pub use connect::{Connected, UploadProgress, connect, connect_bare, connect_with, install};
 pub use forwards::{HeldForward, LocalForward};
 
 /// Printed before a remote command's own output, so whatever the user's shell startup files

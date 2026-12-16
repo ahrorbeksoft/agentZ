@@ -11,6 +11,8 @@
 pub mod bare;
 #[cfg(not(target_family = "wasm"))]
 pub mod bonjour;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod first_flight_tests;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
@@ -33,8 +35,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use agentz_protocol::{
-    ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response, ServerMessage,
-    ServerWelcome, ThreadId,
+    ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response,
+    ServerMessage, ServerWelcome, ThreadId,
 };
 use anyhow::{Result, anyhow, bail};
 use collections::HashMap;
@@ -132,6 +134,162 @@ impl Events {
 type PendingResponses =
     Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Result<Response, ErrorResponse>>>>>>;
 
+/// A request's answer.
+pub type ResponseFuture = futures::future::BoxFuture<'static, Result<Response>>;
+
+/// The server turned the device away: its token was revoked or ran out, or the code was
+/// wrong. Retrying won't help; it must pair again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "the machine refused this device: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// When a frame last came in: any frame, a big message's parts included, shows the server
+/// is alive, so a slow link busy with a long download isn't taken for a dead one.
+#[derive(Clone)]
+struct Activity {
+    started: web_time::Instant,
+    /// Milliseconds after `started`.
+    last: Arc<AtomicU64>,
+}
+
+impl Activity {
+    fn new() -> Self {
+        Self {
+            started: web_time::Instant::now(),
+            last: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn touch(&self) {
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last.fetch_max(now, Ordering::Relaxed);
+    }
+
+    fn since(&self) -> Duration {
+        self.started
+            .elapsed()
+            .saturating_sub(Duration::from_millis(self.last.load(Ordering::Relaxed)))
+    }
+}
+
+/// What a connection keeps from its first byte: the requests waiting for answers, and when
+/// a frame last came in.
+struct Pipeline {
+    pending: PendingResponses,
+    next_id: Arc<AtomicU64>,
+    activity: Activity,
+}
+
+impl Pipeline {
+    fn new() -> Self {
+        Self {
+            pending: Arc::new(Mutex::new(Some(HashMap::default()))),
+            next_id: Arc::new(AtomicU64::new(1)),
+            activity: Activity::new(),
+        }
+    }
+
+    /// Registers requests sent before the welcome, in the hello's flight: the messages to
+    /// send, and their answers, in order.
+    fn first(&self, requests: Vec<Request>) -> (Vec<ClientMessage>, Vec<ResponseFuture>) {
+        requests
+            .into_iter()
+            .map(|request| {
+                let (id, response) = register(&self.pending, &self.next_id);
+                (ClientMessage::Request { id, request }, response)
+            })
+            .unzip()
+    }
+}
+
+/// Takes the next id and waits for its answer.
+fn register(pending: &PendingResponses, next_id: &AtomicU64) -> (u64, ResponseFuture) {
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let (responder, response) = oneshot::channel();
+    let registered = match pending.lock().as_mut() {
+        Some(pending) => {
+            pending.insert(id, responder);
+            true
+        }
+        None => false,
+    };
+    let response = async move {
+        if !registered {
+            bail!("not connected to the server");
+        }
+        match response.await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(error)) => Err(anyhow!(error.message)),
+            Err(_) => Err(anyhow!("the connection to the server closed")),
+        }
+    }
+    .boxed();
+    (id, response)
+}
+
+/// What a connection says as it opens, all in one flight: the device's hello over the
+/// network, the protocol's hello, and the first requests, sent without waiting for answers.
+pub struct Handshake {
+    pub client_kind: ClientKind,
+    pub client_version: String,
+    pub welcome_timeout: Duration,
+    /// Over the network, who this device is ([`agentz_protocol::network::NetworkHello`]),
+    /// whose answer comes before the welcome. Sent only where the server is known to be the
+    /// machine's: its pinned certificate, or the identity a WebSocket opened with.
+    pub device: Option<agentz_protocol::network::NetworkHello>,
+    /// Frames after the welcome are compressed: over a network or SSH.
+    pub compress: bool,
+    /// Sent behind the hello; their answers are [`Started::first_responses`].
+    pub first_requests: Vec<Request>,
+}
+
+impl Handshake {
+    pub fn new(client_kind: ClientKind, client_version: String, welcome_timeout: Duration) -> Self {
+        Self {
+            client_kind,
+            client_version,
+            welcome_timeout,
+            device: None,
+            compress: false,
+            first_requests: Vec::new(),
+        }
+    }
+}
+
+/// A connection the server welcomed.
+pub struct Started {
+    pub connection: Connection,
+    pub events: Events,
+    /// [`Handshake::first_requests`]' answers, in order.
+    pub first_responses: Vec<ResponseFuture>,
+    /// What the device was let in as, and its new token after pairing, when it said who
+    /// it is.
+    pub device: Option<(agentz_protocol::network::DeviceId, Option<String>)>,
+}
+
+/// The answer to the device's hello: let in, or refused ([`Refused`]).
+fn admitted(
+    welcome: agentz_protocol::network::NetworkWelcome,
+) -> Result<(agentz_protocol::network::DeviceId, Option<String>)> {
+    use agentz_protocol::network::NetworkWelcome;
+    match welcome {
+        NetworkWelcome::Accepted { device, token } => Ok((device, token)),
+        NetworkWelcome::Refused(reason) => Err(Refused(reason).into()),
+        NetworkWelcome::Server(_)
+        | NetworkWelcome::SyncedLogin(_)
+        | NetworkWelcome::SyncStopped => {
+            bail!("the server answered out of turn")
+        }
+    }
+}
+
 /// Cloning shares the connection.
 #[derive(Clone)]
 pub struct Connection {
@@ -140,6 +298,7 @@ pub struct Connection {
     /// `None` once the connection has closed.
     pending: PendingResponses,
     next_id: Arc<AtomicU64>,
+    activity: Activity,
     /// The reading and writing tasks, which hold the stream.
     #[cfg(not(target_family = "wasm"))]
     tasks: Arc<[tokio::task::AbortHandle]>,
@@ -151,6 +310,7 @@ struct Parts {
     welcome: ServerWelcome,
     outgoing: mpsc::UnboundedSender<ClientMessage>,
     incoming: mpsc::UnboundedReceiver<Incoming>,
+    pipeline: Pipeline,
 }
 
 impl Connection {
@@ -158,7 +318,11 @@ impl Connection {
         parts: Parts,
         #[cfg(not(target_family = "wasm"))] tasks: Arc<[tokio::task::AbortHandle]>,
     ) -> (Self, Events) {
-        let pending: PendingResponses = Arc::new(Mutex::new(Some(HashMap::default())));
+        let Pipeline {
+            pending,
+            next_id,
+            activity,
+        } = parts.pipeline;
         let events = Events {
             incoming: parts.incoming,
             pending: pending.clone(),
@@ -167,11 +331,17 @@ impl Connection {
             welcome: Arc::new(parts.welcome),
             outgoing: parts.outgoing,
             pending,
-            next_id: Arc::new(AtomicU64::new(1)),
+            next_id,
+            activity,
             #[cfg(not(target_family = "wasm"))]
             tasks,
         };
         (connection, events)
+    }
+
+    /// How long ago a frame last came in, an answer, an event or part of either.
+    pub fn since_last_frame(&self) -> Duration {
+        self.activity.since()
     }
 
     pub fn welcome(&self) -> &ServerWelcome {
@@ -200,28 +370,17 @@ impl Connection {
         &self,
         request: Request,
     ) -> impl Future<Output = Result<Response>> + Send + 'static {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (responder, response) = oneshot::channel();
-        let sent = match self.pending.lock().as_mut() {
-            Some(pending) => {
-                pending.insert(id, responder);
-                self.outgoing
-                    .unbounded_send(ClientMessage::Request { id, request })
-                    .is_ok()
-            }
-            None => false,
-        };
-        async move {
-            if !sent {
-                bail!("not connected to the server");
-            }
-            match response.await {
-                Ok(Ok(response)) => Ok(response),
-                Ok(Err(error)) => Err(anyhow!(error.message)),
-                Err(_) => Err(anyhow!("the connection to the server closed")),
-            }
+        let (id, response) = register(&self.pending, &self.next_id);
+        if self
+            .outgoing
+            .unbounded_send(ClientMessage::Request { id, request })
+            .is_err()
+            && let Some(pending) = self.pending.lock().as_mut()
+        {
+            // Never sent: fails at once rather than waiting for the connection to end.
+            pending.remove(&id);
         }
-        .boxed()
+        response
     }
 
     /// Opens a subchat beside `thread_id` ([`Request::ForkSubchat`], t3code's side chat): a

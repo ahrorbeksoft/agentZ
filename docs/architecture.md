@@ -106,6 +106,29 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   over SSH); a newer one needs attention, as before.
 - Over the network (Network access, below), a device's `NetworkHello` and the server's
   `NetworkWelcome` come before `ClientHello`; a browser sends frames as WebSocket messages.
+- **One flight** (`agentz_client::Handshake`, `Connection::start`): a client sends its
+  `NetworkHello` (over the network), `ClientHello` and its first requests in one write,
+  without waiting for any answer, and reads the `NetworkWelcome`, the `ServerWelcome` and
+  the answers as they come. The app's first requests are the session's (`ResubscribeSession`
+  with its registry's hash once it has one, else `SubscribeSession`) and a
+  `SubscribeThread` for each thread open here, and in a browser the thread its address
+  names (`server_client/first_flight.rs`); a thread takes its answer, and the updates that
+  followed it, when it subscribes (`ServerClient::subscribe_thread`), and one nothing takes
+  within 30 seconds is let go with `UnwatchThread`. A refused device still hears why: the
+  server reads what followed the hello until the device closes (`listener.rs`' `drain`,
+  `websocket.rs`' `close_and_drain`) rather than resetting the connection.
+- **Compressed frames** (`agentz_protocol/src/framing/compression.rs`; protocol version 4):
+  a `ClientHello` with `compress` has every frame after the welcome, both ways, start with a
+  byte saying what follows: JSON under 64 bytes as is, the rest deflated (level 6,
+  `flate2`'s pure-Rust `miniz_oxide`, so the web app decodes it) through one context per
+  connection and direction, sync-flushed at each message's end without the flush's last 4
+  bytes (permessage-deflate's scheme, with context takeover). A compressed message over
+  64 KB goes in several frames, so a slow link shows progress. The app asks for it on
+  network routes and in the browser; not on this Mac's socket, nor over SSH, which runs
+  with `-C`, a zlib stream across every message already; bare connections never do. Measured on the user's own data (zlib, level 6): the 2.9 MB projects state 4.1×, a
+  4 MB thread 4.4× (a stream of its entries as events: 3.0× each alone, 4.4× through one
+  context), and streamed 40-character text deltas 1.2× each alone, 3.8× through one
+  context.
 - Requests have ids; the server sends a request's changes before its response, so after
   `CreateThread` returns, the client already has the thread (`agentz_client`).
 - The session subscription (projects, threads, states, spaces) is always on; thread details and
@@ -5442,9 +5465,15 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and
   saves the machine with no SSH target; `Found → Add` fills the same Pair tab.
 - **Browsers** (`network/websocket.rs`): HTTP and WebSocket at `/connect`, only with Browsers
-  on and only for `Origin: https://agent.1lc.uz`; each WebSocket text message is one frame's
-  JSON, without its length, bridged to the framed protocol. A `Tailscale-User-Login` header on
-  a loopback connection marks the device's route as Tailscale.
+  on and only for `Origin: https://agent.1lc.uz`; each WebSocket message is one frame's body,
+  without its length, bridged to the framed protocol (the server's are binary: compressed
+  frames aren't text). With `?identity=first` (`IDENTITY_FIRST_QUERY`, no secret in it) the
+  server sends `NetworkWelcome::Server` as the socket opens, unasked, so a device checks the
+  machine id and sends its token, `ClientHello` and first requests in the upgrade's next
+  flight: one round trip after the socket opens. Without it (pairing and the bare protocol,
+  which reach servers of any version) it waits for the hello and answers `Identify`. A
+  `Tailscale-User-Login` header on a loopback connection marks the device's route as
+  Tailscale.
 - **Requests** (`server/network_requests.rs`): `Request::Network` reads the status, watches it
   (`Event::Network`), sets the switches, makes, waits for and withdraws pairing codes, revokes
   devices, and issues a token to an app connected over SSH.
@@ -5468,10 +5497,17 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   `server_client/connection.rs`): a machine's routes are its socket (This Mac), this network
   and Tailscale (found by discovery for its machine id, or where it was paired, kept in its
   profile's `addresses`), and SSH (its target). Connecting tries them in that order, this
-  network within 3 seconds and Tailscale within 5, and keeps the first that works. A network
-  route pins the certificate, asks `Identify` and checks the machine id before it sends the
-  token (`agentz_client::network::connect_route`), so a token never reaches another machine
-  that took the address. Every 30 seconds, on wake and as a higher route is found, the
+  network within 3 seconds and Tailscale within 5, and keeps the first that works. The route
+  the machine was last reached over goes first (`last_route.rs`, `last-routes.json` by
+  machine id, or the page's storage; kept on this device only), and each next route starts
+  after a 500 ms head start rather than once the one before gave up (Happy Eyeballs,
+  `agentz_client::routes::connect_first`); the first to finish its handshake wins and the
+  others are dropped. SSH, which may install the server, starts only once every route before
+  it failed. A TLS route pins the certificate, which only the machine's own key passes, so
+  its token goes in the first flight with no `Identify` first, and the welcome's machine id
+  is checked too (`agentz_client::network::connect_route`); a WebSocket route checks the
+  identity the server opens with before its token goes (`network_ws::connect_relay`), so a
+  token never reaches another machine that took the address. Every 30 seconds, on wake and as a higher route is found, the
   connection tries the routes above the one in use and moves up by itself; the move
   reconnects as Reconnecting does (subscriptions made again) without showing it. A machine
   added over SSH that's on a network route still has its server installed and updated over
@@ -5499,8 +5535,12 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   checked and updates the server over `network_ws`, the others over TLS with the pinned
   certificate; offline, Pair is offered only where the code can be sent, over TLS. The
   browser lists only the network routes it holds a token for (`routes::usable_here`) and
-  measures the one in use by pinging it (`web::Connector::probe`). The route in use is pinged
-  every 5 seconds and left after 10 without an answer; a drop is tried again at once, over
+  measures the one in use by pinging it (`web::Connector::probe`). Any frame that comes in
+  (an event, an answer, a part of a big message) shows the route in use is alive
+  (`Connection::since_last_frame`); after 5 quiet seconds it's pinged, and it's left once
+  nothing at all came for 10 seconds after the ping on this Mac's socket, 15 over this
+  network, Tailscale or SSH, and 30 over Cloud Relay (`server_client/liveness.rs`), so a
+  long download on a slow link isn't taken for a dead server; a drop is tried again at once, over
   the routes that answered the last check first (5 A), and for five seconds the thread shows
   nothing: its composer stays, and Send waits for the connection (`is_switching`,
   `AgentView::send_when_connected`, 6 A). Under the list: Check Now (every route now, SSH
@@ -5716,8 +5756,12 @@ leaves out): what works, how each was tried, and what's left out and why.
   trust loopback from an https page, though Chrome asks once to let a public page reach the
   local network, and headless Chromium needs the `local-network-access` permission granted),
   or as typed with `http://` or `ws://`;
-  `NetworkHello` with the device token, then the normal handshake and protocol, one JSON
-  message per text frame (`network/websocket.rs` on the server). A refused token shows the
+  opened with `?identity=first`: the server's identity, checked against the machine id kept
+  for it, then the device's hello (the account's access over Cloud Relay, fetched from the
+  Worker while the socket opens; the device token elsewhere), the handshake and the first
+  requests in one flight, and
+  compressed binary frames after the welcome (`network/websocket.rs` on the server). Several
+  paired routes race as the desktop app's do, the one last used first. A refused token shows the
   machine as needing attention, with how to pair again; a machine whose server is older than
   the app needs an update. `Connection::from_parts` and `check_welcome` are shared with the
   native transports.
@@ -5955,7 +5999,12 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     its connections close within five minutes while the account's other devices keep theirs.
     Turning the relay off or linking it to another account closes them at once. Over the
     relay nothing else gets in (`RELAY_TAKES_ACCOUNTS`): no device token, pairing code or
-    Tailscale login. A new connection reuses a credential with three minutes left, so
+    Tailscale login. The credential goes in the connection's first flight
+    (`network_ws::connect_relay`, `agentz_client::web::connect`), fetched while the socket
+    opens, and only once the server said it's the machine the credential names; not in the
+    upgrade's `Sec-WebSocket-Protocol`, which would hand it to whatever answers the address
+    before that check and save no round trip: a browser can't send before the upgrade's
+    answer anyway. A new connection reuses a credential with three minutes left, so
     checking routes every half minute doesn't ask the Worker each time. The desktop app does
     the same over the relay, its own device tokens kept for this network and Tailscale only:
     the vault is open to every browser that signs in, and the relay is the one route open to
@@ -5967,7 +6016,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   **On by itself** (the user's decision of December 16, 2026; `crates/app/src/user_account/cloud_relay.rs`):
   while the app (desktop or web) is signed in with Remember me, every machine it connects to
   (This Mac, SSH, Tailscale or network ones) is asked its `NetworkStatus` once a connection
-  (`ServerClient::connection_number`), and one whose relay is off and wasn't turned off gets
+  (`ServerClient::connection_number`; the one answer learning its routes reads too,
+  `ServerClient::status_this_connection`), and one whose relay is off and wasn't turned off gets
   `EnableRelay { automatic: true }` through the switch's own path (`enable_cloud_relay`, which
   publishes the machine's route), tried again with doubling waits (5 s to 5 min) while it fails
   and the machine stays connected, the status asked again before each try; signing in, out or

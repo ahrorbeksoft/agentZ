@@ -75,6 +75,7 @@ async fn open_bare(
             client_kind: ClientKind::App,
             bare: true,
             machine,
+            compress: false,
         })?;
         socket.receive::<ServerWelcome>().await
     };

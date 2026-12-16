@@ -236,10 +236,10 @@ impl AgentThread {
         };
         let client = self.client.clone();
         self.server = client.read(cx).connection().cloned();
-        self.queued_updates = Some(Vec::new());
-        let response = client
-            .read(cx)
-            .request(Request::SubscribeThread(connection));
+        // The connection may have subscribed already, as it opened.
+        let (response, updates) =
+            client.update(cx, |client, _| client.subscribe_thread(connection));
+        self.queued_updates = Some(updates);
         self._subscribe = cx.spawn(async move |this, cx| {
             let response = response.await;
             this.update(cx, |this, cx| match response {
@@ -279,6 +279,12 @@ impl AgentThread {
     /// old connection.
     pub fn client(&self) -> &Entity<ServerClient> {
         &self.client
+    }
+
+    /// Whether it subscribes again as soon as the server is back, so the connection asks for
+    /// it as it opens ([`ServerClient::subscribe_thread`]).
+    pub(crate) fn subscribes_when_connected(&self) -> bool {
+        matches!(self.connection, Some(ConnectionId::Thread(_))) && !self.is_unwatched
     }
 
     pub(crate) fn reconnected(&mut self, cx: &mut Context<Self>) {

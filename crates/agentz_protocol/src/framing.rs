@@ -1,4 +1,9 @@
-//! How messages travel: JSON behind a little-endian `u32` length, over any byte stream.
+//! How messages travel: JSON behind a little-endian `u32` length, over any byte stream. A
+//! connection that asked for it in its hello ([`crate::ClientHello::compress`]) carries
+//! every frame after the welcome compressed ([`compression`]); over a WebSocket each message
+//! is one frame's body, without the length.
+
+pub mod compression;
 
 use anyhow::{Context as _, Result};
 use serde::Serialize;
@@ -34,6 +39,15 @@ pub async fn write_message(
 pub async fn read_message<T: DeserializeOwned>(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<Option<T>> {
+    let Some(body) = read_frame(reader).await? else {
+        return Ok(None);
+    };
+    let message = serde_json::from_slice(&body).context("decoding a message")?;
+    Ok(Some(message))
+}
+
+/// Reads one frame's body, or `None` if the stream ended cleanly before it.
+pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Vec<u8>>> {
     let mut length = [0; 4];
     match reader.read_exact(&mut length).await {
         Ok(_) => {}
@@ -50,8 +64,107 @@ pub async fn read_message<T: DeserializeOwned>(
         .read_exact(&mut body)
         .await
         .context("reading a message")?;
-    let message = serde_json::from_slice(&body).context("decoding a message")?;
-    Ok(Some(message))
+    Ok(Some(body))
+}
+
+/// Writes a connection's messages, plain or compressed.
+pub enum MessageWriter {
+    Plain,
+    Compressed(Box<compression::Compressor>),
+}
+
+impl MessageWriter {
+    pub fn new(compressed: bool) -> Self {
+        if compressed {
+            Self::Compressed(Box::default())
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// The bodies of the frames that carry `message`, for a transport that delimits them
+    /// itself (a WebSocket's messages).
+    pub fn bodies(&mut self, message: &impl Serialize) -> Result<Vec<Vec<u8>>> {
+        let json = serde_json::to_vec(message).context("encoding a message")?;
+        anyhow::ensure!(
+            json.len() <= MAX_FRAME_SIZE,
+            "message of {} bytes is over the limit",
+            json.len()
+        );
+        match self {
+            Self::Plain => Ok(vec![json]),
+            Self::Compressed(compressor) => compressor.encode(&json),
+        }
+    }
+
+    /// `message`'s frames with their lengths, to write at once.
+    pub fn frames(&mut self, message: &impl Serialize) -> Result<Vec<u8>> {
+        let bodies = self.bodies(message)?;
+        let mut frames = Vec::with_capacity(bodies.iter().map(|body| body.len() + 4).sum());
+        for body in bodies {
+            let length = u32::try_from(body.len()).context("message length")?;
+            frames.extend_from_slice(&length.to_le_bytes());
+            frames.extend_from_slice(&body);
+        }
+        Ok(frames)
+    }
+
+    pub async fn write(
+        &mut self,
+        writer: &mut (impl AsyncWrite + Unpin),
+        message: &impl Serialize,
+    ) -> Result<()> {
+        let frames = self.frames(message)?;
+        writer.write_all(&frames).await?;
+        writer.flush().await?;
+        Ok(())
+    }
+}
+
+/// Reads a connection's messages, plain or compressed.
+pub enum MessageReader {
+    Plain,
+    Compressed(Box<compression::Decompressor>),
+}
+
+impl MessageReader {
+    pub fn new(compressed: bool) -> Self {
+        if compressed {
+            Self::Compressed(Box::default())
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// Takes one frame's body: the message, once its last frame came.
+    pub fn decode<T: DeserializeOwned>(&mut self, body: &[u8]) -> Result<Option<T>> {
+        let json = match self {
+            Self::Plain => return serde_json::from_slice(body).context("decoding a message"),
+            Self::Compressed(decompressor) => match decompressor.decode(body)? {
+                Some(json) => json,
+                None => return Ok(None),
+            },
+        };
+        serde_json::from_slice(&json).context("decoding a message")
+    }
+
+    /// Reads the next message, or `None` if the stream ended cleanly before it. `on_frame`
+    /// runs as each frame arrives, a message's parts included: the other side is alive.
+    pub async fn read<T: DeserializeOwned>(
+        &mut self,
+        reader: &mut (impl AsyncRead + Unpin),
+        on_frame: &mut (dyn FnMut() + Send),
+    ) -> Result<Option<T>> {
+        loop {
+            let Some(body) = read_frame(reader).await? else {
+                return Ok(None);
+            };
+            on_frame();
+            if let Some(message) = self.decode(&body)? {
+                return Ok(Some(message));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -74,6 +187,7 @@ mod tests {
             client_kind: ClientKind::App,
             bare: false,
             machine: None,
+            compress: false,
         };
         let request = ClientMessage::Request {
             id: 7,

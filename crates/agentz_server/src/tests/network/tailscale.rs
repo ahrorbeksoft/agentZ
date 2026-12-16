@@ -151,6 +151,7 @@ async fn the_same_tailscale_user_comes_in_without_a_code() {
                 credential,
                 ClientKind::App,
                 "0.0.0-test".into(),
+                Vec::new(),
             )
             .await
         }

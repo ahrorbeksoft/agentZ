@@ -317,3 +317,70 @@ fn names_a_request_by_its_variant() {
         "BrowseDirectories"
     );
 }
+
+/// What the first flight subscribed to waits for its thread, with the updates that came
+/// meanwhile; one nothing takes is let go, so the server doesn't keep its agent for it.
+#[gpui::test]
+fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::ThreadUpdate;
+    use agentz_protocol::{ConnectionId, ThreadId};
+    use futures::FutureExt as _;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
+    });
+    let open = ConnectionId::Thread(ThreadId(3));
+    let unclaimed = ConnectionId::Thread(ThreadId(4));
+    let first = first_flight::FirstRequests {
+        registry_hash: Some(7),
+        threads: vec![open, unclaimed],
+    };
+    assert_eq!(
+        first.requests(),
+        [
+            Request::ResubscribeSession { registry_hash: 7 },
+            Request::SubscribeThread(open),
+            Request::SubscribeThread(unclaimed),
+        ]
+    );
+    let answered = |answer: Response| -> agentz_client::ResponseFuture {
+        futures::future::ready(Ok(answer)).boxed()
+    };
+    let answers = first.answers(vec![
+        answered(Response::Ok),
+        answered(Response::Ok),
+        answered(Response::ThreadCreated(ThreadId(4))),
+    ]);
+    assert!(answers.session.is_some());
+    let update = |entry_count| ThreadUpdate {
+        state: Vec::new(),
+        entry_count,
+        entries: Vec::new(),
+        appended: Vec::new(),
+        tool_calls: Vec::new(),
+    };
+    client.update(cx, |client, cx| {
+        client.keep_prefetched(answers.threads, cx);
+        assert_eq!(client.prefetched_threads_for_test(), [open, unclaimed]);
+        assert_eq!(client.keep_prefetched_update(open, update(1)), None);
+        let other = ConnectionId::Thread(ThreadId(5));
+        assert_eq!(
+            client.keep_prefetched_update(other, update(2)),
+            Some(update(2))
+        );
+
+        let (response, updates) = client.subscribe_thread(open);
+        assert_eq!(updates, [update(1)]);
+        assert!(matches!(response.now_or_never(), Some(Ok(Response::Ok))));
+        assert_eq!(client.prefetched_threads_for_test(), [unclaimed]);
+    });
+
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(31));
+    cx.run_until_parked();
+    client.read_with(cx, |client, _| {
+        assert!(client.prefetched_threads_for_test().is_empty());
+        assert_eq!(client.sent_for_test(), [Request::UnwatchThread(unclaimed)]);
+    });
+}

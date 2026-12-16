@@ -471,6 +471,7 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
             client_kind: ClientKind::App,
             bare: false,
             machine: None,
+            compress: false,
         },
     )
     .await;
@@ -549,6 +550,7 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
 }
 
 mod account_access;
+mod one_flight;
 mod pages;
 mod relay;
 mod routes;

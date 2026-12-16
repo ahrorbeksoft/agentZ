@@ -12,6 +12,8 @@ use agentz_protocol::network::{
 };
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Shared};
 use gpui::{App, AppContext as _, Context, Task, TaskExt as _};
 use serde::{Deserialize, Serialize};
 
@@ -30,12 +32,16 @@ pub(super) struct NetworkState {
     /// Counts the connections, so what's done once a connection (Cloud Relay turned on by
     /// itself) is done again after a reconnect.
     connections: u64,
+    /// The status asked once this connection, which learning its routes and Cloud Relay
+    /// both read.
+    status_this_connection: Option<Shared<BoxFuture<'static, Option<NetworkStatus>>>>,
 }
 
 impl NetworkState {
     pub(super) fn reconnected(&mut self) {
         self.watches_sent = false;
         self.connections += 1;
+        self.status_this_connection = None;
     }
 }
 
@@ -78,6 +84,37 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_network_for_test(&mut self, status: NetworkStatus, cx: &mut Context<Self>) {
         self.set_network(status, cx);
+    }
+
+    /// The machine's network status as asked once this connection: one request, whoever
+    /// asks first (learning its routes, Cloud Relay turning on by itself). `None` when it
+    /// couldn't be read.
+    pub(crate) fn status_this_connection(
+        &mut self,
+    ) -> Shared<BoxFuture<'static, Option<NetworkStatus>>> {
+        if let Some(status) = &self.network.status_this_connection {
+            return status.clone();
+        }
+        let response = self.request(Request::Network(NetworkRequest::Status));
+        let status = async move {
+            match response.await {
+                Ok(Response::Network(NetworkResponse::Status(status))) => Some(status),
+                Ok(response) => {
+                    log::warn!("the network status: unexpected response {response:?}");
+                    None
+                }
+                Err(error) => {
+                    log::info!("the network status: {error:#}");
+                    None
+                }
+            }
+        }
+        .boxed()
+        .shared();
+        if self.is_online() {
+            self.network.status_this_connection = Some(status.clone());
+        }
+        status
     }
 
     /// Asks the machine's server something about its network access.
