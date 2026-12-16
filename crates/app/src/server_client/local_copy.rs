@@ -166,10 +166,23 @@ async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
     indexed_db::read(&machine.slug()).await
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), not(test)))]
 async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()> {
     cx.background_spawn(async move { crate::storage::write(&path(machine), json.as_bytes()) })
         .await
+}
+
+/// Tests keep what's written in memory, written on the background executor as the file is.
+#[cfg(all(not(target_family = "wasm"), test))]
+async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()> {
+    cx.background_spawn(async move {
+        tests::WRITTEN
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the written copies' lock is poisoned"))?
+            .push((machine, json));
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(target_family = "wasm")]
@@ -246,7 +259,12 @@ impl ServerClient {
         self.local_copy.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
             let Ok(Some(json)) = this.update(cx, |this, cx| {
-                this.local_copy.save = None;
+                // A change from here on saves again. This task's own handle is detached, not
+                // dropped: dropping it cancels the task at its next await, the write's, and
+                // the copy was never written (in a browser, IndexedDB opened and nothing more).
+                if let Some(save) = this.local_copy.save.take() {
+                    save.detach();
+                }
                 this.take_in_local_copy(cx);
                 keeps_on_disk(this.machine)
                     .then(|| this.local_copy.copy.to_json().log_err())
@@ -303,9 +321,15 @@ impl ServerClient {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use agentz_protocol::thread::Entry;
+    use gpui::TestAppContext;
 
     use super::*;
+
+    /// What `write` wrote, by machine.
+    pub(super) static WRITTEN: Mutex<Vec<(MachineId, String)>> = Mutex::new(Vec::new());
 
     fn thread(id: u64) -> ThreadCopy {
         ThreadCopy {
@@ -364,5 +388,52 @@ mod tests {
         );
         assert!(keeps_copy_on_disk(remote, false, true));
         assert!(!keeps_copy_on_disk(MachineId::Local, false, true));
+    }
+
+    /// A change is written once `SAVE_AFTER` has passed: the save survives taking itself out
+    /// of the client to let the next change save again.
+    #[gpui::test]
+    fn a_change_is_written(cx: &mut TestAppContext) {
+        let machine = MachineId::Remote(4242);
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(machine, "devbox".into(), Default::default(), cx)
+        });
+        let written = || {
+            WRITTEN
+                .lock()
+                .map(|written| {
+                    written
+                        .iter()
+                        .filter(|(written, _)| *written == machine)
+                        .map(|(_, json)| json.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        client.update(cx, |client, cx| {
+            let mut copy = MachineCopy::default();
+            copy.keep_thread(thread(7));
+            client.restore_local_copy(copy, cx);
+            client.local_copy_changed(cx);
+        });
+        cx.executor().advance_clock(SAVE_AFTER / 2);
+        cx.run_until_parked();
+        assert!(written().is_empty(), "not before SAVE_AFTER");
+        cx.executor().advance_clock(SAVE_AFTER);
+        cx.run_until_parked();
+        let first = written();
+        assert_eq!(first.len(), 1, "written once");
+        let read: MachineCopy = serde_json::from_str(&first[0]).expect("read");
+        assert!(
+            read.thread(ConnectionId::Thread(projects::ThreadId(7)))
+                .is_some()
+        );
+
+        // A later change saves again.
+        client.update(cx, |client, cx| client.local_copy_changed(cx));
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 2, "written again");
     }
 }
