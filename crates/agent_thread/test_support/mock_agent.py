@@ -43,7 +43,12 @@ A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with noth
 "max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
 A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
-word at a time, 500 ms apart, then replies. To a client that takes prompt suggestions,
+word at a time, 500 ms apart, then replies. "stream <chunks> [ms] [tools]" streams a long
+reply as an agent does, a few words a chunk, ms apart (20 by default), with that many file
+reads (none by default) spread through it, each started, then completed with the file. Its
+words go on through the session folder's Markdown files and its reads through the other
+files there (up to 12 KB of each), so its turns differ as real ones do; with neither, it
+repeats a sentence and 3 KB of made-up code. To a client that takes prompt suggestions,
 "suggest [text]" replies, then suggests the text (or "Run the tests") as the next prompt, and
 the next prompt withdraws it. To a client that takes ACP's notices, "notice" sends
 a warning and a notice of a severity of its own, then replies; to one that takes compaction
@@ -1013,6 +1018,60 @@ def connect_until_cancelled(request_id, session_id, host):
 
 def text_chunk(kind, text):
     return {"sessionUpdate": kind, "content": {"type": "text", "text": text}}
+
+
+STREAM_WORDS = ["The checkout", " page now", " reads the", " cart from", " the store,", " sums each",
+                " line item", " and rounds", " the total", " once at", " the end.", "\n\n"]
+STREAMED_FILE = "".join(f"    let line_{n} = cart.items[{n}].price * quantity;\n" for n in range(60))
+# Where "stream" goes on from, through the session folder's files.
+stream_position = {"words": 0, "reads": 0}
+
+
+def stream_sources():
+    """The session folder's Markdown split into chunks of a few words, and its other files."""
+    try:
+        names = sorted(name for name in os.listdir(session_cwd)
+                       if os.path.isfile(os.path.join(session_cwd, name)))
+    except OSError:
+        names = []
+    words = []
+    for name in names:
+        if name.endswith(".md"):
+            words += re.findall(r"\S+\s*", read_text(os.path.join(session_cwd, name)) or "")
+    chunks = ["".join(words[n:n + 4]) for n in range(0, len(words), 4)]
+    return chunks or STREAM_WORDS, [name for name in names if not name.endswith(".md")]
+
+
+def stream_reply(request_id, session_id, arguments):
+    chunks = int(arguments[0]) if arguments else 100
+    pause = float(arguments[1]) / 1000 if len(arguments) > 1 else 0.02
+    tools = int(arguments[2]) if len(arguments) > 2 else 0
+    words, files = stream_sources()
+    reads_at = {chunks * (n + 1) // (tools + 1): n for n in range(tools)}
+    for index in range(chunks):
+        if index in reads_at:
+            call_id = f"stream-{request_id}-{reads_at[index]}"
+            if files:
+                path = files[stream_position["reads"] % len(files)]
+                stream_position["reads"] += 1
+                text = (read_text(os.path.join(session_cwd, path)) or "")[:12_000]
+            else:
+                path, text = f"src/checkout/part_{reads_at[index]}.rs", STREAMED_FILE
+            update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
+                                "title": f"Read {path}", "kind": "read", "status": "in_progress",
+                                "rawInput": {"path": path}, "locations": [{"path": path}]})
+            if pause:
+                time.sleep(pause)
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                                "status": "completed",
+                                "content": [{"type": "content",
+                                             "content": {"type": "text", "text": text}}]})
+        update(session_id, text_chunk("agent_message_chunk",
+                                      words[stream_position["words"] % len(words)]))
+        stream_position["words"] += 1
+        if pause:
+            time.sleep(pause)
+    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
 
 
 def finish_prompt(request_id, session_id, prompt_text, chosen=None):
@@ -2157,6 +2216,8 @@ for message in incoming():
                     time.sleep(0.2)
                 update(session_id, {**compaction, "status": "completed"})
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text == "stream" or prompt_text.startswith("stream "):
+            stream_reply(message["id"], params["sessionId"], prompt_text.split()[1:])
         elif prompt_text == "slow":
             for word in ["One", " two", " three", " four", " five"]:
                 update(params["sessionId"], text_chunk("agent_message_chunk", word))

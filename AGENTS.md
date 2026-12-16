@@ -220,7 +220,9 @@ From Zed's guidelines, which this code follows:
   JSON-RPC over stdio in a few lines of Python. Its prompts `permission`, `mcp` (or
   `mcp <tool> <json>`), `slow`, `demo`, `form`, `write <path> <text>`, `delete <path>` and
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
-  turns (see its docstring), and `network-error` fails its first turn as a lost connection
+  turns (see its docstring), `stream <chunks> [ms] [reads]` streams a long reply with file
+  reads through it, its words and files taken from the session folder's (Markdown for the
+  words) so turns differ as real ones do, and `network-error` fails its first turn as a lost connection
   does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
   command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
   and answers only with the next prompt; `hang` does so sending nothing at all). `make-skill <name>`
@@ -326,6 +328,11 @@ From Zed's guidelines, which this code follows:
   trying again every 0.2 seconds until the proxy answers 200 or the turn is stopped, as an
   agent does whose requests fail, and its `--status`, `--usage` and `--login` runs each note
   `<run> <HTTPS_PROXY>` in a `proxies` file in its home (`tests/https_exit.rs`).
+- **The web app over a slow path:** `tooling/web-latency.sh` (Linux, unprivileged) runs the
+  ignored `agentz_server` test `web_latency`: the real server with the mock and a long
+  thread, a browser's WebSocket through a proxy that delays it (300 ms round trip, 2 Mbit/s),
+  then under `tc netem` in a network namespace for TCP's own costs. It prints each phase's
+  time, round trips, and bytes raw and compressed.
 - **Server:** `agentz_server` tests run the server in-process over in-memory streams with the
   mock agent as a custom agent, with an account (`AccountId(1)`, in `accounts/mock/1/` of the
   test's data directory, where `MOCK_HOME` points) unless the test wrote its own

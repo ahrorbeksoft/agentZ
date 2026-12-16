@@ -99,6 +99,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+flate2 = "1.1"
 http_client = { workspace = true, features = ["test-support"] }
 releases = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }

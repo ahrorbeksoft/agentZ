@@ -261,6 +261,7 @@ dependencies = [
  "core-foundation",
  "dunce",
  "env_logger",
+ "flate2",
  "futures",
  "globset",
  "gpui_shared_string",
