@@ -494,7 +494,7 @@ impl AgentView {
             div()
                 .debug_selector(|| "thread-header-details".into())
                 .child(
-                    IconButton::new("toggle-thread-details", IconName::Info)
+                    IconButton::new("toggle-thread-details", IconName::SquareMenu)
                         .icon_size(IconSize::Small)
                         .toggle_state(is_shown)
                         .tooltip(Tooltip::text(if is_shown {

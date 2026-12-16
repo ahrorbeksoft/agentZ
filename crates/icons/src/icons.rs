@@ -275,6 +275,7 @@ pub enum IconName {
     SplitDown,
     Square,
     SquareDot,
+    SquareMenu,
     SquareMinus,
     SquarePen,
     SquarePlus,

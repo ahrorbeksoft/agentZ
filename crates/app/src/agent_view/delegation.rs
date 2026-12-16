@@ -780,7 +780,10 @@ impl AgentView {
         let started_any = subthreads
             .iter()
             .any(|thread| thread.created_at.is_some_and(|created| created >= since));
-        (started_any || !running.is_empty()).then_some((since, running.len()))
+        // Once the turn that took the last result has ended, its subthreads' work is over,
+        // though the thread may stay busy, waiting on a command it left running.
+        let in_turn = self.thread.read(cx).is_working();
+        (!running.is_empty() || (started_any && in_turn)).then_some((since, running.len()))
     }
     /// Zed's subagent card for a subthread at work: a bordered card whose header has a
     /// spinner, the title, "· model", and Stop. The step it's on shows inside, and a strip at

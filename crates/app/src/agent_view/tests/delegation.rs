@@ -470,7 +470,13 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(at_work(&view, cx), Some((since, 0)));
 
+    // That turn ended, waiting on a command it left running: the thread is still busy, but
+    // not thinking.
     thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
+    cx.run_until_parked();
+    assert_eq!(at_work(&view, cx), None);
+    assert!(view.read_with(cx, |view, _| !view.rows.contains(&Row::Thinking)));
+
     store.update(cx, |store, cx| store.set_snapshot(busy(&[], false), cx));
     cx.run_until_parked();
     assert_eq!(at_work(&view, cx), None);
