@@ -199,8 +199,12 @@ impl ServerClient {
                 (prefetched.response, prefetched.updates)
             }
             prefetched => {
-                if prefetched.is_some() {
-                    log::warn!("the thread holds another copy than it was resumed from");
+                if let Some(prefetched) = prefetched {
+                    log::warn!(
+                        "the thread holds another copy ({resume:?}) than it was resumed from \
+                         ({:?})",
+                        prefetched.resume
+                    );
                 }
                 (
                     self.request(FirstRequests::thread_request(connection, resume)),
