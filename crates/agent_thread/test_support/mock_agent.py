@@ -41,7 +41,10 @@ vendor can't be reached, until the turn is cancelled. Its `--status`, `--usage` 
 runs note HTTPS_PROXY, when set, in `proxies` in MOCK_HOME ("usage <url>").
 A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with nothing said, and
 "max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
-A prompt of "slow" streams
+A prompt of "stream [chunks]" runs a command whose output streams in that many chunks (200
+by default), ten lines each, as Claude Agent streams a command's (`_meta.terminal_output`),
+then streams a reply as long, a line a chunk, all 2 ms apart, and ends the turn ("stream
+[chunks] permission" asks for permission in place of ending it). A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
 word at a time, 500 ms apart, then replies. To a client that takes prompt suggestions,
 "suggest [text]" replies, then suggests the text (or "Run the tests") as the next prompt, and
@@ -1011,6 +1014,41 @@ def connect_until_cancelled(request_id, session_id, host):
         time.sleep(0.2)
 
 
+def stream_turn(request_id, session_id, words):
+    """The "stream" prompt: a command's output, then a reply, each in many quick chunks."""
+    global next_request_id
+    chunks = int(words[1]) if len(words) > 1 and words[1].isdigit() else 200
+    call = {"toolCallId": "stream-1", "_meta": {"claudeCode": {"toolName": "Bash"}}}
+    update(session_id, {"sessionUpdate": "tool_call", **call, "title": "cargo test",
+                        "kind": "execute", "status": "in_progress",
+                        "rawInput": {"command": "cargo test"}})
+    for chunk in range(chunks):
+        data = "".join(f"test case_{chunk}_{line} ... ok\n" for line in range(10))
+        update(session_id, {"sessionUpdate": "tool_call_update", **call,
+                            "_meta": {"terminal_output": {"terminal_id": "stream-1",
+                                                          "data": data}}})
+        time.sleep(0.002)
+    update(session_id, {"sessionUpdate": "tool_call_update", **call, "status": "completed",
+                        "_meta": {"terminal_exit": {"terminal_id": "stream-1",
+                                                    "exit_code": 0}}})
+    for chunk in range(chunks):
+        update(session_id, text_chunk("agent_message_chunk",
+                                      f"Line {chunk} of the reply, which goes on a while.\n"))
+        time.sleep(0.002)
+    send_result_cost(session_id)
+    if "permission" in words:
+        next_request_id += 1
+        pending[next_request_id] = (request_id, session_id, "permission")
+        send({"jsonrpc": "2.0", "id": next_request_id, "method": "session/request_permission",
+              "params": {"sessionId": session_id,
+                         "toolCall": {"toolCallId": "call-2", "title": "Edit .env"},
+                         "options": [
+                             {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                             {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+        return
+    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+
+
 def text_chunk(kind, text):
     return {"sessionUpdate": kind, "content": {"type": "text", "text": text}}
 
@@ -1831,6 +1869,8 @@ for message in incoming():
             update(params["sessionId"], text_chunk("agent_message_chunk", "Let me"))
             send({"jsonrpc": "2.0", "id": message["id"],
                   "error": {"code": -32603, "message": "API Error: Connection error."}})
+        elif prompt_text.split()[:1] == ["stream"]:
+            stream_turn(message["id"], params["sessionId"], prompt_text.split())
         elif prompt_text == "permission":
             next_request_id += 1
             pending[next_request_id] = (message["id"], params["sessionId"], prompt_text)
