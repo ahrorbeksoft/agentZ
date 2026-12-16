@@ -117,24 +117,8 @@ impl AgentView {
     /// While the thread's machine is unreachable, in place of the message editor. The draft
     /// stays in the editor for when it's back.
     pub(super) fn render_offline_notice(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = self.client.read(cx).label().clone();
-        let (title, description) = match self.client.read(cx).status() {
-            MachineStatus::NeedsUpdate { server_version } => (
-                format!("Update {label} to open"),
-                format!(
-                    "Its server runs agentZ {server_version}, too old for this app. Update it \
-                     in Settings › Machines."
-                ),
-            ),
-            MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => (
-                format!("{label} is offline"),
-                format!("{error}. New messages can be sent once it reconnects."),
-            ),
-            MachineStatus::Connecting | MachineStatus::Online => (
-                format!("{label} is offline"),
-                "New messages can be sent once it reconnects.".to_string(),
-            ),
-        };
+        let client = self.client.read(cx);
+        let (title, description) = offline_notice_text(client.label(), client.status());
         Callout::new()
             .border_position(ui::CalloutBorderPosition::Top)
             .severity(Severity::Warning)
@@ -846,5 +830,32 @@ impl AgentView {
                 )
             })
             .into_any_element()
+    }
+}
+
+/// What stands in the composer's place while the thread's machine isn't connected. A thread
+/// kept in the machine's local copy shows while the app first connects, which reads as
+/// connecting, not offline (`server_client/local_copy.rs`).
+pub(super) fn offline_notice_text(label: &str, status: &MachineStatus) -> (String, String) {
+    match status {
+        MachineStatus::NeedsUpdate { server_version } => (
+            format!("Update {label} to open"),
+            format!(
+                "Its server runs agentZ {server_version}, too old for this app. Update it in \
+                 Settings › Machines."
+            ),
+        ),
+        MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => (
+            format!("{label} is offline"),
+            format!("{error}. New messages can be sent once it reconnects."),
+        ),
+        MachineStatus::Connecting => (
+            format!("Connecting to {label}…"),
+            "New messages can be sent once it's connected.".to_string(),
+        ),
+        MachineStatus::Online => (
+            format!("{label} is offline"),
+            "New messages can be sent once it reconnects.".to_string(),
+        ),
     }
 }
