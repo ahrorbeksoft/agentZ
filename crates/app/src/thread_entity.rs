@@ -297,6 +297,14 @@ impl AgentThread {
                 }
                 Ok(Response::ThreadResumed { copy }) => this.take_resumed(copy, cx),
                 Ok(response) => this.fail(format!("unexpected response: {response:?}"), cx),
+                // Not connected yet (a thread drawn from the local copy as the app starts), or
+                // no longer: the connection subscribes it again as it opens
+                // (`reconnected`), so this isn't the agent failing. Marking it failed kept
+                // "couldn't start" over the thread after the connection came up.
+                Err(error) if this.client.read(cx).connection().is_none() => {
+                    log::info!("thread subscription waits for the connection: {error:#}");
+                    this.queued_updates = None;
+                }
                 Err(error) => this.fail(format!("{error:#}"), cx),
             })
             .ok();

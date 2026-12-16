@@ -671,6 +671,7 @@ fn a_long_command_menu_scrolls_within_the_window(cx: &mut TestAppContext) {
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
             |state| {
+                state.status = ConnectionStatus::Ready;
                 state.available_commands = (0..30)
                     .map(|index| {
                         acp::AvailableCommand::new(

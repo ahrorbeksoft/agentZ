@@ -15,8 +15,9 @@ fn kept_entries() -> Vec<Entry> {
     ]
 }
 
-/// Opens thread 2 on a client holding a copy of it from before.
+/// Opens thread 2 on a client holding a copy of it from before, connected or not yet.
 fn open_kept(
+    online: bool,
     answer: impl Fn(&Request) -> Option<Response> + 'static,
     cx: &mut TestAppContext,
 ) -> (
@@ -48,8 +49,11 @@ fn open_kept(
             cx,
         );
         client.update(cx, |client, cx| {
-            client.set_online_for_test(cx);
-            client.hold_unanswered_for_test();
+            // Not online, a request fails as unconnected, as it does while the app starts.
+            if online {
+                client.set_online_for_test(cx);
+                client.hold_unanswered_for_test();
+            }
             client.answer_for_test(answer);
             client.set_local_copy_for_test(copy, cx);
         });
@@ -77,7 +81,7 @@ fn open_kept(
 /// resume from the copy it holds rather than for a window.
 #[gpui::test]
 fn a_kept_thread_is_drawn_before_the_server_answers(cx: &mut TestAppContext) {
-    let (view, client, cx) = open_kept(|_| None, cx);
+    let (view, client, cx) = open_kept(true, |_| None, cx);
     cx.run_until_parked();
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     assert_eq!(
@@ -106,6 +110,7 @@ fn a_kept_thread_is_drawn_before_the_server_answers(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_kept_thread_takes_what_changed_since(cx: &mut TestAppContext) {
     let (view, client, cx) = open_kept(
+        true,
         |request| match request {
             Request::ResumeThread { .. } => Some(Response::ThreadResumed { copy: 31 }),
             _ => None,
@@ -144,4 +149,39 @@ fn a_kept_thread_takes_what_changed_since(cx: &mut TestAppContext) {
     let kept = kept.expect("kept");
     assert_eq!((kept.copy, kept.revision), (31, 5));
     assert_eq!(kept.view.entries, entries);
+}
+
+/// Drawn from the copy before the connection opens, the thread's subscription fails as
+/// unconnected. That isn't the agent failing: the thread waits, and resumes once connected,
+/// with no "couldn't start" over it.
+#[gpui::test]
+fn a_kept_thread_waits_for_the_connection(cx: &mut TestAppContext) {
+    let (view, client, cx) = open_kept(false, |_| None, cx);
+    cx.run_until_parked();
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let failed = |thread: &Entity<AgentThread>, cx: &mut VisualTestContext| {
+        thread.read_with(cx, |thread, _| {
+            matches!(thread.state.status, ConnectionStatus::Failed(_))
+        })
+    };
+    assert!(!failed(&thread, cx), "failed before connecting");
+    assert_eq!(
+        thread.read_with(cx, |thread, _| thread.entries().to_vec()),
+        kept_entries()
+    );
+
+    client.update(cx, |client, cx| {
+        client.set_online_for_test(cx);
+        client.answer_for_test(|request| match request {
+            Request::ResumeThread { .. } => Some(Response::ThreadResumed { copy: 31 }),
+            _ => None,
+        });
+    });
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    assert!(!failed(&thread, cx), "failed once connected");
+    thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.entries(), kept_entries().as_slice());
+        assert_eq!(thread.resume_point(), Some((31, 4)));
+    });
 }
