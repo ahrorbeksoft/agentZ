@@ -152,13 +152,19 @@ pub(super) struct RouteFailure {
     pub(super) needs_pairing: bool,
 }
 
+/// Whether two routes reach the same host the same way, whatever their ports.
+fn same_host(one: &Route, other: &Route) -> bool {
+    one.kind == other.kind
+        && one
+            .shown
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(other.shown.trim_end_matches('.'))
+}
+
 /// A route of a network address kept in a profile: Tailscale's for a tailnet address,
 /// Relay's for a managed Cloudflare Tunnel hostname (`t-<id>.1lc.uz`).
 pub(crate) fn saved_route(address: &str) -> Route {
-    let host = address
-        .rsplit_once(':')
-        .map_or(address, |(host, _)| host)
-        .to_string();
+    let host = address_host(address).to_string();
     let kind = match host.parse::<std::net::IpAddr>() {
         Ok(ip) if is_tailnet(ip) => RouteKind::Tailscale,
         // A MagicDNS name, as `tailscale serve` serves the listener on (decision 11 D).
@@ -168,6 +174,26 @@ pub(crate) fn saved_route(address: &str) -> Route {
         _ => RouteKind::ThisNetwork,
     };
     Route::new(kind, address, host)
+}
+
+/// The host of `host:port`, `[v6]:port` or a URL (`wss://t-abc.1lc.uz/connect`).
+fn address_host(address: &str) -> &str {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        return bracketed
+            .split_once(']')
+            .map_or(bracketed, |(host, _)| host);
+    }
+    match authority.rsplit_once(':') {
+        // A bare IPv6 address has colons of its own and no port.
+        Some((host, port))
+            if !host.contains(':') && port.chars().all(|character| character.is_ascii_digit()) =>
+        {
+            host
+        }
+        _ => authority,
+    }
 }
 
 fn is_relay_host(host: &str) -> bool {
@@ -209,6 +235,7 @@ impl ServerClient {
     pub fn routes(&self) -> Vec<RouteStatus> {
         self.all_routes()
             .into_iter()
+            .filter(usable_here)
             .map(|route| {
                 let note = self.routes.statuses.get(&route);
                 RouteStatus {
@@ -365,8 +392,33 @@ impl ServerClient {
             Transport::Network => {}
         }
         routes.extend(self.routes.found.iter().map(|found| found.route.clone()));
-        routes.extend(self.routes.saved.iter().cloned());
-        routes.extend(self.routes.learned.iter().cloned());
+        // A host paired at and found again (the name it was paired at, found with its
+        // port) is one way, kept as found, with the certificate seen there.
+        let saved: Vec<Route> = self
+            .routes
+            .saved
+            .iter()
+            .filter(|saved| !routes.iter().any(|known| same_host(known, saved)))
+            .cloned()
+            .collect();
+        routes.extend(saved);
+        // A learned address adds a way only where it isn't one already: the tailnet's IP the
+        // server says it listens at is the same way as the tailnet name it was paired at,
+        // while a new network's address beside one paired on another is a way of its own.
+        let learned: Vec<Route> = self
+            .routes
+            .learned
+            .iter()
+            .filter(|learned| {
+                !routes.iter().any(|known| {
+                    same_host(known, learned)
+                        || (learned.kind == RouteKind::Tailscale
+                            && known.kind == RouteKind::Tailscale)
+                })
+            })
+            .cloned()
+            .collect();
+        routes.extend(learned);
         if self.routes.order.is_empty() {
             return agentz_client::routes::ordered(routes);
         }
@@ -475,6 +527,19 @@ impl ServerClient {
     }
 }
 
+/// Whether this app can use `route`. A browser connects only over the network routes it's
+/// paired at (`web.rs`), so it lists no others: no SSH, no address learned without a token.
+#[cfg(target_family = "wasm")]
+fn usable_here(route: &Route) -> bool {
+    route.kind.is_network() && crate::web_storage::token_for(&route.address).is_some()
+}
+
+/// The app reaches a machine over every kind of route.
+#[cfg(not(target_family = "wasm"))]
+fn usable_here(_: &Route) -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +555,18 @@ mod tests {
             saved_route("192.168.1.40:7400").kind,
             RouteKind::ThisNetwork
         );
+    }
+
+    #[test]
+    fn saved_route_reads_the_host_of_ipv6_and_urls() {
+        let tailnet_v6 = saved_route("[fd7a:115c:a1e0::1]:7400");
+        assert_eq!(tailnet_v6.kind, RouteKind::Tailscale);
+        assert_eq!(tailnet_v6.shown, "fd7a:115c:a1e0::1");
+        let relay = saved_route("wss://t-0123456789ab.1lc.uz/connect");
+        assert_eq!(relay.kind, RouteKind::Relay);
+        assert_eq!(relay.shown, "t-0123456789ab.1lc.uz");
+        let served = saved_route("https://mac.tail7f203f.ts.net");
+        assert_eq!(served.kind, RouteKind::Tailscale);
+        assert_eq!(served.shown, "mac.tail7f203f.ts.net");
     }
 }

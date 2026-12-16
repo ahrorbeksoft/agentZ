@@ -867,7 +867,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   dragged the group keeps the threads it had as the drag started, whatever their agents do
   meanwhile (`ThreadDrag::working`), so no card comes or goes under it; the drag measures each
   card by its own row, and one dragged from the group comes in at the end of the rest, as an
-  archived row does.
+  archived row does. The shelves rest at the list's foot on a spacer row the list's end
+  measures (`thread_list_rows.rs`); as the sidebar resizes, the spacer shrinks only by the
+  height the list lost (`spacing_after_resize`), so the group doesn't jump to the top and back.
 - **Auto-archive** (Settings › Threads › Auto-archive threads: Never, After a day, After 3 days,
   After a week; `agentz_server::server::auto_archive`, `ServerClient::auto_archive_days`): owned
   by each machine's server in `auto-archive.json`, reported in `Session::auto_archive_days` and
@@ -2283,7 +2285,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   There's no Terminal row (the header's bottom toggle opens the drawer) and no agent row (the
   user's word: agents change, and the options aren't wanted there). Where the panel would
   leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
-  and the header's details button (ⓘ) floats it over the conversation as a card, which a click outside
+  and the header's details button (t3code's square menu) floats it over the conversation as a card, which a click outside
   or Escape closes (Escape closes it first, without stopping the turn). The button (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
   from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
   the title's menu has none (the user's word).
@@ -5422,7 +5424,15 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   (`pinned_route`, the others dimmed and never tried) and counts as its own order, with Reset;
   a switch turns a route off (`routes_off`, 8 B). Once connected, the app asks the server's
   network status and keeps where it listens (this network's addresses, its tailnet address,
-  its relay host) as learned routes (`learned_addresses`, 7 D). The route in use is pinged
+  its relay host) as learned routes (`learned_addresses`, 7 D). A way is listed once
+  (`ServerClient::all_routes`): a paired host found again (the name with its port) is the
+  found route, and a learned address joins only where it isn't a way already, a tailnet one
+  never beside another Tailscale route. A route reached over a secure WebSocket (a Cloud
+  Relay, or a `tailscale serve` name with no port: `Route::is_websocket`) connects, is
+  checked and updates the server over `network_ws`, the others over TLS with the pinned
+  certificate; offline, Pair is offered only where the code can be sent, over TLS. The
+  browser lists only the network routes it holds a token for (`routes::usable_here`) and
+  measures the one in use by pinging it (`web::Connector::probe`). The route in use is pinged
   every 5 seconds and left after 10 without an answer; a drop is tried again at once, over
   the routes that answered the last check first (5 A), and for five seconds the thread shows
   nothing: its composer stays, and Send waits for the connection (`is_switching`,

@@ -146,6 +146,45 @@ fn a_machine_row_names_its_route_and_opens_its_routes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("machine-routes-list-1").is_none());
 }
 
+/// A long address truncates where the row is too narrow for it: In use and the route's state stay whole,
+/// side by side, rather than drawn over each other.
+#[gpui::test]
+fn a_long_address_leaves_its_tags_and_state_whole(cx: &mut TestAppContext) {
+    let (_, devbox) = cx.update(|cx| machines(None, cx));
+    let tailscale = Route::new(
+        RouteKind::Tailscale,
+        "ahrorbeks-macbook-pro-with-a-very-long-name-that-fills-the-whole-row.tail7f203f.ts.net:7400",
+        "ahrorbeks-macbook-pro-with-a-very-long-name-that-fills-the-whole-row.tail7f203f.ts.net",
+    );
+    devbox.update(cx, |client, cx| {
+        client.set_routes_for_test(
+            vec![FoundRoute {
+                route: tailscale.clone(),
+                fingerprint: "ab".repeat(32),
+            }],
+            Some(tailscale.clone()),
+            vec![(tailscale.clone(), true, Some(Duration::from_millis(3)))],
+            cx,
+        )
+    });
+    let (_, cx) = open_machines(cx);
+    let button = cx
+        .debug_bounds("machine-routes-button-remote-1")
+        .expect("devbox1's line ends with its routes");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let in_use = cx
+        .debug_bounds("machine-1-route-0-in-use")
+        .expect("the route in use says so");
+    let state = cx
+        .debug_bounds("machine-1-route-0-state")
+        .expect("the route says how it answers");
+    assert!(
+        in_use.right() <= state.left(),
+        "In use {in_use:?} runs into the state {state:?}"
+    );
+}
+
 #[gpui::test]
 fn a_route_is_held_or_switched_off_from_its_line(cx: &mut TestAppContext) {
     let (_, devbox) = cx.update(|cx| machines(None, cx));

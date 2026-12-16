@@ -901,6 +901,42 @@ fn undo_puts_archived_and_unpinned_threads_back(cx: &mut TestAppContext) {
     assert!(!undo_notice_text(cx));
 }
 
+/// The shelves rest at the bottom while the sidebar is dragged wider or narrower: its spacer
+/// keeps its height then, rather than starting from none each frame and drawing the shelves
+/// up under the cards first; a shorter list takes back what it lost.
+#[test]
+fn the_shelf_spacer_keeps_its_height_as_the_sidebar_resizes() {
+    use super::thread_list_rows::spacing_after_resize;
+    use gpui::{point, px, size};
+    let frame =
+        |width: f32, height: f32| Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+    let before = Some(frame(320., 700.));
+    assert_eq!(
+        spacing_after_resize(px(200.), before, frame(280., 700.)),
+        None
+    );
+    assert_eq!(
+        spacing_after_resize(px(200.), before, frame(360., 760.)),
+        None
+    );
+    assert_eq!(
+        spacing_after_resize(px(200.), before, frame(320., 650.)),
+        Some(px(150.))
+    );
+    assert_eq!(
+        spacing_after_resize(px(30.), before, frame(320., 650.)),
+        Some(px(0.))
+    );
+    assert_eq!(
+        spacing_after_resize(px(0.), before, frame(320., 650.)),
+        None
+    );
+    assert_eq!(
+        spacing_after_resize(px(200.), None, frame(320., 650.)),
+        None
+    );
+}
+
 /// t3code's Snoozed shelf: folded at first, keeping the open thread's row; open, the
 /// soonest to wake first, and a row's Wake Now brings its thread back to the cards.
 #[gpui::test]

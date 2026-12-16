@@ -217,6 +217,7 @@ mod tests {
     use super::*;
     use crate::app_settings::{MachineProfile, SavedRoute};
     use crate::machines::MachineId;
+    use crate::server_client::FoundRoute;
 
     fn devbox(cx: &mut TestAppContext) -> gpui::Entity<ServerClient> {
         cx.update(|cx| {
@@ -254,6 +255,102 @@ mod tests {
                 .map(|route| route.kind)
                 .collect()
         })
+    }
+
+    /// The tailnet IP a server says it listens at isn't a second Tailscale route beside the
+    /// tailnet name it was paired at; this network's address it learned still is a route.
+    #[gpui::test]
+    fn a_learned_address_doesnt_double_a_route_it_has(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let profile = MachineProfile {
+            addresses: vec!["devbox1.tail7f203f.ts.net".into()],
+            learned_addresses: vec!["100.101.7.12:7400".into(), "192.168.1.40:7400".into()],
+            ..profile()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx)
+        });
+        let routes = client.read_with(cx, |client, _| client.routes());
+        assert_eq!(
+            routes
+                .iter()
+                .map(|status| (status.route.kind, status.route.address.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (RouteKind::ThisNetwork, "192.168.1.40:7400"),
+                (RouteKind::Tailscale, "devbox1.tail7f203f.ts.net"),
+                (RouteKind::Ssh, "root@devbox1"),
+            ]
+        );
+    }
+
+    fn shown_routes(
+        client: &gpui::Entity<ServerClient>,
+        cx: &mut TestAppContext,
+    ) -> Vec<(RouteKind, String)> {
+        client.read_with(cx, |client, _| {
+            client
+                .routes()
+                .iter()
+                .map(|status| (status.route.kind, status.route.address.clone()))
+                .collect()
+        })
+    }
+
+    /// A tailnet name it was paired at, found again with its port, is one Tailscale route,
+    /// the one found.
+    #[gpui::test]
+    fn a_paired_name_found_again_is_one_route(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let profile = MachineProfile {
+            addresses: vec!["devbox1.tail7f203f.ts.net".into()],
+            learned_addresses: Vec::new(),
+            ..profile()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx);
+            client.set_found_routes(
+                vec![FoundRoute {
+                    route: Route::new(
+                        RouteKind::Tailscale,
+                        "100.101.7.12:7400",
+                        "devbox1.tail7f203f.ts.net",
+                    ),
+                    fingerprint: "ab".into(),
+                }],
+                cx,
+            );
+        });
+        assert_eq!(
+            shown_routes(&client, cx),
+            [
+                (RouteKind::Tailscale, "100.101.7.12:7400".into()),
+                (RouteKind::Ssh, "root@devbox1".into()),
+            ]
+        );
+    }
+
+    /// A network's address the server says it listens at now is a route beside the one it
+    /// was paired at on another network.
+    #[gpui::test]
+    fn a_learned_address_on_a_new_network_is_kept(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let profile = MachineProfile {
+            addresses: vec!["10.0.0.5:7400".into()],
+            learned_addresses: vec!["192.168.1.40:7400".into()],
+            ..profile()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx)
+        });
+        assert_eq!(
+            shown_routes(&client, cx),
+            [
+                (RouteKind::ThisNetwork, "10.0.0.5:7400".into()),
+                (RouteKind::ThisNetwork, "192.168.1.40:7400".into()),
+                (RouteKind::Ssh, "root@devbox1".into()),
+            ]
+        );
     }
 
     #[gpui::test]

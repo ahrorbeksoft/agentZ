@@ -39,8 +39,9 @@ pub(super) fn render_route(
         RouteKind::Local => "Local",
         kind => kind.label(),
     };
+    // Its address truncates where the row is narrow, so what follows it stays whole.
     h_flex()
-        .flex_none()
+        .min_w_0()
         .gap_1()
         .child(
             Icon::new(route_icon(route.kind))
@@ -53,7 +54,8 @@ pub(super) fn render_route(
                 Label::new(route.shown.clone())
                     .size(LabelSize::Small)
                     .color(Color::Placeholder)
-                    .buffer_font(cx),
+                    .buffer_font(cx)
+                    .truncate(),
             )
         })
         .when_some(round_trip, |line, round_trip| {
@@ -101,9 +103,11 @@ pub(super) fn render_route_part(
         .filter(|_| shown.in_use && shown.route.kind != RouteKind::Local);
     let slug = machine.slug();
     Some(
+        // It truncates before the status and the routes button after it do.
         div()
             .debug_selector(move || format!("machine-route-{slug}"))
-            .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .child(render_route(
                 &shown.route,
                 round_trip,

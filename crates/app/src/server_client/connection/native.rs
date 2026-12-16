@@ -272,7 +272,7 @@ async fn connect_route(
             })
         }
         RouteKind::ThisNetwork | RouteKind::Tailscale | RouteKind::Relay => {
-            let connected = if route.kind == RouteKind::Relay {
+            let connected = if route.is_websocket() {
                 connect_relay(&runtime, &plan, &route).await?
             } else {
                 connect_network(&runtime, &plan, &route).await?
@@ -410,6 +410,7 @@ fn start_probe(
             .iter()
             .position(|route| *route == in_use)
             .unwrap_or(plan.routes.len());
+        let probe_runtime = runtime.clone();
         let tried = runtime
             .spawn(async move {
                 let plan = with_token(plan);
@@ -437,7 +438,7 @@ fn start_probe(
                 let below = plan.routes.get(current + 1..).unwrap_or_default();
                 for route in below {
                     if route.kind.is_network() {
-                        notes.push(check_network_route(&plan, route).await);
+                        notes.push(check_network_route(&probe_runtime, &plan, route).await);
                     } else if full && route.kind == RouteKind::Ssh {
                         notes.push(check_ssh_route(route).await);
                     }
@@ -460,8 +461,16 @@ fn start_probe(
     .fuse()
 }
 
-/// Asks a network route who answers there, without connecting.
-async fn check_network_route(plan: &ConnectionPlan, route: &Route) -> ProbeNote {
+/// Asks a network route who answers there, without connecting; a WebSocket route, which has
+/// no such question, by connecting and leaving.
+async fn check_network_route(
+    runtime: &tokio::runtime::Handle,
+    plan: &ConnectionPlan,
+    route: &Route,
+) -> ProbeNote {
+    if route.is_websocket() {
+        return check_websocket_route(runtime, plan, route).await;
+    }
     let fingerprint = plan.fingerprint(route);
     let started = Instant::now();
     let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
@@ -494,6 +503,42 @@ async fn check_network_route(plan: &ConnectionPlan, route: &Route) -> ProbeNote 
                 reason,
                 needs_pairing: false,
             })
+        },
+    }
+}
+
+/// Connects over a WebSocket route (a relay, or a `tailscale serve` name) and leaves.
+async fn check_websocket_route(
+    runtime: &tokio::runtime::Handle,
+    plan: &ConnectionPlan,
+    route: &Route,
+) -> ProbeNote {
+    let started = Instant::now();
+    let deadline = route.kind.deadline().unwrap_or(PING_TIMEOUT);
+    let connected = tokio::time::timeout(deadline, connect_relay(runtime, plan, route))
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "didn't answer within {} seconds",
+                deadline.as_secs()
+            ))
+        });
+    let round_trip = started.elapsed();
+    match connected {
+        Ok(connected) => {
+            connected.connection.close();
+            ProbeNote {
+                route: route.clone(),
+                answers: true,
+                round_trip: Some(round_trip),
+                failure: None,
+            }
+        }
+        Err(error) => ProbeNote {
+            route: route.clone(),
+            answers: false,
+            round_trip: None,
+            failure: Some(failure_of(&error)),
         },
     }
 }

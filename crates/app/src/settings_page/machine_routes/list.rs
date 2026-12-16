@@ -312,18 +312,23 @@ impl SettingsPage {
         };
         let tag = |text: &'static str, color: Color, cx: &App| {
             div()
+                .flex_none()
                 .px_1p5()
                 .rounded_sm()
                 .bg(cx.theme().colors().element_selected)
                 .child(Label::new(text).size(LabelSize::XSmall).color(color))
         };
+        // Offline, pairing takes the machine's code over the server's own certificate, which
+        // a WebSocket route (a Cloud Relay, a `tailscale serve` name) doesn't reach.
+        let can_pair =
+            status.needs_pairing && (client.read(cx).is_online() || !route.is_websocket());
         let detail = status
             .reason
             .clone()
             .filter(|_| status.answers == Some(false) && !status.is_off)
             .map(|reason| {
                 let when = status.tried_at.map(tried_ago).unwrap_or_default();
-                let fix = if status.needs_pairing {
+                let fix = if can_pair {
                     " Pair lets this Mac in."
                 } else {
                     ""
@@ -331,7 +336,7 @@ impl SettingsPage {
                 format!("{reason} · {when}.{fix}")
             });
         let (state, state_color) = route_state(status);
-        let pair = status.needs_pairing.then(|| {
+        let pair = can_pair.then(|| {
             let client = client.clone();
             let route = route.clone();
             Button::new(element("pair"), "Pair")
@@ -444,13 +449,20 @@ impl SettingsPage {
                         h_flex()
                             .gap_1p5()
                             .min_w_0()
+                            .overflow_hidden()
                             .child(render_route(&route, None, None, color, cx))
                             .children(source.map(|source| {
-                                Label::new(format!("· {source}"))
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Placeholder)
+                                div().flex_none().child(
+                                    Label::new(format!("· {source}"))
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Placeholder),
+                                )
                             }))
-                            .when(in_use, |line| line.child(tag("In use", Color::Success, cx)))
+                            .when(in_use, |line| {
+                                line.child(tag("In use", Color::Success, cx).debug_selector(
+                                    move || format!("machine-{id}-route-{index}-in-use"),
+                                ))
+                            })
                             .when(status.is_pinned, |line| {
                                 line.child(tag("Only", Color::Accent, cx))
                             }),
@@ -461,7 +473,12 @@ impl SettingsPage {
                             .color(Color::Placeholder)
                     })),
             )
-            .child(Label::new(state).size(LabelSize::Small).color(state_color))
+            .child(
+                div()
+                    .debug_selector(move || format!("machine-{id}-route-{index}-state"))
+                    .flex_none()
+                    .child(Label::new(state).size(LabelSize::Small).color(state_color)),
+            )
             .children(pair.map(|pair| {
                 div()
                     .debug_selector(move || format!("machine-{id}-route-{index}-pair"))

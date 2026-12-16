@@ -88,6 +88,25 @@ impl Route {
             shown: shown.into(),
         }
     }
+
+    /// Whether it's reached over a secure WebSocket, as a browser reaches it: a Cloud Relay,
+    /// or a name `tailscale serve` serves with no port (`web_address::connect_url`), rather
+    /// than `host:port` with the server's own certificate.
+    pub fn is_websocket(&self) -> bool {
+        match self.kind {
+            RouteKind::Relay => true,
+            RouteKind::ThisNetwork | RouteKind::Tailscale => {
+                let has_port = self.address.rsplit_once(':').is_some_and(|(_, port)| {
+                    !port.is_empty() && port.chars().all(|character| character.is_ascii_digit())
+                });
+                match self.address.split_once("://") {
+                    Some((scheme, _)) => matches!(scheme, "wss" | "https" | "ws" | "http"),
+                    None => !has_port && self.address.parse::<std::net::IpAddr>().is_err(),
+                }
+            }
+            RouteKind::Local | RouteKind::Ssh => false,
+        }
+    }
 }
 
 /// The routes in the default order, each address once.
@@ -205,6 +224,18 @@ mod tests {
     use anyhow::bail;
 
     use super::*;
+
+    #[test]
+    fn websocket_routes_are_relays_and_names_without_a_port() {
+        let route = |kind, address: &str| Route::new(kind, address, address);
+        assert!(route(RouteKind::Relay, "t-0123456789ab.1lc.uz").is_websocket());
+        assert!(route(RouteKind::Tailscale, "mac.tail7f203f.ts.net").is_websocket());
+        assert!(route(RouteKind::ThisNetwork, "wss://devbox1.example.com").is_websocket());
+        assert!(!route(RouteKind::Tailscale, "mac.tail7f203f.ts.net:7400").is_websocket());
+        assert!(!route(RouteKind::Tailscale, "100.101.7.12").is_websocket());
+        assert!(!route(RouteKind::ThisNetwork, "192.168.1.40:7400").is_websocket());
+        assert!(!route(RouteKind::Ssh, "root@devbox1").is_websocket());
+    }
 
     fn routes() -> Vec<Route> {
         ordered(vec![

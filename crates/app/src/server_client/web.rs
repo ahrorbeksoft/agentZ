@@ -5,17 +5,19 @@
 use agentz_client::routes::Route;
 use agentz_client::web::{Refused, WebBareConnection, WebConnection};
 use agentz_client::{Connection, ProtocolMismatch};
+use agentz_protocol::Request;
 use agentz_protocol::bare::{BareResponse, BareResult, UpdateStep};
 use agentz_protocol::network::{DeviceKind, NetworkHello};
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::mpsc;
 use futures::future::{Fuse, LocalBoxFuture};
+use futures::{FutureExt as _, select_biased};
 use gpui::{AsyncApp, WeakEntity};
 use ui::SharedString;
 
-use super::connection::{Connected, Probe};
+use super::connection::{Connected, Probe, ProbeNote};
 use super::routes::ConnectionPlan;
-use super::{MachineStatus, ServerClient, ServerUpdate, VERSION};
+use super::{MachineStatus, PING_TIMEOUT, ServerClient, ServerUpdate, VERSION};
 use crate::web_storage::{self, DeviceToken};
 
 /// A browser installs no server, so there's never one to install over.
@@ -104,16 +106,37 @@ impl Connector {
         )))
     }
 
-    /// A browser has its one route, so there's nothing above it to try.
+    /// Measures the round trip of the route in use with a ping. A browser tries no other
+    /// route while connected: it connects only over the routes it's paired at.
     pub(super) fn probe(
         &self,
         _: &WeakEntity<ServerClient>,
-        _: &Connection,
-        _: &Route,
+        connection: &Connection,
+        route: &Route,
         _: bool,
-        _: &mut AsyncApp,
+        cx: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
-        Fuse::terminated()
+        let started = web_time::Instant::now();
+        let answer = connection.request(Request::Ping);
+        let timeout = cx.background_executor().timer(PING_TIMEOUT);
+        let route = route.clone();
+        async move {
+            let answered = select_biased! {
+                answer = answer.fuse() => answer.is_ok(),
+                _ = timeout.fuse() => false,
+            };
+            Probe {
+                notes: vec![ProbeNote {
+                    route,
+                    answers: answered,
+                    round_trip: answered.then(|| started.elapsed()),
+                    failure: None,
+                }],
+                moved: None,
+            }
+        }
+        .boxed_local()
+        .fuse()
     }
 
     pub(super) fn install_over(

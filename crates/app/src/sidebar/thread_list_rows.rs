@@ -5,7 +5,7 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use collections::HashMap;
-use gpui::{AnyElement, App, Context, Entity, ListState, Window, canvas, list};
+use gpui::{AnyElement, App, Bounds, Context, Entity, ListState, Pixels, Window, canvas, list};
 use projects::Thread;
 use ui::{WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
@@ -144,6 +144,17 @@ fn sync_list_count(list: &ListState, count: usize, rem: Pixels) {
     }
 }
 
+/// The shelf spacer as the list's frame goes from `previous` to `bounds`, or `None` to keep
+/// it: a shorter frame takes back what it lost, a wider, narrower or taller one keeps it.
+pub(super) fn spacing_after_resize(
+    spacing: Pixels,
+    previous: Option<Bounds<Pixels>>,
+    bounds: Bounds<Pixels>,
+) -> Option<Pixels> {
+    let lost = previous?.size.height - bounds.size.height;
+    (lost > px(0.) && spacing > px(0.)).then(|| (spacing - lost).max(px(0.)))
+}
+
 /// Whether a card folds into the Working shelf: its agent works, or waits on its background
 /// work, and it needs nothing from the user. Pinned ones stay where they were put.
 pub(super) fn is_working_card(thread: &Thread, status: Option<ThreadStatus>) -> bool {
@@ -238,11 +249,14 @@ impl Sidebar {
                     move |bounds, _, cx| {
                         let previous = frame.replace(Some(bounds));
                         // A shorter view can put an end the spacer pushed down out of reach,
-                        // where its feedback can't run. Start from none as the size changes.
-                        if previous.is_some_and(|previous| previous.size != bounds.size)
-                            && spacing.get() != px(0.)
+                        // where its feedback can't run: the spacer gives up what the view lost.
+                        // Only then: wider or narrower (the sidebar's edge dragged), the end
+                        // stays in view and its feedback settles it, while starting from none
+                        // flung the shelves up under the cards every frame of the drag.
+                        if let Some(adjusted) =
+                            spacing_after_resize(spacing.get(), previous, bounds)
                         {
-                            spacing.set(px(0.));
+                            spacing.set(adjusted);
                             cx.defer(move |cx| {
                                 sidebar.update(cx, |_, cx| cx.notify()).log_err();
                             });

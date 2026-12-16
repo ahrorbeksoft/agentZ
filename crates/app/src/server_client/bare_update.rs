@@ -59,7 +59,7 @@ async fn connect_network(plan: ConnectionPlan) -> Result<BareConnection> {
     let runtime = reqwest_client::runtime().handle().clone();
     let mut last_error = anyhow!("it wasn't found on this network, tailnet, or Cloud Relay");
     for route in plan.routes.iter().filter(|route| route.kind.is_network()) {
-        let attempt = if route.kind == agentz_client::routes::RouteKind::Relay {
+        let attempt = if route.is_websocket() {
             agentz_client::network_ws::connect_bare_relay(
                 &runtime,
                 &route.address,
