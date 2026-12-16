@@ -89,11 +89,12 @@ impl Server {
                 base_url,
                 session_token,
                 account_username,
+                automatic,
             } => {
                 self.spawn_then(
                     async move {
                         network
-                            .enable_relay(base_url, session_token, account_username)
+                            .enable_relay(base_url, session_token, account_username, automatic)
                             .await
                     },
                     move |server, outcome| {

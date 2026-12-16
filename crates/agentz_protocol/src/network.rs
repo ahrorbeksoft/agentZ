@@ -191,6 +191,11 @@ pub struct RelayStatus {
     pub error: Option<String>,
     /// Whether `cloudflared` is already installed on this machine.
     pub cloudflared_installed: bool,
+    /// Someone turned Cloud Relay off here in Settings › Sharing: no app turns it on again
+    /// by itself ([`NetworkRequest::EnableRelay`]'s `automatic`), until the switch is turned
+    /// on.
+    #[serde(default)]
+    pub turned_off_by_user: bool,
 }
 
 /// Returned when a machine enables Cloud Relay so the caller can publish its relay route and
@@ -333,13 +338,20 @@ pub enum NetworkRequest {
     /// Withdraws the machine's credential for the exit and closes its tunnels.
     RevokeExit(String),
     /// Links this machine to the user's Cloud Relay account and starts its managed
-    /// `cloudflared` tunnel, returning [`NetworkResponse::RelayLinked`].
+    /// `cloudflared` tunnel, returning [`NetworkResponse::RelayLinked`]. Already linked to
+    /// the same account, it answers with the grant it gave, so the token apps hold stays
+    /// good.
     EnableRelay {
         base_url: String,
         session_token: String,
         account_username: String,
+        /// A signed-in app turning it on by itself, not the switch: refused where someone
+        /// turned it off, or where it's linked to another account.
+        #[serde(default)]
+        automatic: bool,
     },
-    /// Stops this machine's managed `cloudflared` tunnel and deletes its relay allocation.
+    /// Stops this machine's managed `cloudflared` tunnel and deletes its relay allocation,
+    /// and keeps it off: apps no longer turn it on by themselves.
     DisableRelay,
 }
 

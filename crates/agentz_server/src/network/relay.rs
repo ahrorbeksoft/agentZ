@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentz_protocol::network::{DeviceId, DeviceKind, RelayLinkGrant, RelayState, RelayStatus};
+use agentz_protocol::network::{
+    DeviceId, DeviceKind, RelayLinkGrant, RelayState, RelayStatus, ServerIdentity,
+};
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, Method, Request, StatusCode};
@@ -23,16 +25,27 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const CLOUDFLARED_ENV: &str = "AGENTZ_CLOUDFLARED";
 
 /// What `network/relay.json` persists across server restarts and update handoffs.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct StoredRelay {
+    #[serde(default)]
     enabled: bool,
+    #[serde(default)]
     base_url: String,
+    #[serde(default)]
     session_token: String,
+    #[serde(default)]
     account_username: String,
     #[serde(default)]
     hostname: Option<String>,
     #[serde(default)]
     device_id: Option<DeviceId>,
+    /// The relay device's token, so linking again for the same account answers with it in
+    /// place of a new one, which would revoke the token every app holds.
+    #[serde(default)]
+    device_token: Option<String>,
+    /// Turned off in Settings › Sharing: apps don't turn it on again by themselves.
+    #[serde(default)]
+    turned_off_by_user: bool,
 }
 
 /// Live Cloud Relay runtime held inside [`super::Network`].
@@ -42,6 +55,9 @@ pub(super) struct RelayRuntime {
     error: Option<String>,
     cloudflared_installed: bool,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// The `cloudflared` tests run in place of the real one; with none, they run none.
+    #[cfg(test)]
+    cloudflared_for_test: Option<PathBuf>,
 }
 
 impl RelayRuntime {
@@ -63,25 +79,35 @@ impl RelayRuntime {
             error: None,
             cloudflared_installed,
             task: None,
+            #[cfg(test)]
+            cloudflared_for_test: None,
         }
     }
 
+    /// The link to an account, while Cloud Relay is on.
+    fn linked(&self) -> Option<&StoredRelay> {
+        self.stored.as_ref().filter(|s| s.enabled)
+    }
+
     pub(super) fn status(&self) -> RelayStatus {
+        let linked = self.linked();
         RelayStatus {
-            enabled: self.stored.as_ref().is_some_and(|s| s.enabled),
+            enabled: linked.is_some(),
             state: self.state,
-            hostname: self.stored.as_ref().and_then(|s| s.hostname.clone()),
-            account: self.stored.as_ref().map(|s| s.account_username.clone()),
+            hostname: linked.and_then(|s| s.hostname.clone()),
+            account: linked.map(|s| s.account_username.clone()),
             error: self.error.clone(),
             cloudflared_installed: self.cloudflared_installed,
+            turned_off_by_user: self.stored.as_ref().is_some_and(|s| s.turned_off_by_user),
         }
     }
 
     pub(super) fn hostname(&self) -> Option<String> {
-        self.stored
-            .as_ref()
-            .filter(|s| s.enabled)
-            .and_then(|s| s.hostname.clone())
+        self.linked().and_then(|s| s.hostname.clone())
+    }
+
+    fn supervisor_runs(&self) -> bool {
+        self.task.as_ref().is_some_and(|task| !task.is_finished())
     }
 
     pub(super) fn stop_task(&mut self) {
@@ -131,17 +157,131 @@ impl Network {
 
     /// Links this machine to the user's Cloud Relay account, provisions its Cloudflare Tunnel,
     /// starts `cloudflared`, and returns the relay hostname + device token for the E2E vault.
+    ///
+    /// One at a time, and already linked to the same account it answers with the grant it
+    /// gave: every new device token revokes the one before, so two apps reaching the machine
+    /// at once (the Mac app and a browser, both signed in) would otherwise each revoke the
+    /// token the other just published. `automatic` is a signed-in app turning it on by
+    /// itself, refused where someone turned it off or where another account linked it.
     pub(crate) async fn enable_relay(
         &self,
         base_url: String,
         session_token: String,
         account_username: String,
+        automatic: bool,
     ) -> Result<RelayLinkGrant> {
+        let _linking = self.inner.relay_linking.lock().await;
         let base_url = base_url.trim().trim_end_matches('/').to_string();
+        let account_username = account_username.trim().to_string();
         if base_url.is_empty() || session_token.trim().is_empty() {
             bail!("Sign in to your agentZ account first.");
         }
         let identity = self.server_identity().context("server is still starting")?;
+        {
+            let relay = self.inner.relay.lock();
+            if automatic && relay.stored.as_ref().is_some_and(|s| s.turned_off_by_user) {
+                bail!("Cloud Relay was turned off on this machine.");
+            }
+            if automatic
+                && let Some(linked) = relay.linked()
+                && !same_account(linked, &base_url, &account_username)
+            {
+                bail!(
+                    "Cloud Relay here is linked to @{}.",
+                    linked.account_username
+                );
+            }
+        }
+        if let Some(grant) =
+            self.current_grant(&identity, &base_url, &session_token, &account_username)
+        {
+            return Ok(grant);
+        }
+        match self
+            .link_relay(identity, base_url, session_token, account_username)
+            .await
+        {
+            Ok(grant) => Ok(grant),
+            Err(error) => {
+                // Shown where the switch is, on every app, while it stays off.
+                let mut relay = self.inner.relay.lock();
+                if relay.linked().is_none() {
+                    relay.error = Some(format!("{error:#}"));
+                }
+                drop(relay);
+                self.poke();
+                Err(error)
+            }
+        }
+    }
+
+    /// The grant given when it was linked, while it's linked to this account and its token
+    /// still lets devices in. A newer session's token takes the place of the one kept, and a
+    /// supervisor that stopped (the session had expired) starts again.
+    fn current_grant(
+        &self,
+        identity: &ServerIdentity,
+        base_url: &str,
+        session_token: &str,
+        account_username: &str,
+    ) -> Option<RelayLinkGrant> {
+        let mut linked = {
+            let relay = self.inner.relay.lock();
+            relay
+                .linked()
+                .filter(|linked| same_account(linked, base_url, account_username))
+                .cloned()?
+        };
+        let hostname = linked.hostname.clone()?;
+        let device = linked.device_id.clone()?;
+        let token = linked.device_token.clone()?;
+        let still_lets_in = self
+            .inner
+            .state
+            .lock()
+            .devices
+            .authenticate(&token, now())
+            .is_ok_and(|holder| holder == device);
+        if !still_lets_in {
+            return None;
+        }
+        let restart = {
+            let mut relay = self.inner.relay.lock();
+            if linked.session_token != session_token {
+                linked.session_token = session_token.to_string();
+                if let Err(error) = save_stored(&self.inner.folder, &linked) {
+                    log::warn!("saving the relay's session: {error:#}");
+                }
+                relay.stored = Some(linked);
+            }
+            let restart = !relay.supervisor_runs();
+            if restart {
+                relay.stop_task();
+                relay.state = RelayState::Connecting;
+                relay.error = None;
+            }
+            restart
+        };
+        if restart {
+            self.poke();
+            self.spawn_relay_supervisor(None);
+        }
+        Some(RelayLinkGrant {
+            machine_id: identity.machine_id.clone(),
+            name: identity.name.clone(),
+            hostname,
+            device,
+            token,
+        })
+    }
+
+    async fn link_relay(
+        &self,
+        identity: ServerIdentity,
+        base_url: String,
+        session_token: String,
+        account_username: String,
+    ) -> Result<RelayLinkGrant> {
         // Make sure the local HTTP/WS listener is running so `cloudflared` has a port to target.
         if self.port().is_none() {
             self.apply(false).await;
@@ -169,8 +309,7 @@ impl Network {
             .inner
             .relay
             .lock()
-            .stored
-            .as_ref()
+            .linked()
             .and_then(|s| s.device_id.clone());
         let (device_id, device_token) = {
             let mut state = self.inner.state.lock();
@@ -178,7 +317,7 @@ impl Network {
                 state.devices.remove(&old);
                 state.connections.remove(&old);
             }
-            let label = format!("Cloud Relay (@{})", account_username.trim());
+            let label = format!("Cloud Relay (@{account_username})");
             let (device, token) = state.devices.add(&label, DeviceKind::App, now())?;
             (device.id, token)
         };
@@ -187,9 +326,11 @@ impl Network {
             enabled: true,
             base_url,
             session_token,
-            account_username: account_username.trim().to_string(),
+            account_username,
             hostname: Some(ensured.hostname.clone()),
             device_id: Some(device_id.clone()),
+            device_token: Some(device_token.clone()),
+            turned_off_by_user: false,
         };
         save_stored(&self.inner.folder, &stored)?;
 
@@ -214,15 +355,21 @@ impl Network {
 
     /// Stops `cloudflared`, revokes the relay device token, and deletes the tunnel on
     /// `agent.1lc.uz`.
+    /// It stays off: `turned_off_by_user` keeps apps from turning it on by themselves.
     pub(crate) async fn disable_relay(&self) -> Result<()> {
+        let _linking = self.inner.relay_linking.lock().await;
+        let turned_off = StoredRelay {
+            turned_off_by_user: true,
+            ..StoredRelay::default()
+        };
+        save_stored(&self.inner.folder, &turned_off)?;
         let previous = {
             let mut relay = self.inner.relay.lock();
             relay.stop_task();
             relay.state = RelayState::Off;
             relay.error = None;
-            relay.stored.take()
+            relay.stored.replace(turned_off).filter(|s| s.enabled)
         };
-        remove_stored(&self.inner.folder)?;
 
         if let Some(stored) = previous {
             if let Some(device_id) = stored.device_id {
@@ -278,13 +425,7 @@ impl Network {
                 continue;
             };
 
-            let data_dir = self
-                .inner
-                .folder
-                .parent()
-                .unwrap_or(&self.inner.folder)
-                .to_path_buf();
-            let binary = match find_or_install_cloudflared(&data_dir).await {
+            let binary = match self.cloudflared().await {
                 Ok(path) => {
                     self.inner.relay.lock().cloudflared_installed = true;
                     path
@@ -436,6 +577,24 @@ impl Network {
             };
             self.set_relay_state(RelayState::Connecting, Some(detail));
             tokio::time::sleep(backoff).await;
+        }
+    }
+
+    /// The `cloudflared` to run, downloaded if there's none; tests never run the real one.
+    async fn cloudflared(&self) -> Result<PathBuf> {
+        #[cfg(test)]
+        {
+            self.inner
+                .relay
+                .lock()
+                .cloudflared_for_test
+                .clone()
+                .context("tests run no real cloudflared")
+        }
+        #[cfg(not(test))]
+        {
+            let data_dir = self.inner.folder.parent().unwrap_or(&self.inner.folder);
+            find_or_install_cloudflared(data_dir).await
         }
     }
 
@@ -656,6 +815,7 @@ fn managed_cloudflared_path(data_dir: &Path) -> PathBuf {
     data_dir.join("bin").join(name)
 }
 
+#[cfg_attr(test, allow(dead_code))]
 async fn find_or_install_cloudflared(data_dir: &Path) -> Result<PathBuf> {
     if let Ok(explicit) = std::env::var(CLOUDFLARED_ENV) {
         let trimmed = explicit.trim();
@@ -670,6 +830,7 @@ async fn find_or_install_cloudflared(data_dir: &Path) -> Result<PathBuf> {
     install_cloudflared(data_dir).await
 }
 
+#[cfg_attr(test, allow(dead_code))]
 async fn install_cloudflared(data_dir: &Path) -> Result<PathBuf> {
     let (asset, is_tgz) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => ("cloudflared-darwin-arm64.tgz", true),
@@ -769,20 +930,20 @@ fn load_stored(folder: &Path) -> Result<Option<StoredRelay>> {
     }
 }
 
+/// Only the user may read it: it holds the account's session and the relay device's token.
 fn save_stored(folder: &Path, stored: &StoredRelay) -> Result<()> {
-    use std::io::Write as _;
-    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let path = relay_path(folder);
-    let tmp = folder.join(format!("{RELAY_FILE}.tmp"));
     let bytes = serde_json::to_vec_pretty(stored).context("encoding relay settings")?;
-    projects::write_durably(&path, &tmp, |file| file.write_all(&bytes))
+    super::write_private(&relay_path(folder), &bytes)
 }
 
-fn remove_stored(folder: &Path) -> Result<()> {
-    let path = relay_path(folder);
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("removing {}", path.display())),
+fn same_account(linked: &StoredRelay, base_url: &str, account_username: &str) -> bool {
+    linked.base_url == base_url && linked.account_username == account_username
+}
+
+#[cfg(test)]
+impl Network {
+    /// Runs `path` in place of `cloudflared`.
+    pub(crate) fn use_cloudflared_for_test(&self, path: PathBuf) {
+        self.inner.relay.lock().cloudflared_for_test = Some(path);
     }
 }

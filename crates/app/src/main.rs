@@ -432,6 +432,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             discovery::Discovery::init(cx);
             machines::init(cx);
             user_account::init(http_client.clone(), cx);
+            user_account::init_cloud_relays(cx);
             updates::init(http_client, cx);
             init_actions(cx);
 

@@ -2,6 +2,7 @@
 //! `agent.1lc.uz` (`design/user-account`).
 
 pub(crate) mod api;
+mod cloud_relay;
 pub(crate) mod crypto;
 mod store;
 pub(crate) mod vault;
@@ -9,9 +10,11 @@ pub(crate) mod vault;
 #[cfg(test)]
 pub(crate) use api::AccountApi;
 pub(crate) use api::DeviceSession;
+pub(crate) use cloud_relay::{enable_cloud_relay, init as init_cloud_relays};
 #[cfg(test)]
 pub(crate) use store::init_with_client;
 pub(crate) use store::{FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, init};
+
 pub(crate) use vault::is_self_machine;
 
 #[cfg(test)]

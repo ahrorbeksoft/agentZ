@@ -133,6 +133,9 @@ struct Inner {
     state: Mutex<State>,
     exit: Mutex<exit::ExitState>,
     relay: Mutex<relay::RelayRuntime>,
+    /// Linking to the relay and unlinking, one at a time: each link's new device token
+    /// revokes the one before.
+    relay_linking: tokio::sync::Mutex<()>,
 }
 
 struct State {
@@ -231,6 +234,7 @@ impl Network {
                 }),
                 exit: Mutex::new(exit::ExitState::new(&exit_folder)),
                 relay: Mutex::new(relay_runtime),
+                relay_linking: tokio::sync::Mutex::new(()),
             }),
         }
     }

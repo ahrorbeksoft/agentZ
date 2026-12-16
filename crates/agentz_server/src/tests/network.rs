@@ -549,5 +549,6 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
 }
 
 mod pages;
+mod relay;
 mod routes;
 mod tailscale;

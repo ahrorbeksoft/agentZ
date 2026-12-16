@@ -1,14 +1,17 @@
 //! Settings › Sharing's Cloud Relay row: toggles the machine's managed Cloudflare Tunnel via
-//! `agent.1lc.uz` and publishes its relay route + device token to the user's E2E vault.
+//! `agent.1lc.uz` and publishes its relay route + device token to the user's E2E vault. A
+//! signed-in app turns it on by itself (`user_account::cloud_relay`); turned off here, it
+//! stays off.
 
-use agentz_protocol::network::{NetworkRequest, NetworkResponse, NetworkStatus, RelayState};
+use agentz_protocol::network::{NetworkRequest, NetworkStatus, RelayState};
 use gpui::{AnyElement, Context, Entity};
 use ui::{Switch, ToggleState, prelude::*};
+use util::ResultExt as _;
 
 use super::super::SettingsPage;
 use super::super::rows::render_row_with_status;
 use crate::server_client::ServerClient;
-use crate::user_account::UserAccountStore;
+use crate::user_account::{UserAccountStore, enable_cloud_relay};
 
 impl SettingsPage {
     pub(super) fn render_cloud_relay_row(
@@ -53,17 +56,18 @@ impl SettingsPage {
                     .map(|err| (SharedString::from(err), Color::Error)),
             ),
             RelayState::Off => {
-                if account_signed_in {
-                    (
-                        "Connect to this machine from anywhere via agent.1lc.uz without Tailscale or port forwarding.".to_string(),
-                        None,
-                    )
+                let description = if !account_signed_in {
+                    "Sign in to your agentZ account to reach this machine from anywhere. It turns on by itself once you do."
+                } else if relay.turned_off_by_user {
+                    "Turned off here, so it stays off. Turn it on to reach this machine from anywhere."
                 } else {
-                    (
-                        "Sign in to your agentZ account to connect from anywhere without Tailscale.".to_string(),
-                        None,
-                    )
-                }
+                    "Reach this machine from anywhere, without Tailscale. Turns on by itself while you're signed in."
+                };
+                let badge = relay
+                    .error
+                    .clone()
+                    .map(|error| (SharedString::from(error), Color::Error));
+                (description.to_string(), badge)
             }
         };
 
@@ -110,42 +114,16 @@ impl SettingsPage {
     ) {
         self.sharing_page.error = None;
         if turn_on {
-            let Some(account_store) = UserAccountStore::try_global(cx) else {
-                self.sharing_page.error = Some("Account service is not initialized.".into());
-                cx.notify();
-                return;
-            };
-            let Some((base_url, session_token, account_username)) =
-                account_store.read(cx).session_credentials()
-            else {
-                self.sharing_page.error = Some("Sign in to your agentZ account first.".into());
-                cx.notify();
-                return;
-            };
-            let request = client.read(cx).network_request(
-                NetworkRequest::EnableRelay {
-                    base_url,
-                    session_token,
-                    account_username,
-                },
-                cx,
-            );
+            let enable = enable_cloud_relay(&client, false, cx);
             cx.spawn(async move |this, cx| {
-                let result = request.await;
-                let _ = this.update(cx, |this, cx| {
-                    match result {
-                        Ok(NetworkResponse::RelayLinked(grant)) => {
-                            account_store.update(cx, |store, cx| {
-                                store.publish_relay_machine(grant, cx);
-                            });
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            this.sharing_page.error = Some(format!("{error:#}").into());
-                        }
+                let result = enable.await;
+                this.update(cx, |this, cx| {
+                    if let Err(error) = result {
+                        this.sharing_page.error = Some(format!("{error:#}").into());
                     }
                     cx.notify();
-                });
+                })
+                .log_err();
             })
             .detach();
         } else {

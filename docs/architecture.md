@@ -5878,6 +5878,23 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `DeviceRoute::Relay`, and returns a device token published into the user's E2E vault. Desktop and
   web try routes in order (`Local` → `ThisNetwork` → `Tailscale` → `Relay` → `Ssh`), with desktop
   connecting to `wss://t-<hex>.1lc.uz/connect` via WebPKI roots (`network_ws.rs`).
+  **On by itself** (the user's decision of December 16, 2026; `crates/app/src/user_account/cloud_relay.rs`):
+  while the app (desktop or web) is signed in, every machine it connects to (This Mac, SSH,
+  Tailscale or network ones) is asked its `NetworkStatus` once a connection
+  (`ServerClient::connection_number`), and one whose relay is off and wasn't turned off gets
+  `EnableRelay { automatic: true }` through the switch's own path (`enable_cloud_relay`, which
+  publishes the grant), tried again with doubling waits (5 s to 5 min) while it fails and the
+  machine stays connected, the status asked again before each try; signing in, out or as someone
+  else looks at every machine again. A relay that's on, connecting or failing is left alone. The
+  switch turning it off keeps `turned_off_by_user` in `network/relay.json` (reported in
+  `RelayStatus`), so no app turns it on again by itself; turning the switch on clears it. The
+  server refuses an automatic enable where it's turned off or linked to another account. Every
+  link issues a new device token and revokes the one before, so the server links one at a time
+  (`relay_linking`) and answers an enable for the account it's already linked to with the grant
+  it gave (the token is kept in `relay.json`, owner-only, beside the session; a newer session
+  replaces the kept one and restarts a supervisor stopped by an expired one): the Mac app and a
+  browser reaching a machine at once both get the one token. A failed link is kept as the
+  status's `error`, shown on the switch's row while it stays off.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts

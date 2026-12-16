@@ -27,11 +27,15 @@ pub(super) struct NetworkState {
     watches: bool,
     /// What the server was last told of it, this connection.
     watches_sent: bool,
+    /// Counts the connections, so what's done once a connection (Cloud Relay turned on by
+    /// itself) is done again after a reconnect.
+    connections: u64,
 }
 
 impl NetworkState {
     pub(super) fn reconnected(&mut self) {
         self.watches_sent = false;
+        self.connections += 1;
     }
 }
 
@@ -39,6 +43,11 @@ impl ServerClient {
     /// The machine's network access, as its server last sent it while Sharing showed it.
     pub fn network(&self) -> Option<&NetworkStatus> {
         self.network.status.as_ref()
+    }
+
+    /// Which connection this is: a new one after each reconnect.
+    pub(crate) fn connection_number(&self) -> u64 {
+        self.network.connections
     }
 
     /// Whether Settings › Sharing shows this machine: its server sends the status as it

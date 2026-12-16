@@ -1,0 +1,201 @@
+//! Cloud Relay turned on by itself (the user's decision of December 16, 2026): while the app
+//! is signed in to an agentZ account, every machine it connects to whose relay is off, and
+//! wasn't turned off in Settings › Sharing, gets it turned on, and its route and token are
+//! published to the account, so browsers and other devices reach every machine with no
+//! setup. Once a connection, since every link issues a new token and revokes the one before:
+//! a relay that's on, connecting or failing is left as it is, and the server answers an
+//! enable for the account it's linked to with the token it gave.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use agentz_protocol::network::{
+    NetworkRequest, NetworkResponse, NetworkStatus, RelayLinkGrant, RelayState,
+};
+use anyhow::{Result, anyhow};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+
+use super::UserAccountStore;
+use crate::machines::{MachineId, Machines};
+use crate::server_client::ServerClient;
+
+/// The first wait after a failed attempt, doubled after each to [`MAX_RETRY_DELAY`].
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(5);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
+
+/// Links `client`'s machine to the signed-in account's Cloud Relay and publishes its route
+/// and token to the account, as the switch and [`CloudRelays`] both do. `automatic` is the
+/// app doing it by itself, which the server refuses where someone turned it off.
+pub(crate) fn enable_cloud_relay(
+    client: &Entity<ServerClient>,
+    automatic: bool,
+    cx: &mut App,
+) -> Task<Result<RelayLinkGrant>> {
+    let Some(account_store) = UserAccountStore::try_global(cx) else {
+        return Task::ready(Err(anyhow!("Account service is not initialized.")));
+    };
+    let Some((base_url, session_token, account_username)) =
+        account_store.read(cx).session_credentials()
+    else {
+        return Task::ready(Err(anyhow!("Sign in to your agentZ account first.")));
+    };
+    let request = client.read(cx).network_request(
+        NetworkRequest::EnableRelay {
+            base_url,
+            session_token,
+            account_username,
+            automatic,
+        },
+        cx,
+    );
+    cx.spawn(async move |cx| match request.await? {
+        NetworkResponse::RelayLinked(grant) => {
+            cx.update(|cx| {
+                account_store.update(cx, |store, cx| {
+                    store.publish_relay_machine(grant.clone(), cx)
+                })
+            });
+            Ok(grant)
+        }
+        response => Err(anyhow!("unexpected response: {response:?}")),
+    })
+}
+
+/// Whether a machine's relay is one the app turns on by itself.
+fn turns_on_by_itself(status: &NetworkStatus) -> bool {
+    let relay = &status.relay;
+    !relay.enabled && relay.state == RelayState::Off && !relay.turned_off_by_user
+}
+
+/// Turns Cloud Relay on for each machine connected while the app is signed in.
+pub(crate) struct CloudRelays {
+    /// The account it acts for (its base URL and username), while signed in.
+    account: Option<(String, String)>,
+    /// Each connected machine's attempt, this connection; a finished one stays, so it's
+    /// tried once a connection.
+    machines: HashMap<MachineId, Attempt>,
+    _subscriptions: Vec<Subscription>,
+}
+
+struct Attempt {
+    connection: u64,
+    _task: Task<()>,
+}
+
+/// Holds it for as long as the app runs.
+struct GlobalCloudRelays {
+    _relays: Entity<CloudRelays>,
+}
+
+impl Global for GlobalCloudRelays {}
+
+/// Starts it once the machines and the account are; without either, it does nothing.
+pub(crate) fn init(cx: &mut App) {
+    let (Some(machines), Some(account)) =
+        (Machines::try_global(cx), UserAccountStore::try_global(cx))
+    else {
+        return;
+    };
+    let relays = cx.new(|cx: &mut Context<CloudRelays>| {
+        let mut this = CloudRelays {
+            account: None,
+            machines: HashMap::new(),
+            _subscriptions: vec![
+                cx.observe(&machines, |this, _, cx| this.sync(cx)),
+                cx.observe(&account, |this, _, cx| this.sync(cx)),
+            ],
+        };
+        this.sync(cx);
+        this
+    });
+    cx.set_global(GlobalCloudRelays { _relays: relays });
+}
+
+impl CloudRelays {
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let account = UserAccountStore::try_global(cx).and_then(|store| {
+            let store = store.read(cx);
+            let username = store.username()?.to_string();
+            Some((store.base_url().to_string(), username))
+        });
+        if account != self.account {
+            // Signed in, out or as someone else: every machine is looked at again.
+            self.machines.clear();
+            self.account = account;
+        }
+        if self.account.is_none() {
+            return;
+        }
+        let Some(machines) = Machines::try_global(cx) else {
+            return;
+        };
+        let clients = machines.read(cx).clients().to_vec();
+        let online: Vec<(MachineId, u64, Entity<ServerClient>)> = clients
+            .into_iter()
+            .filter(|client| client.read(cx).is_online())
+            .map(|client| {
+                let client_state = client.read(cx);
+                (
+                    client_state.machine(),
+                    client_state.connection_number(),
+                    client,
+                )
+            })
+            .collect();
+        self.machines.retain(|machine, attempt| {
+            online.iter().any(|(online_machine, connection, _)| {
+                online_machine == machine && *connection == attempt.connection
+            })
+        });
+        for (machine, connection, client) in online {
+            if self.machines.contains_key(&machine) {
+                continue;
+            }
+            let task = Self::attempt(client, cx);
+            self.machines.insert(
+                machine,
+                Attempt {
+                    connection,
+                    _task: task,
+                },
+            );
+        }
+    }
+
+    /// Asks the machine how its relay is, and turns it on if it's off and wasn't turned off;
+    /// tries again, with longer waits, while that fails. Asked again before each try, so a
+    /// relay another app turned on meanwhile is left alone. Dropping the task (the machine
+    /// went, or the account changed) stops it.
+    fn attempt(client: Entity<ServerClient>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |_, cx| {
+            let mut delay = FIRST_RETRY_DELAY;
+            loop {
+                let status =
+                    cx.update(|cx| client.read(cx).network_request(NetworkRequest::Status, cx));
+                let outcome = match status.await {
+                    Ok(NetworkResponse::Status(status)) if !turns_on_by_itself(&status) => {
+                        return;
+                    }
+                    Ok(NetworkResponse::Status(_)) => {
+                        let enable = cx.update(|cx| enable_cloud_relay(&client, true, cx));
+                        enable.await.map(|_| ())
+                    }
+                    Ok(response) => Err(anyhow!("unexpected response: {response:?}")),
+                    Err(error) => Err(error),
+                };
+                match outcome {
+                    Ok(()) => return,
+                    Err(error) => {
+                        let label = cx.update(|cx| client.read(cx).label().clone());
+                        log::warn!("turning Cloud Relay on for {label} failed: {error:#}");
+                    }
+                }
+                cx.background_executor().timer(delay).await;
+                delay = (delay * 2).min(MAX_RETRY_DELAY);
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

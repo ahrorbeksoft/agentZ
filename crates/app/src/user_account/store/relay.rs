@@ -24,6 +24,26 @@ impl UserAccountStore {
         ))
     }
 
+    /// Signed in as `username`, as a sign-in would leave it, for the tests.
+    #[cfg(test)]
+    pub(crate) fn sign_in_for_test(&mut self, username: &str, cx: &mut Context<Self>) {
+        use base64::Engine as _;
+
+        self.session = Some(super::StoredAccountSession {
+            user_id: format!("user-{username}"),
+            username: username.to_string(),
+            session_id: "session".into(),
+            session_token: format!("session-of-{username}"),
+            vault_key_b64: base64::engine::general_purpose::STANDARD.encode([7u8; 32]),
+            last_revision: 0,
+            last_synced_at: None,
+            categories: Default::default(),
+            removed_machines: Default::default(),
+        });
+        self.status = super::SyncStatus::Idle;
+        cx.notify();
+    }
+
     /// Publishes a newly linked machine's Cloud Relay hostname and device token into the
     /// E2E-encrypted vault so browsers and other machines signed into this account connect
     /// automatically.
