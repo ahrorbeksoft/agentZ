@@ -68,10 +68,13 @@ impl ProjectStore {
     }
 
     /// The subchats opened beside this thread, oldest first.
+    /// The subchats started beside the thread, but those left empty: started with nothing
+    /// sent or typed, they go once the user leaves them.
     pub fn subchats(&self, id: ThreadId) -> impl Iterator<Item = &Thread> {
-        self.threads
-            .iter()
-            .filter(move |thread| thread.subchat.is_some_and(|subchat| subchat.parent == id))
+        self.threads.iter().filter(move |thread| {
+            thread.subchat.is_some_and(|subchat| subchat.parent == id)
+                && !(thread.is_draft && thread.unsent_text.is_none())
+        })
     }
 
     pub fn set_forked_from(&mut self, id: ThreadId, from: ForkPoint) {

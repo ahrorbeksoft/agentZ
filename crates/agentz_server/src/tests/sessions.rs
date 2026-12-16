@@ -489,7 +489,8 @@ async fn subchat_opens_beside_a_thread_with_its_conversation() {
     );
     assert_eq!(record.parent(), Some(thread_id));
     assert_eq!(record.title, "Subchat");
-    assert!(!record.is_draft);
+    // A draft until its first message, kept by what's typed in it.
+    assert!(record.is_draft);
     assert_eq!(record.unsent_text.as_deref(), Some("what's left?"));
     assert!(
         client
@@ -533,6 +534,34 @@ async fn subchat_opens_beside_a_thread_with_its_conversation() {
         .await;
     assert!(client.thread(connection).pending_handoffs().is_empty());
     assert_eq!(client.thread(source).entries(), entries.as_slice());
+    assert!(
+        client
+            .project_thread(subchat)
+            .is_some_and(|record| !record.is_draft)
+    );
+
+    // Started with nothing sent or typed and left, it goes, as a new thread left empty does;
+    // the one with a draft stays.
+    let Response::ThreadCreated(empty) = client
+        .ok(Request::ForkSubchat {
+            thread_id,
+            prompt: None,
+            draft: None,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    client.subscribe_thread(ConnectionId::Thread(empty)).await;
+    for left in [empty, drafted] {
+        client
+            .ok(Request::UnsubscribeThread(ConnectionId::Thread(left)))
+            .await;
+    }
+    client
+        .wait_until(|client| client.project_thread(empty).is_none())
+        .await;
+    assert!(client.project_thread(drafted).is_some());
 }
 
 /// Deleting a thread deletes the sessions it made or loaded from its agent's history, its

@@ -760,9 +760,14 @@ impl Server {
             NewThread::Agent(agent_id, thread.account, Vec::new()),
             folder,
         )?;
-        // It stays with its parent until the user deletes it, sent to or not.
-        self.projects.set_draft(subchat, false);
-        self.draft_due.remove(&subchat);
+        // Sent to, it stays with its parent until the user deletes it. Started with nothing
+        // sent, it's a draft until its first message, removed once the user leaves it with
+        // nothing typed, as a new thread is (`sweep_drafts`).
+        let prompt = prompt.filter(|prompt| !prompt.trim().is_empty());
+        if prompt.is_some() {
+            self.projects.set_draft(subchat, false);
+            self.draft_due.remove(&subchat);
+        }
         self.projects.rename_thread(subchat, "Subchat".to_string());
         self.projects.set_started_in(subchat, thread.started_in);
         self.projects.set_subchat(
@@ -783,7 +788,7 @@ impl Server {
             self.projects
                 .set_unsent_text(subchat, Some(draft), Vec::new());
         }
-        if let Some(prompt) = prompt.filter(|prompt| !prompt.trim().is_empty()) {
+        if let Some(prompt) = prompt {
             self.prompt(
                 ConnectionId::Thread(subchat),
                 vec![PromptPart::Text(prompt)],
