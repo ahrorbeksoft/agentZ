@@ -60,6 +60,7 @@ mod subthread_limit;
 mod terminal_requests;
 mod terminal_shells;
 mod thread_changes;
+mod thread_frames;
 mod thread_markdown;
 mod thread_watching;
 mod title_requests;
@@ -196,6 +197,8 @@ struct Client {
     terminals: HashMap<TerminalKey, TerminalFrame>,
     /// It's sent the machine's load ([`Request::SubscribeMachineLoad`]).
     machine_load: bool,
+    /// When it was last sent its threads' changes, and which it was held back.
+    thread_frames: thread_frames::ThreadFrames,
 }
 
 impl Client {
@@ -212,6 +215,7 @@ impl Client {
             catching_up: Default::default(),
             terminals: Default::default(),
             machine_load: false,
+            thread_frames: Default::default(),
         }
     }
 }
@@ -463,6 +467,8 @@ pub(crate) struct Server {
     exit_routes: crate::exit_route::ExitRoutes,
     registry_changed: bool,
     changed_connections: HashSet<ConnectionId>,
+    /// The server's loop runs again soon to send clients what their threads held back.
+    thread_frame_scheduled: bool,
     /// What each thread's session last taught its account it offers
     /// ([`Self::thread_changed`]), so a thread whose offers stay as they were doesn't teach
     /// them again over what another session of the account taught since.

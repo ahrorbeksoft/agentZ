@@ -305,18 +305,11 @@ impl AgentThread {
     }
 
     fn apply(&mut self, update: ThreadUpdate) {
-        if update.state.as_ref().is_some_and(|state| {
-            state.config_options != self.view.state.config_options
-                || state.modes != self.view.state.modes
-        }) {
+        // The server sends a field only when it changed.
+        if update.changes_settings() {
             self.config_revision += 1;
         }
-        let changed: Vec<usize> = update
-            .entries
-            .iter()
-            .map(|(index, _)| *index)
-            .chain(update.appended.iter().map(|(index, _)| *index))
-            .collect();
+        let changed: Vec<usize> = update.changed_entries().collect();
         self.view.apply(update);
         self.entry_revisions.truncate(self.view.entries.len());
         for index in changed {

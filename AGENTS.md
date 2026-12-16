@@ -222,7 +222,9 @@ From Zed's guidelines, which this code follows:
   `tool-call <json>` (tool calls as given, as any agent would send them) script different
   turns (see its docstring), `stream <chunks> [ms] [reads]` streams a long reply with file
   reads through it, its words and files taken from the session folder's (Markdown for the
-  words) so turns differ as real ones do, and `network-error` fails its first turn as a lost connection
+  words) so turns differ as real ones do, `command-stream [chunks] [permission]` streams a
+  command's output as Claude Agent does, then a reply, each in that many quick chunks (and asks
+  for permission at the end), and `network-error` fails its first turn as a lost connection
   does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
   command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
   and answers only with the next prompt; `hang` does so sending nothing at all). `make-skill <name>`

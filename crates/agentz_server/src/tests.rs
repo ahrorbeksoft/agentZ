@@ -96,6 +96,7 @@ mod tasks;
 mod terminal_threads;
 #[cfg(unix)]
 mod terminals;
+mod thread_streaming;
 mod thread_tools;
 mod thread_watching;
 mod threads;

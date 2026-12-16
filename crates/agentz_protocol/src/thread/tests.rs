@@ -567,7 +567,10 @@ fn thread_updates_carry_only_what_changed() {
     server.entries.push(Entry::AgentMessage("Ech".into()));
     server.state.turn_started_at = Some(SystemTime::UNIX_EPOCH);
     let update = server.changes_since(&client).expect("changes");
-    assert!(update.state.is_some());
+    assert_eq!(
+        update.state,
+        vec![StateChange::TurnStartedAt(Some(SystemTime::UNIX_EPOCH))]
+    );
     assert_eq!(update.entries.len(), 2);
     let previous = server.clone();
     client.apply(update);
@@ -576,7 +579,7 @@ fn thread_updates_carry_only_what_changed() {
     // A message that grew goes as what it gained.
     server.entries[1] = Entry::AgentMessage("Echo".into());
     let update = server.changes_since(&previous).expect("changes");
-    assert_eq!(update.state, None);
+    assert!(update.state.is_empty());
     assert!(update.entries.is_empty());
     assert_eq!(update.appended, vec![(1, "o".to_string())]);
     client.apply(update);
@@ -691,3 +694,5 @@ fn a_message_keeps_its_first_lines_indentation() {
     );
     assert_eq!(super::without_handoff(&handoff), code);
 }
+
+mod updates;

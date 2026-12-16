@@ -2,7 +2,6 @@
 //! stopped, tasks finished and started, queued messages sent), then each client sent what
 //! changed in what it watches. Events and answers go out to one client or all from here too.
 
-use agent_thread::AgentThread;
 use agentz_protocol::{ConnectionId, Event, Response, ServerMessage};
 use futures::channel::mpsc;
 use projects::ThreadId;
@@ -165,53 +164,7 @@ impl Server {
             self.broadcast(Event::ActivityChanged);
         }
 
-        for connection in std::mem::take(&mut self.changed_connections) {
-            // Entries before the first that changed are as every subscriber last got them.
-            let changed_from = match connection {
-                ConnectionId::Thread(thread_id) => self
-                    .threads
-                    .get_mut(&thread_id)
-                    .and_then(AgentThread::take_entries_changed_from),
-                ConnectionId::LoginSession(login_session_id) => self
-                    .login_sessions
-                    .get_mut(&login_session_id)
-                    .and_then(|login_session| login_session.thread.take_entries_changed_from()),
-            }
-            .unwrap_or(usize::MAX);
-            let view = match connection {
-                ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
-                ConnectionId::LoginSession(login_session_id) => self
-                    .login_sessions
-                    .get(&login_session_id)
-                    .map(|login_session| &login_session.thread),
-            };
-            let Some(view) = view else {
-                continue;
-            };
-            for client in self.clients.values_mut() {
-                let Some(sent) = client.threads.get_mut(&connection) else {
-                    continue;
-                };
-                // A copy kept while the agent stopped is compared whole once the restarted
-                // thread has read its transcript: before, the thread has no entries yet.
-                let changed_from = if client.catching_up.contains(&connection) {
-                    if view.is_transcript_pending() {
-                        continue;
-                    }
-                    client.catching_up.remove(&connection);
-                    0
-                } else {
-                    changed_from
-                };
-                if let Some(update) = view.changes_since_from(sent, changed_from) {
-                    sent.apply(update.clone());
-                    send_to(
-                        &client.outgoing,
-                        ServerMessage::Event(Event::Thread { connection, update }),
-                    );
-                }
-            }
-        }
+        self.send_thread_changes();
 
         self.send_terminal_frames();
 

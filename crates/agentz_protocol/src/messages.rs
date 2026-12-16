@@ -398,10 +398,11 @@ mod tests {
         let message = ServerMessage::Event(Event::Thread {
             connection: ConnectionId::LoginSession(2),
             update: ThreadUpdate {
-                state: None,
+                state: vec![crate::thread::StateChange::Usage(None)],
                 entry_count: 1,
                 entries: vec![(0, Entry::AgentMessage("hi".into()))],
                 appended: Vec::new(),
+                tool_calls: Vec::new(),
             },
         });
         let json = serde_json::to_string(&message).expect("encodes");

@@ -11,6 +11,8 @@ mod message_text;
 mod model_switch;
 mod secret_request;
 mod setup_card;
+mod text_edit;
+mod update;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
 pub use elicitation::{
@@ -40,6 +42,8 @@ pub use secret_request::{
     is_web_address, secret_answer_error,
 };
 pub use setup_card::{SetupAnswer, SetupCard, SetupKind};
+pub use text_edit::{TextEdit, TextsEdit};
+pub use update::{ListChange, RawInputChange, StateChange, ThreadUpdate, ToolCallEdit};
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -424,81 +428,7 @@ impl ThreadView {
     }
 }
 
-/// What changed in a [`ThreadView`], from [`ThreadView::changes_since`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ThreadUpdate {
-    /// The new state, if it changed.
-    #[serde(default)]
-    pub state: Option<ThreadState>,
-    pub entry_count: usize,
-    /// Entries that changed or were added, by index.
-    #[serde(default)]
-    pub entries: Vec<(usize, Entry)>,
-    /// Text streamed onto the end of messages, by index, so a long reply isn't sent whole for
-    /// each chunk.
-    #[serde(default)]
-    pub appended: Vec<(usize, String)>,
-}
-
 impl ThreadView {
-    /// What changed since `previous`, or `None` if nothing did.
-    pub fn changes_since(&self, previous: &ThreadView) -> Option<ThreadUpdate> {
-        self.changes_since_from(previous, 0)
-    }
-
-    /// Like [`Self::changes_since`], for a view whose entries before `from` are known to be as
-    /// they were, so a long conversation isn't compared whole on every update.
-    pub fn changes_since_from(&self, previous: &ThreadView, from: usize) -> Option<ThreadUpdate> {
-        let state = (self.state != previous.state).then(|| self.state.clone());
-        let mut entries = Vec::new();
-        let mut appended = Vec::new();
-        for (index, entry) in self.entries.iter().enumerate().skip(from) {
-            let previous = previous.entries.get(index);
-            if previous == Some(entry) {
-                continue;
-            }
-            match previous.and_then(|previous| entry.appended_to(previous)) {
-                Some(text) => appended.push((index, text.to_string())),
-                None => entries.push((index, entry.clone())),
-            }
-        }
-        if state.is_none()
-            && entries.is_empty()
-            && appended.is_empty()
-            && self.entries.len() == previous.entries.len()
-        {
-            return None;
-        }
-        Some(ThreadUpdate {
-            state,
-            entry_count: self.entries.len(),
-            entries,
-            appended,
-        })
-    }
-
-    pub fn apply(&mut self, update: ThreadUpdate) {
-        if let Some(state) = update.state {
-            self.state = state;
-        }
-        self.entries.truncate(update.entry_count);
-        for (index, entry) in update.entries {
-            if index < self.entries.len() {
-                self.entries[index] = entry;
-            } else if index == self.entries.len() {
-                self.entries.push(entry);
-            } else {
-                log::error!("thread update skipped entries before {index}");
-            }
-        }
-        for (index, text) in update.appended {
-            match self.entries.get_mut(index).and_then(Entry::text_mut) {
-                Some(existing) => existing.push_str(&text),
-                None => log::error!("thread update appended to entry {index}, which has no text"),
-            }
-        }
-    }
-
     pub fn agent_name(&self) -> &SharedString {
         &self.state.agent_name
     }

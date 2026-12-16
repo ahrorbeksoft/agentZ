@@ -86,6 +86,7 @@ impl Server {
                         catching_up: HashSet::default(),
                         terminals: HashMap::default(),
                         machine_load: false,
+                        thread_frames: Default::default(),
                     },
                 );
             }

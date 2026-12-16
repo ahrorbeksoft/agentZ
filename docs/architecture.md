@@ -113,6 +113,24 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   snapshot, then as changes (`Event::Projects`, `ProjectsSnapshot::update_to` and `apply`):
   only the threads that changed, with every thread's id in order, so a parent with hundreds
   of subthreads doesn't send them all, prompts and results, with each change.
+- **What's sent while connected is kept small** (the web app reaches machines over Cloud
+  Relay, about 300 ms a round trip, on links that may be slow):
+  - *Thread updates* (`agentz_protocol/src/thread/update.rs`, `text_edit.rs`): a
+    `ThreadUpdate` carries only the fields of `ThreadState` that changed (`StateChange`, one
+    variant per field, made by a macro that names every field, so a new one can't be
+    missed); lists (finished turns, sent times, handoffs, …) go as a `ListChange`, the items
+    kept and those after. Text streamed onto messages goes as what was appended, and a tool
+    call that changed as a `ToolCallEdit`: its output (`text`), the messages kept of it
+    (`sent`) and its input as edits (`TextEdit`: an insertion, also before a closing fence,
+    with the start dropped when a bounded output slides; `TextsEdit` for a list whose middle
+    ones go as new ones come), and the rest of the call only when it changed.
+  - *Coalescing* (`agentz_server/src/server/thread_frames.rs`): what only streams (appended
+    text, tool output edits, context usage and cost) goes to a client at most once per 75 ms,
+    as terminals' frames go at most once per 16 ms; the first after a quiet spell goes at
+    once. Anything else in a thread (an entry, a request, the turn's end) goes at once and
+    brings what the client's threads held back, so it never comes before text streamed ahead
+    of it. Nothing is merged: the client's copy stays as it was sent, and what goes is the
+    difference from it then.
 - The envelope and hot payload enums (`ClientKind`, `ClientMessage`, `ServerMessage`,
   `Request`, `Response`, `Event`, `TerminalInput` and `AgentSettingsChange`) have no `Unknown`
   fallbacks: they forced serde to buffer every frame as a generic document before decoding it.

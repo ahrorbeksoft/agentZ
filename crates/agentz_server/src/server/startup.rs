@@ -294,6 +294,7 @@ impl Server {
             clients: HashMap::default(),
             registry_changed: false,
             changed_connections: HashSet::default(),
+            thread_frame_scheduled: false,
             taught_offers: HashMap::default(),
             skill_baselines: HashMap::default(),
             project_skills_tail: None,
