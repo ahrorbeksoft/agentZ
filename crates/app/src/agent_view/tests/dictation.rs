@@ -543,3 +543,42 @@ fn escape_during_a_clean_up_that_sends_keeps_the_words(cx: &mut TestAppContext) 
         "{requests:?}"
     );
 }
+
+/// Enter while dictating stops it and leaves the words to read; Enter again sends them.
+#[gpui::test]
+fn enter_stops_dictation_and_enter_again_sends(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let composer = view.read_with(cx, |view, _| view.composer.clone());
+    composer.update(cx, |composer, cx| composer.set_text("", cx));
+    let focus = composer.read_with(cx, |composer, cx| composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    set_up_dictation(directory.path(), cx);
+    let prompts = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {
+        sent(client, cx)
+            .iter()
+            .filter(|request| matches!(request, Request::Prompt { .. }))
+            .count()
+    };
+
+    tap_dictation(cx);
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    cx.simulate_keystrokes("enter");
+    run_until(&view, cx, "finished", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+    assert_eq!(composer_text(&view, cx), "Hello um world.");
+    assert_eq!(prompts(&client, cx), 0, "the first Enter only stops");
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(prompts(&client, cx), 1);
+    assert_eq!(composer_text(&view, cx), "");
+}

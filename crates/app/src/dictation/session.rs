@@ -145,8 +145,6 @@ pub struct DictationSession {
     levels: Vec<f32>,
     /// The language the words are in, as the recognizer last said.
     language: Option<String>,
-    /// Send was pressed while dictating: send once the words are in.
-    send_when_done: bool,
     shortcut_hold: Option<ShortcutHold>,
     /// The audio of the dictation whose transcription failed.
     kept: Option<KeptAudio>,
@@ -173,7 +171,6 @@ pub fn init(cx: &mut App) {
         level: 0.,
         levels: Vec::new(),
         language: None,
-        send_when_done: false,
         shortcut_hold: None,
         kept: None,
         cleanup: None,
@@ -430,7 +427,6 @@ impl DictationSession {
         self.level = 0.;
         self.levels.clear();
         self.language = None;
-        self.send_when_done = false;
         cx.notify();
     }
 
@@ -520,7 +516,7 @@ impl DictationSession {
             .settings()
             .dictation
             .finish;
-        let send = self.send_when_done || finish == DictationFinish::Send;
+        let send = finish == DictationFinish::Send;
         let view = self.target_view();
         let composer = self.target_composer();
         let Some(placement) = self.active.as_ref().map(|active| active.placement.clone()) else {
@@ -680,15 +676,16 @@ impl DictationSession {
         }
     }
 
-    /// Send in `key`'s composer while its dictation runs or its words are being cleaned up:
-    /// send once they're in. True when the dictation took it.
+    /// Send (Enter) in `key`'s composer while its dictation runs stops it, its words left in
+    /// the composer to read before the next Enter sends them (the user's word of December 16,
+    /// 2026); while they're being cleaned up, it sends once they're in. True when the dictation
+    /// took it.
     pub fn send_after_dictation(key: ThreadKey, cx: &mut App) -> bool {
         Self::global(cx).update(cx, |session, cx| {
             if session.target_key() != Some(key) {
                 return false;
             }
             if session.is_active() {
-                session.send_when_done = true;
                 session.finish_active(cx);
                 return true;
             }
@@ -882,7 +879,6 @@ impl DictationSession {
         self.level = 0.;
         self.levels.clear();
         self.language = None;
-        self.send_when_done = false;
         cx.notify();
     }
 }

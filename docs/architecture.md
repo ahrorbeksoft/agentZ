@@ -1761,7 +1761,9 @@ web), follows
 t3code's composer UX, Dictator's microphone handling and Telegram Android's recognition:
 Telegram's own tinyasr (speech) and tinylid (which language) run in the app, as Telegram's
 `DictationRecognizer` runs them. It comes from Ovoz (`~/projects/dictation`), without what
-works in other apps. Nothing of it runs in the server but clean-up.
+works in other apps. Nothing of it runs in the server but clean-up. Enter (Send) while it
+listens stops it and leaves the words in the composer to read, and the next Enter sends them
+(the user's word of December 16, 2026); during clean-up, Enter sends once the words are in.
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,

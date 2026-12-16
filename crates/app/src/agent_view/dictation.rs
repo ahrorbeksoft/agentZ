@@ -202,8 +202,9 @@ impl AgentView {
         }
     }
 
-    /// Send while this composer's dictation is running or its words are being cleaned up:
-    /// finish first, then send once the words are in. True when the dictation took it.
+    /// Send while this composer's dictation is running stops it, leaving its words for the
+    /// next Send; while they're being cleaned up, it sends once they're in. True when the
+    /// dictation took it.
     pub(super) fn send_after_dictation(&mut self, cx: &mut Context<Self>) -> bool {
         DictationSession::send_after_dictation(self.thread_key(cx), cx)
     }
