@@ -218,6 +218,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "windows-sys 0.61.2",
 ]
 
@@ -228,6 +229,7 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "collections",
+ "flate2",
  "gpui_shared_string",
  "log",
  "percent-encoding",
