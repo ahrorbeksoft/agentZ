@@ -52,8 +52,9 @@ impl Liveness {
     pub(super) fn check(&mut self, since_last_frame: Duration, now: Instant) -> Verdict {
         if let Some(pinged_at) = self.pinged_at {
             let since_ping = now.saturating_duration_since(pinged_at);
-            if since_last_frame < since_ping {
-                // Something came after the ping: alive.
+            if since_last_frame <= since_ping {
+                // Something came after the ping, or with it where the clock can't tell
+                // them apart (a browser's is coarse): alive.
                 self.pinged_at = None;
             } else if since_ping >= self.timeout {
                 return Verdict::Dead;
@@ -81,6 +82,7 @@ impl Liveness {
 
 #[cfg(test)]
 mod tests {
+    use super::super::PING_TIMEOUT;
     use super::*;
 
     /// Plays a connection second by second: `frame_at` says whether a frame comes in that
@@ -145,5 +147,17 @@ mod tests {
             Verdict::Ping
         );
         assert!(!liveness.ping_now(at(16)));
+    }
+
+    /// This machine's server answers within the clock's resolution of the ping: the answer
+    /// reads as coming with it, which counts.
+    #[test]
+    fn an_answer_as_quick_as_the_clock_counts() {
+        let start = Instant::now();
+        let mut liveness = Liveness::new(RouteKind::Local);
+        assert_eq!(liveness.check(Duration::from_secs(5), start), Verdict::Ping);
+        // Its answer came at `start` too, and nothing since: quiet again, not dead.
+        let timed_out = start + PING_TIMEOUT;
+        assert_eq!(liveness.check(PING_TIMEOUT, timed_out), Verdict::Ping);
     }
 }

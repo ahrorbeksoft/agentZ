@@ -155,7 +155,9 @@ impl std::error::Error for Refused {}
 #[derive(Clone)]
 struct Activity {
     started: web_time::Instant,
-    /// Milliseconds after `started`.
+    /// Nanoseconds after `started`. Not milliseconds: an answer from this machine's server
+    /// comes within the millisecond its request went in, and truncated it read as older than
+    /// the request, so a ping looked unanswered and the connection was dropped.
     last: Arc<AtomicU64>,
 }
 
@@ -168,14 +170,14 @@ impl Activity {
     }
 
     fn touch(&self) {
-        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let now = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         self.last.fetch_max(now, Ordering::Relaxed);
     }
 
     fn since(&self) -> Duration {
         self.started
             .elapsed()
-            .saturating_sub(Duration::from_millis(self.last.load(Ordering::Relaxed)))
+            .saturating_sub(Duration::from_nanos(self.last.load(Ordering::Relaxed)))
     }
 }
 
@@ -524,6 +526,18 @@ mod tests {
     use super::*;
 
     const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// A frame reads as coming after what came before it, though within the same
+    /// millisecond: this machine's server answers a ping that quickly.
+    #[test]
+    fn a_frame_reads_as_after_what_came_before_it() {
+        let activity = Activity::new();
+        for _ in 0..200 {
+            let sent = web_time::Instant::now();
+            activity.touch();
+            assert!(activity.since() <= sent.elapsed());
+        }
+    }
 
     fn start_server(
         data_dir: &Path,
