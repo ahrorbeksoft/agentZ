@@ -436,6 +436,7 @@ impl ConfirmDialog {
         h_flex()
             .id("confirm-dialog-check")
             .debug_selector(|| "confirm-dialog-check".into())
+            .items_start()
             .gap_2()
             .cursor_pointer()
             .on_click(cx.listener({
@@ -453,17 +454,24 @@ impl ConfirmDialog {
                     ToggleState::Unselected
                 },
             )))
+            // The detail goes under its label, where a long one wraps instead of running past
+            // the dialog's edge.
             .child(
-                h_flex()
-                    .gap_1()
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         Label::new(check.label.clone())
                             .size(LabelSize::Custom(rems_from_px(13_f32))),
                     )
                     .children(check.detail.clone().map(|detail| {
-                        Label::new(detail)
-                            .size(LabelSize::Custom(rems_from_px(13_f32)))
-                            .color(Color::Muted)
+                        div()
+                            .debug_selector(|| "confirm-dialog-check-detail".into())
+                            .child(
+                                Label::new(detail)
+                                    .size(LabelSize::Custom(rems_from_px(13_f32)))
+                                    .color(Color::Muted),
+                            )
                     })),
             )
             .into_any_element()
@@ -654,6 +662,29 @@ mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
         assert_eq!(stopped.get(), Some(false));
+    }
+
+    /// Sign-out's Delete local data detail is longer than the dialog is wide: it wraps under
+    /// its label instead of running past the dialog's edge.
+    #[gpui::test]
+    fn a_long_check_detail_stays_inside_the_dialog(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            init(cx);
+        });
+        let request = ConfirmRequest::agentz_sign_out(|_, _, _| {});
+        let (_, cx) = cx.add_window_view(|window, cx| ConfirmDialog::new(request, window, cx));
+        cx.run_until_parked();
+        let dialog = cx.debug_bounds("confirm-dialog").expect("the dialog");
+        let detail = cx
+            .debug_bounds("confirm-dialog-check-detail")
+            .expect("the detail");
+        assert!(
+            detail.right() <= dialog.right(),
+            "the detail ends at {:?}, past the dialog's {:?}",
+            detail.right(),
+            dialog.right()
+        );
     }
 
     /// A failed server handoff's dialog shows the error under what it says, and Keep Running
