@@ -514,6 +514,45 @@ fn open_running_run(view: &Entity<AgentView>, steps: usize, cx: &mut VisualTestC
     start
 }
 
+/// A running command shows in the live line in the words the agent described it with, and
+/// opened, its row shows the command itself.
+#[gpui::test]
+fn the_live_line_describes_a_command_and_its_row_shows_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut running = running_command(1);
+    if let Entry::ToolCall(tool_call) = &mut running {
+        tool_call.title = "cargo test -p app".into();
+        tool_call.raw_input = Some(
+            serde_json::json!({
+                "command": "cargo test -p app",
+                "description": "Run the app's tests",
+            })
+            .to_string(),
+        );
+    }
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Test it".into()), running], cx);
+        thread.set_working_for_test(true, cx);
+    });
+    cx.run_until_parked();
+    let lines = view.read_with(cx, |view, cx| {
+        let Some(Entry::ToolCall(tool_call)) = view.thread.read(cx).entries().get(1).cloned()
+        else {
+            panic!("the command's entry");
+        };
+        let (kind, sentence) = view.tool_call_kind(&tool_call, cx);
+        (
+            view.tool_call_live_line(&tool_call, &kind, sentence.as_ref(), cx)
+                .plain_text(),
+            view.tool_call_line(&tool_call, &kind, sentence.as_ref(), cx)
+                .plain_text(),
+        )
+    });
+    assert_eq!(lines.0, "Run the app's tests");
+    assert_eq!(lines.1, "Running cargo test -p app");
+}
+
 fn running_command(step: usize) -> Entry {
     let mut entry = work(&format!("run-{step}"), acp::ToolKind::Execute, None);
     if let Entry::ToolCall(tool_call) = &mut entry {

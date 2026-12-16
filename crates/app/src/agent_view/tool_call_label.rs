@@ -109,12 +109,35 @@ impl AgentView {
     }
 
     /// The words of a tool call's line, as [`Self::render_tool_call_label`] draws them and find
-    /// searches them, each in the text it shows.
+    /// searches them, each in the text it shows: a command as it ran.
     pub(super) fn tool_call_line(
         &self,
         tool_call: &ToolCall,
         kind: &ToolCallKind,
         sentence: Option<&Sentence>,
+        cx: &App,
+    ) -> ActionLabel {
+        self.tool_call_line_in(tool_call, kind, sentence, false, cx)
+    }
+
+    /// The words of a running turn's live line: a command in the words the agent described it
+    /// with ("Run the app's tests"), where it gave some; the run opened shows the command.
+    pub(super) fn tool_call_live_line(
+        &self,
+        tool_call: &ToolCall,
+        kind: &ToolCallKind,
+        sentence: Option<&Sentence>,
+        cx: &App,
+    ) -> ActionLabel {
+        self.tool_call_line_in(tool_call, kind, sentence, true, cx)
+    }
+
+    fn tool_call_line_in(
+        &self,
+        tool_call: &ToolCall,
+        kind: &ToolCallKind,
+        sentence: Option<&Sentence>,
+        described: bool,
         cx: &App,
     ) -> ActionLabel {
         let folder = self.store.read(cx).thread_folder(self.thread_id);
@@ -148,7 +171,7 @@ impl AgentView {
                 }
             }
             _ => {
-                if let Some(label) = command_label(tool_call, folder.as_deref()) {
+                if let Some(label) = command_label(tool_call, folder.as_deref(), described) {
                     label
                 } else if tool_call.diffs.len() <= 1
                     && let Some(label) = tool_calls::plain_label(tool_call, folder.as_deref())
@@ -252,10 +275,14 @@ impl AgentView {
     }
 }
 
-/// A command's line, the same for every agent (design/tool-calls-3, topics 1 to 3): what the
-/// agent said it does, or "Ran" and its first line in the code font; then dimmer, how many
-/// lines more and where it ran. Devin's sed read is a read, and a failed hook says so.
-fn command_label(tool_call: &ToolCall, folder: Option<&std::path::Path>) -> Option<ActionLabel> {
+/// A command's line, the same for every agent (design/tool-calls-3, topics 1 to 3): "Ran" and
+/// its first line in the code font, or on the live line what the agent said it does; then
+/// dimmer, how many lines more and where it ran. Devin's sed read is a read, and a failed hook says so.
+fn command_label(
+    tool_call: &ToolCall,
+    folder: Option<&std::path::Path>,
+    described: bool,
+) -> Option<ActionLabel> {
     let running = tool_call.is_running();
     if let Some(event) = commands::hook_event(tool_call) {
         return Some(ActionLabel {
@@ -278,9 +305,10 @@ fn command_label(tool_call: &ToolCall, folder: Option<&std::path::Path>) -> Opti
     }
     // A command only in the title keeps the title's own phrasing (`tool_call_line`).
     let command = commands::command(tool_call, folder)
-        .filter(|command| command.from_input || command.description.is_some())?;
+        .filter(|command| command.from_input || (described && command.description.is_some()))?;
     let denied = tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied);
-    let parts = match &command.description {
+    let description = command.description.as_ref().filter(|_| described);
+    let parts = match description {
         Some(description) => vec![LabelPart::Name(description.clone())],
         None => vec![
             LabelPart::Words(

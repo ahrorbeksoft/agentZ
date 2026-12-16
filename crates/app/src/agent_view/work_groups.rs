@@ -307,7 +307,7 @@ impl AgentView {
         let line = if let Some(tool_call) = running {
             let (kind, sentence) = self.tool_call_kind(tool_call, cx);
             let words = self
-                .tool_call_line(tool_call, &kind, sentence.as_ref(), cx)
+                .tool_call_live_line(tool_call, &kind, sentence.as_ref(), cx)
                 .plain_text();
             let label = shimmering_label(("live-step", start), words, color, cx);
             h_flex()
