@@ -196,7 +196,7 @@ async fn remote_calls_go_through_the_app_and_changes_ask() {
         .iter()
         .find(|card| card.id == card_id)
         .expect("the card");
-    let SetupKind::Confirm { title, lines } = &card.kind else {
+    let SetupKind::Confirm { title, lines, .. } = &card.kind else {
         panic!("a confirm card: {card:?}");
     };
     assert!(

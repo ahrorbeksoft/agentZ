@@ -7,7 +7,7 @@
 //! the app's own (`speech`). It's compiled with `swiftc`, which the Command Line Tools
 //! have, into the profile's folder (`target/debug`), where the app looks for it and
 //! `tooling/bundle-mac.sh` takes it from, with `Info.plist` embedded for its microphone grant.
-//! Without Swift or a macOS 26 SDK the app is built without it and offers no dictation, as
+//! Without Swift or a macOS SDK the app is built without it and offers no dictation, as
 //! t3code's development builds do.
 
 use std::{
@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let helper = profile_dir.join("agentz-dictation");
     if let Err(error) = compile(&arch, &plist, &out_dir, &helper) {
         println!(
-            "cargo:warning=Skipping the dictation helper (needs Swift and the macOS 26 SDK): {error}"
+            "cargo:warning=Skipping the dictation helper (needs Swift and a macOS SDK): {error}"
         );
         // An older helper would outlive the sources it no longer matches.
         if helper.exists() {
@@ -74,7 +74,9 @@ fn compile(arch: &str, plist: &Path, out_dir: &Path, helper: &Path) -> Result<()
     let built = out_dir.join("agentz-dictation");
     let status = Command::new("xcrun")
         .args(["swiftc", "-O", "-swift-version", "5", "-parse-as-library"])
-        .args(["-target", &format!("{arch}-apple-macos26.0")])
+        // The oldest macOS whose APIs it uses (`Locale.language`), so it runs wherever the
+        // app does from there, built on any recent SDK.
+        .args(["-target", &format!("{arch}-apple-macos13.0")])
         .args(SOURCES)
         .args(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT"])
         .args(["-Xlinker", "__info_plist", "-Xlinker"])

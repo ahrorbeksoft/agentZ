@@ -601,15 +601,20 @@ impl Server {
         // remote change asks — even ones the policy would let run here. `is_change` gates
         // the whole ask: a remote read still goes at once, and never touches the thread a
         // read has no claim on.
+        let always_asks = remote_machine.is_some()
+            || action.must_ask
+            || (action.via_app
+                && self
+                    .relays
+                    .latest_peers()
+                    .is_some_and(|peers| peers.is_remote));
         let asks = is_change
-            && ((tool.tier == Tier::Asks && !self.always_allows(tool.name))
-                || remote_machine.is_some()
-                || action.must_ask
-                || (action.via_app
-                    && self
-                        .relays
-                        .latest_peers()
-                        .is_some_and(|peers| peers.is_remote)));
+            && ((tool.tier == Tier::Asks && !self.always_allows(tool.name)) || always_asks);
+        // Always Allow keeps a tool that asks from asking here; it can't stop a change that
+        // asks every time.
+        let can_always_allow = tool.tier == Tier::Asks
+            && !always_asks
+            && agentz_protocol::setup::ASKING_TOOLS.contains(&tool.name);
         // An app call fails before its card when no app can run it — never a card that
         // nothing waits behind.
         if action.via_app
@@ -667,6 +672,7 @@ impl Server {
                 kind: agentz_protocol::thread::SetupKind::Confirm {
                     title: action.summary,
                     lines: action.lines,
+                    can_always_allow,
                 },
                 target: action.target,
                 machine,

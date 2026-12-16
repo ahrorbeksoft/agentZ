@@ -164,6 +164,18 @@ impl SetupCardView {
         if self.answering {
             return;
         }
+        // Zed's Allow Always key on a card that can't be always allowed.
+        if answer == SetupAnswer::AlwaysAllow
+            && !matches!(
+                self.card.kind,
+                SetupKind::Confirm {
+                    can_always_allow: true,
+                    ..
+                }
+            )
+        {
+            return;
+        }
         let Some(response) = self
             .thread
             .read(cx)

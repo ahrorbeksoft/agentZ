@@ -114,9 +114,11 @@ fn live_output(text: &str) -> Option<&str> {
 }
 
 /// A message the agent sent of a call, as JSON with ACP's `sessionUpdate` named, long strings
-/// cut short.
+/// cut short and `request_secret`'s values hidden, as its input is: it's kept with the
+/// thread and sent to every app.
 pub(crate) fn sent_json(update: &str, message: &impl Serialize) -> Option<String> {
-    let mut value = serde_json::to_value(message).ok()?;
+    let value = serde_json::to_value(message).ok()?;
+    let mut value = crate::secret_requests::hide_secret_values(&value).unwrap_or(value);
     if let Value::Object(map) = &mut value {
         map.insert("sessionUpdate".into(), update.into());
     }
@@ -227,6 +229,16 @@ mod tests {
         tool_call.text = vec!["```\nFinished\n```".into()];
         read_meta(&mut tool_call, Some(&chunk("late")), None);
         assert_eq!(tool_call.text, vec!["```\nFinished\n```"]);
+    }
+
+    #[test]
+    fn hides_a_secret_the_agent_sent() {
+        let message = serde_json::json!({
+            "rawInput": {"label": "API key", "value": "sk-very-secret"},
+        });
+        let sent = sent_json("tool_call", &message).expect("sent");
+        assert!(!sent.contains("sk-very-secret"), "{sent}");
+        assert!(sent.contains("API key"), "{sent}");
     }
 
     #[test]

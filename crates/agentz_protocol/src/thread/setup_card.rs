@@ -32,7 +32,14 @@ pub struct SetupCard {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SetupKind {
     /// The change a catalog tool asked to make, with what it changes, a line each.
-    Confirm { title: String, lines: Vec<String> },
+    /// `can_always_allow` is whether Always Allow would let it run without asking next time:
+    /// not for a change relayed from another machine, nor one that always asks.
+    Confirm {
+        title: String,
+        lines: Vec<String>,
+        #[serde(default)]
+        can_always_allow: bool,
+    },
     /// Signing the account in here. `session` is the login session the card became once the
     /// user asked to sign in, which a client subscribes to as `ConnectionId::LoginSession`;
     /// `error` is why the last try failed, while it stays open for another.

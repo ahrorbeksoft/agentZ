@@ -335,7 +335,7 @@ impl DictationSession {
             return;
         }
         // A new dictation keeps the last one's words as heard.
-        self.skip_cleanup(cx);
+        self.skip_cleanup(false, cx);
         self.set_target(&start, &view);
         let Some(recognizer) = models::recognizer(cx) else {
             self.fail(
@@ -630,8 +630,9 @@ impl DictationSession {
         cx.notify();
     }
 
-    /// Keeps the words as heard: Skip, Escape, or a new dictation.
-    fn skip_cleanup(&mut self, cx: &mut Context<Self>) {
+    /// Keeps the words as heard: Skip, which still sends them where the dictation was to be
+    /// sent, or Escape or a new dictation, which don't.
+    fn skip_cleanup(&mut self, send: bool, cx: &mut Context<Self>) {
         let Some(cleanup) = self.cleanup.take() else {
             return;
         };
@@ -645,15 +646,17 @@ impl DictationSession {
         ) {
             self.phase = DictationPhase::Idle;
         }
-        if was_cleaning && cleanup.send {
-            cleanup.view.update(cx, |view, cx| view.send_message(cx));
+        if send && was_cleaning && cleanup.send {
+            // After the caller's update: the view may be the one asking.
+            let view = cleanup.view;
+            cx.defer(move |cx| view.update(cx, |view, cx| view.send_message(cx)));
         }
         cx.notify();
     }
 
     /// Skip on the "Cleaning up…" capsule.
     pub fn skip(cx: &mut App) {
-        Self::global(cx).update(cx, |session, cx| session.skip_cleanup(cx));
+        Self::global(cx).update(cx, |session, cx| session.skip_cleanup(true, cx));
     }
 
     /// Retry on the clean-up failure's capsule: the same words, cleaned again.
@@ -828,7 +831,7 @@ impl DictationSession {
                 self.clear_error = None;
             }
             DictationPhase::CleaningUp | DictationPhase::CleanupFailed { .. } => {
-                self.skip_cleanup(cx);
+                self.skip_cleanup(false, cx);
             }
             DictationPhase::Preparing | DictationPhase::Listening | DictationPhase::Finishing => {
                 self.restore_dictated(cx);

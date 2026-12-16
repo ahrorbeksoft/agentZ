@@ -29,6 +29,7 @@ fn confirm(id: u64, machine: &str) -> SetupCard {
         SetupKind::Confirm {
             title: "Install Codex?".into(),
             lines: vec!["Installs Codex 0.40 from the ACP Registry".into()],
+            can_always_allow: true,
         },
     )
 }
@@ -164,6 +165,32 @@ fn a_change_can_be_always_allowed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(answers.borrow().len(), 2);
     assert_eq!(answers.borrow()[1].1, SetupAnswer::AlwaysAllow);
+}
+
+/// A change that asks every time (relayed from another machine) has no Always Allow, on its
+/// footer or its key.
+#[gpui::test]
+fn a_change_that_always_asks_has_no_always_allow(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    let mut relayed = confirm(7, "devbox1");
+    relayed.kind = SetupKind::Confirm {
+        title: "Remove the workspace?".into(),
+        lines: Vec::new(),
+        can_always_allow: false,
+    };
+    raise(&view, vec![relayed], cx);
+    assert!(cx.debug_bounds("setup-card-always-allow-7").is_none());
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-alt-y"
+    } else {
+        "shift-alt-q"
+    });
+    cx.run_until_parked();
+    assert!(answers.borrow().is_empty());
 }
 
 /// Signing in here asks first, with Not now and Sign In.

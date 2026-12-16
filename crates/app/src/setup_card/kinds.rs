@@ -239,7 +239,9 @@ impl SetupCardView {
             .border_t_1()
             .border_color(colors.border);
         let footer = match &self.card.kind {
-            SetupKind::Confirm { .. } => footer
+            SetupKind::Confirm {
+                can_always_allow, ..
+            } => footer
                 .child(div().flex_1())
                 .child(
                     Button::new(("setup-card-deny", id), "Deny")
@@ -250,25 +252,27 @@ impl SetupCardView {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.answer(SetupAnswer::Deny, cx))),
                 )
-                .child(
-                    div()
-                        .debug_selector(move || format!("setup-card-always-allow-{id}"))
-                        .child(
-                            Button::new(("setup-card-always-allow", id), "Always Allow")
-                                .label_size(LabelSize::Small)
-                                .disabled(answering)
-                                .tooltip(Tooltip::text(
-                                    "Allow, and let agents do this without asking from now on",
-                                ))
-                                .key_binding(
-                                    ui::KeyBinding::for_action(&AllowAlways, cx)
-                                        .size(rems_from_px(10_f32)),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.answer(SetupAnswer::AlwaysAllow, cx)
-                                })),
-                        ),
-                )
+                .when(*can_always_allow, |footer| {
+                    footer.child(
+                        div()
+                            .debug_selector(move || format!("setup-card-always-allow-{id}"))
+                            .child(
+                                Button::new(("setup-card-always-allow", id), "Always Allow")
+                                    .label_size(LabelSize::Small)
+                                    .disabled(answering)
+                                    .tooltip(Tooltip::text(
+                                        "Allow, and let agents do this without asking from now on",
+                                    ))
+                                    .key_binding(
+                                        ui::KeyBinding::for_action(&AllowAlways, cx)
+                                            .size(rems_from_px(10_f32)),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.answer(SetupAnswer::AlwaysAllow, cx)
+                                    })),
+                            ),
+                    )
+                })
                 .child(
                     Button::new(("setup-card-allow", id), "Allow")
                         .label_size(LabelSize::Small)

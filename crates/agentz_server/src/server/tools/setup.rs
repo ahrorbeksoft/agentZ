@@ -202,14 +202,17 @@ impl Server {
             anyhow::bail!("there's no open card {card_id} on thread {}", thread_id.0);
         };
         let fits = match &kind {
-            SetupKind::Confirm { .. } => matches!(
-                answer,
-                SetupAnswer::Allow
-                    | SetupAnswer::AlwaysAllow
-                    | SetupAnswer::Deny
-                    | SetupAnswer::NotNow
-                    | SetupAnswer::Cancel
-            ),
+            SetupKind::Confirm {
+                can_always_allow, ..
+            } => {
+                matches!(
+                    answer,
+                    SetupAnswer::Allow
+                        | SetupAnswer::Deny
+                        | SetupAnswer::NotNow
+                        | SetupAnswer::Cancel
+                ) || (*can_always_allow && answer == SetupAnswer::AlwaysAllow)
+            }
             SetupKind::Login { .. } => matches!(
                 answer,
                 SetupAnswer::SignIn
@@ -239,8 +242,15 @@ impl Server {
         match answer {
             SetupAnswer::Allow | SetupAnswer::AlwaysAllow => {
                 if answer == SetupAnswer::AlwaysAllow {
-                    self.always_allow_tool(pending.tool)?;
-                    self.fold_setup_card(thread_id, card_id, "You always allow it");
+                    // The card is already taken off: a list that can't be kept still lets
+                    // this change run, as Allow does, rather than leave the call waiting.
+                    match self.always_allow_tool(pending.tool) {
+                        Ok(()) => self.fold_setup_card(thread_id, card_id, "You always allow it"),
+                        Err(error) => {
+                            log::error!("keeping {} always allowed: {error:#}", pending.tool);
+                            self.fold_setup_card(thread_id, card_id, "You allowed it");
+                        }
+                    }
                 } else {
                     self.fold_setup_card(thread_id, card_id, "You allowed it");
                 }

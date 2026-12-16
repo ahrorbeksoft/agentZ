@@ -496,3 +496,50 @@ fn clean_up_replaces_the_words_and_undo_brings_them_back(cx: &mut TestAppContext
     assert_eq!(composer_text(&view, cx), "Hello um world.");
     assert!(cx.debug_bounds("dictation-cleanup-failed").is_some());
 }
+
+/// Escape while a dictation that sends is being cleaned up keeps the words as heard, unsent,
+/// and a new dictation then doesn't send them either; neither crashes, as both ask from the
+/// view the clean-up would send from.
+#[gpui::test]
+fn escape_during_a_clean_up_that_sends_keeps_the_words(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let composer = view.read_with(cx, |view, _| view.composer.clone());
+    composer.update(cx, |composer, cx| composer.set_text("", cx));
+    let focus = composer.read_with(cx, |composer, cx| composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    set_up_dictation(directory.path(), cx);
+    change_dictation_settings(cx, |settings| {
+        settings.cleanup.enabled = true;
+        settings.finish = crate::app_settings::DictationFinish::Send;
+    });
+    client.update(cx, |client, _| {
+        client.hold_unanswered_for_test();
+        client.answer_for_test(|_| None);
+    });
+
+    tap_dictation(cx);
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    tap_dictation(cx);
+    run_until(&view, cx, "cleaning up", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::CleaningUp
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(phase(cx), DictationPhase::Idle);
+    assert_eq!(composer_text(&view, cx), "Hello um world.");
+    let requests = sent(&client, cx);
+    assert!(
+        !requests
+            .iter()
+            .any(|request| matches!(request, Request::Prompt { .. })),
+        "{requests:?}"
+    );
+}
