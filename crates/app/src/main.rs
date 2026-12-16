@@ -14,6 +14,8 @@ mod attachment_image;
 mod background_tasks;
 mod boot_service;
 mod branch_picker;
+#[cfg(any(target_family = "wasm", test))]
+mod browser_data;
 #[cfg(target_family = "wasm")]
 mod browser_files;
 mod clock;

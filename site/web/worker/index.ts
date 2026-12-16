@@ -39,6 +39,10 @@ export interface Env {
 
 const SESSION_COOKIE = "agentz_session";
 const SESSION_TTL_SECS = 30 * 24 * 60 * 60;
+/** A session without Remember me: it ends after this long unused… */
+const UNREMEMBERED_IDLE_SECS = 2 * 60 * 60;
+/** …and this long after signing in, however it's used. */
+const UNREMEMBERED_MAX_SECS = 12 * 60 * 60;
 const SERVER_PBKDF2_ITERATIONS = 100_000;
 const DEFAULT_CLIENT_KDF_ITERATIONS = 200_000;
 const MIN_CLIENT_KDF_ITERATIONS = 100_000;
@@ -69,6 +73,16 @@ export interface SessionRow {
   created_at: number;
   last_seen_at: number;
   expires_at: number;
+  remembered: number;
+  ends_at: number | null;
+}
+
+/** When a session used at `now` expires: 30 days on for a remembered one, 2 hours on (but never
+ * past its hard end) for one without Remember me. */
+function sessionExpiry(now: number, remembered: boolean, endsAt: number | null): number {
+  if (remembered) return now + SESSION_TTL_SECS;
+  const idle = now + UNREMEMBERED_IDLE_SECS;
+  return endsAt === null ? idle : Math.min(idle, endsAt);
 }
 
 interface VaultRow {
@@ -204,6 +218,16 @@ function sessionCookieHeader(token: string, request: Request, maxAge: number): s
   return `${SESSION_COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
+/**
+ * The session cookie for a new session, or none for a browser that signed in without Remember
+ * me: the app sends its token itself, and a cookie would keep the session in the browser after
+ * the tab closes (the user's decision of December 16, 2026, for public computers).
+ */
+function newSessionHeaders(token: string, request: Request, remember: unknown): Record<string, string> {
+  if (remember === false) return {};
+  return { "Set-Cookie": sessionCookieHeader(token, request, SESSION_TTL_SECS) };
+}
+
 function extractToken(request: Request): { token: string; fromCookie: boolean } | null {
   const auth = request.headers.get("Authorization");
   if (auth && auth.startsWith("Bearer ")) {
@@ -283,7 +307,8 @@ async function createSession(
   db: D1Database,
   userId: string,
   deviceName: string,
-  deviceKind: string
+  deviceKind: string,
+  remembered: boolean
 ): Promise<{ id: string; token: string; expiresAt: number }> {
   const id = randomId();
   const token = toBase64(randomBytes(32))
@@ -292,16 +317,17 @@ async function createSession(
     .replace(/=+$/, "");
   const tokenHash = await sha256Base64(token);
   const now = nowSecs();
-  const expiresAt = now + SESSION_TTL_SECS;
+  const endsAt = remembered ? null : now + UNREMEMBERED_MAX_SECS;
+  const expiresAt = sessionExpiry(now, remembered, endsAt);
   const safeName = (deviceName || "Unknown device").trim().slice(0, 80) || "Unknown device";
   const safeKind = deviceKind === "browser" ? "browser" : "desktop";
 
   await db
     .prepare(
-      "INSERT INTO sessions (id, user_id, token_hash, device_name, device_kind, created_at, last_seen_at, expires_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO sessions (id, user_id, token_hash, device_name, device_kind, created_at, last_seen_at, expires_at, remembered, ends_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
-    .bind(id, userId, tokenHash, safeName, safeKind, now, now, expiresAt)
+    .bind(id, userId, tokenHash, safeName, safeKind, now, now, expiresAt, remembered ? 1 : 0, endsAt)
     .run();
 
   return { id, token, expiresAt };
@@ -322,7 +348,7 @@ async function authenticate(
   const now = nowSecs();
   const session = await db
     .prepare(
-      "SELECT s.id, s.user_id, u.username, s.device_name, s.device_kind, s.created_at, s.last_seen_at, s.expires_at " +
+      "SELECT s.id, s.user_id, u.username, s.device_name, s.device_kind, s.created_at, s.last_seen_at, s.expires_at, s.remembered, s.ends_at " +
         "FROM sessions s JOIN users u ON u.id = s.user_id " +
         "WHERE s.token_hash = ? AND s.expires_at > ?"
     )
@@ -337,7 +363,7 @@ async function authenticate(
   if (now - session.last_seen_at >= 60) {
     await db
       .prepare("UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?")
-      .bind(now, now + SESSION_TTL_SECS, session.id)
+      .bind(now, sessionExpiry(now, session.remembered !== 0, session.ends_at), session.id)
       .run();
   }
 
@@ -440,6 +466,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       auth_key?: unknown;
       device_name?: unknown;
       device_kind?: unknown;
+      remember?: unknown;
     }>(request);
 
     const inviteCode = typeof body?.invite_code === "string" ? body.invite_code.trim() : "";
@@ -515,7 +542,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       env.DB,
       userId,
       typeof body?.device_name === "string" ? body.device_name : "agentZ",
-      typeof body?.device_kind === "string" ? body.device_kind : "desktop"
+      typeof body?.device_kind === "string" ? body.device_kind : "desktop",
+      body?.remember !== false
     );
 
     return jsonResponse(
@@ -527,7 +555,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         vault_revision: 0,
       },
       201,
-      { "Set-Cookie": sessionCookieHeader(session.token, request, SESSION_TTL_SECS) }
+      newSessionHeaders(session.token, request, body?.remember)
     );
   }
 
@@ -541,6 +569,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       auth_key?: unknown;
       device_name?: unknown;
       device_kind?: unknown;
+      remember?: unknown;
     }>(request);
 
     const username = validateUsername(body?.username);
@@ -560,7 +589,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       env.DB,
       user.id,
       typeof body?.device_name === "string" ? body.device_name : "agentZ",
-      typeof body?.device_kind === "string" ? body.device_kind : "desktop"
+      typeof body?.device_kind === "string" ? body.device_kind : "desktop",
+      body?.remember !== false
     );
 
     const vault = await env.DB.prepare("SELECT revision FROM sync_vaults WHERE user_id = ?")
@@ -576,7 +606,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
         vault_revision: vault?.revision ?? 0,
       },
       200,
-      { "Set-Cookie": sessionCookieHeader(session.token, request, SESSION_TTL_SECS) }
+      newSessionHeaders(session.token, request, body?.remember)
     );
   }
 

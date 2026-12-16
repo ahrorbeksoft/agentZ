@@ -1,23 +1,72 @@
 //! The web app's own storage (design/network-access, "The browser", and decision 13 B): the
 //! page's `localStorage` holds what the desktop app keeps in files (`storage.rs`) and the
 //! device token each paired machine gave this browser, by the machine's address. agent.1lc.uz
-//! keeps nothing; a browser's data stays in it.
+//! keeps nothing; a browser's data stays in it. Signed in without Remember me, the tab keeps
+//! all of it in memory instead (`browser_data.rs`, which also decides what Delete local data
+//! removes).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, anyhow};
 use serde::{Deserialize, Serialize};
+use util::ResultExt as _;
 use wasm_bindgen::JsValue;
+
+use crate::browser_data::{BrowserData, StorageArea};
 
 /// Where the tokens are kept, by address.
 const TOKENS_KEY: &str = "agentZ:device-tokens";
 
-fn local_storage() -> Result<web_sys::Storage> {
-    web_sys::window()
-        .context("no window")?
-        .local_storage()
-        .map_err(js_error)?
-        .context("this browser keeps no local storage")
+/// The page's `localStorage` or `sessionStorage`.
+#[derive(Clone, Copy)]
+enum PageArea {
+    Local,
+    Session,
+}
+
+impl PageArea {
+    fn storage(self) -> Result<web_sys::Storage> {
+        let window = web_sys::window().context("no window")?;
+        let storage = match self {
+            Self::Local => window.local_storage(),
+            Self::Session => window.session_storage(),
+        };
+        storage
+            .map_err(js_error)?
+            .context("this browser keeps no local storage")
+    }
+}
+
+impl StorageArea for PageArea {
+    fn get(&self, key: &str) -> Result<Option<String>> {
+        self.storage()?.get_item(key).map_err(js_error)
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<()> {
+        self.storage()?.set_item(key, value).map_err(js_error)
+    }
+
+    fn remove(&self, key: &str) -> Result<()> {
+        self.storage()?.remove_item(key).map_err(js_error)
+    }
+
+    fn keys(&self) -> Result<Vec<String>> {
+        let storage = self.storage()?;
+        let length = storage.length().map_err(js_error)?;
+        let mut keys = Vec::new();
+        for index in 0..length {
+            if let Some(key) = storage.key(index).map_err(js_error)? {
+                keys.push(key);
+            }
+        }
+        Ok(keys)
+    }
+}
+
+thread_local! {
+    static DATA: RefCell<BrowserData<PageArea>> =
+        RefCell::new(BrowserData::new(PageArea::Local, PageArea::Session));
 }
 
 fn js_error(error: JsValue) -> anyhow::Error {
@@ -28,15 +77,41 @@ fn js_error(error: JsValue) -> anyhow::Error {
 }
 
 pub fn get(key: &str) -> Result<Option<String>> {
-    local_storage()?.get_item(key).map_err(js_error)
+    DATA.with_borrow(|data| data.get(key))
 }
 
 pub fn set(key: &str, value: &str) -> Result<()> {
-    local_storage()?.set_item(key, value).map_err(js_error)
+    DATA.with_borrow_mut(|data| data.set(key, value))
 }
 
 pub fn remove(key: &str) -> Result<()> {
-    local_storage()?.remove_item(key).map_err(js_error)
+    DATA.with_borrow_mut(|data| data.remove(key))
+}
+
+/// Signing in without Remember me: nothing written from now on outlives the tab.
+pub fn keep_in_memory() -> Result<()> {
+    DATA.with_borrow_mut(|data| data.keep_in_memory())
+}
+
+/// Whether what's written now outlives the tab.
+pub fn is_remembered() -> bool {
+    DATA.with_borrow(|data| data.is_remembered())
+}
+
+/// Delete local data: every agentZ key in `localStorage` and `sessionStorage`, then a reload
+/// to a clean start. `announce` has the app's other tabs do the same. Cache Storage stays on
+/// purpose: it holds only the app's code (the service worker's content-hashed assets, the
+/// unpacked module) and dictation's downloaded models, nothing of the user's, and the app is
+/// downloaded once. agentZ keeps nothing in IndexedDB, and threads and drafts live on the
+/// machines, so nothing else in the browser holds the account's data.
+pub fn delete_local_data_and_reload(announce: bool) {
+    DATA.with_borrow_mut(|data| data.delete_all(announce))
+        .context("deleting agentZ's browser storage")
+        .log_err();
+    if let Some(window) = web_sys::window() {
+        // To the app's start, not the thread or page it showed, which needs what's gone.
+        window.location().replace("/").map_err(js_error).log_err();
+    }
 }
 
 /// What a paired machine let this browser in with.

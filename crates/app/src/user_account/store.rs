@@ -26,6 +26,10 @@ use super::vault::{
     is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
 };
 
+mod browser;
+#[cfg(test)]
+pub(crate) use browser::sign_out_confirmation;
+pub(crate) use browser::sign_out_or_confirm;
 mod relay;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::Machines;
@@ -171,7 +175,7 @@ impl UserAccountStore {
 
         #[cfg(target_family = "wasm")]
         let storage_task = if persist {
-            watch_storage_session(cx)
+            browser::watch_storage(cx)
         } else {
             None
         };
@@ -331,6 +335,7 @@ impl UserAccountStore {
         username: String,
         password: String,
         invite_code: String,
+        remember: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let api = self.api.clone();
@@ -353,6 +358,7 @@ impl UserAccountStore {
                     auth_key: &derived.auth_key_b64,
                     device_name: &device_name,
                     device_kind,
+                    remember,
                 })
                 .await?;
             let stored = StoredAccountSession {
@@ -367,6 +373,7 @@ impl UserAccountStore {
                 removed_machines: BTreeMap::new(),
             };
             if persist {
+                keep_signed_in_data(remember)?;
                 save_session(&stored)?;
             }
             this.update(cx, |this, cx| {
@@ -387,6 +394,7 @@ impl UserAccountStore {
         &mut self,
         username: String,
         password: String,
+        remember: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<bool>> {
         let api = self.api.clone();
@@ -408,6 +416,7 @@ impl UserAccountStore {
                     auth_key: &derived.auth_key_b64,
                     device_name: &device_name,
                     device_kind,
+                    remember,
                 })
                 .await?;
             let remote = api.get_vault(&auth.session_token).await?;
@@ -425,6 +434,7 @@ impl UserAccountStore {
                 removed_machines: BTreeMap::new(),
             };
             if persist {
+                keep_signed_in_data(remember)?;
                 save_session(&stored)?;
             }
 
@@ -532,6 +542,12 @@ impl UserAccountStore {
     }
 
     pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.sign_out_and(false, cx);
+    }
+
+    /// Signs out, and with `delete_local_data` (offered on the web) then deletes everything
+    /// agentZ keeps in this browser and reloads (`browser_data.rs`).
+    pub(crate) fn sign_out_and(&mut self, delete_local_data: bool, cx: &mut Context<Self>) {
         let previous = self.session.take();
         self.pending_push = None;
         self.last_remote_vault = None;
@@ -544,13 +560,20 @@ impl UserAccountStore {
         self.clear_browser_synced_machines(cx);
         cx.notify();
 
-        if let Some(session) = previous {
-            let api = self.api.clone();
-            cx.spawn(async move |_, _| {
-                let _ = api.logout(&session.session_token).await;
-            })
-            .detach();
-        }
+        let api = self.api.clone();
+        let persist = self.persist;
+        cx.spawn(async move |_, _| {
+            // Ended before a reload, which would cancel the request.
+            if let Some(session) = previous
+                && let Err(error) = api.logout(&session.session_token).await
+            {
+                log::warn!("signing out on the server: {error:#}");
+            }
+            if persist {
+                browser::after_sign_out(delete_local_data).await;
+            }
+        })
+        .detach();
     }
 
     /// On web, signing out disconnects synced machines and removes their browser tokens from
@@ -585,6 +608,9 @@ impl UserAccountStore {
         self.status = SyncStatus::SessionExpired(message);
         if self.persist {
             remove_session().log_err();
+            // Ended from another device, or by a password change: this browser keeps nothing
+            // of the account, as Delete local data.
+            browser::session_ended(cx);
         }
         cx.notify();
     }
@@ -1113,42 +1139,16 @@ fn remove_session() -> Result<()> {
     storage::remove(&session_path())
 }
 
-#[cfg(target_family = "wasm")]
-fn watch_storage_session(cx: &mut Context<UserAccountStore>) -> Option<Task<()>> {
-    use futures::StreamExt as _;
-    use wasm_bindgen::JsCast as _;
-    use wasm_bindgen::closure::Closure;
-
-    let window = web_sys::window()?;
-    let expected_key = storage::storage_key(&session_path());
-    let (sender, mut changed) = futures::channel::mpsc::unbounded::<()>();
-    let on_storage =
-        Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
-            if event.key().is_none() || event.key().as_deref() == Some(expected_key.as_str()) {
-                sender.unbounded_send(()).ok();
-            }
-        });
-    if let Err(error) =
-        window.add_event_listener_with_callback("storage", on_storage.as_ref().unchecked_ref())
-    {
-        log::warn!("failed to watch browser account session storage: {error:?}");
-        return None;
+/// Where what signing in writes is kept: in the browser's storage with Remember me, in the
+/// tab's memory without it (`browser_data.rs`). The desktop app always keeps it.
+fn keep_signed_in_data(remember: bool) -> Result<()> {
+    #[cfg(target_family = "wasm")]
+    if !remember {
+        crate::web_storage::keep_in_memory().context("keeping the account in this tab")?;
     }
-    // Kept for the lifetime of the browser tab.
-    on_storage.forget();
-
-    Some(cx.spawn(async move |this, cx| {
-        while changed.next().await.is_some() {
-            let keep_running = this
-                .update(cx, |this, cx| {
-                    this.apply_external_session(load_session(), cx);
-                })
-                .is_ok();
-            if !keep_running {
-                break;
-            }
-        }
-    }))
+    #[cfg(not(target_family = "wasm"))]
+    debug_assert!(remember, "the desktop app always remembers its account");
+    Ok(())
 }
 
 fn unix_now() -> i64 {

@@ -5,7 +5,10 @@ use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Task,
 };
 use text_input::TextInput;
-use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, prelude::*};
+use ui::{
+    Checkbox, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, ToggleState,
+    prelude::*,
+};
 
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_field, dialog_footer, dialog_surface, footer_button, in_sheet,
@@ -41,6 +44,12 @@ pub struct UserAccountModal {
     error: Option<SharedString>,
     submitting: Option<Task<()>>,
     first_sync: Option<PendingFirstSync>,
+    /// Whether signing in offers Remember me: on the web only (the user's decision of
+    /// December 16, 2026); the desktop app always stays signed in.
+    offers_remember: bool,
+    /// Remember me, unticked to start with: a browser may be a public computer's, and then
+    /// nothing of the account outlives the tab (`browser_data.rs`).
+    remember: bool,
 }
 
 impl EventEmitter<DismissEvent> for UserAccountModal {}
@@ -85,7 +94,42 @@ impl UserAccountModal {
             error: None,
             submitting: None,
             first_sync: None,
+            offers_remember: cfg!(target_family = "wasm"),
+            remember: false,
         }
+    }
+
+    /// What signing in asks the account to do: the desktop app always remembers it.
+    fn remembers(&self) -> bool {
+        self.remember || !self.offers_remember
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offering_remember(mut self) -> Self {
+        self.offers_remember = true;
+        self
+    }
+
+    fn render_remember(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "user-account-remember".into())
+            .child(
+                Checkbox::new(
+                    "user-account-remember",
+                    if self.remember {
+                        ToggleState::Selected
+                    } else {
+                        ToggleState::Unselected
+                    },
+                )
+                .label("Remember me")
+                .label_size(LabelSize::Small)
+                .disabled(self.submitting.is_some())
+                .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                    this.remember = *state == ToggleState::Selected;
+                    cx.notify();
+                })),
+            )
     }
 
     fn set_mode(
@@ -179,7 +223,10 @@ impl UserAccountModal {
                     return;
                 }
                 self.error = None;
-                let task = store.update(cx, |store, cx| store.login(username, password, cx));
+                let remember = self.remembers();
+                let task = store.update(cx, |store, cx| {
+                    store.login(username, password, remember, cx)
+                });
                 self.submitting = Some(cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| {
@@ -224,8 +271,9 @@ impl UserAccountModal {
                     return;
                 }
                 self.error = None;
+                let remember = self.remembers();
                 let task = store.update(cx, |store, cx| {
-                    store.register(username, password, invite_code, cx)
+                    store.register(username, password, invite_code, remember, cx)
                 });
                 self.submitting = Some(cx.spawn(async move |this, cx| {
                     let result = task.await;
@@ -516,6 +564,10 @@ impl Render for UserAccountModal {
                     .child(field("New Password", &self.password_input))
                     .child(field("Confirm New Password", &self.confirm_password_input));
             }
+        }
+
+        if self.offers_remember && self.mode != UserAccountModalMode::ChangePassword {
+            fields = fields.child(self.render_remember(cx));
         }
 
         dialog_surface(DialogFrame::Picker, rems(32.), window, cx)

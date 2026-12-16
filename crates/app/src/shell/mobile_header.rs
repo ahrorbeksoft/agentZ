@@ -7,6 +7,8 @@ use gpui::{App, Context, ElementId, Focusable as _, FontWeight, MouseButton, Wea
 use ui::rems_from_px;
 use ui::{ButtonLike, ContextMenu, PopoverMenu, prelude::*};
 
+use util::ResultExt as _;
+
 use super::{MainView, Shell};
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
@@ -324,13 +326,25 @@ impl Shell {
                                         .ok();
                                 })
                                 .separator();
-                            settings_and_usage(menu, &shell).separator().entry(
-                                "Sign Out",
-                                None,
-                                move |_, cx| {
-                                    sign_out_store.update(cx, |store, cx| store.sign_out(cx));
-                                },
-                            )
+                            settings_and_usage(menu, &shell)
+                                .separator()
+                                .entry("Sign Out", None, {
+                                    let shell = shell.clone();
+                                    move |window, cx| {
+                                        if let Some(request) =
+                                            crate::user_account::sign_out_or_confirm(
+                                                &sign_out_store,
+                                                cx,
+                                            )
+                                        {
+                                            shell
+                                                .update(cx, |shell, cx| {
+                                                    shell.open_confirm_dialog(request, window, cx)
+                                                })
+                                                .log_err();
+                                        }
+                                    }
+                                })
                         }))
                     })
                     .trigger(

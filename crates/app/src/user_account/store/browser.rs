@@ -1,0 +1,123 @@
+//! What signing out and a session's end do to the browser's data on the web
+//! (`browser_data.rs`), and how a tab hears of other tabs' sign-ins and deletes. The desktop app
+//! keeps its data as it is.
+
+use gpui::Context;
+#[cfg(target_family = "wasm")]
+use gpui::Task;
+
+use super::UserAccountStore;
+
+/// Once the server has ended the session: with Delete local data, everything agentZ keeps in
+/// this browser goes and the page reloads. A tab that kept the account in memory reloads
+/// either way, back to what the browser had before signing in.
+#[cfg(target_family = "wasm")]
+pub(super) async fn after_sign_out(delete_local_data: bool) {
+    if delete_local_data {
+        crate::web_storage::delete_local_data_and_reload(true);
+    } else if !crate::web_storage::is_remembered()
+        && let Some(window) = web_sys::window()
+        && let Err(error) = window.location().replace("/")
+    {
+        log::error!("reloading after signing out: {error:?}");
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) async fn after_sign_out(_delete_local_data: bool) {}
+
+/// The account ended this browser's session (from another device's End, or a password
+/// change): the browser then keeps nothing of it, its machines' tokens included, as Delete
+/// local data does.
+#[cfg(target_family = "wasm")]
+pub(super) fn session_ended(cx: &mut Context<UserAccountStore>) {
+    // After this update, so nothing the store writes as it ends lands in the browser.
+    cx.defer(|_| crate::web_storage::delete_local_data_and_reload(true));
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn session_ended(_cx: &mut Context<UserAccountStore>) {}
+
+/// Follows other tabs: a sign-in or sign-out there (the session's key changing), and Delete
+/// local data there, which this tab does too.
+#[cfg(target_family = "wasm")]
+pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<()>> {
+    use futures::StreamExt as _;
+    use wasm_bindgen::JsCast as _;
+    use wasm_bindgen::closure::Closure;
+
+    use crate::browser_data::DELETING_KEY;
+
+    enum Heard {
+        Session,
+        Deleting,
+    }
+
+    let window = web_sys::window()?;
+    let session_key = crate::storage::storage_key(&super::session_path());
+    let (sender, mut heard) = futures::channel::mpsc::unbounded::<Heard>();
+    let on_storage =
+        Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
+            let key = event.key();
+            if key.as_deref() == Some(DELETING_KEY) {
+                if event.new_value().is_some() {
+                    sender.unbounded_send(Heard::Deleting).ok();
+                }
+            } else if key.is_none() || key.as_deref() == Some(session_key.as_str()) {
+                sender.unbounded_send(Heard::Session).ok();
+            }
+        });
+    if let Err(error) =
+        window.add_event_listener_with_callback("storage", on_storage.as_ref().unchecked_ref())
+    {
+        log::warn!("failed to watch browser account session storage: {error:?}");
+        return None;
+    }
+    // Kept for the lifetime of the browser tab.
+    on_storage.forget();
+
+    Some(cx.spawn(async move |this, cx| {
+        while let Some(event) = heard.next().await {
+            match event {
+                Heard::Deleting => {
+                    crate::web_storage::delete_local_data_and_reload(false);
+                    break;
+                }
+                Heard::Session => {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.apply_external_session(super::load_session(), cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }))
+}
+
+/// Sign Out from Settings or the account menu: the web asks first, offering Delete local data,
+/// with the request this returns for the caller to show; the desktop app signs out at once, as
+/// it always has, and this returns `None`.
+pub(crate) fn sign_out_or_confirm(
+    store: &gpui::Entity<UserAccountStore>,
+    cx: &mut gpui::App,
+) -> Option<crate::confirm_dialog::ConfirmRequest> {
+    if cfg!(target_family = "wasm") {
+        Some(sign_out_confirmation(store))
+    } else {
+        store.update(cx, |store, cx| store.sign_out(cx));
+        None
+    }
+}
+
+pub(crate) fn sign_out_confirmation(
+    store: &gpui::Entity<UserAccountStore>,
+) -> crate::confirm_dialog::ConfirmRequest {
+    let store = store.clone();
+    crate::confirm_dialog::ConfirmRequest::agentz_sign_out(move |delete_local_data, _, cx| {
+        store.update(cx, |store, cx| store.sign_out_and(delete_local_data, cx));
+    })
+}

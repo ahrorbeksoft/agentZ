@@ -5881,7 +5881,11 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
   device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
   vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
-  latest ciphertext when another device pushed first).
+  latest ciphertext when another device pushed first). A sign-in without Remember me
+  (`remember: false`, the web's default) gets no cookie and a short session
+  (`0004_session_lifetime.sql`: 2 hours unused, 12 hours at most, where a remembered one slides
+  for 30 days). `GET /api/auth/sessions` lists the account's sessions (name, kind, signed in,
+  last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own.
 - **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/relay.ts`,
   `crates/agentz_server/src/network/relay.rs`, `crates/agentz_client/src/network_ws.rs`,
   `crates/app/src/settings_page/network_access/relay.rs`,
@@ -5927,7 +5931,36 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `crates/app/src/shell/title_bar.rs`, `crates/app/src/shell.rs`): Sign In / Create Account /
   Change Password modal matching `PairModal`, Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
-  switches, and signed-in device management.
+  switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
+  seen, or This device, with End on the others.
+- **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
+  `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's
+  sign-in form has **Remember me**, unticked to start with (the desktop app always remembers).
+  Unticked, the tab keeps every `agentZ:*` key in memory from then on, starting from a copy of
+  `localStorage`, which stays as it was: the session and vault key, the vault's settings and
+  synced machines, every device token (the vault's and the browser's own pairings), viewed
+  threads, layouts and the theme. Memory, not `sessionStorage`, because browsers bring a tab's
+  `sessionStorage` back with Reopen Closed Tab and session restore; a reload signs such a tab
+  out. Such a tab also keeps the address bar at `/` and the title at "agentZ", replacing its
+  history entry (`shell/browser.rs`), so no thread's title or address lands in the history.
+  The Worker gives it no cookie and a short session (above). The choice holds until signing
+  out, which on the web asks first (`ConfirmRequest::agentz_sign_out`) with **Delete local
+  data** ticked: it removes every `agentZ:*` key from `localStorage` and `sessionStorage`,
+  writes nothing more, and reloads at `/`; other tabs hear of it through
+  `agentZ:deleting-local-data` and do the same, without announcing it again. Unticked, it only
+  signs out (a tab kept in memory reloads, back to what the browser had). A session the
+  account ended (End from another device, a password change, expiry) fails its next request
+  with 401, within a minute while the tab is open (the sync poll), and the web then deletes
+  local data the same way, which drops the machines, their tokens and their connections.
+  Cache Storage stays on purpose: it holds only the app's code (`site/web/sw.js`'s
+  content-hashed assets, the unpacked `agentz-wasm-*` module) and dictation's downloaded
+  models, nothing of the user's, so the app downloads once; the service worker stays
+  registered. agentZ keeps nothing in IndexedDB, and threads and drafts live on the machines.
+  The desktop app's Sign Out is unchanged. The machine tokens such a browser held stay valid:
+  they're shared through the vault with the user's other devices, so ending its session ends
+  its access by deleting them from it, not by revoking them; a browser that may have had
+  them copied out needs its machines' tokens reissued (Cloud Relay off and on again issues a
+  new one and revokes the old).
 
 ## Testing against real machines
 

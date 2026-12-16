@@ -188,6 +188,30 @@ impl ConfirmRequest {
         }
     }
 
+    /// Signing out of the agentZ account on the web, with Delete local data ticked to start
+    /// with (the user's decision of December 16, 2026: a browser may be a public computer's).
+    /// `on_confirm` is told whether it was ticked.
+    pub fn agentz_sign_out(on_confirm: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        let ticked = Rc::new(Cell::new(true));
+        Self {
+            icon: IconName::Exit,
+            title: "Sign out of agentZ?".into(),
+            message: "Your machines and settings stay in your account.".into(),
+            confirm_label: "Sign Out".into(),
+            on_confirm: Rc::new({
+                let ticked = ticked.clone();
+                move |window, cx| on_confirm(ticked.get(), window, cx)
+            }),
+            detail: None,
+            cancel_label: "Cancel".into(),
+            check: Some(ConfirmCheck {
+                label: "Delete local data".into(),
+                detail: Some("(machines, tokens and settings in this browser)".into()),
+                ticked,
+            }),
+        }
+    }
+
     /// Removing an agentZ account, which deletes its folder.
     pub fn remove_account(
         account_name: &str,

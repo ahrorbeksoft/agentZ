@@ -232,15 +232,23 @@ impl Shell {
             }
         }
         history::mark_ready();
-        let path = route.path();
+        // Signed in without Remember me, the browser's history keeps no thread's title or
+        // address: a public computer's next user could read them there (`browser_data.rs`).
+        // Back and Forward then stay on the page.
+        let remembered = crate::web_storage::is_remembered();
+        let (path, title) = if remembered {
+            (route.path(), self.route_title(route, cx))
+        } else {
+            ("/".to_string(), "agentZ".to_string())
+        };
         let previous = history::SHOWN.with(|shown| shown.borrow().clone());
-        history::show_title(&self.route_title(route, cx));
+        history::show_title(&title);
         let replace_next = history::REPLACE_NEXT.with(|replace| replace.replace(false));
         if previous.as_deref() == Some(path.as_str()) {
             return;
         }
         // The page's first address is replaced, so Back leaves the app as it came.
-        history::show(&path, previous.is_none() || replace_next);
+        history::show(&path, previous.is_none() || replace_next || !remembered);
         history::SHOWN.with(|shown| *shown.borrow_mut() = Some(path));
     }
 }

@@ -268,6 +268,9 @@ pub(crate) struct RegisterRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
+    /// Remember me: without it the Worker sets no cookie, so nothing of the session
+    /// outlives the tab.
+    pub remember: bool,
 }
 
 #[derive(Serialize)]
@@ -276,6 +279,9 @@ pub(crate) struct LoginRequest<'a> {
     pub auth_key: &'a str,
     pub device_name: &'a str,
     pub device_kind: &'a str,
+    /// Remember me: without it the Worker sets no cookie, so nothing of the session
+    /// outlives the tab.
+    pub remember: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

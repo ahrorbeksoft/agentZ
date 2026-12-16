@@ -100,6 +100,8 @@ use rows::{
 };
 pub(crate) use rows::{render_row_description, render_row_title, render_section_title};
 pub(crate) use skills::ImportSkillsDialog;
+#[cfg(test)]
+pub(crate) use user_account::session_detail;
 pub(crate) use user_account::sync_status_short;
 
 const KEY_CONTEXT: &str = "SettingsPage";

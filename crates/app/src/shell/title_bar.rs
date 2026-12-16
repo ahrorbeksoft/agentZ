@@ -7,6 +7,8 @@ use ui::{
     ToggleButtonSimple, ToggleButtonWithIcon, Tooltip, prelude::*,
 };
 
+use util::ResultExt as _;
+
 use super::attention::render_waiting_badge;
 use super::{MainView, Shell};
 use crate::app_settings::is_sidebar_hidden;
@@ -540,6 +542,7 @@ impl Shell {
                         let sync_store = menu_store.clone();
                         let sign_out_store = menu_store.clone();
                         let settings_shell = shell.clone();
+                        let sign_out_shell = shell.clone();
                         let header = menu_header.clone();
                         Some(ContextMenu::build(window, cx, move |menu, _, _| {
                             menu.header(header)
@@ -552,8 +555,22 @@ impl Shell {
                                     });
                                 })
                                 .separator()
-                                .entry("Sign Out", None, move |_, cx| {
-                                    sign_out_store.update(cx, |s, cx| s.sign_out(cx));
+                                .entry("Sign Out", None, {
+                                    let shell = sign_out_shell.clone();
+                                    move |window, cx| {
+                                        if let Some(request) =
+                                            crate::user_account::sign_out_or_confirm(
+                                                &sign_out_store,
+                                                cx,
+                                            )
+                                        {
+                                            shell
+                                                .update(cx, |shell, cx| {
+                                                    shell.open_confirm_dialog(request, window, cx)
+                                                })
+                                                .log_err();
+                                        }
+                                    }
                                 })
                         }))
                     })

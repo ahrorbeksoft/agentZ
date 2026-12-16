@@ -6,7 +6,9 @@ use ui::{Switch, ToggleState, prelude::*};
 
 use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{SettingsPage, SettingsPageEvent};
-use crate::user_account::{DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore};
+use crate::user_account::{
+    DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
+};
 use crate::user_account_modal::UserAccountModalMode;
 
 impl SettingsPage {
@@ -192,9 +194,11 @@ impl SettingsPage {
                     .child(
                         Button::new("account-sign-out", "Sign Out")
                             .style(ButtonStyle::Subtle)
-                            .on_click(move |_, _, cx| {
-                                sign_out_store.update(cx, |s, cx| s.sign_out(cx));
-                            }),
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                if let Some(request) = sign_out_or_confirm(&sign_out_store, cx) {
+                                    cx.emit(SettingsPageEvent::Confirm(request));
+                                }
+                            })),
                     ),
             )
             .into_any_element();
@@ -322,19 +326,7 @@ impl SettingsPage {
                 .into_iter()
                 .enumerate()
                 .map(|(index, session)| {
-                    let kind = if session.device_kind == "browser" {
-                        "Browser"
-                    } else {
-                        "Desktop"
-                    };
-                    let detail = if session.current {
-                        format!("{kind} · This device")
-                    } else {
-                        format!(
-                            "{kind} · Last active {}",
-                            format_relative(session.last_seen_at)
-                        )
-                    };
+                    let detail = session_detail(&session);
                     let control: AnyElement = if session.current {
                         Label::new("Current")
                             .size(LabelSize::Small)
@@ -343,13 +335,20 @@ impl SettingsPage {
                     } else {
                         let revoke_store = store.clone();
                         let session_id = session.id.clone();
-                        Button::new(("revoke-session", index), "Sign Out")
-                            .style(ButtonStyle::Subtle)
-                            .size(ButtonSize::Compact)
-                            .on_click(move |_, _, cx| {
-                                revoke_store
-                                    .update(cx, |s, cx| s.revoke_session(session_id.clone(), cx));
-                            })
+                        // Ends that session: its next request fails, and a browser then deletes
+                        // what it kept of the account.
+                        div()
+                            .debug_selector(move || format!("end-session-{index}"))
+                            .child(
+                                Button::new(("end-session", index), "End")
+                                    .style(ButtonStyle::Subtle)
+                                    .size(ButtonSize::Compact)
+                                    .on_click(move |_, _, cx| {
+                                        revoke_store.update(cx, |s, cx| {
+                                            s.revoke_session(session_id.clone(), cx)
+                                        });
+                                    }),
+                            )
                             .into_any_element()
                     };
                     render_row(session.device_name, detail, control, cx)
@@ -364,6 +363,25 @@ impl SettingsPage {
         ));
 
         sections
+    }
+}
+
+/// A signed-in device's row under its name: what it is, when it signed in and when it was last
+/// seen, or that it's this one.
+pub(crate) fn session_detail(session: &DeviceSession) -> String {
+    let kind = if session.device_kind == "browser" {
+        "Browser"
+    } else {
+        "Desktop"
+    };
+    let signed_in = format!("Signed in {}", format_relative(session.created_at));
+    if session.current {
+        format!("{kind} · This device · {signed_in}")
+    } else {
+        format!(
+            "{kind} · {signed_in} · Last seen {}",
+            format_relative(session.last_seen_at)
+        )
     }
 }
 

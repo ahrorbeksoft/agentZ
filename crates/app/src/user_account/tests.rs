@@ -1,3 +1,5 @@
+mod browser;
+
 use std::collections::BTreeMap;
 
 use crate::app_settings::{AppSettings, MachineProfile, ThemeMode};
@@ -459,6 +461,7 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
             "alice".into(),
             "supersecret123".into(),
             "invite-1".into(),
+            true,
             cx,
         )
     });
@@ -496,7 +499,7 @@ async fn account_store_register_login_and_first_sync_merge(cx: &mut gpui::TestAp
 
     // Signing in on Device 2 detects both local & cloud data and asks Merge vs Replace.
     let login = store.update(cx, |s, cx| {
-        s.login("alice".into(), "supersecret123".into(), cx)
+        s.login("alice".into(), "supersecret123".into(), true, cx)
     });
     let needs_choice = login.await.unwrap();
     assert!(needs_choice);
@@ -683,6 +686,7 @@ async fn account_store_signs_out_on_401_and_external_sign_out(cx: &mut gpui::Tes
             "alice".into(),
             "supersecret123".into(),
             "invite-1".into(),
+            true,
             cx,
         )
     });
@@ -724,7 +728,7 @@ async fn account_store_signs_out_on_401_and_external_sign_out(cx: &mut gpui::Tes
     // Sign back in and verify 401 on refresh_sessions also clears the expired session.
     state.lock().unwrap().revoked = false;
     let login = store.update(cx, |s, cx| {
-        s.login("alice".into(), "supersecret123".into(), cx)
+        s.login("alice".into(), "supersecret123".into(), true, cx)
     });
     login.await.unwrap();
     cx.run_until_parked();
@@ -742,7 +746,7 @@ async fn account_store_signs_out_on_401_and_external_sign_out(cx: &mut gpui::Tes
     // Sign back in and verify cross-tab sign-out signs out locally without hitting /api/auth/logout.
     sessions_401.store(false, Ordering::SeqCst);
     let login = store.update(cx, |s, cx| {
-        s.login("alice".into(), "supersecret123".into(), cx)
+        s.login("alice".into(), "supersecret123".into(), true, cx)
     });
     login.await.unwrap();
     cx.run_until_parked();

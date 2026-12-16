@@ -8,7 +8,7 @@ import worker from "./index.ts";
 // Minimal D1 adapter backed by Node's built-in SQLite for deterministic local tests.
 function createTestDb() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const file of ["0001_accounts.sql", "0002_invites.sql", "0003_relay.sql"]) {
+  for (const file of ["0001_accounts.sql", "0002_invites.sql", "0003_relay.sql", "0004_session_lifetime.sql"]) {
     const migration = fs.readFileSync(
       path.join(import.meta.dirname, "../migrations", file),
       "utf8"
@@ -266,6 +266,128 @@ test("register, prelogin, login, encrypted vault sync, conflicts, sessions, pass
 
   const afterDelete = await api(env, "GET", "/api/auth/me", undefined, macAuth);
   assert.equal(afterDelete.status, 401);
+});
+
+test("signed-in sessions: listed with their times, ended from another device, and no cookie without Remember me", async () => {
+  const env = makeEnv();
+  const authKey = b64Bytes(32, 2);
+  const reg = await api(env, "POST", "/api/auth/register", {
+    username: "cafe_user",
+    invite_code: "alpha-invite",
+    client_salt: b64Bytes(16, 1),
+    kdf_iterations: 200000,
+    auth_key: authKey,
+    device_name: "Home Mac",
+    device_kind: "desktop",
+    remember: true,
+  });
+  assert.equal(reg.status, 201);
+  assert.match(reg.headers.get("set-cookie") || "", /agentz_session=/);
+
+  // A public computer's browser signs in without Remember me: no cookie outlives the tab.
+  const cafe = await api(env, "POST", "/api/auth/login", {
+    username: "cafe_user",
+    auth_key: authKey,
+    device_name: "Chrome on Windows",
+    device_kind: "browser",
+    remember: false,
+  });
+  assert.equal(cafe.status, 200);
+  assert.equal(cafe.headers.get("set-cookie"), null);
+
+  // Its session ends after 2 hours unused and 12 hours at most; the Mac's slides for 30 days.
+  const row = (id) =>
+    env.DB.prepare("SELECT created_at, expires_at, remembered, ends_at FROM sessions WHERE id = ?")
+      .bind(id)
+      .first();
+  const cafeRow = await row(cafe.json.session_id);
+  assert.equal(cafeRow.remembered, 0);
+  assert.equal(cafeRow.expires_at - cafeRow.created_at, 2 * 60 * 60);
+  assert.equal(cafeRow.ends_at - cafeRow.created_at, 12 * 60 * 60);
+  const homeRow = await row(reg.json.session_id);
+  assert.equal(homeRow.remembered, 1);
+  assert.equal(homeRow.ends_at, null);
+  assert.equal(homeRow.expires_at - homeRow.created_at, 30 * 24 * 60 * 60);
+
+  // Another user's session, which the first user's End can't reach.
+  const other = await api(env, "POST", "/api/auth/register", {
+    username: "someone_else",
+    invite_code: "alpha-invite",
+    client_salt: b64Bytes(16, 3),
+    kdf_iterations: 200000,
+    auth_key: b64Bytes(32, 4),
+    device_name: "Other Mac",
+    device_kind: "desktop",
+  });
+  assert.equal(other.status, 201);
+
+  const homeAuth = { Authorization: `Bearer ${reg.json.session_token}` };
+  const cafeAuth = { Authorization: `Bearer ${cafe.json.session_token}` };
+  const otherAuth = { Authorization: `Bearer ${other.json.session_token}` };
+
+  const listed = await api(env, "GET", "/api/auth/sessions", undefined, homeAuth);
+  assert.equal(listed.status, 200);
+  const byName = Object.fromEntries(listed.json.sessions.map((s) => [s.device_name, s]));
+  assert.deepEqual(Object.keys(byName).sort(), ["Chrome on Windows", "Home Mac"]);
+  assert.equal(byName["Home Mac"].current, true);
+  assert.equal(byName["Home Mac"].device_kind, "desktop");
+  assert.equal(byName["Chrome on Windows"].current, false);
+  assert.equal(byName["Chrome on Windows"].device_kind, "browser");
+  assert.equal(byName["Chrome on Windows"].id, cafe.json.session_id);
+  for (const session of listed.json.sessions) {
+    assert.equal(typeof session.created_at, "number");
+    assert.equal(typeof session.last_seen_at, "number");
+    assert.ok(session.last_seen_at >= session.created_at);
+  }
+
+  // Used near its hard end, it doesn't slide past it; once expired it's refused.
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("UPDATE sessions SET last_seen_at = ?, ends_at = ? WHERE id = ?")
+    .bind(now - 120, now + 30, cafe.json.session_id)
+    .run();
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, cafeAuth)).status, 200);
+  assert.equal((await row(cafe.json.session_id)).expires_at, now + 30);
+  await env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?")
+    .bind(now - 1, cafe.json.session_id)
+    .run();
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, cafeAuth)).status, 401);
+  await env.DB.prepare("UPDATE sessions SET expires_at = ?, ends_at = ? WHERE id = ?")
+    .bind(now + 3600, now + 3600, cafe.json.session_id)
+    .run();
+
+  // The cafe browser sees itself as current.
+  const fromCafe = await api(env, "GET", "/api/auth/sessions", undefined, cafeAuth);
+  assert.equal(fromCafe.json.sessions.find((s) => s.current).device_name, "Chrome on Windows");
+
+  // Someone else's End doesn't reach it.
+  const foreign = await api(
+    env,
+    "DELETE",
+    `/api/auth/sessions/${encodeURIComponent(cafe.json.session_id)}`,
+    undefined,
+    otherAuth
+  );
+  assert.equal(foreign.status, 200);
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, cafeAuth)).status, 200);
+
+  // End from the Mac: the browser's next request fails with 401, which has it delete its data.
+  const ended = await api(
+    env,
+    "DELETE",
+    `/api/auth/sessions/${encodeURIComponent(cafe.json.session_id)}`,
+    undefined,
+    homeAuth
+  );
+  assert.equal(ended.status, 200);
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, cafeAuth)).status, 401);
+  assert.equal((await api(env, "GET", "/api/auth/sessions", undefined, cafeAuth)).status, 401);
+
+  const after = await api(env, "GET", "/api/auth/sessions", undefined, homeAuth);
+  assert.deepEqual(
+    after.json.sessions.map((s) => s.device_name),
+    ["Home Mac"]
+  );
+  assert.equal((await api(env, "GET", "/api/sync/vault", undefined, otherAuth)).status, 200);
 });
 
 test("D1 invite_codes enforces max_uses and expiry", async () => {
