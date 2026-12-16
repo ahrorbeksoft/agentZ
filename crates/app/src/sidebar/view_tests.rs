@@ -901,6 +901,28 @@ fn undo_puts_archived_and_unpinned_threads_back(cx: &mut TestAppContext) {
     assert!(!undo_notice_text(cx));
 }
 
+/// The shelves rest at the bottom while the sidebar is dragged wider or narrower: each frame
+/// of the drag draws them there, never up under the cards first.
+#[gpui::test]
+fn the_shelves_stay_at_the_bottom_as_the_sidebar_resizes(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let mut archived = thread(2, false, None);
+    archived.archived_at = Some(crate::clock::now());
+    show(&store, vec![thread(1, false, None), archived], cx);
+    cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(700.)));
+    cx.run_until_parked();
+    let resting = bounds(cx, "archived-shelf-toggle").top();
+    assert!(bounds(cx, "thread-card-1").bottom() < resting);
+    for width in [300., 280., 310., 340.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        assert_eq!(
+            bounds(cx, "archived-shelf-toggle").top(),
+            resting,
+            "at {width} px wide the shelf left the bottom"
+        );
+    }
+}
+
 /// t3code's Snoozed shelf: folded at first, keeping the open thread's row; open, the
 /// soonest to wake first, and a row's Wake Now brings its thread back to the cards.
 #[gpui::test]
