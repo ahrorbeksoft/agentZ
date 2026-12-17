@@ -113,7 +113,11 @@ mod usage;
 mod usage_stats;
 mod workspaces;
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a test waits for what should happen: what a failing test takes to say so, not
+/// what a passing one waits. CI's macOS runners have three cores, and on a Mac running the
+/// suite several times at once a turn's checkpoints (a few dozen `git` runs, flushed to disk)
+/// took 9 seconds.
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 struct TestServer {
     handle: ServerHandle,
