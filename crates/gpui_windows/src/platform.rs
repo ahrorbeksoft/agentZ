@@ -1677,8 +1677,7 @@ fn file_open_dialog(
     let mut paths = Vec::with_capacity(file_count as usize);
     for i in 0..file_count {
         let item = unsafe { results.GetItemAt(i)? };
-        let path = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH)?.to_string()? };
-        paths.push(PathBuf::from(path));
+        paths.push(shell_item_path(&item)?);
     }
 
     Ok(Some(paths))
@@ -1730,13 +1729,20 @@ fn file_save_dialog(
         }
     }
     let shell_item = unsafe { dialog.GetResult()? };
-    let file_path_string = unsafe {
-        let pwstr = shell_item.GetDisplayName(SIGDN_FILESYSPATH)?;
-        let string = pwstr.to_string()?;
-        CoTaskMemFree(Some(pwstr.0 as _));
-        string
-    };
-    Ok(Some(PathBuf::from(file_path_string)))
+    shell_item_path(&shell_item).map(Some)
+}
+
+fn shell_item_path(item: &IShellItem) -> Result<PathBuf> {
+    // SAFETY: The item belongs to the calling dialog thread's COM apartment.
+    let path = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH)? };
+    anyhow::ensure!(!path.is_null(), "Shell item has no file system path");
+    // SAFETY: GetDisplayName returns a null-terminated string allocated by the COM task allocator.
+    // Copy it before releasing it, including when UTF-16 conversion fails.
+    unsafe {
+        let result = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(PathBuf::from(result?))
+    }
 }
 
 fn load_icon() -> Result<HICON> {
