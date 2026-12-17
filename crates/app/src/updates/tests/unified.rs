@@ -287,3 +287,44 @@ fn outdated_web_build_blocks_machine_updates(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A remote server already running a newer version than this app (e.g., updated from the web
+/// before this app updated) is omitted from the plan even if `is_outdated` is set — neither
+/// downgraded while the app update downloads nor shown as a same-version update once ready.
+#[gpui::test]
+fn newer_server_is_not_downgraded_or_repeated(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        crate::sidebar::init(cx);
+        init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Remote(1),
+            "laptop".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_server_version_for_test("9.9.9");
+            client.set_outdated_for_test(cx);
+        });
+        crate::machines::init_for_test(vec![client], cx);
+        let updates = Updates::global(cx);
+        // Before the app update is ready: must not offer a downgrade to VERSION.
+        let plan = UpdatePlan::new(updates.read(cx), cx);
+        assert!(plan.servers.is_empty());
+
+        // Once the matching app update is ready: must not offer 9.9.9 -> 9.9.9.
+        updates.update(cx, |updates, cx| {
+            updates.set_app_for_test(
+                super::AppUpdate::Ready {
+                    version: "9.9.9".into(),
+                },
+                cx,
+            );
+        });
+        let plan = UpdatePlan::new(updates.read(cx), cx);
+        assert!(plan.servers.is_empty());
+        assert!(plan.restarts_app());
+    });
+}

@@ -246,11 +246,14 @@ fn server_row(
     // A browser runs no server of its own: every machine downloads its update.
     let is_local = server.machine() == MachineId::Local && cfg!(not(target_family = "wasm"));
     let behind_update = ready.filter(|ready| {
-        server.needs_update()
-            || from
-                .as_deref()
-                .is_none_or(|from| releases::is_newer(ready, from))
+        from.as_deref()
+            .is_none_or(|from| releases::is_newer(ready, from))
     });
+    // A remote server already running a newer release than this app (for instance, updated from
+    // the web before this app updated) must never be downgraded or offered a same-version update.
+    let already_newer = from
+        .as_deref()
+        .is_some_and(|from| releases::is_newer(from, VERSION));
     let (to, how) = match behind_update {
         Some(ready) if is_local => (
             ready.to_string(),
@@ -259,7 +262,9 @@ fn server_row(
             },
         ),
         Some(ready) => (ready.to_string(), How::Download),
-        None if server.needs_update() => (VERSION.to_string(), How::HandOff { executable: None }),
+        None if server.needs_update() && !already_newer => {
+            (VERSION.to_string(), How::HandOff { executable: None })
+        }
         None => return Ok(None),
     };
     let turns = server.running_turns(cx).len();

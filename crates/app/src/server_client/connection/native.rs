@@ -296,10 +296,12 @@ async fn connect_route(
             )
             .await
             .map_err(anyhow::Error::new)?;
+            let is_outdated = connected.is_outdated
+                && !releases::is_newer(&connected.connection.welcome().server_version, VERSION);
             Ok(Connected {
                 connection: connected.connection,
                 events: connected.events,
-                is_outdated: connected.is_outdated,
+                is_outdated,
                 route,
                 install_over: None,
                 first: first.answers(connected.first_responses),
@@ -637,6 +639,10 @@ fn install_over_ssh(
     upload_progress: mpsc::UnboundedSender<UploadProgress>,
     cx: &mut AsyncApp,
 ) {
+    // Never overwrite a newer remote server with this older app's binary, or mark it outdated.
+    if releases::is_newer(&connection.welcome().server_version, VERSION) {
+        return;
+    }
     let running_build = connection.welcome().build.clone();
     let route = Route::new(RouteKind::Ssh, ssh.target(), ssh.target());
     let http_client = http_client.clone();
