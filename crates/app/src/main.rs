@@ -36,6 +36,8 @@ mod form_fields;
 mod go_to_picker;
 mod image_assets;
 mod image_markup;
+#[cfg(not(target_family = "wasm"))]
+mod loopback_callback;
 mod machine_files;
 mod machine_icon_picker;
 #[cfg(not(target_family = "wasm"))]

@@ -3,10 +3,12 @@
 //!
 //! The server binds `127.0.0.1:<port>/callback` and answers `Start` with the page to
 //! open. On This Mac the browser reaches it on its own; on an SSH machine its port is
-//! forwarded over the connection first, as a login page's is (agent_login). Where
-//! nothing can listen — the web app, or a machine reached without SSH — the dialog
-//! falls back to pasting the address the browser lands on (topic 6 B), which the same
-//! `Complete` checks take.
+//! forwarded over the connection first, as a login page's is (agent_login); for a
+//! machine reached over the network or the relay the app listens on the port itself and
+//! sends what comes back as `Complete` over its connection (`loopback_callback`). Where
+//! nothing can listen — the web app, or the port is taken here — the dialog falls back to
+//! pasting the address the browser lands on (topic 6 B), which the same `Complete`
+//! checks take.
 
 use std::time::Duration;
 
@@ -67,6 +69,12 @@ pub(crate) struct McpSignInDialog {
     forwards: Vec<HeldForward>,
     #[cfg(not(target_family = "wasm"))]
     _forwarding: Task<()>,
+    /// The page's callback listening on this computer, for a machine reached without SSH,
+    /// until the dialog goes.
+    #[cfg(not(target_family = "wasm"))]
+    callback_listener: Option<crate::loopback_callback::CallbackListener>,
+    #[cfg(not(target_family = "wasm"))]
+    _sending_callbacks: Task<()>,
     finished: bool,
     focus_handle: FocusHandle,
     _start: Task<()>,
@@ -143,6 +151,10 @@ impl McpSignInDialog {
             forwards: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             _forwarding: Task::ready(()),
+            #[cfg(not(target_family = "wasm"))]
+            callback_listener: None,
+            #[cfg(not(target_family = "wasm"))]
+            _sending_callbacks: Task::ready(()),
             finished: false,
             focus_handle: cx.focus_handle(),
             _start: start,
@@ -211,6 +223,7 @@ impl McpSignInDialog {
                 .map(|ssh| (ssh, crate::agent_login::loopback_forwards(url)))
                 .filter(|(_, forwards)| !forwards.is_empty());
             let Some((ssh, forwards)) = forwards else {
+                self.listen_for_callback(url, cx);
                 cx.open_url(url);
                 return;
             };
@@ -247,6 +260,45 @@ impl McpSignInDialog {
                 })
                 .log_err();
             });
+        }
+    }
+
+    /// For a machine reached without SSH, listens here on the port the page sends the
+    /// browser back to and sends what comes back as `Complete`. Where the port is taken
+    /// here, the paste field is the way.
+    #[cfg(not(target_family = "wasm"))]
+    fn listen_for_callback(&mut self, url: &str, cx: &mut Context<Self>) {
+        use crate::loopback_callback::{Callback, listen, send_hits};
+
+        if matches!(
+            self.client.read(cx).transport(),
+            crate::server_client::Transport::Local | crate::server_client::Transport::Ssh(_)
+        ) {
+            return;
+        }
+        let Some(callback) = Callback::of_page(url) else {
+            return;
+        };
+        match listen(
+            &callback,
+            "Signed in. You can close this tab and go back to agentZ.",
+        ) {
+            Ok((listener, hits)) => {
+                self.callback_listener = Some(listener);
+                self._sending_callbacks = send_hits(
+                    hits,
+                    |this: &mut Self, callback_url, cx| {
+                        this.client.read(cx).request(Request::McpSignIn(
+                            McpSignInRequest::Complete {
+                                server: this.server.clone(),
+                                callback_url,
+                            },
+                        ))
+                    },
+                    cx,
+                );
+            }
+            Err(error) => log::info!("pasting the sign-in's address back: {error:#}"),
         }
     }
 

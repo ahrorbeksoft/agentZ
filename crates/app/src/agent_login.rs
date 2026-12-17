@@ -115,6 +115,12 @@ pub struct AgentLogin {
     address_error: Option<SharedString>,
     submitting_address: bool,
     _submitting_address: Task<()>,
+    /// The page's callback listening on this computer, for a machine reached without SSH,
+    /// until the login is over ([`crate::loopback_callback`]).
+    #[cfg(not(target_family = "wasm"))]
+    callback: Option<(SharedString, crate::loopback_callback::CallbackListener)>,
+    #[cfg(not(target_family = "wasm"))]
+    _sending_callbacks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -182,7 +188,10 @@ impl AgentLogin {
                 }
                 if login_done {
                     #[cfg(not(target_family = "wasm"))]
-                    this.forwards.clear();
+                    {
+                        this.forwards.clear();
+                        this.callback = None;
+                    }
                     this.forward_error = None;
                 }
                 cx.notify();
@@ -224,6 +233,10 @@ impl AgentLogin {
             address_error: None,
             submitting_address: false,
             _submitting_address: Task::ready(()),
+            #[cfg(not(target_family = "wasm"))]
+            callback: None,
+            #[cfg(not(target_family = "wasm"))]
+            _sending_callbacks: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.sync_description(cx);
@@ -433,8 +446,10 @@ impl AgentLogin {
 
     /// Opens the login's page here. Opening the page the agent asked for answers it. A page from
     /// an agent on another machine sends the browser back to `localhost` there, so those ports
-    /// are forwarded from it first, over its SSH connection; a machine reached without SSH
-    /// takes the address the browser ends on instead ([`paste_back`]).
+    /// are forwarded from it first, over its SSH connection; for a machine reached without SSH
+    /// the app listens on the port itself and sends what comes back over its connection
+    /// ([`crate::loopback_callback`]), or where it can't, takes the address the browser ends
+    /// on ([`paste_back`]).
     fn open(&mut self, wait: &LoginWait, cx: &mut Context<Self>) {
         let Some(url) = wait.url.clone() else {
             return;
@@ -456,7 +471,10 @@ impl AgentLogin {
             .filter(|(_, forwards)| !forwards.is_empty());
         #[cfg(not(target_family = "wasm"))]
         match forwards {
-            None => cx.open_url(&url),
+            None => {
+                self.listen_for_callback(&url, cx);
+                cx.open_url(&url);
+            }
             Some((ssh, forwards)) => {
                 self.forward_error = None;
                 let runtime = reqwest_client::runtime().handle().clone();

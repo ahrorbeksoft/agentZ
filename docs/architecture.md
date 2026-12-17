@@ -1628,9 +1628,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     a Client ID the user adds, asked for only once a sign-in fails for want of one,
     `ClientNeeded`), and answers the page to open (PKCE, `resource`). The app opens it; on an
     SSH machine it forwards the callback's port over the SSH connection first, as
-    `agent_login::loopback_forwards` does for agents' logins. Where nothing can forward (a
-    machine reached over the network or Tailscale only) and in the web app, the dialog takes
-    the address the browser lands on (`Complete`), checked the same way. The grant goes in
+    `agent_login::loopback_forwards` does for agents' logins. For a machine reached over the
+    network, Tailscale or the relay, the native app listens on the callback's port itself
+    and sends what the browser brings as `Complete` over its connection
+    (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
+    the browser lands on (`Complete`), checked the same way: the only way in the web app,
+    which can't listen, and where the port is taken on the user's computer. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. `LogOut` revokes where the issuer
     offers it.
@@ -3627,11 +3630,19 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   on, and an app over SSH by its hello, since `agentz-server proxy` reaches the socket as a
   local one does; the client that sends `Authenticate` or `TerminalLogin` decides, and one on
   this computer (or the server's own) opens the page here as before. A login terminal gets the
-  programs first on its `PATH` only then. Where nothing forwards the page's `localhost` port
-  (the web app, or a machine reached without SSH), the browser lands on the user's own
-  `localhost` and the page doesn't load: the login step shows MCP sign-in's paste field under
-  Copy Link and Open ("If the page doesn't load after you log in, copy its address and paste
-  it here"), and a full address goes as `CompleteLoginPage`. The server checks the
+  programs first on its `PATH` only then. The page sends the browser back to the agent's
+  `localhost`, which over SSH is forwarded. For a machine reached over the network,
+  Tailscale or the relay, the native app's Open listens on the page's `redirect_uri` host
+  and port on the user's computer first (`app::loopback_callback`, shared with MCP
+  sign-in's dialog; `localhost` is both loopbacks), sends the path and query the browser
+  brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
+  the browser with a small page: "Logged in. You can close this tab and go back to
+  agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
+  after the login ends or fails, as a forward does. Where the app can't listen (the web
+  app, or the port is taken on the user's computer), the browser lands on nothing and the
+  page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
+  Open ("If the page doesn't load after you log in, copy its address and paste it here"),
+  until a listener is up, and a full address goes as `CompleteLoginPage`. The server checks the
   connection is logging in and the address is its page's own loopback `redirect_uri` (scheme,
   host, port and path; a login card's paste-back makes the same checks), then replays it with
   one GET to `127.0.0.1` there. Claude Agent's logins run in its login terminal

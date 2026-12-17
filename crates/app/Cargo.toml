@@ -81,7 +81,7 @@ ring.workspace = true
 smol.workspace = true
 # Dictation's recognition: Telegram's tinyasr and tinylid, run in the app.
 speech = { workspace = true, features = ["native"] }
-tokio = { workspace = true, features = ["fs", "process", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "time"] }
 
 # Dictation's microphone on Linux and Windows (`dictation/microphone.rs`), opened as Zed's
 # `audio` crate opens it; the Mac records with its helper and the browser by itself. The system's

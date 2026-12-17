@@ -149,3 +149,157 @@ fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppCont
         );
     }
 }
+
+/// A login in progress on `client`'s machine, waiting on `page`, in its card.
+fn open<'a>(
+    client: &Entity<crate::server_client::ServerClient>,
+    thread_id: u64,
+    page: SharedString,
+    cx: &'a mut gpui::TestAppContext,
+) -> (Entity<AgentLogin>, &'a mut gpui::VisualTestContext) {
+    let client = client.clone();
+    cx.add_window_view(move |_, cx| {
+        let thread = AgentThread::shared(&client, projects::ThreadId(thread_id), cx);
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.auth_methods = vec![acp::AuthMethod::Agent(acp::AuthMethodAgent::new(
+                        "browser",
+                        "Log in with your browser",
+                    ))];
+                    state.authenticating = Some(acp::AuthMethodId::new("browser"));
+                    state.login_page = Some(page);
+                },
+                cx,
+            )
+        });
+        AgentLogin::new(thread, LoginLayout::Card, None, cx)
+    })
+}
+
+/// A machine reached over the network: the app listens on the port the login's page comes
+/// back to, and the browser's request there completes the login over the connection, with a
+/// page saying so. Where the port is taken here, the paste field is the way.
+#[gpui::test]
+fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui::TestAppContext) {
+    use crate::machines::MachineId;
+    use crate::server_client::{ServerClient, Transport};
+    use agentz_protocol::spaces::SpacesSnapshot;
+    use agentz_protocol::{ConnectionId, Request, Response};
+    use projects::ThreadId;
+    use std::io::{Read as _, Write as _};
+
+    // The browser's request arrives from the listener's runtime, another thread.
+    cx.executor().allow_parking();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "Studio".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_transport_for_test(Transport::Network);
+            client.answer_for_test(|request| {
+                matches!(request, Request::CompleteLoginPage { .. }).then_some(Response::Ok)
+            });
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let free_port = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free port")
+            .port()
+    };
+    let page = |port: u16| -> SharedString {
+        format!(
+            "https://claude.ai/oauth/authorize?redirect_uri=\
+             http%3A%2F%2Flocalhost%3A{port}%2Fcallback&state=s"
+        )
+        .into()
+    };
+    let browse = |port: u16, target: &str| {
+        let request = format!("GET {target} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        std::thread::spawn(move || {
+            let mut stream =
+                std::net::TcpStream::connect(("127.0.0.1", port)).expect("the app listens");
+            stream.write_all(request.as_bytes()).expect("request");
+            let mut response = String::new();
+            stream.read_to_string(&mut response).expect("response");
+            response
+        })
+    };
+
+    // Opening the page listens on its port, so nothing asks for the address.
+    let port = free_port();
+    let (login, cx) = open(&client, 1, page(port), cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-paste-address").is_some());
+    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("login-paste-address").is_none());
+
+    // A stray request is no callback.
+    let stray = browse(port, "/favicon.ico")
+        .join()
+        .expect("the browser's thread");
+    assert!(stray.starts_with("HTTP/1.1 404"), "{stray}");
+
+    // The browser's return goes to the server, and the browser hears it worked.
+    let browser = browse(port, "/callback?code=c&state=s");
+    for _ in 0..500 {
+        if browser.is_finished() {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let response = browser.join().expect("the browser's thread");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains("Logged in. You can close this tab and go back to agentZ."),
+        "{response}"
+    );
+    let sent: Vec<Request> = client.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .into_iter()
+            .filter(|request| matches!(request, Request::CompleteLoginPage { .. }))
+            .collect()
+    });
+    assert_eq!(
+        sent,
+        [Request::CompleteLoginPage {
+            connection: ConnectionId::Thread(ThreadId(1)),
+            address: format!("http://localhost:{port}/callback?code=c&state=s"),
+        }]
+    );
+
+    // The listener goes with the login.
+    let thread = login.read_with(cx, |login, _| login.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.authenticating = None;
+                state.login_page = None;
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+
+    // A port taken here leaves the paste field.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = taken.local_addr().expect("its address").port();
+    let (login, cx) = open(&client, 2, page(port), cx);
+    login.update(cx, |login, cx| login.listen_for_callback(&page(port), cx));
+    cx.run_until_parked();
+    assert!(login.read_with(cx, |login, _| login.callback.is_none()));
+    assert!(cx.debug_bounds("login-paste-address").is_some());
+    drop(taken);
+}
