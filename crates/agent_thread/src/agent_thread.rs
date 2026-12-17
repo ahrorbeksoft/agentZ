@@ -520,6 +520,11 @@ pub struct AgentThread {
     /// Login state from the server's status command, held until the agent finishes connecting so
     /// the UI doesn't leave `Connecting` before `auth_methods` arrive.
     checked_logged_in: Option<bool>,
+    /// ACP `auth/status` or `auth/status_update` received before `Connected` (for instance, an
+    /// `auth/status_update` notification sent right after `initialize` while the initial
+    /// `auth/status` request is still in flight), held until `connection` and `auth_methods` are
+    /// ready so `authenticate` isn't called and dropped before the connection exists.
+    pending_auth_status: Option<AuthStatus>,
     /// Whether an `auth/status_update` or login transition superseded a pending initial
     /// `auth/status` probe.
     auth_status_updated: bool,
@@ -911,6 +916,7 @@ impl AgentThread {
             opens_session: true,
             session_proves_login: true,
             checked_logged_in: None,
+            pending_auth_status: None,
             auth_status_updated: false,
             acp_v2: false,
             prompt_suggestions: false,

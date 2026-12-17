@@ -80,7 +80,7 @@ impl AgentThread {
                 self.mark_key_method();
                 self.merge_terminal_login();
                 self.view.state.agent_info = connected.agent_info;
-                if let Some(status) = connected.auth_status {
+                if let Some(status) = self.pending_auth_status.take().or(connected.auth_status) {
                     self.apply_auth_status(status);
                 } else if let Some(logged_in) = self.checked_logged_in
                     && self.view.state.logged_in.is_none()
@@ -228,11 +228,19 @@ impl AgentThread {
             MessageKind::QuotaUpdated(pools) => self.quota_updated(pools),
             MessageKind::AuthStatus(status) => {
                 self.auth_status_updated = true;
-                self.apply_auth_status(status);
+                if self.connection.is_some() {
+                    self.apply_auth_status(status);
+                } else {
+                    self.pending_auth_status = Some(status);
+                }
             }
             MessageKind::AuthStatusQuery(status) => {
                 if !self.auth_status_updated {
-                    self.apply_auth_status(status);
+                    if self.connection.is_some() {
+                        self.apply_auth_status(status);
+                    } else {
+                        self.pending_auth_status = Some(status);
+                    }
                 }
             }
             MessageKind::LoggedOut(result) => match result {

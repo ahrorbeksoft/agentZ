@@ -445,3 +445,66 @@ async fn logs_out_and_reloads_a_thread() {
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
 }
+
+/// An `auth/status_update` (or `auth/status` probe answer) that arrives while `connect` is still
+/// awaiting the initial `auth/status` request is held until `Connected` sets `connection` and
+/// `auth_methods`, so callers reacting to `logged_in == Some(false)` don't have `authenticate`
+/// dropped on a `None` connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_status_update_waits_until_connected() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    let login_dir = tempfile::tempdir().expect("temp dir");
+    command.env.insert(
+        "MOCK_LOGIN_FILE".into(),
+        login_dir
+            .path()
+            .join("logged-in")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let (release, gate) = futures::channel::oneshot::channel();
+    let gated = async move {
+        gate.await.expect("gate released");
+        Ok(command)
+    }
+    .boxed();
+    let mut login = TestThread::new(AgentThread::start_for_login_session(
+        tokio::runtime::Handle::current(),
+        "Mock".into(),
+        gated,
+        true,
+    ));
+    let unauthenticated = AuthStatus {
+        kind: "none".into(),
+        label: None,
+        account: None,
+        detail: None,
+    };
+    let generation = login.thread.generation;
+    login.update(|thread| {
+        thread.handle(ThreadMessage {
+            generation,
+            kind: MessageKind::AuthStatusQuery(unauthenticated.clone()),
+        });
+        thread.handle(ThreadMessage {
+            generation,
+            kind: MessageKind::AuthStatus(unauthenticated),
+        });
+    });
+    assert_eq!(login.thread.logged_in(), None);
+    assert_eq!(login.thread.auth_status(), None);
+    assert!(login.events.is_empty());
+
+    release.send(()).ok();
+    login
+        .wait_until(|thread| thread.logged_in() == Some(false))
+        .await;
+    assert!(!login.thread.auth_methods().is_empty());
+    login.update(|thread| thread.authenticate(acp::AuthMethodId::new("mock-browser-login"), None));
+    assert!(
+        login.thread.is_authenticating(),
+        "authenticate must not be dropped once logged_in is reported"
+    );
+}

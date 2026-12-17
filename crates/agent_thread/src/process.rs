@@ -186,6 +186,7 @@ impl AgentThread {
         self.view.state.auth_code = None;
         self.view.state.login_page = None;
         self.checked_logged_in = None;
+        self.pending_auth_status = None;
         self.auth_status_updated = false;
         // The restarted agent is asked again, as Zed's reload starts the thread view over: the
         // error was the old one's, and may not hold any more (a limit that has reset). A message
