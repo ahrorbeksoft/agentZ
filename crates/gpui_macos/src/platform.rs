@@ -739,7 +739,7 @@ impl Platform for MacPlatform {
     }
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
-        MacWindow::active_window()
+        MacWindow::active_window(self.1)
     }
 
     // Returns the windows ordered front-to-back, meaning that the active

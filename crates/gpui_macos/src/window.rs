@@ -40,14 +40,15 @@ use objc2::{
 )]
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{
-    NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
-    NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
-    NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
-    NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSWindow,
-    NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState,
-    NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSAlert, NSAlertStyle, NSAppearance, NSApplication, NSAutoresizingMaskOptions,
+    NSBackingStoreType, NSBeep, NSButton, NSColor, NSDragOperation, NSDraggingContext,
+    NSDraggingImageComponent, NSDraggingImageComponentIconKey, NSDraggingItem,
+    NSEventModifierFlags, NSEventType, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewLayerContentsPlacement,
+    NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSWindow, NSWindowAnimationBehavior, NSWindowButton,
+    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
+    NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
@@ -1437,20 +1438,19 @@ impl MacWindow {
         })
     }
 
-    pub fn active_window() -> Option<AnyWindowHandle> {
+    pub fn active_window(marker: MainThreadMarker) -> Option<AnyWindowHandle> {
+        let app = NSApplication::sharedApplication(marker);
+        // The key window receives keyboard events. The main window can be a
+        // different document window when a panel has focus.
+        let window = app.keyWindow()?;
+        // SAFETY: AppKit returned a retained window on the main thread. Only
+        // GPUI's window and panel classes have the window state ivar.
         unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let main_window: *mut AnyObject = msg_send![app, mainWindow];
-            if main_window.is_null() {
+            if !is_gpui_window(Retained::as_ptr(&window).cast_mut().cast()) {
                 return None;
             }
-
-            if msg_send![main_window, isKindOfClass: WINDOW_CLASS] {
-                let handle = get_window_state(&*main_window).lock().handle;
-                Some(handle)
-            } else {
-                None
-            }
+            let handle = window_state_if_set(&window)?.lock().handle;
+            Some(handle)
         }
     }
 
