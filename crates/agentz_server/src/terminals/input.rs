@@ -29,11 +29,7 @@ impl Terminal {
             }
             TerminalInput::Paste(text) => {
                 let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
-                let text = if bracketed {
-                    format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', ""))
-                } else {
-                    text.replace("\r\n", "\r").replace('\n', "\r")
-                };
+                let text = encode_paste(&text, bracketed);
                 self.input(TerminalInput::Bytes(text.into_bytes()))
             }
             TerminalInput::Resize {
@@ -168,5 +164,30 @@ fn clear<T: EventListener>(term: &mut Term<T>) {
     let new_cursor = term.grid().cursor.point;
     if (new_cursor.line.0 as usize) < term.screen_lines().saturating_sub(1) {
         term.grid_mut().reset_region((new_cursor.line + 1)..);
+    }
+}
+
+fn encode_paste(text: &str, bracketed: bool) -> String {
+    if bracketed {
+        // Windows clipboards hold CRLF; normalize before bracketed paste so
+        // shells and editors that treat both CR and LF as Enter don't double breaks.
+        format!(
+            "\x1b[200~{}\x1b[201~",
+            text.replace("\r\n", "\n").replace('\x1b', "")
+        )
+    } else {
+        text.replace("\r\n", "\r").replace('\n', "\r")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_paste;
+
+    #[test]
+    fn paste_normalizes_crlf_in_both_modes() {
+        assert_eq!(encode_paste("a\r\nb\r\n", true), "\x1b[200~a\nb\n\x1b[201~");
+        assert_eq!(encode_paste("a\r\nb\r\n", false), "a\rb\r");
+        assert_eq!(encode_paste("a\x1bb", true), "\x1b[200~ab\x1b[201~");
     }
 }

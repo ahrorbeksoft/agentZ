@@ -768,9 +768,23 @@ fn select_items(items: &[HandoffItem], rendered: &[String], budget: usize) -> Ve
         remaining -= cost;
     };
     let is = |kind: HandoffItemKind| move |item: &HandoffItem| item.kind == kind;
-    try_add(items.iter().rposition(is(HandoffItemKind::User)));
+    // A usage-limit resume ("Continue.") is still history, but carries no new instruction
+    // (t3code 1df155847).
+    let is_instruction =
+        |item: &HandoffItem| item.kind == HandoffItemKind::User && item.text != "Continue.";
+    try_add(
+        items
+            .iter()
+            .rposition(is_instruction)
+            .or_else(|| items.iter().rposition(is(HandoffItemKind::User))),
+    );
     try_add(items.iter().rposition(is(HandoffItemKind::Agent)));
-    try_add(items.iter().position(is(HandoffItemKind::User)));
+    try_add(
+        items
+            .iter()
+            .position(is_instruction)
+            .or_else(|| items.iter().position(is(HandoffItemKind::User))),
+    );
     try_add(items.iter().rposition(is(HandoffItemKind::Tool)));
     for index in (0..items.len()).rev() {
         if items[index].is_conversation() {
