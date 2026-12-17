@@ -2235,6 +2235,8 @@ pub struct Interactivity {
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    /// How far the content can scroll, as of this frame's prepaint.
+    pub(crate) scroll_max: Point<Pixels>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2537,36 +2539,8 @@ impl Interactivity {
             || window.is_inspector_picking(cx)
     }
 
-    fn scroll_max(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window) -> Point<Pixels> {
-        fn round_to_two_decimals(pixels: Pixels) -> Pixels {
-            const ROUNDING_FACTOR: f32 = 100.0;
-            (pixels * ROUNDING_FACTOR).round() / ROUNDING_FACTOR
-        }
-
-        let rem_size = window.rem_size();
-        // Taffy lays the box out with the padding snapped to the device pixel
-        // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-        // rem size, it exceeds `bounds` and leaves the box scrollable by the
-        // sub-pixel difference.
-        let padding = style
-            .padding
-            .to_pixels(bounds.size.into(), rem_size)
-            .map(|edge| window.pixel_snap(*edge));
-        let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
-        // The floating point values produced by Taffy and ours often vary
-        // slightly after ~5 decimal places. This can lead to cases where after
-        // subtracting these, the container becomes scrollable for less than
-        // 0.00000x pixels. As we generally don't benefit from a precision that
-        // high for the maximum scroll, we round the scroll max to 2 decimal
-        // places here.
-        let padded_content_size = self.content_size + padding_size;
-        Point::from(padded_content_size - bounds.size)
-            .map(round_to_two_decimals)
-            .max(&Default::default())
-    }
-
     fn clamp_scroll_position(
-        &self,
+        &mut self,
         bounds: Bounds<Pixels>,
         style: &Style,
         window: &mut Window,
@@ -2591,7 +2565,31 @@ impl Interactivity {
                 .as_ref()
                 .map(|handle| handle.0.borrow_mut());
 
-            let scroll_max = self.scroll_max(bounds, style, window);
+            fn round_to_two_decimals(pixels: Pixels) -> Pixels {
+                const ROUNDING_FACTOR: f32 = 100.0;
+                (pixels * ROUNDING_FACTOR).round() / ROUNDING_FACTOR
+            }
+
+            let rem_size = window.rem_size();
+            // Taffy lays the box out with the padding snapped to the device pixel
+            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
+            // rem size, it exceeds `bounds` and leaves the box scrollable by the
+            // sub-pixel difference.
+            let padding = style
+                .padding
+                .to_pixels(bounds.size.into(), rem_size)
+                .map(|edge| window.pixel_snap(*edge));
+            let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
+            // The floating point values produced by Taffy and ours often vary
+            // slightly after ~5 decimal places. This can lead to cases where after
+            // subtracting these, the container becomes scrollable for less than
+            // 0.00000x pixels. As we generally don't benefit from a precision that
+            // high for the maximum scroll, we round the scroll max to 2 decimal
+            // places here.
+            let padded_content_size = self.content_size + padding_size;
+            let scroll_max = Point::from(padded_content_size - bounds.size)
+                .map(round_to_two_decimals)
+                .max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -2607,8 +2605,10 @@ impl Interactivity {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
             }
+            let scroll_offset = *scroll_offset;
+            self.scroll_max = scroll_max;
 
-            *scroll_offset
+            scroll_offset
         } else {
             Point::default()
         }
@@ -2710,9 +2710,7 @@ impl Interactivity {
                                                 window,
                                                 cx,
                                             );
-                                            self.paint_scroll_listener(
-                                                bounds, hitbox, &style, window, cx,
-                                            );
+                                            self.paint_scroll_listener(hitbox, &style, window, cx);
                                         }
 
                                         self.paint_keyboard_listeners(window, cx);
@@ -3462,7 +3460,6 @@ impl Interactivity {
 
     fn paint_scroll_listener(
         &self,
-        bounds: Bounds<Pixels>,
         hitbox: &Hitbox,
         style: &Style,
         window: &mut Window,
@@ -3476,8 +3473,9 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
-            let scroll_max = self.scroll_max(bounds, style, window);
-            // The offset is clamped in prepaint, so it can be past the end here.
+            let scroll_max = self.scroll_max;
+            // The content may have shrunk since prepaint clamped the offset, so it can be past
+            // the end here.
             let clamp = move |offset: Point<Pixels>| {
                 point(
                     offset.x.clamp(-scroll_max.x, px(0.)),
@@ -3545,8 +3543,13 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
-                    scroll_offset.y += delta_y;
-                    scroll_offset.x += delta_x;
+                    // A stationary axis may have a programmatic offset for the next layout.
+                    if !delta_y.is_zero() {
+                        scroll_offset.y = (scroll_offset.y + delta_y).clamp(-scroll_max.y, px(0.));
+                    }
+                    if !delta_x.is_zero() {
+                        scroll_offset.x = (scroll_offset.x + delta_x).clamp(-scroll_max.x, px(0.));
+                    }
                     if *scroll_offset != old_scroll_offset {
                         cx.notify(current_view);
                     }
@@ -4677,8 +4680,8 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId, canvas,
-        util::FluentBuilder as _,
+        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId, WindowHandle,
+        canvas, util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
 
@@ -6429,6 +6432,153 @@ mod tests {
 
         // Five 40px items in a 100px strip: the last one ends at 200px.
         assert_eq!(scroll_handle.offset().x, px(-100.));
+    }
+
+    #[gpui::test]
+    fn test_render_after_a_scroll_wheel_event_reads_a_clamped_offset(cx: &mut TestAppContext) {
+        struct Strip {
+            scroll_handle: ScrollHandle,
+            item_count: usize,
+            offsets_seen_in_render: Rc<RefCell<Vec<Pixels>>>,
+        }
+
+        impl Render for Strip {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.offsets_seen_in_render
+                    .borrow_mut()
+                    .push(self.scroll_handle.offset().x);
+                div().size_full().child(
+                    div()
+                        .id("strip")
+                        .flex()
+                        .h(px(20.))
+                        .w(px(100.))
+                        .overflow_x_scroll()
+                        .track_scroll(&self.scroll_handle)
+                        .children(
+                            (0..self.item_count).map(|_| div().flex_none().w(px(40.)).h_full()),
+                        ),
+                )
+            }
+        }
+
+        let scroll = |cx: &mut TestAppContext, window: WindowHandle<Strip>, delta_x: f32| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.dispatch_event(
+                        ScrollEvent {
+                            position: point(px(50.), px(10.)),
+                            delta: ScrollDelta::Pixels(point(px(delta_x), px(0.))),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+
+        // (items, wheel delta, offset afterwards, offsets the view's render
+        // read). A scroll that doesn't move the offset doesn't re-render.
+        for (item_count, delta_x, expected, rendered) in [
+            // Two 40px items fit the 100px strip, so it can't scroll at all.
+            (2, 40., px(0.), &[][..]),
+            (2, -40., px(0.), &[]),
+            // Five 40px items overflow it by 100px.
+            (5, 40., px(0.), &[]),
+            (5, -500., px(-100.), &[px(-100.)]),
+            (5, -30., px(-30.), &[px(-30.)]),
+        ] {
+            let scroll_handle = ScrollHandle::new();
+            let offsets_seen_in_render = Rc::new(RefCell::new(Vec::new()));
+            let window = cx.open_window(size(px(200.), px(100.)), {
+                let scroll_handle = scroll_handle.clone();
+                let offsets_seen_in_render = offsets_seen_in_render.clone();
+                move |_, _| Strip {
+                    scroll_handle,
+                    item_count,
+                    offsets_seen_in_render,
+                }
+            });
+            cx.run_until_parked();
+            offsets_seen_in_render.borrow_mut().clear();
+
+            scroll(cx, window, delta_x);
+
+            assert_eq!(
+                *offsets_seen_in_render.borrow(),
+                rendered,
+                "{item_count} items, scrolled by {delta_x}px"
+            );
+            assert_eq!(scroll_handle.offset().x, expected);
+
+            if expected == px(-100.) {
+                offsets_seen_in_render.borrow_mut().clear();
+                scroll(cx, window, -40.);
+                assert!(offsets_seen_in_render.borrow().is_empty());
+                assert_eq!(scroll_handle.offset().x, expected);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn test_scroll_preserves_pending_offset_on_stationary_axis(cx: &mut TestAppContext) {
+        struct Viewport {
+            handle: ScrollHandle,
+            content_size: Pixels,
+        }
+
+        impl Render for Viewport {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("viewport")
+                        .size(px(100.))
+                        .overflow_scroll()
+                        .track_scroll(&self.handle)
+                        .child(div().size(self.content_size)),
+                )
+            }
+        }
+
+        for (pending, delta, expected) in [
+            (point(0., -250.), point(-30., 0.), point(-30., -250.)),
+            (point(-250., 0.), point(0., -30.), point(-250., -30.)),
+            (point(-250., -250.), point(0., 0.), point(-250., -250.)),
+        ] {
+            let handle = ScrollHandle::new();
+            let window = cx.open_window(size(px(200.), px(200.)), |_, _| Viewport {
+                handle: handle.clone(),
+                content_size: px(200.),
+            });
+            cx.run_until_parked();
+            assert_eq!(handle.max_offset(), point(px(100.), px(100.)));
+
+            window
+                .update(cx, |view, window, cx| {
+                    view.content_size = px(400.);
+                    view.handle.set_offset(pending.map(px));
+                    cx.notify();
+                    window.dispatch_event(
+                        ScrollEvent {
+                            position: point(px(50.), px(50.)),
+                            delta: ScrollDelta::Pixels(delta.map(px)),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                })
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(handle.max_offset(), point(px(300.), px(300.)));
+            assert_eq!(handle.offset(), expected.map(px));
+        }
     }
 
     struct ContentSizedGrid;
