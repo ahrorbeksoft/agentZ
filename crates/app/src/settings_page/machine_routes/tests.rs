@@ -10,7 +10,7 @@ use gpui::{Entity, Render, TestAppContext, VisualTestContext};
 
 use super::super::Section;
 use super::*;
-use crate::app_settings::{AppSettingsStore, MachineProfile};
+use crate::app_settings::{AppSettingsStore, MachineProfile, SavedRoute};
 use crate::discovery::Discovery;
 use crate::machines::Machines;
 use crate::project_copies::{CopyRow, render_copy_row};
@@ -250,6 +250,138 @@ fn a_route_is_held_or_switched_off_from_its_line(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert_eq!(off, [true, false]);
+}
+
+fn tailscale() -> Route {
+    Route::new(
+        RouteKind::Tailscale,
+        "mac.tail7f203f.ts.net",
+        "mac.tail7f203f.ts.net",
+    )
+}
+
+fn relay() -> Route {
+    Route::new(
+        RouteKind::Relay,
+        "t-0123456789ab.1lc.uz",
+        "t-0123456789ab.1lc.uz",
+    )
+}
+
+/// devbox1 on the relay, with Tailscale switched off, as the browser had it.
+fn on_the_relay_with_tailscale_off(cx: &mut TestAppContext) -> Entity<ServerClient> {
+    let (_, devbox) = cx.update(|cx| machines(Some("devbox-id"), cx));
+    cx.update(|cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    let profile = &mut settings.machines[0];
+                    profile.addresses = vec![tailscale().address, relay().address];
+                    profile.routes_off = vec![SavedRoute::of(&tailscale())];
+                },
+                cx,
+            )
+        })
+    });
+    devbox.update(cx, |client, cx| {
+        client.set_routes_for_test(
+            Vec::new(),
+            Some(relay()),
+            vec![(relay(), true, Some(Duration::from_millis(80)))],
+            cx,
+        );
+        client.set_last_route_for_test(&relay());
+    });
+    devbox
+}
+
+/// One click on a route's switch takes effect: the route is on, the connection is asked to
+/// try the routes above the relay now (where it moves up to Tailscale), and the next attempt
+/// follows the order rather than the relay last used.
+#[gpui::test]
+fn a_route_switched_on_takes_effect_at_the_first_click(cx: &mut TestAppContext) {
+    let devbox = on_the_relay_with_tailscale_off(cx);
+    let mut probe_requests = devbox.update(cx, |client, _| client.probe_requests_for_test());
+    let (_, cx) = open_machines(cx);
+    let button = cx
+        .debug_bounds("machine-routes-button-remote-1")
+        .expect("routes button");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let off = |cx: &mut VisualTestContext| {
+        devbox.read_with(cx, |client, _| {
+            client
+                .routes()
+                .into_iter()
+                .map(|status| (status.route.kind, status.is_off))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        off(cx),
+        [
+            (RouteKind::Tailscale, true),
+            (RouteKind::Relay, false),
+            (RouteKind::Ssh, false),
+        ]
+    );
+
+    let switch = cx
+        .debug_bounds("machine-1-route-0-switch")
+        .expect("Tailscale's switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(off(cx).iter().all(|(_, off)| !off));
+    assert_eq!(
+        probe_requests.try_recv().ok(),
+        Some(false),
+        "the routes above the one in use are tried at once"
+    );
+    let next = devbox.update(cx, |client, _| client.next_attempt_for_test());
+    assert_eq!(
+        next,
+        (
+            vec![RouteKind::Tailscale, RouteKind::Relay, RouteKind::Ssh],
+            None
+        )
+    );
+    // What the move-up finds shows in Tailscale's line.
+    devbox.update(cx, |client, cx| {
+        client.set_routes_for_test(
+            Vec::new(),
+            Some(relay()),
+            vec![(tailscale(), true, Some(Duration::from_millis(12)))],
+            cx,
+        )
+    });
+    let tailscale_line = devbox.read_with(cx, |client, _| client.routes().remove(0));
+    assert_eq!(tailscale_line.round_trip, Some(Duration::from_millis(12)));
+
+    // Switched off again with one click, the relay in use stays; Tailscale isn't tried.
+    let switch = cx
+        .debug_bounds("machine-1-route-0-switch")
+        .expect("Tailscale's switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(off(cx)[0], (RouteKind::Tailscale, true));
+    assert_eq!(probe_requests.try_recv().ok(), Some(false));
+}
+
+/// Offline, a route switched on is tried at once, not after the backoff.
+#[gpui::test]
+fn a_route_switched_on_while_offline_is_tried_at_once(cx: &mut TestAppContext) {
+    let devbox = on_the_relay_with_tailscale_off(cx);
+    let mut retried = devbox.update(cx, |client, cx| {
+        client.set_status_for_test(crate::server_client::MachineStatus::Connecting, cx);
+        client.retry_requests_for_test()
+    });
+    cx.update(|cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.machines[0].routes_off.clear(), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert!(retried.try_recv().ok().flatten().is_some());
 }
 
 #[gpui::test]

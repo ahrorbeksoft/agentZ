@@ -51,7 +51,8 @@ impl ServerClient {
             return true;
         }
         self.note_route_change(format!("lost {}: {status}", route.kind.label()), cx);
-        self.routes.prefer_answered = true;
+        // Left as its route was switched off, the order is followed, not what answered.
+        self.routes.prefer_answered = !self.routes.follow_order;
         let dropped_at = Instant::now();
         self.routes.dropped_at = Some(dropped_at);
         // Shown as offline once the quiet is over, if it's still not back.
@@ -105,6 +106,7 @@ impl ServerClient {
     /// Reconnect (topic 10 E): closes the connection and connects again from the top of the
     /// order; while offline, Retry Now.
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.routes.follow_order = true;
         match &self.connection {
             Some(connection) if self.is_online() => {
                 self.routes.reconnect_asked = true;
@@ -405,6 +407,100 @@ mod tests {
                 crate::server_client::RouteSource::Typed,
             ]
         );
+    }
+
+    /// Reconnect, and a route switched on, try the order from the top rather than the route
+    /// last used; an ordinary reconnect starts the route last used at once.
+    #[gpui::test]
+    fn reconnect_and_a_route_switched_on_follow_the_order(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let tailscale = Route::new(RouteKind::Tailscale, "100.101.7.12:7400", "100.101.7.12");
+        let relay = Route::new(
+            RouteKind::Relay,
+            "t-0123456789ab.1lc.uz",
+            "t-0123456789ab.1lc.uz",
+        );
+        let with_tailscale_off = MachineProfile {
+            addresses: vec![tailscale.address.clone(), relay.address.clone()],
+            learned_addresses: Vec::new(),
+            routes_off: vec![SavedRoute::of(&tailscale)],
+            ..profile()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&with_tailscale_off, &RouteKind::DEFAULT_ORDER, cx);
+            client.set_last_route_for_test(&relay);
+        });
+        // The settings it starts with aren't a change: the relay last used starts at once.
+        let next = client.update(cx, |client, _| client.next_attempt_for_test());
+        assert_eq!(
+            next,
+            (
+                vec![RouteKind::Relay, RouteKind::Ssh],
+                Some(RouteKind::Relay)
+            )
+        );
+
+        // Tailscale switched on: tried first, not after the relay last used.
+        let switched_on = MachineProfile {
+            routes_off: Vec::new(),
+            ..with_tailscale_off.clone()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&switched_on, &RouteKind::DEFAULT_ORDER, cx)
+        });
+        let next = client.update(cx, |client, _| client.next_attempt_for_test());
+        assert_eq!(
+            next,
+            (
+                vec![RouteKind::Tailscale, RouteKind::Relay, RouteKind::Ssh],
+                None
+            )
+        );
+
+        // Reconnect does the same.
+        let next = client.update(cx, |client, _| client.next_attempt_for_test());
+        assert_eq!(next.1, Some(RouteKind::Relay));
+        client.update(cx, |client, cx| client.reconnect(cx));
+        let next = client.update(cx, |client, _| client.next_attempt_for_test());
+        assert_eq!(next.1, None);
+    }
+
+    /// A route switched off while in use is left, and the drop that follows tries the order,
+    /// not the routes that answered last.
+    #[gpui::test]
+    fn a_route_switched_off_in_use_is_left(cx: &mut TestAppContext) {
+        let client = devbox(cx);
+        let relay = Route::new(
+            RouteKind::Relay,
+            "t-0123456789ab.1lc.uz",
+            "t-0123456789ab.1lc.uz",
+        );
+        let with_relay = MachineProfile {
+            addresses: vec![relay.address.clone()],
+            ..profile()
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&with_relay, &RouteKind::DEFAULT_ORDER, cx);
+            client.set_routes_for_test(Vec::new(), Some(relay.clone()), Vec::new(), cx);
+            client.set_online_for_test(cx);
+        });
+        assert!(!client.read_with(cx, |client, _| client.is_left_behind(&relay)));
+        let mut probe_requests = client.update(cx, |client, _| client.probe_requests_for_test());
+        let relay_off = MachineProfile {
+            routes_off: vec![SavedRoute::of(&relay)],
+            ..with_relay
+        };
+        client.update(cx, |client, cx| {
+            client.set_route_settings(&relay_off, &RouteKind::DEFAULT_ORDER, cx)
+        });
+        assert_eq!(probe_requests.try_recv().ok(), Some(false));
+        assert!(client.read_with(cx, |client, _| client.is_left_behind(&relay)));
+        client.update(cx, |client, cx| {
+            client.dropped(&relay, "its route was switched off", cx)
+        });
+        assert!(!client.read_with(cx, |client, _| client.routes.prefer_answered));
+        let next = client.update(cx, |client, _| client.next_attempt_for_test());
+        assert_eq!(next, (vec![RouteKind::ThisNetwork, RouteKind::Ssh], None));
     }
 
     #[gpui::test]

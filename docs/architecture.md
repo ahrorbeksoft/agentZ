@@ -5611,19 +5611,27 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   `server_client/connection.rs`): a machine's routes are its socket (This Mac), this network
   and Tailscale (found by discovery for its machine id, or where it was paired, kept in its
   profile's `addresses`), and SSH (its target). Connecting tries them in that order, this
-  network within 3 seconds and Tailscale within 5, and keeps the first that works. The route
-  the machine was last reached over goes first (`last_route.rs`, `last-routes.json` by
-  machine id, or the page's storage; kept on this device only), and each next route starts
+  network within 3 seconds and Tailscale within 5, and the order wins. Each next route starts
   after a 500 ms head start rather than once the one before gave up (Happy Eyeballs,
-  `agentz_client::routes::connect_first`); the first to finish its handshake wins and the
-  others are dropped. SSH, which may install the server, starts only once every route before
-  it failed. A TLS route pins the certificate, which only the machine's own key passes, so
+  `agentz_client::routes::connect_first`), and a route that connects while one above it is
+  still trying waits up to 300 ms (`GRACE`) for it: the highest connected by then is kept and
+  the others are dropped. The route the machine was last reached over (`last_route.rs`,
+  `last-routes.json` by machine id, or the page's storage; kept on this device only) starts at
+  once beside every route above it, so the café reaches the relay at once while home, this
+  network still wins; Reconnect and any change to the machine's routes (switched on or off,
+  held, reordered) start from the top of the order instead (`RouteState::follow_order`). SSH,
+  which may install the server, starts only once every route before it failed (last used,
+  it's tried alone first). A TLS route pins the certificate, which only the machine's own key passes, so
   its token goes in the first flight with no `Identify` first, and the welcome's machine id
   is checked too (`agentz_client::network::connect_route`); a WebSocket route checks the
   identity the server opens with before its token goes (`network_ws::connect_relay`), so a
-  token never reaches another machine that took the address. Every 30 seconds, on wake and as a higher route is found, the
+  token never reaches another machine that took the address. Every 30 seconds, on wake, as a higher route is found and as the routes change, the
   connection tries the routes above the one in use and moves up by itself; the move
-  reconnects as Reconnecting does (subscriptions made again) without showing it. A machine
+  reconnects as Reconnecting does (subscriptions made again) without showing it. A probe
+  asked for while one runs replaces it, so a route switched on is tried with the routes as
+  they are now. A route switched off (or another held) while in use is left once the probe
+  that follows finds nothing to move to, and the routes are tried again in order; while
+  waiting to reconnect, a change to the routes is tried at once. A machine
   added over SSH that's on a network route still has its server installed and updated over
   SSH, in the background. A machine added by pairing (Found) has no SSH target
   (`Transport::Network`). Settings › Machines' line names the route in use and its round
@@ -5648,8 +5656,13 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   Relay, or a `tailscale serve` name with no port: `Route::is_websocket`) connects, is
   checked and updates the server over `network_ws`, the others over TLS with the pinned
   certificate; offline, Pair is offered only where the code can be sent, over TLS. The
-  browser lists only the network routes it holds a token for (`routes::usable_here`) and
-  measures the one in use by pinging it (`web::Connector::probe`). Any frame that comes in
+  browser lists and tries only the relay (with the account's access) and the network routes
+  it holds a token for (`routes::usable_here`, `browser_routes.rs`), and probes as the app
+  does (`web::Connector::probe`): it pings the one in use for its round trip, meanwhile
+  connects over the routes above it and moves up to the first that connects, and with Check
+  Now connects over each route below it, pings it for its round trip and leaves. Over the
+  relay, each connection reuses the account's credential while it has a few minutes left
+  (`RelayAccess::credential`). Any frame that comes in
   (an event, an answer, a part of a big message) shows the route in use is alive
   (`Connection::since_last_frame`); after 5 quiet seconds it's pinged, and it's left once
   nothing at all came for 10 seconds after the ping on this Mac's socket, 15 over this

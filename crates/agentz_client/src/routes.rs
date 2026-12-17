@@ -1,9 +1,10 @@
 //! A machine's routes (design/network-access, round topic 1 A, t3code's environment routes):
 //! the ways one machine is reached (its socket on this machine, this network, Tailscale, SSH),
-//! tried in that order, each within a short deadline, keeping the first that connects. The
-//! route last used goes first, and each next one starts after a short head start rather than
-//! once the one before gave up (Happy Eyeballs, RFC 8305), while SSH, which may install the
-//! server, starts only once every route before it failed. While on a lower one, the app tries
+//! tried in that order, each within a short deadline. Each next one starts after a short head
+//! start rather than once the one before gave up (Happy Eyeballs, RFC 8305), and the route
+//! last used starts at once beside those above it, while SSH, which may install the server,
+//! starts only once every route before it failed. The order wins: a route that connects
+//! waits a moment for a higher one still trying. While on a lower one, the app tries
 //! the higher ones again now and then, and moves up to the first that connects. What connects
 //! is the caller's: here is only the order and the deadlines.
 //! A browser reaches a machine at the one address it paired with, so it takes only the types.
@@ -23,6 +24,11 @@ use futures::{FutureExt as _, StreamExt as _};
 /// a relay, a few round trips) usually wins before another starts, short enough that one
 /// that hangs costs little.
 pub const HEAD_START: Duration = Duration::from_millis(500);
+
+/// How long a route that connected waits for a route above it that's still trying: the order
+/// is the user's, so a higher route that answers about as fast wins, while one that hangs
+/// costs little.
+pub const GRACE: Duration = Duration::from_millis(300);
 
 /// How a route reaches the machine, in the order they're tried by default.
 #[derive(
@@ -191,10 +197,16 @@ fn boxed<'a, F: Future + MaybeSend + 'a>(future: F) -> Boxed<'a, F::Output> {
 
 type Trying<'a, T> = Boxed<'a, (usize, Result<T>)>;
 
-/// Tries `routes`, `first` (the route last used) then the rest in order, each within its
-/// deadline, until one connects; the others still trying are dropped. Each starts once the
-/// one before has had [`HEAD_START`] or failed, but SSH only once nothing else is trying,
-/// and the routes after it only once it failed. `sleep` is the caller's timer.
+/// Tries `routes` in order, each within its deadline, until one connects; the others still
+/// trying are dropped. The order wins: a route that connects while one above it is still
+/// trying waits up to [`GRACE`] for it, and the highest that connected by then is kept.
+///
+/// Each route starts once the one before has had [`HEAD_START`] or failed, but SSH only once
+/// nothing else is trying, and the routes after it only once it failed. `first`, the route
+/// last used, starts at once beside every route above it, so a reload in the café reaches
+/// the relay without waiting out this network's head start, while home again, this network
+/// still wins. SSH last used is tried alone first, as it may install the server. Reconnect
+/// and a change to the routes pass no `first`. `sleep` is the caller's timer.
 pub async fn connect_first<T, Connect, Connecting, Sleep, Sleeping>(
     routes: &[Route],
     first: Option<usize>,
@@ -209,23 +221,52 @@ where
     Sleeping: Future<Output = ()> + MaybeSend,
 {
     let first = first.filter(|first| *first < routes.len());
-    let mut waiting = first
-        .into_iter()
-        .chain((0..routes.len()).filter(|index| Some(*index) != first))
+    let at_once: Vec<usize> = match first {
+        Some(first) if routes[first].kind == RouteKind::Ssh => vec![first],
+        Some(first) => (0..=first)
+            .filter(|index| routes[*index].kind != RouteKind::Ssh)
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut waiting = (0..routes.len())
+        .filter(|index| !at_once.contains(index))
         .peekable();
     let mut trying: FuturesUnordered<Trying<'_, T>> = FuturesUnordered::new();
+    let mut in_flight: Vec<usize> = Vec::new();
     let mut ssh_trying = false;
     let mut failures = Vec::new();
     let mut head_start = futures::future::Fuse::terminated();
+    for index in &at_once {
+        let route = &routes[*index];
+        ssh_trying = route.kind == RouteKind::Ssh;
+        trying.push(within_deadline(
+            *index,
+            route,
+            connect(*index, route),
+            &sleep,
+        ));
+        in_flight.push(*index);
+    }
+    if !at_once.is_empty() && !ssh_trying {
+        head_start = boxed(sleep(HEAD_START)).fuse();
+    }
+    // A route that connected, waiting for those above it.
+    let mut held: Option<(usize, T)> = None;
+    let mut grace = futures::future::Fuse::terminated();
     let connected = loop {
-        let start_next = trying.is_empty();
-        if start_next {
+        if let Some((held_index, _)) = &held
+            && !in_flight.iter().any(|index| index < held_index)
+        {
+            break held;
+        }
+        if trying.is_empty() {
             let Some(index) = waiting.next() else {
                 break None;
             };
             let route = &routes[index];
             ssh_trying = route.kind == RouteKind::Ssh;
             trying.push(within_deadline(index, route, connect(index, route), &sleep));
+            in_flight.push(index);
             head_start = if ssh_trying {
                 futures::future::Fuse::terminated()
             } else {
@@ -233,16 +274,29 @@ where
             };
         }
         futures::select_biased! {
-            (index, result) = trying.select_next_some() => match result {
-                Ok(connected) => break Some((index, connected)),
-                Err(error) => failures.push((index, error)),
+            (index, result) = trying.select_next_some() => {
+                in_flight.retain(|trying| *trying != index);
+                match result {
+                    Ok(connected) => {
+                        if held.is_none() {
+                            grace = boxed(sleep(GRACE)).fuse();
+                        }
+                        if held.as_ref().is_none_or(|(held_index, _)| index < *held_index) {
+                            held = Some((index, connected));
+                        }
+                    }
+                    Err(error) => failures.push((index, error)),
+                }
             },
+            () = grace => break held,
             () = head_start => {
-                let races = !ssh_trying
+                let races = held.is_none()
+                    && !ssh_trying
                     && waiting.peek().is_some_and(|next| routes[*next].kind != RouteKind::Ssh);
                 if races && let Some(index) = waiting.next() {
                     let route = &routes[index];
                     trying.push(within_deadline(index, route, connect(index, route), &sleep));
+                    in_flight.push(index);
                     head_start = boxed(sleep(HEAD_START)).fuse();
                 }
             }
@@ -395,6 +449,8 @@ mod tests {
     struct FakeNetwork {
         answers: Arc<Mutex<Vec<RouteKind>>>,
         hangs: Arc<Mutex<Vec<RouteKind>>>,
+        /// How long each kind takes to answer or refuse.
+        delays: Arc<Mutex<Vec<(RouteKind, Duration)>>>,
         tried: Arc<Mutex<Vec<RouteKind>>>,
     }
 
@@ -403,6 +459,7 @@ mod tests {
             Self {
                 answers: Arc::new(Mutex::new(answers.to_vec())),
                 hangs: Arc::default(),
+                delays: Arc::default(),
                 tried: Arc::default(),
             }
         }
@@ -412,6 +469,16 @@ mod tests {
             let this = self.clone();
             async move {
                 this.tried.lock().expect("lock").push(kind);
+                let delay = this
+                    .delays
+                    .lock()
+                    .expect("lock")
+                    .iter()
+                    .find(|(delayed, _)| *delayed == kind)
+                    .map(|(_, delay)| *delay);
+                if let Some(delay) = delay {
+                    tokio::time::sleep(delay).await;
+                }
                 if this.hangs.lock().expect("lock").contains(&kind) {
                     std::future::pending::<()>().await;
                 }
@@ -472,7 +539,8 @@ mod tests {
     }
 
     /// Away from home, this network and Tailscale hang: the relay starts a head start after
-    /// each, not once their deadlines ran out, and the two still trying are dropped.
+    /// each, not once their deadlines ran out, waits out the grace for the two above it, and
+    /// the two still trying are dropped.
     #[tokio::test(start_paused = true)]
     async fn the_next_route_starts_after_a_head_start() {
         let routes = routes_with_relay();
@@ -492,7 +560,7 @@ mod tests {
         .await;
         let (index, kind) = attempt.connected.expect("the relay connects");
         assert_eq!((index, kind), (2, RouteKind::Relay));
-        assert_eq!(started.elapsed(), HEAD_START * 2);
+        assert_eq!(started.elapsed(), HEAD_START * 2 + GRACE);
         assert!(attempt.failures.is_empty());
         assert_eq!(
             network.tried(),
@@ -504,9 +572,10 @@ mod tests {
         );
     }
 
-    /// The route last used is tried first, and wins before any other starts.
+    /// The route last used starts at once beside those above it: home again, this network
+    /// still wins over the relay last used.
     #[tokio::test(start_paused = true)]
-    async fn the_route_last_used_goes_first() {
+    async fn the_route_last_used_starts_beside_those_above() {
         let routes = routes_with_relay();
         let network = FakeNetwork::new(&[RouteKind::ThisNetwork, RouteKind::Relay]);
         let started = tokio::time::Instant::now();
@@ -517,16 +586,17 @@ mod tests {
             tokio::time::sleep,
         )
         .await;
-        assert_eq!(attempt.connected.map(|(index, _)| index), Some(2));
+        assert_eq!(attempt.connected.map(|(index, _)| index), Some(0));
         assert_eq!(started.elapsed(), Duration::ZERO);
-        assert_eq!(network.tried(), [RouteKind::Relay]);
+        assert_eq!(network.tried(), [RouteKind::ThisNetwork]);
 
-        // Gone, it fails at once, and the rest follow in order.
+        // In the café: this network and Tailscale refuse, and the relay is kept at once.
         network
             .answers
             .lock()
             .expect("lock")
-            .retain(|kind| *kind != RouteKind::Relay);
+            .retain(|kind| *kind == RouteKind::Relay);
+        let started = tokio::time::Instant::now();
         let attempt = connect_first(
             &routes,
             Some(2),
@@ -534,10 +604,140 @@ mod tests {
             tokio::time::sleep,
         )
         .await;
-        assert_eq!(attempt.connected.map(|(index, _)| index), Some(0));
-        assert_eq!(network.tried(), [RouteKind::Relay, RouteKind::ThisNetwork]);
+        assert_eq!(attempt.connected.map(|(index, _)| index), Some(2));
+        assert_eq!(started.elapsed(), Duration::ZERO);
         let failed: Vec<usize> = attempt.failures.iter().map(|(index, _)| *index).collect();
-        assert_eq!(failed, [2]);
+        assert_eq!(failed, [0, 1]);
+
+        // This network hangs: the relay waits out the grace, not this network's deadline.
+        network
+            .hangs
+            .lock()
+            .expect("lock")
+            .push(RouteKind::ThisNetwork);
+        network.tried();
+        let started = tokio::time::Instant::now();
+        let attempt = connect_first(
+            &routes,
+            Some(2),
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(attempt.connected.map(|(index, _)| index), Some(2));
+        assert_eq!(started.elapsed(), GRACE);
+
+        // Gone, the relay fails at once, and SSH follows once nothing else is trying.
+        network.hangs.lock().expect("lock").clear();
+        network.answers.lock().expect("lock").push(RouteKind::Ssh);
+        network
+            .answers
+            .lock()
+            .expect("lock")
+            .retain(|kind| *kind != RouteKind::Relay);
+        network.tried();
+        let attempt = connect_first(
+            &routes,
+            Some(2),
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(attempt.connected.map(|(index, _)| index), Some(3));
+        let failed: Vec<usize> = attempt.failures.iter().map(|(index, _)| *index).collect();
+        assert_eq!(failed, [0, 1, 2]);
+    }
+
+    fn tailscale_and_relay() -> Vec<Route> {
+        ordered(vec![
+            Route::new(
+                RouteKind::Relay,
+                "t-abcdef012345.1lc.uz",
+                "t-abcdef012345.1lc.uz",
+            ),
+            Route::new(RouteKind::Tailscale, "100.101.7.12:7400", "devbox1.ts.net"),
+        ])
+    }
+
+    /// The relay last used answers first, but Tailscale, above it, answers within the grace,
+    /// and wins; one that answers later loses to the relay.
+    #[tokio::test(start_paused = true)]
+    async fn a_higher_route_that_answers_within_the_grace_wins() {
+        let routes = tailscale_and_relay();
+        let network = FakeNetwork::new(&[RouteKind::Tailscale, RouteKind::Relay]);
+        network.delays.lock().expect("lock").extend([
+            (RouteKind::Relay, Duration::from_millis(50)),
+            (RouteKind::Tailscale, Duration::from_millis(250)),
+        ]);
+        let started = tokio::time::Instant::now();
+        let attempt = connect_first(
+            &routes,
+            Some(1),
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(
+            attempt.connected.map(|(_, kind)| kind),
+            Some(RouteKind::Tailscale)
+        );
+        assert_eq!(started.elapsed(), Duration::from_millis(250));
+
+        network.delays.lock().expect("lock")[1].1 = Duration::from_millis(400);
+        let started = tokio::time::Instant::now();
+        let attempt = connect_first(
+            &routes,
+            Some(1),
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(
+            attempt.connected.map(|(_, kind)| kind),
+            Some(RouteKind::Relay)
+        );
+        assert_eq!(started.elapsed(), Duration::from_millis(50) + GRACE);
+    }
+
+    /// Reconnect and a route switched on try the order from the top, with no route last
+    /// used: Tailscale, just switched on, is tried first and kept, and the relay never starts.
+    #[tokio::test(start_paused = true)]
+    async fn with_no_route_last_used_the_order_goes_from_the_top() {
+        let routes = tailscale_and_relay();
+        let network = FakeNetwork::new(&[RouteKind::Tailscale, RouteKind::Relay]);
+        network
+            .delays
+            .lock()
+            .expect("lock")
+            .push((RouteKind::Tailscale, Duration::from_millis(200)));
+        let attempt = connect_first(
+            &routes,
+            None,
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(
+            attempt.connected.map(|(_, kind)| kind),
+            Some(RouteKind::Tailscale)
+        );
+        assert_eq!(network.tried(), [RouteKind::Tailscale]);
+    }
+
+    /// SSH last used is tried alone first: it may install the server, so it never races.
+    #[tokio::test(start_paused = true)]
+    async fn ssh_last_used_is_tried_alone_first() {
+        let routes = routes();
+        let network = FakeNetwork::new(&[RouteKind::ThisNetwork, RouteKind::Ssh]);
+        let attempt = connect_first(
+            &routes,
+            Some(2),
+            |_, route| network.connect(route),
+            tokio::time::sleep,
+        )
+        .await;
+        assert_eq!(attempt.connected.map(|(index, _)| index), Some(2));
+        assert_eq!(network.tried(), [RouteKind::Ssh]);
     }
 
     #[tokio::test(start_paused = true)]

@@ -48,6 +48,8 @@ use crate::thread_entity::AgentThread;
 mod agent_behavior;
 #[cfg(not(target_family = "wasm"))]
 mod bare_update;
+#[cfg(any(target_family = "wasm", test))]
+mod browser_routes;
 mod connection;
 mod first_flight;
 mod last_route;

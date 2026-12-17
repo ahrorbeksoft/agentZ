@@ -111,6 +111,11 @@ pub(super) struct RouteState {
     pub(super) prefer_answered: bool,
     /// Reconnect closed the connection (topic 10 E).
     pub(super) reconnect_asked: bool,
+    /// The next attempt tries the order from the top, not the route last used first:
+    /// Reconnect asked for it, or the routes changed (switched on or off, held, reordered).
+    pub(super) follow_order: bool,
+    /// The machine's profile was applied once.
+    has_settings: bool,
     /// The route the machine was last reached over, once read (`last_route.rs`).
     pub(super) last_used: Option<Option<SavedRoute>>,
 }
@@ -350,12 +355,40 @@ impl ServerClient {
         self.routes.has_own_order = has_own_order;
         self.routes.pinned = profile.pinned_route.clone();
         self.routes.off = profile.routes_off.clone();
-        if self.connection_plan().routes != plan_before
-            && let Some(probe_now) = &self.routes.probe_now
-        {
-            probe_now.unbounded_send(false).ok();
+        // The settings it starts with aren't a change: the first attempt still starts the
+        // route last used at once.
+        let first_settings = !std::mem::replace(&mut self.routes.has_settings, true);
+        if self.connection_plan().routes != plan_before && !first_settings {
+            self.routes_changed();
         }
         cx.notify();
+    }
+
+    /// The routes to try changed: the next attempt follows the order from the top, and they're
+    /// tried now. Connected, the routes above the one in use are tried at once, and one no
+    /// longer to be tried is left (`connection.rs`); waiting to reconnect, it's tried now.
+    fn routes_changed(&mut self) {
+        self.routes.follow_order = true;
+        self.routes.prefer_answered = false;
+        if self.is_online() {
+            if let Some(probe_now) = &self.routes.probe_now {
+                probe_now.unbounded_send(false).ok();
+            }
+        } else {
+            self.retry();
+        }
+    }
+
+    /// Whether the connection over `route` should be left: it's switched off, or another is
+    /// held. A found route that discovery stopped seeing for a while is kept while it works.
+    pub(super) fn is_left_behind(&self, route: &Route) -> bool {
+        route.kind != RouteKind::Local
+            && (self.routes.off.iter().any(|off| off.is(route))
+                || self
+                    .routes
+                    .pinned
+                    .as_ref()
+                    .is_some_and(|pinned| !pinned.is(route)))
     }
 
     /// The route the connection runs over, while connected.
@@ -485,10 +518,13 @@ impl ServerClient {
     }
 
     /// [`Self::connection_plan`] for an attempt at connecting: with the route the machine was
-    /// last reached over to try first.
+    /// last reached over to start at once, unless Reconnect or a change to the routes asked
+    /// for the order from the top.
     pub(super) fn plan_for_attempt(&mut self) -> ConnectionPlan {
         let mut plan = self.connection_plan();
-        plan.first = self.last_route_index(&plan.routes);
+        if !std::mem::take(&mut self.routes.follow_order) {
+            plan.first = self.last_route_index(&plan.routes);
+        }
         plan
     }
 
@@ -523,6 +559,38 @@ impl ServerClient {
             },
         );
         cx.notify();
+    }
+
+    /// What the connection is asked to probe, for tests: `true` for Check Now.
+    #[cfg(test)]
+    pub(crate) fn probe_requests_for_test(&mut self) -> mpsc::UnboundedReceiver<bool> {
+        let (probe_now, requests) = mpsc::unbounded();
+        self.routes.probe_now = Some(probe_now);
+        requests
+    }
+
+    /// Whether the wait before the next attempt is cut short, for tests.
+    #[cfg(test)]
+    pub(crate) fn retry_requests_for_test(
+        &mut self,
+    ) -> futures::channel::oneshot::Receiver<impl std::fmt::Debug + use<>> {
+        let (retry_now, requests) = futures::channel::oneshot::channel();
+        self.retry_now = Some(retry_now);
+        requests
+    }
+
+    /// Where the next attempt starts: the route last used, unless the order was asked for.
+    #[cfg(test)]
+    pub(crate) fn next_attempt_for_test(&mut self) -> (Vec<RouteKind>, Option<RouteKind>) {
+        let plan = self.plan_for_attempt();
+        let first = plan.first.map(|index| plan.routes[index].kind);
+        (plan.routes.iter().map(|route| route.kind).collect(), first)
+    }
+
+    /// The machine was last reached over `route`, for tests.
+    #[cfg(test)]
+    pub(crate) fn set_last_route_for_test(&mut self, route: &Route) {
+        self.routes.last_used = Some(Some(SavedRoute::of(route)));
     }
 
     #[cfg(test)]

@@ -486,6 +486,8 @@ pub(super) async fn maintain_connection(
                 let mut liveness = Liveness::new(route.kind);
                 // The first measures the round trip at once.
                 let mut probing = connector.probe(&this, &connection, &route, false, cx);
+                // Whether the probe in flight is Check Now's, which a restart keeps.
+                let mut probing_full = false;
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let mut health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
                 // Over Cloud Relay the account's access lasts minutes: it's renewed while
@@ -543,20 +545,33 @@ pub(super) async fn maintain_connection(
                             }
                         }
                         full = probe_requests.next() => {
-                            if probing.is_terminated() {
-                                let full = full.unwrap_or(false);
-                                probing = connector.probe(&this, &connection, &route, full, cx);
-                            }
+                            // Asked for now (Check Now, the routes changed, a route found):
+                            // a probe in flight tries the routes as they were, so it's
+                            // started again, or a route switched on waited for the next one.
+                            let full = full.unwrap_or(false)
+                                || (probing_full && !probing.is_terminated());
+                            probing = connector.probe(&this, &connection, &route, full, cx);
+                            probing_full = full;
                         }
                         _ = probe_timer => {
                             probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                             if probing.is_terminated() {
                                 probing = connector.probe(&this, &connection, &route, false, cx);
+                                probing_full = false;
                             }
                         }
                         probe = probing => {
                             let left = route.clone();
+                            let mut probe = probe;
+                            // A route switched off as it connected isn't moved to.
                             let applied = this.update(cx, |this, cx| {
+                                if probe
+                                    .moved
+                                    .as_ref()
+                                    .is_some_and(|better| this.is_left_behind(&better.route))
+                                {
+                                    probe.moved = None;
+                                }
                                 for note in probe.notes {
                                     this.note_route(
                                         &note.route,
@@ -577,14 +592,21 @@ pub(super) async fn maintain_connection(
                                         cx,
                                     );
                                 }
+                                this.is_left_behind(&left)
                             });
-                            if applied.is_err() {
+                            let Ok(left_behind) = applied else {
                                 return;
-                            }
+                            };
                             if let Some(better) = probe.moved {
                                 connection.close();
                                 moved = Some(better);
                                 break "moved to a better route";
+                            }
+                            // Switched off, or another held, and no route to try answered:
+                            // it's left all the same, and the next attempt tries the rest.
+                            if left_behind {
+                                connection.close();
+                                break "its route was switched off";
                             }
                         }
                     }

@@ -16,8 +16,10 @@ use futures::{FutureExt as _, select_biased};
 use gpui::{AsyncApp, WeakEntity};
 use ui::SharedString;
 
+use super::browser_routes::{Usable, check_note, probe_steps, usable_routes};
 use super::connection::{Connected, Probe, ProbeNote};
-use super::routes::ConnectionPlan;
+use super::first_flight::FirstRequests;
+use super::routes::{ConnectionPlan, RouteFailure};
 use super::{MachineStatus, PING_TIMEOUT, ServerClient, ServerUpdate, VERSION};
 use crate::web_storage::{self, DeviceToken};
 
@@ -27,7 +29,7 @@ pub(super) enum InstallOver {}
 const PAIR_AGAIN: &str = "Remove it in Settings › Machines and add it again with a new code \
                           from `agentz-server pair` or its Settings › Sharing.";
 
-/// Connects a browser's machines: over the route it paired at, with the token it was given.
+/// Connects a browser's machines: over the routes it can get in at, moving up as the app does.
 pub(super) struct Connector;
 
 impl Connector {
@@ -39,8 +41,8 @@ impl Connector {
     pub(super) fn show_upload_progress(&self, _: &WeakEntity<ServerClient>, _: &mut AsyncApp) {}
 
     /// Nothing once the client is gone. Tries the routes this browser can get in at (the
-    /// relay with the account's access, elsewhere with the token it paired with there), the
-    /// one last used first, each next after a head start
+    /// relay with the account's access, elsewhere with the token it paired with there) in
+    /// order, the one last used starting at once beside those above it
     /// (`agentz_client::routes::connect_first`).
     pub(super) async fn connect(
         &self,
@@ -57,98 +59,49 @@ impl Connector {
             })
             .ok()?;
         let first_route = plan.first.and_then(|index| plan.routes.get(index).cloned());
-        let network: Vec<Route> = plan
-            .routes
-            .iter()
-            .filter(|route| route.kind.is_network())
-            .cloned()
-            .collect();
-        if network.is_empty() {
+        let has_network = plan.routes.iter().any(|route| route.kind.is_network());
+        if !has_network {
             return Some(Err(MachineStatus::Attention {
                 error: "A browser reaches only the machines it's paired with.".into(),
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        let has_relay = network.iter().any(|route| route.kind == RouteKind::Relay);
-        let candidates: Vec<(Route, Option<String>)> = network
-            .into_iter()
-            .filter_map(|route| {
-                if route.kind == RouteKind::Relay {
-                    return plan.relay_access.is_some().then_some((route, None));
-                }
-                let token = web_storage::token_for(&route.address)?;
-                Some((route, Some(token.token)))
-            })
-            .collect();
-        if candidates.is_empty() && has_relay {
+        let has_relay = plan
+            .routes
+            .iter()
+            .any(|route| route.kind == RouteKind::Relay);
+        let usable = usable(&plan);
+        if usable.is_empty() && has_relay {
             return Some(Err(MachineStatus::Attention {
                 error: "Sign in to your agentZ account to reach it over Cloud Relay.".into(),
                 hint: None,
             }));
         }
-        if candidates.is_empty() {
+        if usable.is_empty() {
             return Some(Err(MachineStatus::Attention {
                 error: "This browser isn't paired with it.".into(),
                 hint: Some(PAIR_AGAIN.into()),
             }));
         }
-        let routes: Vec<Route> = candidates.iter().map(|(route, _)| route.clone()).collect();
+        let routes: Vec<Route> = usable.iter().map(|usable| usable.route.clone()).collect();
         let first_index =
             first_route.and_then(|first| routes.iter().position(|route| *route == first));
-        let machine_id = plan.machine_id.clone();
         let executor = cx.background_executor().clone();
         let attempt = agentz_client::routes::connect_first(
             &routes,
             first_index,
-            |index, route| {
-                let token = candidates[index].1.clone();
-                let machine_id = machine_id.clone();
-                let requests = first.requests();
-                let plan = &plan;
-                let route = route.clone();
-                async move {
-                    agentz_client::web::connect(
-                        &route.address,
-                        machine_id.as_deref(),
-                        plan.websocket_hello(&route, token),
-                        VERSION.to_string(),
-                        Some(web_storage::browser_name()),
-                        requests,
-                    )
-                    .await
-                }
-            },
+            |index, _| connect_over(&plan, &usable[index], first.requests()),
             |duration| executor.timer(duration),
         )
         .await;
         for (index, error) in &attempt.failures {
-            let failure = super::routes::RouteFailure {
-                reason: format!("{error:#}"),
-                needs_pairing: error.downcast_ref::<Refused>().is_some(),
-            };
             this.update(cx, |this, cx| {
-                this.note_route(&routes[*index], false, None, Some(failure), cx)
+                this.note_route(&routes[*index], false, None, Some(failure_of(error)), cx)
             })
             .ok()?;
         }
         match attempt.connected {
-            Some((
-                index,
-                WebConnection {
-                    connection,
-                    events,
-                    first_responses,
-                    ..
-                },
-            )) => Some(Ok(Connected {
-                connection,
-                events,
-                // A browser never sees the binary installed there.
-                is_outdated: false,
-                route: routes[index].clone(),
-                install_over: None,
-                first: first.answers(first_responses),
-            })),
+            Some((index, web)) => Some(Ok(connected(web, routes[index].clone(), &first))),
             None => Some(Err(status_after(
                 attempt
                     .error()
@@ -157,34 +110,63 @@ impl Connector {
         }
     }
 
-    /// Measures the round trip of the route in use with a ping. A browser tries no other
-    /// route while connected: it connects only over the routes it's paired at.
+    /// Measures the round trip of the route in use with a ping, and meanwhile tries the
+    /// routes above it this browser can get in at: the first that connects is moved to, as
+    /// the app moves up. With `full` (Check Now), the routes below it are checked too, each
+    /// with a connection and a ping, and left. Over the relay, the account's credential is
+    /// reused while it has a while left (`relay_access.rs`).
     pub(super) fn probe(
         &self,
-        _: &WeakEntity<ServerClient>,
+        this: &WeakEntity<ServerClient>,
         connection: &Connection,
         route: &Route,
-        _: bool,
+        full: bool,
         cx: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
-        let started = web_time::Instant::now();
-        let answer = connection.request(Request::Ping);
-        let timeout = cx.background_executor().timer(PING_TIMEOUT);
-        let route = route.clone();
-        async move {
-            let answered = select_biased! {
-                answer = answer.fuse() => answer.is_ok(),
-                _ = timeout.fuse() => false,
+        let ping = ping_note(connection, route.clone(), cx);
+        let tries = this
+            .update(cx, |this, cx| {
+                (
+                    this.connection_plan().with_relay_access(cx),
+                    this.first_requests(cx),
+                )
+            })
+            .ok();
+        let executor = cx.background_executor().clone();
+        let in_use = route.clone();
+        let tried = async move {
+            let Some((plan, first)) = tries else {
+                return (None, Vec::new());
             };
-            Probe {
-                notes: vec![ProbeNote {
-                    route,
-                    answers: answered,
-                    round_trip: answered.then(|| started.elapsed()),
-                    failure: None,
-                }],
-                moved: None,
+            let usable = usable(&plan);
+            let steps = probe_steps(&usable, &in_use, full);
+            let routes: Vec<Route> = usable.iter().map(|usable| usable.route.clone()).collect();
+            let attempt = agentz_client::routes::move_up(
+                &routes,
+                steps.above,
+                |index, _| connect_over(&plan, &usable[index], first.requests()),
+                |duration| executor.timer(duration),
+            )
+            .await;
+            let mut notes: Vec<ProbeNote> = attempt
+                .failures
+                .iter()
+                .map(|(index, error)| check_note(routes[*index].clone(), Err(failure_of(error))))
+                .collect();
+            for index in steps.checked {
+                let checked = check_route(&plan, &usable[index], &executor).await;
+                notes.push(check_note(routes[index].clone(), checked));
             }
+            let moved = attempt
+                .connected
+                .map(|(index, web)| connected(web, routes[index].clone(), &first));
+            (moved, notes)
+        };
+        async move {
+            let (ping, (moved, more_notes)) = futures::join!(ping, tried);
+            let mut notes = vec![ping];
+            notes.extend(more_notes);
+            Probe { notes, moved }
         }
         .boxed_local()
         .fuse()
@@ -199,6 +181,133 @@ impl Connector {
         _: &mut AsyncApp,
     ) {
         match install_over {}
+    }
+}
+
+/// The routes in `plan` this browser can get in at.
+fn usable(plan: &ConnectionPlan) -> Vec<Usable> {
+    usable_routes(&plan.routes, plan.relay_access.is_some(), |address| {
+        web_storage::token_for(address).map(|token| token.token)
+    })
+}
+
+/// Connects over a route this browser can get in at, asking for `first_requests` as it opens.
+async fn connect_over(
+    plan: &ConnectionPlan,
+    usable: &Usable,
+    first_requests: Vec<Request>,
+) -> Result<WebConnection> {
+    agentz_client::web::connect(
+        &usable.route.address,
+        plan.machine_id.as_deref(),
+        plan.websocket_hello(&usable.route, usable.token.clone()),
+        VERSION.to_string(),
+        Some(web_storage::browser_name()),
+        first_requests,
+    )
+    .await
+}
+
+fn connected(web: WebConnection, route: Route, first: &FirstRequests) -> Connected {
+    let WebConnection {
+        connection,
+        events,
+        first_responses,
+        ..
+    } = web;
+    Connected {
+        connection,
+        events,
+        // A browser never sees the binary installed there.
+        is_outdated: false,
+        route,
+        install_over: None,
+        first: first.answers(first_responses),
+    }
+}
+
+fn failure_of(error: &anyhow::Error) -> RouteFailure {
+    RouteFailure {
+        reason: format!("{error:#}"),
+        needs_pairing: error.downcast_ref::<Refused>().is_some(),
+    }
+}
+
+/// The route in use's round trip, by a ping over it.
+fn ping_note(
+    connection: &Connection,
+    route: Route,
+    cx: &mut AsyncApp,
+) -> impl std::future::Future<Output = ProbeNote> + 'static {
+    let started = web_time::Instant::now();
+    let answer = connection.request(Request::Ping);
+    let timeout = cx.background_executor().timer(PING_TIMEOUT);
+    async move {
+        let answered = select_biased! {
+            answer = answer.fuse() => answer.is_ok(),
+            _ = timeout.fuse() => false,
+        };
+        let checked = if answered {
+            Ok(started.elapsed())
+        } else {
+            Err(RouteFailure {
+                reason: format!(
+                    "didn't answer a ping within {} seconds",
+                    PING_TIMEOUT.as_secs()
+                ),
+                needs_pairing: false,
+            })
+        };
+        check_note(route, checked)
+    }
+}
+
+/// Connects over a route below the one in use and pings it, for its round trip, then leaves.
+async fn check_route(
+    plan: &ConnectionPlan,
+    usable: &Usable,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<std::time::Duration, RouteFailure> {
+    let deadline = usable.route.kind.deadline().unwrap_or(PING_TIMEOUT);
+    let connecting = connect_over(plan, usable, Vec::new());
+    let web = select_biased! {
+        connected = connecting.fuse() => connected.map_err(|error| failure_of(&error))?,
+        _ = executor.timer(deadline).fuse() => {
+            return Err(RouteFailure {
+                reason: format!("didn't answer within {} seconds", deadline.as_secs()),
+                needs_pairing: false,
+            });
+        }
+    };
+    let WebConnection {
+        connection,
+        mut events,
+        ..
+    } = web;
+    let started = web_time::Instant::now();
+    let answer = connection.request(Request::Ping);
+    // Its answer comes in with the events.
+    let draining = async move {
+        while events.next().await.is_some() {}
+        std::future::pending::<()>().await
+    };
+    let answered = select_biased! {
+        answer = answer.fuse() => answer.is_ok(),
+        () = draining.fuse() => false,
+        _ = executor.timer(PING_TIMEOUT).fuse() => false,
+    };
+    let round_trip = started.elapsed();
+    connection.close();
+    if answered {
+        Ok(round_trip)
+    } else {
+        Err(RouteFailure {
+            reason: format!(
+                "didn't answer a ping within {} seconds",
+                PING_TIMEOUT.as_secs()
+            ),
+            needs_pairing: false,
+        })
     }
 }
 
@@ -260,21 +369,13 @@ pub(super) async fn update_to(
 /// A bare connection over the first route this browser gets in at: the relay with the
 /// account's access, or one it holds a token for.
 async fn connect_bare(plan: ConnectionPlan) -> Result<WebBareConnection> {
-    let (route, token) = plan
-        .routes
-        .iter()
-        .filter(|route| route.kind.is_network())
-        .find_map(|route| {
-            if route.kind == RouteKind::Relay {
-                return plan.relay_access.is_some().then_some((route, None));
-            }
-            let token = web_storage::token_for(&route.address)?;
-            Some((route, Some(token.token)))
-        })
+    let Usable { route, token } = usable(&plan)
+        .into_iter()
+        .next()
         .context("this browser isn't paired with it")?;
     agentz_client::web::connect_bare(
         &route.address,
-        plan.websocket_hello(route, token).await?,
+        plan.websocket_hello(&route, token).await?,
         VERSION.to_string(),
         Some(web_storage::browser_name()),
     )

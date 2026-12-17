@@ -443,47 +443,48 @@ fn start_probe(
             .position(|route| *route == in_use)
             .unwrap_or(plan.routes.len());
         let probe_runtime = runtime.clone();
-        let tried = runtime
-            .spawn(async move {
-                let plan = with_token(plan);
-                // Nothing is installed over SSH while probing: it's the lowest route.
-                let (upload_progress, _) = mpsc::unbounded();
-                let attempt = agentz_client::routes::move_up(
-                    &plan.routes,
-                    current,
-                    |_, route| {
-                        connect_route(
-                            plan.clone(),
-                            route.clone(),
-                            http_client.clone(),
-                            upload_progress.clone(),
-                            first.clone(),
-                        )
-                    },
-                    tokio::time::sleep,
-                )
-                .await;
-                let mut notes: Vec<ProbeNote> = attempt
-                    .failures
-                    .iter()
-                    .map(|(index, error)| ProbeNote {
-                        route: plan.routes[*index].clone(),
-                        answers: false,
-                        round_trip: None,
-                        failure: Some(failure_of(error)),
-                    })
-                    .collect();
-                let below = plan.routes.get(current + 1..).unwrap_or_default();
-                for route in below {
-                    if route.kind.is_network() {
-                        notes.push(check_network_route(&probe_runtime, &plan, route).await);
-                    } else if full && route.kind == RouteKind::Ssh {
-                        notes.push(check_ssh_route(route).await);
-                    }
-                }
-                (attempt.connected.map(|(_, connected)| connected), notes)
-            })
+        let trying = runtime.spawn(async move {
+            let plan = with_token(plan);
+            // Nothing is installed over SSH while probing: it's the lowest route.
+            let (upload_progress, _) = mpsc::unbounded();
+            let attempt = agentz_client::routes::move_up(
+                &plan.routes,
+                current,
+                |_, route| {
+                    connect_route(
+                        plan.clone(),
+                        route.clone(),
+                        http_client.clone(),
+                        upload_progress.clone(),
+                        first.clone(),
+                    )
+                },
+                tokio::time::sleep,
+            )
             .await;
+            let mut notes: Vec<ProbeNote> = attempt
+                .failures
+                .iter()
+                .map(|(index, error)| ProbeNote {
+                    route: plan.routes[*index].clone(),
+                    answers: false,
+                    round_trip: None,
+                    failure: Some(failure_of(error)),
+                })
+                .collect();
+            let below = plan.routes.get(current + 1..).unwrap_or_default();
+            for route in below {
+                if route.kind.is_network() {
+                    notes.push(check_network_route(&probe_runtime, &plan, route).await);
+                } else if full && route.kind == RouteKind::Ssh {
+                    notes.push(check_ssh_route(route).await);
+                }
+            }
+            (attempt.connected.map(|(_, connected)| connected), notes)
+        });
+        // A probe started again in its place leaves this one's routes alone.
+        let _abort_when_dropped = AbortOnDrop(trying.abort_handle());
+        let tried = trying.await;
         match tried {
             Ok((moved, more_notes)) => {
                 notes.extend(more_notes);
@@ -497,6 +498,15 @@ fn start_probe(
     }
     .boxed_local()
     .fuse()
+}
+
+/// Stops a task on the runtime once what awaits it is dropped.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Asks a network route who answers there, without connecting; a WebSocket route, which has
