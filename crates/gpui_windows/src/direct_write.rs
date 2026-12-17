@@ -1913,7 +1913,11 @@ fn is_color_glyph(
 const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
 
 fn is_line_separator(character: char) -> bool {
-    matches!(character, '\u{2028}' | '\u{2029}')
+    // DirectWrite starts a new line at each of these, even without wrapping.
+    matches!(
+        character,
+        '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 #[cfg(test)]
@@ -2187,6 +2191,15 @@ mod tests {
     #[test]
     fn unicode_paragraph_separators_preserve_shaped_line_cursor() -> Result<()> {
         check_unicode_separator_cursor('\u{2029}')
+    }
+
+    #[test]
+    fn other_mandatory_breaks_preserve_shaped_line_cursor() -> Result<()> {
+        // DirectWrite also starts a new line at CR, VT, FF and NEL.
+        for separator in ['\r', '\u{b}', '\u{c}', '\u{85}'] {
+            check_unicode_separator_cursor(separator)?;
+        }
+        Ok(())
     }
 
     fn check_unicode_separator_cursor(separator: char) -> Result<()> {
