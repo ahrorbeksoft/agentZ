@@ -8,24 +8,23 @@ use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-    MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
-    RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
-    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
-    SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    AsyncWindowContext, AtlasKey, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds,
+    BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
+    DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
+    EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
+    Hsla, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
+    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
+    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedPath, Path,
+    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render,
+    RenderGlyphParams, RenderImage, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -71,11 +70,13 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod image_atlas;
 mod native_view;
 mod prompts;
 mod scroll_latch;
 
 pub use a11y::A11ySubtreeBuilder;
+use image_atlas::{ImageTileKey, MAX_INACTIVE_IMAGE_ATLAS_BYTES, WindowImageAtlasCache};
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 use scroll_latch::ScrollLatch;
@@ -1071,7 +1072,7 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
-    pub(crate) painted_images: Vec<RenderImageParams>,
+    painted_images: Vec<ImageTileKey>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1295,218 +1296,6 @@ impl Frame {
         }
 
         self.scene.finish();
-    }
-}
-
-const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
-
-struct ResidentImageTile {
-    texture_id: AtlasTextureId,
-    bytes: usize,
-    last_used_frame: u64,
-    evict_when_inactive: bool,
-}
-
-#[derive(Default)]
-struct InactiveTextureGroup {
-    has_active: bool,
-    max_last_used_frame: u64,
-    tile_bytes_sum: usize,
-    inactive_keys: Vec<RenderImageParams>,
-}
-
-struct WindowImageAtlasCache {
-    frame_counter: u64,
-    max_inactive_bytes: usize,
-    resident_tiles: FxHashMap<RenderImageParams, ResidentImageTile>,
-    live_images: FxHashMap<ImageId, std::sync::Weak<RenderImage>>,
-}
-
-impl WindowImageAtlasCache {
-    fn new(max_inactive_bytes: usize) -> Self {
-        Self {
-            frame_counter: 0,
-            max_inactive_bytes,
-            resident_tiles: FxHashMap::default(),
-            live_images: FxHashMap::default(),
-        }
-    }
-
-    fn record_painted(
-        &mut self,
-        data: &Arc<RenderImage>,
-        frame_index: usize,
-        texture_id: AtlasTextureId,
-        bytes: usize,
-    ) {
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
-        };
-        self.live_images
-            .entry(data.id)
-            .or_insert_with(|| Arc::downgrade(data));
-        let frame_count = data.frame_count();
-        let evict_when_inactive =
-            frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
-        self.resident_tiles.insert(
-            params,
-            ResidentImageTile {
-                texture_id,
-                bytes,
-                last_used_frame: self.frame_counter,
-                evict_when_inactive,
-            },
-        );
-    }
-
-    fn request_drop(
-        &mut self,
-        data: &RenderImage,
-        sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
-        next_painted: &[RenderImageParams],
-    ) {
-        for frame_index in 0..data.frame_count() {
-            let params = RenderImageParams {
-                image_id: data.id,
-                frame_index,
-            };
-            if rendered_painted.contains(&params) || next_painted.contains(&params) {
-                if let Some(tile) = self.resident_tiles.get_mut(&params) {
-                    tile.evict_when_inactive = true;
-                }
-            } else {
-                self.resident_tiles.remove(&params);
-                sprite_atlas.remove(&AtlasKey::from(params));
-            }
-        }
-        self.prune_dead_live_images();
-    }
-
-    fn finish_frame(
-        &mut self,
-        sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
-    ) {
-        self.frame_counter = self.frame_counter.wrapping_add(1);
-        if self.resident_tiles.is_empty() {
-            return;
-        }
-        let current_frame = self.frame_counter;
-
-        for params in rendered_painted {
-            if let Some(tile) = self.resident_tiles.get_mut(params) {
-                tile.last_used_frame = current_frame;
-            }
-        }
-
-        let live_images = &self.live_images;
-        let mut has_inactive = false;
-        self.resident_tiles.retain(|params, tile| {
-            if tile.last_used_frame == current_frame {
-                return true;
-            }
-            let image_dropped = live_images
-                .get(&params.image_id)
-                .is_some_and(|weak| weak.strong_count() == 0);
-            if tile.evict_when_inactive || image_dropped {
-                sprite_atlas.remove(&AtlasKey::from(*params));
-                return false;
-            }
-            has_inactive = true;
-            true
-        });
-
-        if has_inactive {
-            let mut texture_groups = FxHashMap::<AtlasTextureId, InactiveTextureGroup>::default();
-            for (params, tile) in &self.resident_tiles {
-                let group = texture_groups.entry(tile.texture_id).or_default();
-                if tile.last_used_frame == current_frame {
-                    group.has_active = true;
-                } else {
-                    group.max_last_used_frame = group.max_last_used_frame.max(tile.last_used_frame);
-                    group.tile_bytes_sum = group.tile_bytes_sum.saturating_add(tile.bytes);
-                    group.inactive_keys.push(*params);
-                }
-            }
-
-            let mut total_inactive_bytes = 0usize;
-            let mut inactive_groups = Vec::new();
-            for (texture_id, group) in texture_groups {
-                if group.inactive_keys.is_empty() {
-                    continue;
-                }
-                let retained_bytes = if group.has_active {
-                    group.tile_bytes_sum
-                } else {
-                    match sprite_atlas.texture_bytes(texture_id) {
-                        0 => group.tile_bytes_sum,
-                        bytes => bytes,
-                    }
-                };
-                total_inactive_bytes = total_inactive_bytes.saturating_add(retained_bytes);
-                inactive_groups.push((
-                    group.max_last_used_frame,
-                    retained_bytes,
-                    group.inactive_keys,
-                ));
-            }
-
-            if total_inactive_bytes > self.max_inactive_bytes {
-                inactive_groups.sort_unstable_by_key(|(last_used_frame, _, _)| *last_used_frame);
-                for (_, retained_bytes, keys) in inactive_groups {
-                    if total_inactive_bytes <= self.max_inactive_bytes {
-                        break;
-                    }
-                    for params in keys {
-                        self.resident_tiles.remove(&params);
-                        sprite_atlas.remove(&AtlasKey::from(params));
-                    }
-                    total_inactive_bytes = total_inactive_bytes.saturating_sub(retained_bytes);
-                }
-            }
-        }
-
-        self.prune_dead_live_images();
-    }
-
-    fn reap_dropped_images(
-        &mut self,
-        sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
-        next_painted: &[RenderImageParams],
-    ) {
-        if !self
-            .live_images
-            .values()
-            .any(|weak| weak.strong_count() == 0)
-        {
-            return;
-        }
-        let live_images = &self.live_images;
-        self.resident_tiles.retain(|params, _| {
-            let image_dropped = live_images
-                .get(&params.image_id)
-                .is_some_and(|weak| weak.strong_count() == 0);
-            if !image_dropped || rendered_painted.contains(params) || next_painted.contains(params)
-            {
-                return true;
-            }
-            sprite_atlas.remove(&AtlasKey::from(*params));
-            false
-        });
-        self.prune_dead_live_images();
-    }
-
-    fn prune_dead_live_images(&mut self) {
-        let resident_tiles = &self.resident_tiles;
-        self.live_images.retain(|image_id, weak| {
-            weak.strong_count() > 0
-                || resident_tiles
-                    .keys()
-                    .any(|params| params.image_id == *image_id)
-        });
     }
 }
 
@@ -4128,6 +3917,29 @@ impl Window {
         ScaledPixels(round_stroke_to_device_pixel(value.0, self.scale_factor()))
     }
 
+    /// Scales `corner_radii` to device pixels. Radii that fit within `size` are clamped to fit
+    /// within `snapped_size`, since rounding the edges can make the painted quad smaller. Larger
+    /// radii are kept, as `paint_quad` allows radii to exceed the bounds.
+    #[inline]
+    fn snap_corner_radii(
+        &self,
+        corner_radii: Corners<Pixels>,
+        size: Size<Pixels>,
+        snapped_size: Size<ScaledPixels>,
+    ) -> Corners<ScaledPixels> {
+        let scale_factor = self.scale_factor();
+        let max = size.width.min(size.height) / 2.;
+        let snapped_max = snapped_size.width.min(snapped_size.height) / 2.;
+        corner_radii.map(|radius| {
+            let scaled = radius.scale(scale_factor);
+            if *radius <= max {
+                scaled.min(snapped_max)
+            } else {
+                scaled
+            }
+        })
+    }
+
     #[inline]
     fn snap_border_widths(&self, edges: Edges<Pixels>) -> Edges<ScaledPixels> {
         edges.map(|e| self.snap_stroke(*e))
@@ -5655,19 +5467,23 @@ impl Window {
     /// Note that the `quad.corner_radii` are allowed to exceed the bounds, creating sharp corners
     /// where the circular arcs meet. This will not display well when combined with dashed borders.
     /// Use `Corners::clamp_radii_for_quad_size` if the radii should fit within the bounds.
+    /// Radii that fit within the bounds also fit within the painted quad after its edges are
+    /// rounded to device pixels.
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
 
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+        let corner_radii =
+            self.snap_corner_radii(quad.corner_radii, quad.bounds.size, snapped_bounds.size);
         let quad = Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
             background: quad.background.opacity(opacity),
             border_color: quad.border_color.opacity(opacity),
-            corner_radii: quad.corner_radii.scale(self.scale_factor()),
+            corner_radii,
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
         };
@@ -6098,44 +5914,40 @@ impl Window {
             return Ok(());
         }
 
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
+        let svg_bounds = data.svg.is_some().then(|| self.snap_bounds(image_bounds));
+        let visible_bounds_snapped = match svg_bounds {
+            Some(svg_bounds) => self.snap_bounds(bounds).intersect(&svg_bounds),
+            None => self.snap_bounds(visible_bounds),
         };
-        let frame_size = data.size(frame_index);
-        let tile_bytes = (frame_size.width.0.max(0) as usize)
-            .saturating_mul(frame_size.height.0.max(0) as usize)
-            .saturating_mul(4);
+        let content_mask = self.snapped_content_mask();
+        if visible_bounds_snapped
+            .intersect(&content_mask.bounds)
+            .is_empty()
+        {
+            return Ok(());
+        }
 
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(AtlasKey::from(params), &mut || {
-                Ok(Some((
-                    frame_size,
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
-
-        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
-            self.sprite_atlas
-                .texture_bytes(tile.texture_id)
-                .max(tile_bytes)
-        } else {
-            tile_bytes
+        let svg_size = svg_bounds.map(|bounds| bounds.size.map(DevicePixels::from));
+        let Some(tile) = self.image_tile_for_paint(&data, frame_index, svg_size)? else {
+            return Ok(());
         };
-
-        self.next_frame.painted_images.push(params);
-        self.image_atlas_cache
-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
-
-        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
         let sub_tile = if visible_bounds == image_bounds {
             tile
+        } else if let Some(svg_bounds) = svg_bounds
+            && tile.bounds.size == svg_bounds.size.map(DevicePixels::from)
+        {
+            // Crop at the device-pixel edges the sprite is drawn at, so the raster stays
+            // texel for texel instead of stretching by a pixel.
+            let offset =
+                (visible_bounds_snapped.origin - svg_bounds.origin).map(DevicePixels::from);
+            AtlasTile {
+                bounds: Bounds {
+                    origin: tile.bounds.origin + offset,
+                    size: visible_bounds_snapped.size.map(DevicePixels::from),
+                },
+                ..tile
+            }
         } else {
             let x_offset_ratio =
                 (visible_bounds.origin.x - image_bounds.origin.x) / image_bounds.size.width;
@@ -6157,10 +5969,10 @@ impl Window {
             let max_x = tile_origin_x + tile_width;
             let max_y = tile_origin_y + tile_height;
 
-            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x);
-            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y);
-            let clamped_width = sub_width.min(max_x - clamped_origin_x).max(0);
-            let clamped_height = sub_height.min(max_y - clamped_origin_y).max(0);
+            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x - 1);
+            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y - 1);
+            let clamped_width = sub_width.clamp(1, max_x - clamped_origin_x);
+            let clamped_height = sub_height.clamp(1, max_y - clamped_origin_y);
 
             AtlasTile {
                 bounds: Bounds {
@@ -6174,10 +5986,9 @@ impl Window {
             }
         };
 
-        let content_mask = self.snapped_content_mask();
         let corner_radii = corner_radii
-            .clamp_radii_for_quad_size(visible_bounds.size)
-            .scale(self.scale_factor());
+            .scale(self.scale_factor())
+            .clamp_radii_for_quad_size(visible_bounds_snapped.size);
         let opacity = self.element_opacity();
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
@@ -6214,61 +6025,6 @@ impl Window {
             content_mask,
             image_buffer,
         });
-    }
-
-    /// Removes an image from the sprite atlas.
-    pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.image_atlas_cache.request_drop(
-            &data,
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-            &self.next_frame.painted_images,
-        );
-
-        Ok(())
-    }
-
-    pub(crate) fn reap_dropped_images(&mut self) {
-        self.image_atlas_cache.reap_dropped_images(
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-            &self.next_frame.painted_images,
-        );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_max_inactive_image_atlas_bytes(&mut self, max_bytes: usize) {
-        self.image_atlas_cache.max_inactive_bytes = max_bytes;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_atlas_key(&self, key: &AtlasKey) -> bool {
-        self.sprite_atlas.contains(key)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[expect(missing_docs)]
-    pub fn has_image_frame_atlas_entry(&self, image_id: ImageId, frame_index: usize) -> bool {
-        self.sprite_atlas
-            .contains(&AtlasKey::from(RenderImageParams {
-                image_id,
-                frame_index,
-            }))
-    }
-
-    /// Returns whether every frame of an image is present in the sprite atlas.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
-        data.frame_count() > 0
-            && (0..data.frame_count()).all(|frame_index| {
-                self.sprite_atlas.contains(
-                    &RenderImageParams {
-                        image_id: data.id,
-                        frame_index,
-                    }
-                    .into(),
-                )
-            })
     }
 
     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which
@@ -9131,29 +8887,23 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
 #[cfg(test)]
 mod tests {
     use std::{
-        borrow::Cow,
         cell::{Cell, RefCell},
         path::PathBuf,
         rc::Rc,
-        sync::Arc,
         time::Duration,
     };
 
-    use smallvec::SmallVec;
-
     use crate::executor::TaskExt as _;
     use crate::{
-        AnyWindowHandle, AppContext as _, AtlasKey, BackGestureEvent, BackGesturePhase, Bounds,
-        ContentMask, Context, Corners, CursorStyle, DevicePixels, DispatchPhase, DragMoveEvent,
-        Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
-        FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
-        KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
-        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
-        prelude::FluentBuilder as _, px, size,
+        AnyWindowHandle, AppContext as _, BackGestureEvent, BackGesturePhase, Bounds, ContentMask,
+        Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, Empty, ExternalDragPayload,
+        ExternalPaths, FileDragPaths, FileDropEvent, FocusHandle, InputEvent as _,
+        InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, LongPressEvent, MouseButton,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Point,
+        Render, RequestFrameOptions, ScaledPixels, StatefulInteractiveElement as _, Styled,
+        TestAppContext, ThermalState, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline,
+        UnderlineStyle, Window, WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla,
+        point, px, size,
     };
 
     #[gpui::test]
@@ -11661,7 +11411,63 @@ mod tests {
         });
     }
 
-    struct PaintTestView(Rc<dyn Fn(&mut Window)>);
+    #[gpui::test]
+    fn test_clamped_quad_radii_fit_snapped_bounds(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            window.next_frame.scene.clear();
+            for (offset, size) in [
+                (px(0.), size(px(17.), px(17.))),
+                (px(0.3), size(px(17.), px(17.))),
+                (px(0.1), size(px(9.3), px(9.3))),
+                (px(0.6), size(px(13.), px(13.))),
+                (px(0.2), size(px(17.3), px(40.))),
+                (px(0.45), size(px(40.), px(11.1))),
+            ] {
+                let bounds = Bounds::new(point(offset, offset), size);
+                let corner_radii = Corners::all(px(100.)).clamp_radii_for_quad_size(bounds.size);
+                window.paint_quad(crate::fill(bounds, crate::red()).corner_radii(corner_radii));
+                window.paint_quad(
+                    crate::outline(bounds, crate::blue(), Default::default())
+                        .corner_radii(corner_radii),
+                );
+            }
+            let quads = &window.next_frame.scene.quads;
+            assert!(!quads.is_empty());
+            for quad in quads {
+                assert_eq!(
+                    quad.corner_radii,
+                    quad.corner_radii
+                        .clamp_radii_for_quad_size(quad.bounds.size),
+                    "scale={}, bounds={:?}",
+                    window.scale_factor(),
+                    quad.bounds,
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn test_unclamped_quad_radii_are_kept(cx: &mut TestAppContext) {
+        test_paint_at_scales(cx, |window| {
+            window.next_frame.scene.clear();
+            let bounds = Bounds::new(point(px(0.3), px(0.3)), size(px(17.), px(17.)));
+            window.paint_quad(crate::fill(bounds, crate::red()).corner_radii(px(12.)));
+            let expected = Corners::all(px(12.)).scale(window.scale_factor());
+            let rounded = window
+                .next_frame
+                .scene
+                .quads
+                .iter()
+                .filter(|quad| quad.corner_radii != Corners::default())
+                .collect::<Vec<_>>();
+            assert!(!rounded.is_empty());
+            for quad in rounded {
+                assert_eq!(quad.corner_radii, expected);
+            }
+        });
+    }
+
+    pub(super) struct PaintTestView(pub(super) Rc<dyn Fn(&mut Window)>);
 
     impl Render for PaintTestView {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -12289,102 +12095,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_large_animated_image_evicts_inactive_frames(cx: &mut TestAppContext) {
-        let animation = make_test_render_image(3, 16, 16);
-        let animation_id = animation.id;
-        let active_frame = Rc::new(Cell::new(0usize));
-
-        let (view, cx) = cx.add_window_view(|window, _| {
-            window.set_max_inactive_image_atlas_bytes(2048);
-            AtlasTestView {
-                image: Some(animation.clone()),
-                frame_index: active_frame.clone(),
-                cached_child: None,
-            }
-        });
-
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 0)));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 1)));
-
-        active_frame.set(1);
-        view.update(cx, |_, cx| cx.notify());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 0)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 1)));
-
-        active_frame.set(2);
-        view.update(cx, |_, cx| cx.notify());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 0)));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 1)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 2)));
-    }
-
-    #[gpui::test]
-    fn test_small_animated_image_retains_frames_within_budget(cx: &mut TestAppContext) {
-        let animation = make_test_render_image(3, 4, 4);
-        let animation_id = animation.id;
-        let active_frame = Rc::new(Cell::new(0usize));
-
-        let (view, cx) = cx.add_window_view(|window, _| {
-            window.set_max_inactive_image_atlas_bytes(4096);
-            AtlasTestView {
-                image: Some(animation.clone()),
-                frame_index: active_frame.clone(),
-                cached_child: None,
-            }
-        });
-
-        for frame_index in 0..3 {
-            active_frame.set(frame_index);
-            view.update(cx, |_, cx| cx.notify());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        }
-
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 0)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 1)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(animation_id, 2)));
-    }
-
-    #[gpui::test]
-    fn test_inactive_static_images_evict_lru_above_budget(cx: &mut TestAppContext) {
-        let image_a = make_test_render_image(1, 16, 16);
-        let image_b = make_test_render_image(1, 16, 16);
-        let image_c = make_test_render_image(1, 16, 16);
-        let frame_index = Rc::new(Cell::new(0usize));
-
-        let (view, cx) = cx.add_window_view(|window, _| {
-            window.set_max_inactive_image_atlas_bytes(1024);
-            AtlasTestView {
-                image: Some(image_a.clone()),
-                frame_index: frame_index.clone(),
-                cached_child: None,
-            }
-        });
-
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_a.id, 0)));
-
-        view.update(cx, |view, cx| {
-            view.image = Some(image_b.clone());
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_a.id, 0)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_b.id, 0)));
-
-        view.update(cx, |view, cx| {
-            view.image = Some(image_c.clone());
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_a.id, 0)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_b.id, 0)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_c.id, 0)));
-    }
-
-    #[gpui::test]
     fn cached_view_preserves_window_control_hitboxes(cx: &mut TestAppContext) {
         use crate::{StyleRefinement, WindowControlArea};
 
@@ -12451,318 +12161,6 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn test_dropping_last_render_image_arc_reaps_atlas_entry(cx: &mut TestAppContext) {
-        let image = make_test_render_image(1, 8, 8);
-        let image_id = image.id;
-        let frame_index = Rc::new(Cell::new(0usize));
-
-        let (view, cx) = cx.add_window_view(|_, _| AtlasTestView {
-            image: Some(image.clone()),
-            frame_index: frame_index.clone(),
-            cached_child: None,
-        });
-
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        view.update(cx, |view, cx| {
-            view.image = None;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        drop(image);
-        cx.update(|_, _| {});
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-    }
-
-    #[gpui::test]
-    fn test_app_drop_image_with_none_reaches_current_window_and_respects_cached_paint(
-        cx: &mut TestAppContext,
-    ) {
-        let image = make_test_render_image(1, 8, 8);
-        let image_id = image.id;
-        let frame_index = Rc::new(Cell::new(0usize));
-        let child_render_count = Rc::new(Cell::new(0usize));
-
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let cached_child = cx.new(|_| CachedImageChild {
-                image: Some(image.clone()),
-                render_count: child_render_count.clone(),
-            });
-            AtlasTestView {
-                image: None,
-                frame_index: frame_index.clone(),
-                cached_child: Some(cached_child),
-            }
-        });
-
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(child_render_count.get(), 1);
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        cx.update(|_, cx| cx.drop_image(image.clone(), None));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        view.update(cx, |_, cx| cx.notify());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(child_render_count.get(), 1);
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        view.update(cx, |view, cx| {
-            view.cached_child = None;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-        drop(image);
-    }
-
-    #[gpui::test]
-    fn test_scale_factor_change_evicts_stale_glyphs_and_svgs(cx: &mut TestAppContext) {
-        let image = make_test_render_image(1, 8, 8);
-        let image_id = image.id;
-        let frame_index = Rc::new(Cell::new(0usize));
-
-        let (_view, cx) = cx.add_window_view(|_, _| AtlasTestView {
-            image: Some(image.clone()),
-            frame_index: frame_index.clone(),
-            cached_child: None,
-        });
-
-        let initial_scale = cx.update(|window, _| window.scale_factor());
-        let stale_glyph = AtlasKey::Glyph(RenderGlyphParams {
-            font_id: FontId(0),
-            glyph_id: GlyphId(1),
-            font_size: px(14.),
-            subpixel_variant: Point::default(),
-            scale_factor: initial_scale,
-            is_emoji: false,
-            subpixel_rendering: false,
-            dilation: 0,
-        });
-        let stale_svg = AtlasKey::Svg(RenderSvgParams {
-            path: SharedString::from("icons/test.svg"),
-            size: size(DevicePixels(32), DevicePixels(32)),
-        });
-
-        cx.update(|window, cx| {
-            window
-                .sprite_atlas
-                .get_or_insert_with(stale_glyph.clone(), &mut || {
-                    Ok(Some((
-                        size(DevicePixels(8), DevicePixels(8)),
-                        Cow::Owned(vec![255; 64]),
-                    )))
-                })
-                .unwrap();
-            window
-                .sprite_atlas
-                .get_or_insert_with(stale_svg.clone(), &mut || {
-                    Ok(Some((
-                        size(DevicePixels(32), DevicePixels(32)),
-                        Cow::Owned(vec![255; 32 * 32]),
-                    )))
-                })
-                .unwrap();
-            window.draw(cx).clear(cx);
-        });
-
-        assert!(cx.update(|window, _| window.has_atlas_key(&stale_glyph)));
-        assert!(cx.update(|window, _| window.has_atlas_key(&stale_svg)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-
-        cx.update(|window, cx| {
-            window.set_scale_factor(initial_scale + 1.0);
-            window.draw(cx).clear(cx);
-        });
-
-        assert!(!cx.update(|window, _| window.has_atlas_key(&stale_glyph)));
-        assert!(!cx.update(|window, _| window.has_atlas_key(&stale_svg)));
-        assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
-    }
-
-    #[test]
-    fn test_inactive_budget_accounts_for_retained_texture_bytes() {
-        const TEXTURE_BYTES: usize = 4 * 1024 * 1024;
-        let atlas = FixedTextureBytesAtlas::new(TEXTURE_BYTES);
-        let mut cache = super::WindowImageAtlasCache::new(TEXTURE_BYTES);
-
-        let image_a = make_test_render_image(1, 8, 8);
-        let image_b = make_test_render_image(1, 8, 8);
-        let params_a = crate::RenderImageParams {
-            image_id: image_a.id,
-            frame_index: 0,
-        };
-        let params_b = crate::RenderImageParams {
-            image_id: image_b.id,
-            frame_index: 0,
-        };
-
-        let tile_a = atlas
-            .insert_image_on_texture(params_a, 0)
-            .expect("tile a inserted");
-        cache.record_painted(&image_a, 0, tile_a.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_a]);
-
-        let tile_b = atlas
-            .insert_image_on_texture(params_b, 1)
-            .expect("tile b inserted");
-        cache.record_painted(&image_b, 0, tile_b.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_b]);
-
-        assert!(atlas.contains(&AtlasKey::from(params_a)));
-        assert!(atlas.contains(&AtlasKey::from(params_b)));
-
-        cache.finish_frame(&atlas, &[]);
-
-        assert!(!atlas.contains(&AtlasKey::from(params_a)));
-        assert!(atlas.contains(&AtlasKey::from(params_b)));
-    }
-
-    struct FixedTextureBytesAtlas {
-        texture_bytes: usize,
-        keys: parking_lot::Mutex<super::FxHashMap<AtlasKey, crate::AtlasTile>>,
-    }
-
-    impl FixedTextureBytesAtlas {
-        fn new(texture_bytes: usize) -> Self {
-            Self {
-                texture_bytes,
-                keys: parking_lot::Mutex::new(super::FxHashMap::default()),
-            }
-        }
-
-        fn insert_image_on_texture(
-            &self,
-            params: crate::RenderImageParams,
-            texture_index: u32,
-        ) -> Option<crate::AtlasTile> {
-            let tile = crate::AtlasTile {
-                texture_id: crate::AtlasTextureId {
-                    index: texture_index,
-                    kind: crate::AtlasTextureKind::Polychrome,
-                },
-                tile_id: crate::TileId(texture_index + 1),
-                padding: 0,
-                bounds: Bounds {
-                    origin: Point::default(),
-                    size: size(DevicePixels(8), DevicePixels(8)),
-                },
-            };
-            self.keys.lock().insert(AtlasKey::from(params), tile);
-            Some(tile)
-        }
-    }
-
-    impl crate::PlatformAtlas for FixedTextureBytesAtlas {
-        fn get_or_insert_with<'a>(
-            &self,
-            key: AtlasKey,
-            _build: &mut dyn FnMut() -> anyhow::Result<
-                Option<(crate::Size<DevicePixels>, Cow<'a, [u8]>)>,
-            >,
-        ) -> anyhow::Result<Option<crate::AtlasTile>> {
-            Ok(self.keys.lock().get(&key).copied())
-        }
-
-        fn remove(&self, key: &AtlasKey) {
-            self.keys.lock().remove(key);
-        }
-
-        fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
-            self.keys.lock().retain(|key, _| !predicate(key));
-        }
-
-        fn texture_bytes(&self, texture_id: crate::AtlasTextureId) -> usize {
-            let has_tile = self
-                .keys
-                .lock()
-                .values()
-                .any(|tile| tile.texture_id == texture_id);
-            if has_tile { self.texture_bytes } else { 0 }
-        }
-
-        fn take_glyphs_invalidated(&self) -> bool {
-            false
-        }
-
-        fn contains(&self, key: &AtlasKey) -> bool {
-            self.keys.lock().contains_key(key)
-        }
-    }
-
-    struct AtlasTestView {
-        image: Option<Arc<RenderImage>>,
-        frame_index: Rc<Cell<usize>>,
-        cached_child: Option<Entity<CachedImageChild>>,
-    }
-
-    impl Render for AtlasTestView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            let image = self.image.clone();
-            let frame_index = self.frame_index.get();
-            div()
-                .size(px(64.))
-                .when_some(image, |element, image| {
-                    element.child(
-                        crate::canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                window
-                                    .paint_image(
-                                        bounds,
-                                        bounds,
-                                        Corners::default(),
-                                        image,
-                                        frame_index,
-                                        false,
-                                    )
-                                    .unwrap();
-                            },
-                        )
-                        .size(px(64.)),
-                    )
-                })
-                .when_some(self.cached_child.clone(), |element, child| {
-                    element.child(child.cached(crate::StyleRefinement::default().size(px(32.))))
-                })
-        }
-    }
-
-    struct CachedImageChild {
-        image: Option<Arc<RenderImage>>,
-        render_count: Rc<Cell<usize>>,
-    }
-
-    impl Render for CachedImageChild {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            self.render_count.set(self.render_count.get() + 1);
-            let image = self.image.clone();
-            div().size(px(32.)).when_some(image, |element, image| {
-                element.child(
-                    crate::canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            window
-                                .paint_image(bounds, bounds, Corners::default(), image, 0, false)
-                                .unwrap();
-                        },
-                    )
-                    .size(px(32.)),
-                )
-            })
-        }
-    }
-
-    fn make_test_render_image(frame_count: usize, width: u32, height: u32) -> Arc<RenderImage> {
-        let frames = (0..frame_count)
-            .map(|_| image::Frame::new(image::RgbaImage::new(width, height)))
-            .collect::<SmallVec<[image::Frame; 1]>>();
-        Arc::new(RenderImage::new(frames))
-    }
 }
 
 #[cfg(all(test, any(feature = "inspector", debug_assertions)))]
