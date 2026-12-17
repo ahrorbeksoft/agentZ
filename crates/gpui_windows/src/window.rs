@@ -634,22 +634,24 @@ impl Drop for WindowsWindow {
         self.inner.state.callbacks.visibility_change.take();
         self.inner.dialog_owner.close();
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_HIDE).ok().log_err() };
-        // clone this `Rc` to prevent early release of the pointer
         let this = self.inner.clone();
-        self.inner
-            .executor
-            .spawn(async move {
-                this.dialog_owner.when_idle().await;
-                if this.destroyed.get() {
-                    return;
-                }
-                let handle = this.hwnd;
-                unsafe {
-                    RevokeDragDrop(handle).log_err();
-                    DestroyWindow(handle).log_err();
-                }
-            })
-            .detach();
+        let destruction = self.inner.executor.spawn(async move {
+            this.dialog_owner.when_idle().await;
+            if this.destroyed.get() {
+                return;
+            }
+            // SAFETY: the owner thread still has a live HWND and no dialog is using it.
+            unsafe {
+                RevokeDragDrop(this.hwnd).log_err();
+                DestroyWindow(this.hwnd).log_err();
+            }
+        });
+        // Quitting waits for it, so the window isn't left alive past the app.
+        if let Some(platform) = self.inner.platform.upgrade() {
+            platform.track_window_destruction(destruction);
+        } else {
+            destruction.detach();
+        }
     }
 }
 
