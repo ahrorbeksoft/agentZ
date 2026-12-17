@@ -234,7 +234,8 @@ fn command_output(view: &ThreadView) -> (usize, String) {
 
 /// A long command streams into a call a client opened the thread on cut short: it's sent its
 /// row's sliding end, not the output; opened midway, the call comes whole, and what streams
-/// after goes onto it, so it ends as the thread has it.
+/// after goes onto it, so it ends as the thread has it. The command waits at its gates, so
+/// it's still running when the thread and the call are opened however slow the test is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_command_streams_into_a_call_held_cut_short() {
     let Some(server) = TestServer::start() else {
@@ -248,7 +249,7 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
     client
         .ok(Request::Prompt {
             connection,
-            prompt: PromptPart::text("command-stream 1500"),
+            prompt: PromptPart::text("command-stream 1500 gated"),
             message_id: None,
         })
         .await;
@@ -270,9 +271,15 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
     other.events.clear();
     let shown = |other: &TestClient| command_output(other.thread(connection)).1;
     let opened_on = shown(&other);
+    let gate = |name: &str| {
+        std::fs::write(server.project_dir.path().join(name), "").expect("the gate opens");
+    };
+    // Streams until the command's second gate, half its output.
+    gate("stream-gate-1");
     other
-        .wait_until(|other| shown(other) != opened_on && other.events.len() > 5)
+        .wait_until(|other| shown(other).contains("test case_749_9 ... ok"))
         .await;
+    assert_ne!(shown(&other), opened_on);
     let preview_bytes = frame_count_bytes(&other.events, connection);
     let preview_events = other.events.len();
     assert!(
@@ -298,6 +305,7 @@ async fn a_long_command_streams_into_a_call_held_cut_short() {
         &calls,
     );
     assert!(shown(&other).len() > 16 * 1024, "whole once opened");
+    gate("stream-gate-2");
     other
         .wait_until(|other| !other.thread(connection).is_working())
         .await;

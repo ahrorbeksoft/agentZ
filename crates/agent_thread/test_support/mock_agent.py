@@ -45,7 +45,9 @@ A prompt of "command-stream [chunks]" runs a command whose output streams in tha
 (200 by default), ten lines each, as Claude Agent streams a command's
 (`_meta.terminal_output`), then streams a reply as long, a line a chunk, at 2 ms a chunk, and
 ends the turn ("command-stream [chunks] permission" asks for permission in place of ending
-it). A prompt of "slow" streams
+it; with "gated", the command stops at a tenth of its chunks until a `stream-gate-1` file is in
+the session's folder, and halfway until a `stream-gate-2` is, so a test can act on it while
+it's surely running). A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
 word at a time, 500 ms apart, then replies. "stream <chunks> [ms] [tools]" streams a long
 reply as an agent does, a few words a chunk, ms apart (20 by default), with that many file
@@ -1030,8 +1032,13 @@ def command_stream(request_id, session_id, words):
     update(session_id, {"sessionUpdate": "tool_call", **call, "title": "cargo test",
                         "kind": "execute", "status": "in_progress",
                         "rawInput": {"command": "cargo test"}})
+    gates = {chunks // 10: "stream-gate-1", chunks // 2: "stream-gate-2"} if "gated" in words else {}
     started = time.monotonic()
     for chunk in range(chunks):
+        if chunk in gates:
+            wait_for_file(os.path.join(session_cwd, gates[chunk]))
+            # On at the same pace from here.
+            started = time.monotonic() - chunk * 0.002
         data = "".join(f"test case_{chunk}_{line} ... ok\n" for line in range(10))
         update(session_id, {"sessionUpdate": "tool_call_update", **call,
                             "_meta": {"terminal_output": {"terminal_id": "stream-1",
@@ -1057,6 +1064,13 @@ def command_stream(request_id, session_id, words):
                              {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
         return
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+
+
+def wait_for_file(path, limit=60):
+    """Waits until `path` exists, or for `limit` seconds."""
+    deadline = time.monotonic() + limit
+    while not os.path.exists(path) and time.monotonic() < deadline:
+        time.sleep(0.02)
 
 
 def keep_pace(started, steps, seconds):
