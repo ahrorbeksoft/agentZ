@@ -162,7 +162,7 @@ impl UserAccountStore {
             }
             .await;
             this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, cx);
+                this.finish_sync(&session.session_token, outcome, None, cx);
             })
             .ok();
         })

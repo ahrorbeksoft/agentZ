@@ -27,6 +27,7 @@ use super::vault::{
 };
 
 mod browser;
+mod finish;
 #[cfg(test)]
 pub(crate) use browser::sign_out_confirmation;
 pub(crate) use browser::sign_out_or_confirm;
@@ -111,6 +112,8 @@ pub(crate) struct UserAccountStore {
     known_machine_keys: HashSet<String>,
     /// True while applying a pulled vault to `AppSettingsStore` so the observer doesn't echo push.
     applying_remote: bool,
+    /// Counts the settings' changes made here, so a sync that ends after one doesn't undo it.
+    local_edits: u64,
     pending_push: Option<Task<()>>,
     _poll_task: Task<()>,
     #[cfg(target_family = "wasm")]
@@ -198,6 +201,7 @@ impl UserAccountStore {
             loading_sessions: false,
             known_machine_keys,
             applying_remote: false,
+            local_edits: 0,
             pending_push: None,
             _poll_task: poll_task,
             #[cfg(target_family = "wasm")]
@@ -326,6 +330,9 @@ impl UserAccountStore {
             }
         }
         self.known_machine_keys = current_keys;
+        if !self.applying_remote {
+            self.local_edits += 1;
+        }
 
         if self.applying_remote
             || pruned_self_only
@@ -540,7 +547,7 @@ impl UserAccountStore {
             }
             FirstSyncChoice::Merge => {
                 let local = self.capture_current_vault(cx);
-                let merged = merge_vaults(&local, &pending.remote_vault);
+                let merged = merge_vaults(&local, &pending.remote_vault, None);
                 self.apply_remote_vault(&merged, cx);
                 self.last_remote_vault = Some(merged);
                 if let Some(session) = &mut self.session {
@@ -753,6 +760,7 @@ impl UserAccountStore {
         };
         let api = self.api.clone();
         let snapshot = self.capture_current_vault(cx);
+        let base = self.last_remote_vault.clone();
         cx.spawn(async move |this, cx| {
             let prelogin = api.prelogin(&session.username).await?;
             let current_keys = derive_keys(
@@ -779,7 +787,7 @@ impl UserAccountStore {
                 }
             };
             let merged = match decrypt_remote_vault(&current_keys.vault_key, &remote).await? {
-                Some(remote_vault) => merge_vaults(&snapshot, &remote_vault),
+                Some(remote_vault) => merge_vaults(&snapshot, &remote_vault, base.as_ref()),
                 None => snapshot,
             };
             let plaintext = serde_json::to_vec(&merged)?;
@@ -850,6 +858,7 @@ impl UserAccountStore {
         let api = self.api.clone();
         let has_cached_remote = self.last_remote_vault.is_some();
         let local_snapshot = self.capture_current_vault(cx);
+        let (base, edits) = (self.last_remote_vault.clone(), self.local_edits);
 
         cx.spawn(async move |this, cx| {
             let outcome: Result<(u64, i64, Option<VaultPayload>)> = async {
@@ -869,7 +878,8 @@ impl UserAccountStore {
                             let remote_vault = decrypt_remote_vault(&vault_key, &latest)
                                 .await?
                                 .unwrap_or_default();
-                            let merged = merge_vaults(&local_snapshot, &remote_vault);
+                            let merged =
+                                merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
                             let (rev, at) = push_merged_vault(
                                 &api,
                                 &session.session_token,
@@ -885,7 +895,7 @@ impl UserAccountStore {
                     let remote_vault = decrypt_remote_vault(&vault_key, &remote)
                         .await?
                         .unwrap_or_default();
-                    let merged = merge_vaults(&local_snapshot, &remote_vault);
+                    let merged = merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
                     if merged != remote_vault {
                         let (rev, at) = push_merged_vault(
                             &api,
@@ -923,7 +933,7 @@ impl UserAccountStore {
             .await;
 
             let _ = this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, cx);
+                this.finish_sync(&session.session_token, outcome, Some(edits), cx);
             });
         })
         .detach();
@@ -949,13 +959,16 @@ impl UserAccountStore {
         let api = self.api.clone();
         let needs_remote_hydration = self.last_remote_vault.is_none() && session.last_revision > 0;
         let local_snapshot = self.capture_current_vault(cx);
+        let (base, edits) = (self.last_remote_vault.clone(), self.local_edits);
 
         cx.spawn(async move |this, cx| {
             let outcome: Result<(u64, i64, Option<VaultPayload>)> = async {
                 let (expected_revision, to_push) = if needs_remote_hydration {
                     let remote = api.get_vault(&session.session_token).await?;
                     let payload = match decrypt_remote_vault(&vault_key, &remote).await? {
-                        Some(remote_vault) => merge_vaults(&local_snapshot, &remote_vault),
+                        Some(remote_vault) => {
+                            merge_vaults(&local_snapshot, &remote_vault, base.as_ref())
+                        }
                         None => local_snapshot.clone(),
                     };
                     (remote.revision, payload)
@@ -981,7 +994,7 @@ impl UserAccountStore {
                         let remote_vault = decrypt_remote_vault(&vault_key, &latest)
                             .await?
                             .unwrap_or_default();
-                        let merged = merge_vaults(&local_snapshot, &remote_vault);
+                        let merged = merge_vaults(&local_snapshot, &remote_vault, base.as_ref());
                         let (rev, at) = push_merged_vault(
                             &api,
                             &session.session_token,
@@ -997,48 +1010,10 @@ impl UserAccountStore {
             .await;
 
             let _ = this.update(cx, |this, cx| {
-                this.finish_sync(&session.session_token, outcome, cx);
+                this.finish_sync(&session.session_token, outcome, Some(edits), cx);
             });
         })
         .detach();
-    }
-
-    fn finish_sync(
-        &mut self,
-        token: &str,
-        outcome: Result<(u64, i64, Option<VaultPayload>)>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.session_token == token)
-        {
-            return;
-        }
-        match outcome {
-            Ok((revision, updated_at, maybe_vault)) => {
-                if let Some(vault) = maybe_vault {
-                    self.apply_remote_vault(&vault, cx);
-                    self.last_remote_vault = Some(vault);
-                }
-                if let Some(session) = &mut self.session {
-                    session.last_revision = revision;
-                    session.last_synced_at = Some(updated_at);
-                }
-                self.persist_session();
-                self.status = SyncStatus::Synced { at: updated_at };
-            }
-            Err(error) if is_unauthorized(&error) => {
-                self.handle_session_expired(token, format!("{error:#}"), cx);
-                return;
-            }
-            Err(error) => {
-                let msg = format!("{error:#}");
-                self.status = SyncStatus::Error(msg);
-            }
-        }
-        cx.notify();
     }
 
     fn capture_current_vault(&self, cx: &App) -> VaultPayload {

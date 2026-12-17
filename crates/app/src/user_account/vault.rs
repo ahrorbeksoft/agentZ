@@ -476,10 +476,21 @@ pub(crate) fn capture_local_vault(
 
 /// Merges a local vault with a remote vault section-by-section so concurrent edits across
 /// devices don't clobber each other (`design/user-account`, topic 5 B).
-pub(crate) fn merge_vaults(local: &VaultPayload, remote: &VaultPayload) -> VaultPayload {
+/// `local` merged with `remote`. `base` is the vault this device last had from the account:
+/// a machine's route settings changed here since (a route switched on or off, held,
+/// reordered) are kept over the account's, and with no base known, this device's win.
+pub(crate) fn merge_vaults(
+    local: &VaultPayload,
+    remote: &VaultPayload,
+    base: Option<&VaultPayload>,
+) -> VaultPayload {
+    let mut machines = merge_machines(local.machines.as_ref(), remote.machines.as_ref());
+    if let (Some(merged), Some(local)) = (&mut machines, &local.machines) {
+        keep_route_edits(merged, local, base.and_then(|base| base.machines.as_ref()));
+    }
     VaultPayload {
         version: VAULT_VERSION,
-        machines: merge_machines(local.machines.as_ref(), remote.machines.as_ref()),
+        machines,
         preferences: newest_by(
             local.preferences.as_ref(),
             remote.preferences.as_ref(),
@@ -495,6 +506,52 @@ pub(crate) fn merge_vaults(local: &VaultPayload, remote: &VaultPayload) -> Vault
             remote.agent_defaults.as_ref(),
             |d| d.updated_at,
         ),
+    }
+}
+
+/// A machine's route settings, as the user sets them in its routes.
+fn route_settings(
+    profile: &MachineProfile,
+) -> (
+    &Option<Vec<agentz_client::routes::RouteKind>>,
+    &Option<crate::app_settings::SavedRoute>,
+    &Vec<crate::app_settings::SavedRoute>,
+) {
+    (
+        &profile.route_order,
+        &profile.pinned_route,
+        &profile.routes_off,
+    )
+}
+
+/// Gives each merged machine this device's route settings where they changed here since
+/// `base`: the merge keeps the account's otherwise, which undid a switch flipped here.
+fn keep_route_edits(
+    merged: &mut SyncedMachines,
+    local: &SyncedMachines,
+    base: Option<&SyncedMachines>,
+) {
+    for profile in &mut merged.profiles {
+        let key = machine_sync_key(profile);
+        let Some(local) = local
+            .profiles
+            .iter()
+            .find(|local| machine_sync_key(local) == key)
+        else {
+            continue;
+        };
+        let before = base.and_then(|base| {
+            base.profiles
+                .iter()
+                .find(|before| machine_sync_key(before) == key)
+        });
+        let edited_here =
+            before.is_none_or(|before| route_settings(before) != route_settings(local));
+        if edited_here {
+            profile.route_order = local.route_order.clone();
+            profile.pinned_route = local.pinned_route.clone();
+            profile.routes_off = local.routes_off.clone();
+        }
     }
 }
 

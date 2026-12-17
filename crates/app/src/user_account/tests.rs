@@ -137,7 +137,7 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
         agent_defaults: None,
     };
 
-    let merged = merge_vaults(&local, &remote);
+    let merged = merge_vaults(&local, &remote, None);
     let machines = merged.machines.as_ref().unwrap();
     let labels: Vec<&str> = machines.profiles.iter().map(|m| m.label.as_str()).collect();
     assert!(labels.contains(&"devbox1"));
@@ -240,6 +240,7 @@ fn the_newest_token_for_a_machine_wins() {
     let merged = merge_vaults(
         &vault_with(desktop("old", 0)),
         &vault_with(desktop("new", 200)),
+        None,
     );
     assert_eq!(
         merged.machines.expect("machines").desktop_tokens[machine].token,
@@ -248,11 +249,58 @@ fn the_newest_token_for_a_machine_wins() {
     let merged = merge_vaults(
         &vault_with(desktop("new", 200)),
         &vault_with(desktop("old", 0)),
+        None,
     );
     assert_eq!(
         merged.machines.expect("machines").desktop_tokens[machine].token,
         "new"
     );
+}
+
+/// A route switched on here survives a sync that merges with a vault another device pushed
+/// since (the desktop pushes as it learns addresses): the first click held, not the second.
+/// A route switched on another device, with this one's untouched, comes in.
+#[test]
+fn a_route_switched_here_survives_a_merge_and_one_switched_elsewhere_comes_in() {
+    let tailscale = crate::app_settings::SavedRoute {
+        kind: agentz_client::routes::RouteKind::Tailscale,
+        address: "mac.tail7f203f.ts.net".into(),
+    };
+    let profile =
+        |routes_off: Vec<crate::app_settings::SavedRoute>, learned: &str| MachineProfile {
+            id: 1,
+            label: "mac".into(),
+            machine_id: Some("mac-id".into()),
+            learned_addresses: vec![learned.into()],
+            routes_off,
+            ..MachineProfile::default()
+        };
+    let vault = |updated_at, profile: MachineProfile| VaultPayload {
+        machines: Some(SyncedMachines {
+            updated_at,
+            profiles: vec![profile],
+            ..SyncedMachines::default()
+        }),
+        ..VaultPayload::default()
+    };
+    let routes_off = |vault: &VaultPayload| {
+        vault.machines.as_ref().expect("machines").profiles[0]
+            .routes_off
+            .clone()
+    };
+    // Last synced with Tailscale off; the desktop then pushed a newly learned address.
+    let base = vault(100, profile(vec![tailscale.clone()], "10.0.0.1:7400"));
+    let remote = vault(150, profile(vec![tailscale.clone()], "10.0.0.2:7400"));
+    // Switched on here.
+    let local = vault(200, profile(Vec::new(), "10.0.0.1:7400"));
+    assert!(routes_off(&merge_vaults(&local, &remote, Some(&base))).is_empty());
+    // With no vault known yet (the page just opened), this device's switch wins too.
+    assert!(routes_off(&merge_vaults(&local, &remote, None)).is_empty());
+
+    // Switched on elsewhere, untouched here: the account's comes in.
+    let remote = vault(150, profile(Vec::new(), "10.0.0.2:7400"));
+    let local = vault(200, profile(vec![tailscale], "10.0.0.1:7400"));
+    assert!(routes_off(&merge_vaults(&local, &remote, Some(&base))).is_empty());
 }
 
 #[test]

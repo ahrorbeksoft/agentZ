@@ -6205,7 +6205,12 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   access (above), or where it paired itself. Every kept token carries when the machine issued
   it (`issued_at`), and wherever tokens meet (a push, a merge, a pull) the newest for a
   machine wins (`vault::newest_tokens`), so a device holding a revoked one never pushes it
-  back over the vault's new one.
+  back over the vault's new one. A machine's route settings (its order, the route held, the
+  routes switched off) changed on this device since the vault it last had keep this device's
+  in a merge (`vault::keep_route_edits`; with no vault had yet, this device's win), and a sync
+  that ends after the settings changed here brings the vault in under those changes and pushes
+  them next (`store/finish.rs`): before, a route switched on in a browser was undone by the
+  merge that followed another device's push, and took a second click.
   **Read-only sessions**: a browser signed in without Remember me may be anyone's, so it only
   reads the account (`UserAccountStore::is_read_only`, `StoredAccountSession::remembered`):
   it takes the cloud's setup without the first sign-in choice, never pushes (settings
