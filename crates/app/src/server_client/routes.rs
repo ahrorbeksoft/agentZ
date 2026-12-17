@@ -552,10 +552,15 @@ impl ServerClient {
 }
 
 /// Whether this app can use `route`. A browser connects only over the network routes it's
-/// paired at (`web.rs`), so it lists no others: no SSH, no address learned without a token.
+/// paired at and the relay (`web.rs`), so it lists no others: no SSH, no address learned
+/// without a token. The relay takes the account's short-lived access, never a device token,
+/// so it's listed without one, as `web.rs` tries it; otherwise the route a browser was
+/// connected over went missing from its machine's routes.
 #[cfg(target_family = "wasm")]
 fn usable_here(route: &Route) -> bool {
-    route.kind.is_network() && crate::web_storage::token_for(&route.address).is_some()
+    route.kind.is_network()
+        && (route.kind == RouteKind::Relay
+            || crate::web_storage::token_for(&route.address).is_some())
 }
 
 /// The app reaches a machine over every kind of route.
