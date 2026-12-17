@@ -5943,7 +5943,7 @@ mod tests {
                     cx,
                 );
             })
-            .unwrap();
+            .expect("the window is open");
 
             assert_eq!(*clicks.borrow(), vec!["a"], "is_held: {is_held}");
         }
@@ -6532,7 +6532,7 @@ mod tests {
             }
         }));
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+            .expect("the window is open");
 
         let press = |cx: &mut TestAppContext, position: Point<Pixels>| {
             cx.update_window(window, |_, window, cx| {
@@ -6549,7 +6549,7 @@ mod tests {
                 );
                 window.draw(cx).clear(cx);
             })
-            .unwrap();
+            .expect("the window is open");
         };
         let release = |cx: &mut TestAppContext, position: Point<Pixels>| {
             cx.update_window(window, |_, window, cx| {
@@ -6565,7 +6565,7 @@ mod tests {
                 );
                 window.draw(cx).clear(cx);
             })
-            .unwrap();
+            .expect("the window is open");
         };
 
         // Inside the button, outside both 10px targets.

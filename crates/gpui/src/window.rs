@@ -11997,7 +11997,7 @@ mod tests {
                     root.hidden = hidden;
                     cx.notify();
                 })
-                .unwrap();
+                .expect("the window is open");
             cx.update_window(window.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
                 assert_eq!(
@@ -12005,7 +12005,7 @@ mod tests {
                     usize::from(!hidden)
                 );
             })
-            .unwrap();
+            .expect("the window is open");
         }
     }
 
@@ -12049,7 +12049,7 @@ mod tests {
                     root.cached = cached;
                     cx.notify();
                 })
-                .unwrap();
+                .expect("the window is open");
             cx.update_window(window.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
                 assert_eq!(
@@ -12057,7 +12057,7 @@ mod tests {
                     1 + usize::from(background)
                 );
             })
-            .unwrap();
+            .expect("the window is open");
         }
     }
 
@@ -12099,7 +12099,7 @@ mod tests {
                 assert_eq!(window.rendered_frame.window_control_hitboxes.len(), 1);
             }
         })
-        .unwrap();
+        .expect("the window is open");
     }
 
     #[gpui::test]

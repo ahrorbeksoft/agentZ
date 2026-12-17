@@ -682,7 +682,7 @@ mod tests {
                 assert_eq!(w.rendered_frame.scene.native_views.len(), 1);
                 v.view.0.id
             })
-            .unwrap();
+            .expect("the window is open");
         let platform = cx.test_window(window.into());
         assert_eq!(
             platform.hit_test_native_view(point(px(40.), px(40.))),
@@ -694,7 +694,7 @@ mod tests {
                 v.cover = true;
                 cx.notify();
             })
-            .unwrap();
+            .expect("the window is open");
         cx.run_until_parked();
         assert_eq!(platform.hit_test_native_view(point(px(40.), px(40.))), None);
     }
@@ -729,9 +729,17 @@ mod tests {
         cx.run_until_parked();
         let mut cx = VisualTestContext::from_window(w.into(), cx);
         cx.simulate_click(point(px(240.), px(40.)), Modifiers::none());
-        assert_eq!(w.update(&mut cx, |v, _, _| v.1).unwrap(), 0);
+        assert_eq!(
+            w.update(&mut cx, |v, _, _| v.1)
+                .expect("the window is open"),
+            0
+        );
         cx.simulate_click(point(px(40.), px(40.)), Modifiers::none());
-        assert_eq!(w.update(&mut cx, |v, _, _| v.1).unwrap(), 1);
+        assert_eq!(
+            w.update(&mut cx, |v, _, _| v.1)
+                .expect("the window is open"),
+            1
+        );
     }
 
     #[gpui::test]
@@ -823,7 +831,7 @@ mod tests {
                 v.extra_hitboxes = extra_hitboxes;
                 cx.notify();
             })
-            .unwrap();
+            .expect("the window is open");
             cx.run_until_parked();
             assert_eq!(renders.get(), 1, "cached tile should reuse its prepaint");
             w.update(&mut cx, |_, window, _| {
@@ -835,13 +843,21 @@ mod tests {
                 assert_eq!(root_hovered(point(px(240.), px(40.))), show_early);
                 assert_eq!(root_hovered(point(px(40.), px(40.))), !show_early);
             })
-            .unwrap();
+            .expect("the window is open");
         }
 
         cx.simulate_click(point(px(240.), px(40.)), Modifiers::none());
-        assert_eq!(w.update(&mut cx, |v, _, _| v.presses).unwrap(), 0);
+        assert_eq!(
+            w.update(&mut cx, |v, _, _| v.presses)
+                .expect("the window is open"),
+            0
+        );
         cx.simulate_click(point(px(40.), px(40.)), Modifiers::none());
-        assert_eq!(w.update(&mut cx, |v, _, _| v.presses).unwrap(), 1);
+        assert_eq!(
+            w.update(&mut cx, |v, _, _| v.presses)
+                .expect("the window is open"),
+            1
+        );
     }
 
     #[gpui::test]
