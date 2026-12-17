@@ -92,7 +92,7 @@ fn the_header_stays_while_the_page_scrolls(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1000.), px(640.)));
     cx.run_until_parked();
     let header = bounds("settings-header", cx);
-    let row = bounds("continue-after-restarts", cx);
+    let row = bounds("privacy-mode", cx);
     assert!(row.top() >= header.bottom());
 
     page.update_in(cx, |page, _, cx| {
@@ -104,10 +104,7 @@ fn the_header_stays_while_the_page_scrolls(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(bounds("settings-header", cx), header);
-    assert_eq!(
-        bounds("continue-after-restarts", cx).top(),
-        row.top() - px(40.)
-    );
+    assert_eq!(bounds("privacy-mode", cx).top(), row.top() - px(40.));
 }
 
 /// A page's actions sit in the header, not on its first section.
