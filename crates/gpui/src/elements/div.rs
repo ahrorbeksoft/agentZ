@@ -2518,6 +2518,8 @@ impl Interactivity {
             || self.tracked_focus_handle.is_some()
             || self.hover_style.is_some()
             || self.group_hover_style.is_some()
+            || self.active_style.is_some()
+            || self.group_active_style.is_some()
             || self.hover_listener.is_some()
             || !self.mouse_up_listeners.is_empty()
             || !self.mouse_pressure_listeners.is_empty()
@@ -6474,6 +6476,112 @@ mod tests {
 
         // Five 40px items in a 100px strip: the last one ends at 200px.
         assert_eq!(scroll_handle.offset().x, px(-100.));
+    }
+
+    #[gpui::test]
+    fn active_styles_apply_to_elements_without_other_mouse_interactivity(cx: &mut TestAppContext) {
+        struct View {
+            element_width: Rc<Cell<Pixels>>,
+            group_width: Rc<Cell<Pixels>>,
+        }
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let element_width = self.element_width.clone();
+                let group_width = self.group_width.clone();
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("active-target")
+                            .size(px(10.))
+                            .active(|style| style.size(px(20.)))
+                            .child(canvas(
+                                move |bounds, _, _| element_width.set(bounds.size.width),
+                                |_, _, _, _| {},
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("button")
+                            .group("button")
+                            .size(px(50.))
+                            .on_click(|_, _, _| {})
+                            .child(
+                                div()
+                                    .id("icon")
+                                    .size(px(10.))
+                                    .group_active("button", |style| style.size(px(30.)))
+                                    .child(canvas(
+                                        move |bounds, _, _| group_width.set(bounds.size.width),
+                                        |_, _, _, _| {},
+                                    )),
+                            ),
+                    )
+            }
+        }
+
+        let element_width = Rc::new(Cell::new(px(0.)));
+        let group_width = Rc::new(Cell::new(px(0.)));
+        let window = AnyWindowHandle::from(cx.add_window({
+            let element_width = element_width.clone();
+            let group_width = group_width.clone();
+            move |_, _| View {
+                element_width,
+                group_width,
+            }
+        }));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+
+        let press = |cx: &mut TestAppContext, position: Point<Pixels>| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+        let release = |cx: &mut TestAppContext, position: Point<Pixels>| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+
+        // Inside the button, outside both 10px targets.
+        press(cx, point(px(30.), px(30.)));
+        assert_eq!(
+            group_width.get(),
+            px(30.),
+            "group active style while pressed"
+        );
+        release(cx, point(px(30.), px(30.)));
+        assert_eq!(group_width.get(), px(10.));
+
+        press(cx, point(px(5.), px(5.)));
+        assert_eq!(element_width.get(), px(20.), "active style while pressed");
+        release(cx, point(px(5.), px(5.)));
+        assert_eq!(element_width.get(), px(10.));
     }
 
     struct ContentSizedGrid;
