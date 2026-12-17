@@ -6014,6 +6014,15 @@ impl Window {
             return Ok(());
         }
 
+        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
+        let content_mask = self.snapped_content_mask();
+        if visible_bounds_snapped
+            .intersect(&content_mask.bounds)
+            .is_empty()
+        {
+            return Ok(());
+        }
+
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
@@ -6028,15 +6037,19 @@ impl Window {
                             .expect("It's the caller's job to pass a valid frame index"),
                     ),
                 )))
-            })?
-            .expect("Callback above only returns Some");
+            })?;
+        let Some(tile) = tile else {
+            return Ok(());
+        };
+
+        if tile.bounds.is_empty() {
+            return Ok(());
+        }
 
         let key = ImageTileKey::Frame(params);
         self.next_frame.painted_images.push(key);
         self.image_atlas_cache
             .record_tile(&data, key, params, self.sprite_atlas.as_ref(), tile);
-
-        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
         let sub_tile = if visible_bounds == image_bounds {
             tile
@@ -6061,10 +6074,10 @@ impl Window {
             let max_x = tile_origin_x + tile_width;
             let max_y = tile_origin_y + tile_height;
 
-            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x);
-            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y);
-            let clamped_width = sub_width.min(max_x - clamped_origin_x).max(0);
-            let clamped_height = sub_height.min(max_y - clamped_origin_y).max(0);
+            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x - 1);
+            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y - 1);
+            let clamped_width = sub_width.clamp(1, max_x - clamped_origin_x);
+            let clamped_height = sub_height.clamp(1, max_y - clamped_origin_y);
 
             AtlasTile {
                 bounds: Bounds {
@@ -6078,7 +6091,6 @@ impl Window {
             }
         };
 
-        let content_mask = self.snapped_content_mask();
         let corner_radii = corner_radii
             .scale(self.scale_factor())
             .clamp_radii_for_quad_size(visible_bounds_snapped.size);
@@ -12056,6 +12068,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn image_crop_skips_empty_source_tile(cx: &mut TestAppContext) {
+        let image = make_test_render_image(1, 4, 4);
+        let (_, cx) = cx.add_window_view(|window, _| {
+            let params = crate::RenderImageParams {
+                image_id: image.id,
+                frame_index: 0,
+            };
+            let tile = window
+                .sprite_atlas
+                .get_or_insert_with(AtlasKey::from(params), &mut || {
+                    Ok(Some((
+                        size(DevicePixels(0), DevicePixels(4)),
+                        Cow::Borrowed(&[]),
+                    )))
+                })
+                .unwrap()
+                .expect("headless atlas should return a tile");
+            assert!(tile.bounds.is_empty());
+            AtlasTestView {
+                image: Some(image),
+                frame_index: Rc::new(Cell::new(0)),
+                cached_child: None,
+            }
+        });
+
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.rendered_frame.scene.polychrome_sprites.is_empty());
+        });
+    }
+
+    #[gpui::test]
     fn test_large_animated_image_evicts_inactive_frames(cx: &mut TestAppContext) {
         let animation = make_test_render_image(3, 16, 16);
         let animation_id = animation.id;
@@ -12149,6 +12193,48 @@ mod tests {
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_a.id, 0)));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_b.id, 0)));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_c.id, 0)));
+    }
+
+    #[gpui::test]
+    fn test_fully_clipped_images_skip_atlas_and_paint_recording(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| {
+            PaintTestView(Rc::new(|window| {
+                let mask = ContentMask {
+                    bounds: Bounds::new(point(px(0.), px(0.)), size(px(16.), px(16.))),
+                };
+                window.with_content_mask(Some(mask), |window| {
+                    for (left, visible) in [(12., true), (16., false), (20., false)] {
+                        let image = make_test_render_image(1, 8, 8);
+                        let image_id = image.id;
+                        let bounds = Bounds::new(point(px(left), px(0.)), size(px(8.), px(8.)));
+                        let painted_images = window.next_frame.painted_images.len();
+                        let sprites = window.next_frame.scene.polychrome_sprites.len();
+
+                        window
+                            .paint_image(bounds, bounds, Corners::default(), image, 0, false)
+                            .unwrap();
+
+                        assert_eq!(
+                            window.has_image_frame_atlas_entry(image_id, 0),
+                            visible,
+                            "atlas entry at x={left}"
+                        );
+                        assert_eq!(
+                            window.next_frame.painted_images.len() - painted_images,
+                            usize::from(visible),
+                            "paint record at x={left}"
+                        );
+                        assert_eq!(
+                            window.next_frame.scene.polychrome_sprites.len() - sprites,
+                            usize::from(visible),
+                            "sprite at x={left}"
+                        );
+                    }
+                });
+            }))
+        });
+
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     #[gpui::test]
@@ -12282,6 +12368,33 @@ mod tests {
         assert!(!cx.update(|window, _| window.has_atlas_key(&stale_glyph)));
         assert!(!cx.update(|window, _| window.has_atlas_key(&stale_svg)));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_id, 0)));
+    }
+
+    #[gpui::test]
+    fn test_paint_image_skips_missing_atlas_tile(cx: &mut TestAppContext) {
+        let image = make_test_render_image(1, 8, 8);
+        let params = crate::RenderImageParams {
+            image_id: image.id,
+            frame_index: 0,
+        };
+        let atlas = Arc::new(FixedTextureBytesAtlas::new(0));
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            window.sprite_atlas = atlas.clone();
+            window.replace_root(cx, |_, _| AtlasTestView {
+                image: Some(image),
+                frame_index: Rc::new(Cell::new(0)),
+                cached_child: None,
+            });
+
+            window.draw(cx).clear(cx);
+            assert!(window.rendered_frame.scene.polychrome_sprites.is_empty());
+            assert!(window.rendered_frame.painted_images.is_empty());
+
+            atlas.insert_image_on_texture(params, 0).unwrap();
+            window.draw(cx).clear(cx);
+            assert_eq!(window.rendered_frame.scene.polychrome_sprites.len(), 1);
+        });
     }
 
     #[test]

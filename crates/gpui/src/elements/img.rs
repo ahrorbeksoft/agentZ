@@ -828,8 +828,8 @@ impl From<image::ImageError> for ImageCacheError {
 mod tests {
     use super::*;
     use crate::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, TestAppContext, canvas,
-        div, point, px, size,
+        AppContext as _, Context, Corners, DevicePixels, IntoElement, ParentElement as _, Render,
+        TestAppContext, canvas, div, point, px, size,
     };
     use image::{Frame, ImageBuffer, Rgba};
     use smallvec::SmallVec;
@@ -925,6 +925,74 @@ mod tests {
             ),
             (50, 0, 100, 100),
         );
+    }
+
+    #[gpui::test]
+    fn image_crop_narrower_than_half_a_texel_keeps_one_texel(cx: &mut TestAppContext) {
+        let window = cx.add_empty_window();
+        window.draw(point(px(0.), px(0.)), size(px(2.), px(32.)), |_, _| {
+            img(ImageSource::Render(test_image_with_size(1, 4)))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element()
+        });
+
+        window.update(|window, _| {
+            let sprite = window
+                .rendered_frame
+                .scene
+                .polychrome_sprites
+                .last()
+                .expect("narrow image should paint a sprite");
+            assert_eq!(
+                sprite.tile.bounds.size,
+                size(DevicePixels(1), DevicePixels(4))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn image_crop_at_far_edge_stays_inside_source_tile(cx: &mut TestAppContext) {
+        let window = cx.add_empty_window();
+        let image = test_image_with_size(4, 4);
+        window.draw(point(px(0.), px(0.)), size(px(16.), px(16.)), |_, _| {
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let image_bounds = Bounds::new(bounds.origin, size(px(16.), px(16.)));
+                    let crop = Bounds::new(
+                        bounds.origin + point(px(14.), px(14.)),
+                        size(px(2.), px(2.)),
+                    );
+                    for bounds in [image_bounds, crop] {
+                        window
+                            .paint_image(
+                                bounds,
+                                image_bounds,
+                                Corners::default(),
+                                image.clone(),
+                                0,
+                                false,
+                            )
+                            .unwrap();
+                    }
+                },
+            )
+            .size_full()
+        });
+
+        window.update(|window, _| {
+            let [full, cropped] = window.rendered_frame.scene.polychrome_sprites.as_slice() else {
+                panic!("expected full and cropped sprites");
+            };
+            assert_eq!(
+                cropped.tile.bounds,
+                Bounds::new(
+                    full.tile.bounds.origin + point(DevicePixels(3), DevicePixels(3)),
+                    size(DevicePixels(1), DevicePixels(1)),
+                )
+            );
+        });
     }
 
     #[gpui::test]
