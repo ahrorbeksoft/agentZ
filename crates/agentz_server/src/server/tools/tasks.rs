@@ -388,8 +388,13 @@ impl Server {
             return json!({"taskId": task.0});
         };
         // Only a running task's question: an ended task's thread may ask in a later turn.
+        let pending_questions = if delegated.outcome.is_none() {
+            self.task_questions(task)
+        } else {
+            Vec::new()
+        };
         let has_pending_question = delegated.outcome.is_none()
-            && (!self.pending_questions(task).is_empty() || thread_status == "waiting_for_input");
+            && (!pending_questions.is_empty() || thread_status == "waiting_for_input");
         let running = self.threads.get(&task);
         // The oldest, as t3code reports it. It grants no approval rights.
         let pending_approval = running
@@ -439,6 +444,7 @@ impl Server {
             "endedAt": delegated.outcome.as_ref().map(|outcome| timestamp(outcome.ended_at)),
             "executedModel": executed_model,
             "hasPendingQuestion": has_pending_question,
+            "pendingRequestIds": pending_questions,
             "pendingApproval": pending_approval,
             "waitTimedOut": false,
             "canDelegate": delegated.can_delegate,

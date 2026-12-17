@@ -348,6 +348,61 @@ async fn agents_work_on_other_machines_through_the_app() {
     assert_eq!(status["status"], json!("cancelled"));
     assert_eq!(status["summary"], json!("Not needed"));
 
+    // A task asking a question there wakes its parent here, which reads and answers it by the
+    // task's id here (t3code's #57006).
+    let questioning = task_id(
+        &caller
+            .tool(
+                orchestrator,
+                "delegate_task",
+                json!({"task": "question", "machine": "devbox"}),
+            )
+            .await,
+    );
+    let label = format!("Delegated task {} is blocked on a question", questioning.0);
+    caller
+        .wait_until(|client| {
+            client
+                .user_messages(orchestrator)
+                .iter()
+                .any(|message| message.starts_with(&label))
+        })
+        .await;
+    let status = caller
+        .tool(
+            orchestrator,
+            "task_status",
+            json!({"taskId": questioning.0}),
+        )
+        .await;
+    assert_eq!(status["hasPendingQuestion"], json!(true), "{status}");
+    let request_id = status["pendingRequestIds"][0].as_u64().expect("a question");
+    let read = caller
+        .tool(
+            orchestrator,
+            "agentz_pending_request",
+            json!({"action": "read", "threadId": questioning.0, "requestId": request_id}),
+        )
+        .await;
+    assert_eq!(read["threadId"], json!(questioning.0));
+    assert_eq!(read["message"], json!("How should I port the icon picker?"));
+    caller
+        .tool(
+            orchestrator,
+            "agentz_pending_request",
+            json!({"action": "respond", "threadId": questioning.0, "requestId": request_id,
+                   "answers": {"question_0": "Port it as is"}}),
+        )
+        .await;
+    caller
+        .wait_until(|client| {
+            client
+                .task(questioning)
+                .and_then(|task| task.outcome.as_ref())
+                .is_some_and(|outcome| outcome.end == TaskEnd::Completed)
+        })
+        .await;
+
     for (machine, expected) in [
         ("nowhere", "invalid_request"),
         ("laptop", "machine_unavailable"),

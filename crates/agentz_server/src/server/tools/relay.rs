@@ -151,6 +151,9 @@ pub(in crate::server) struct Relays {
     /// How each task delegated to another machine was doing when last asked, by the
     /// subthread that stands for it here ([`Task::runs_on`]).
     remote_tasks: HashMap<ThreadId, RemoteTask>,
+    /// The questions each such task's agent waits on there, by their ids there, so its parent
+    /// here is woken to them as to a task's here (t3code's #57006).
+    remote_questions: HashMap<ThreadId, Vec<u64>>,
     /// The tasks being asked about now.
     polling: HashSet<ThreadId>,
 }
@@ -165,6 +168,14 @@ pub(in crate::server) struct RemoteTask {
 impl Relays {
     pub(super) fn remote_task(&self, task: ThreadId) -> Option<RemoteTask> {
         self.remote_tasks.get(&task).copied()
+    }
+
+    /// The questions a task on another machine waits on there, as last asked.
+    pub(super) fn remote_questions(&self, task: ThreadId) -> Vec<u64> {
+        self.remote_questions
+            .get(&task)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub(in crate::server) fn set_peers(&mut self, client: ClientId, peers: Peers) {
@@ -655,6 +666,9 @@ impl Server {
         self.relays
             .remote_tasks
             .retain(|task, _| unfinished.contains(task));
+        self.relays
+            .remote_questions
+            .retain(|task, _| unfinished.contains(task));
         for task in unfinished {
             if self.relays.polling.contains(&task) {
                 continue;
@@ -715,6 +729,11 @@ impl Server {
                 work_state,
             },
         );
+        let questions: Vec<u64> = remote["pendingRequestIds"]
+            .as_array()
+            .map(|ids| ids.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        self.relays.remote_questions.insert(task, questions);
         // Its parent shows it working, or asking, as for a subthread here.
         self.projects.set_thread_working(task, true);
         self.projects
@@ -725,6 +744,7 @@ impl Server {
 
     fn end_remote_task(&mut self, task: ThreadId, end: TaskEnd, summary: Option<String>) {
         self.relays.remote_tasks.remove(&task);
+        self.relays.remote_questions.remove(&task);
         self.projects.update_task(task, |task| {
             task.outcome.get_or_insert(TaskOutcome {
                 summary_cut: false,
@@ -754,6 +774,37 @@ impl Server {
             self.relay_target(caller, &runs_on.machine, true)
                 .map(|target| (target, runs_on.thread)),
         )
+    }
+
+    /// `agentz_pending_request` on a task delegated to another machine, by its id here: asked
+    /// there of its thread, and answered with this id, the one its parent knows.
+    pub(super) fn pending_request_elsewhere(
+        &mut self,
+        task: ThreadId,
+        arguments: &Arguments,
+    ) -> Option<Outcome> {
+        let (target, thread) = match self.remote_task_target(task)? {
+            Ok(target) => target,
+            Err(failure) => return Some(Err(failure)),
+        };
+        let mut arguments = arguments.0.clone();
+        arguments.insert("threadId".into(), json!(thread.0));
+        let answer = self.relay(target, "agentz_pending_request", Value::Object(arguments));
+        Some(Ok(Step::Background(
+            async move {
+                let mut answer = answer.await.map_err(|mut failure| {
+                    // Its message there names the thread by its id there.
+                    failure.message = failure.message.replace(
+                        &format!("Thread {} ", thread.0),
+                        &format!("Task {} ", task.0),
+                    );
+                    failure
+                })?;
+                answer["threadId"] = json!(task.0);
+                Ok(answer)
+            }
+            .boxed(),
+        )))
     }
 
     /// Fails when the task was delegated to a machine out of reach.

@@ -491,14 +491,11 @@ impl Server {
             .iter()
             .filter_map(|thread| {
                 let task = thread.task.as_ref()?;
-                if task.outcome.is_some()
-                    || task.is_agents_own()
-                    || task.parent_machine.is_some()
-                    || task.runs_on.is_some()
-                {
+                // A task here for another machine's thread is that machine's to tell of.
+                if task.outcome.is_some() || task.is_agents_own() || task.parent_machine.is_some() {
                     return None;
                 }
-                let questions = self.pending_questions(thread.id);
+                let questions = self.task_questions(thread.id);
                 (!questions.is_empty()).then_some((thread.id, task.parent, questions))
             })
             .collect();
@@ -565,13 +562,26 @@ impl Server {
             .unwrap_or_default()
     }
 
+    /// The questions a task's agent waits on: there, for a task on another machine.
+    pub(super) fn task_questions(&self, task: ThreadId) -> Vec<u64> {
+        let runs_elsewhere = self
+            .projects
+            .thread(task)
+            .is_some_and(|thread| thread.runs_on().is_some());
+        if runs_elsewhere {
+            self.relays.remote_questions(task)
+        } else {
+            self.pending_questions(task)
+        }
+    }
+
     fn question_pending(&self, thread_id: ThreadId, question: u64) -> bool {
         let ended = self
             .projects
             .thread(thread_id)
             .and_then(|thread| thread.task.as_ref())
             .is_some_and(|task| task.outcome.is_some());
-        !ended && self.pending_questions(thread_id).contains(&question)
+        !ended && self.task_questions(thread_id).contains(&question)
     }
 
     pub(super) fn answer_in_background(
