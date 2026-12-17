@@ -72,11 +72,23 @@ impl UsageAccount {
 }
 
 /// What tells logins apart: Add Account takes one email on two plans (a personal plan and a
-/// team's) for two accounts. A login with no email is only itself.
+/// team's) for two accounts. For agents whose status carries no email (such as Antigravity), a
+/// user-entered email label identifies the login too. Any other account without an email is only
+/// itself.
 #[derive(PartialEq)]
 enum LoginKey {
     Email { email: String, plan: Option<String> },
     Only(MachineId, AccountId),
+}
+
+fn email_label(label: Option<&str>) -> Option<&str> {
+    let trimmed = label?.trim();
+    let (local, domain) = trimmed.split_once('@')?;
+    (!local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !trimmed.chars().any(char::is_whitespace))
+    .then_some(trimmed)
 }
 
 /// Every agent's accounts across `machines` (in the machines' order, This Mac first), by the
@@ -113,7 +125,15 @@ pub(crate) fn usage_agents(machines: &[MachineAccounts]) -> Vec<UsageAgent> {
                 if entry.is_logged_out || read.status.windows.is_empty() {
                     continue;
                 }
-                let key = match &read.status.email {
+                let email = read.status.email.as_deref().or_else(|| {
+                    email_label(
+                        agent
+                            .accounts
+                            .choices(listed)
+                            .and_then(|choices| choices.label.as_deref()),
+                    )
+                });
+                let key = match email {
                     Some(email) => LoginKey::Email {
                         email: email.to_lowercase(),
                         plan: read.status.plan.clone(),
@@ -312,5 +332,49 @@ mod tests {
         ]);
         let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_ref()).collect();
         assert_eq!(names, vec!["ALPHA", "ZETA"]);
+    }
+
+    /// When an agent's status carries no email, matching user-entered email labels (e.g.
+    /// Antigravity logged in separately on two machines and labeled with the same email) merge
+    /// into one account, while non-email labels stay separate.
+    #[test]
+    fn email_labeled_accounts_without_status_email_merge_across_machines() {
+        let mut mac_same = account(4, Some("alexu3b@gmail.com"), "", "Free", 64., 10);
+        mac_same.status.as_mut().expect("status").status.email = None;
+        mac_same.status.as_mut().expect("status").status.plan = None;
+
+        let mut laptop_same = account(2, Some("Alexu3b@gmail.com "), "", "Free", 73., 30);
+        laptop_same.status.as_mut().expect("status").status.email = None;
+        laptop_same.status.as_mut().expect("status").status.plan = None;
+
+        let mut mac_named = account(5, Some("Work"), "", "Free", 10., 10);
+        mac_named.status.as_mut().expect("status").status.email = None;
+        mac_named.status.as_mut().expect("status").status.plan = None;
+
+        let mut laptop_named = account(6, Some("Work"), "", "Free", 20., 10);
+        laptop_named.status.as_mut().expect("status").status.email = None;
+        laptop_named.status.as_mut().expect("status").status.plan = None;
+
+        let agents = usage_agents(&[
+            machine(
+                MachineId::Local,
+                "antigravity-acp",
+                vec![mac_same, mac_named],
+            ),
+            machine(
+                MachineId::Remote(1),
+                "antigravity-acp",
+                vec![laptop_same, laptop_named],
+            ),
+        ]);
+        assert_eq!(agents.len(), 1);
+        let accounts = &agents[0].accounts;
+        assert_eq!(accounts.len(), 3);
+        assert_eq!(
+            accounts[0].machines().collect::<Vec<_>>(),
+            vec![MachineId::Local, MachineId::Remote(1)]
+        );
+        assert_eq!(accounts[0].newest_copy().machine, MachineId::Local);
+        assert_eq!(accounts[0].entry.windows[0].used_percent, 64.);
     }
 }
