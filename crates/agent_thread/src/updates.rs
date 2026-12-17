@@ -426,6 +426,21 @@ fn plan_items(entries: Vec<acp::PlanEntry>) -> Vec<PlanItem> {
 
 /// Whether the update is part of the conversation, which a loading session replays, rather
 /// than the session's settings or usage.
+/// Whether the agent sends `update` only as it works on a prompt, unlike a session's settings
+/// (t3code's `ANTIGRAVITY_PROMPT_ACTIVITY`).
+pub(crate) fn is_prompt_activity(update: &acp::SessionUpdate) -> bool {
+    matches!(
+        update,
+        acp::SessionUpdate::UserMessageChunk(_)
+            | acp::SessionUpdate::AgentMessageChunk(_)
+            | acp::SessionUpdate::AgentThoughtChunk(_)
+            | acp::SessionUpdate::ToolCall(_)
+            | acp::SessionUpdate::ToolCallUpdate(_)
+            | acp::SessionUpdate::Plan(_)
+            | acp::SessionUpdate::PlanUpdate(_)
+    )
+}
+
 pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
     matches!(
         update,

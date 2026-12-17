@@ -358,3 +358,44 @@ async fn steers_no_message_into_an_older_antigravity_turn() {
     assert_eq!(user_messages(&thread.thread), ["running", "hello"]);
     assert!(thread.thread.state.steering_messages.is_empty());
 }
+
+/// A message steered before the agent works on the turn's prompt (t3code's #57837, where
+/// `agy acp` took the steer first while the prompt waited) waits for it: it goes once the
+/// agent shows work on the prompt, and shows after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_steered_before_the_prompt_starts_goes_after_it() {
+    let Some(command) = antigravity_mock_agent("agy_acp_server_1.5.2") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| {
+        thread.send("running".into());
+        thread.show_steering(QueuedMessage {
+            id: 1,
+            prompt: agentz_protocol::PromptPart::text("hello"),
+            message_id: None,
+        });
+        thread.steer(1, "hello".into());
+    });
+    assert_eq!(thread.thread.steers_before_prompt.len(), 1);
+    assert!(thread.thread.steered_prompts.is_empty());
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["running", "hello"]);
+    let entries = thread.thread.entries();
+    let running = acp::ToolCallId::new("running-1");
+    let command = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == running));
+    let hello = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "hello"));
+    assert!(command < hello, "{command:?} {hello:?}");
+    assert!(thread.thread.steers_before_prompt.is_empty());
+}

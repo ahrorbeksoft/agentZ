@@ -417,6 +417,7 @@ impl AgentThread {
                     return;
                 }
                 self.note_unprompted_work(&notification.update);
+                self.note_prompt_activity(&notification.update);
                 self.apply_update(notification.update);
                 if let Some(title) = self.pending_title.take() {
                     self.emit(AgentThreadEvent::TitleChanged(title));

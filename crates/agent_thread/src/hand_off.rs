@@ -102,6 +102,7 @@ impl AgentThread {
             && (self.process.is_some() || self.adopted_process.is_some())
             && self.queued_prompts.is_empty()
             && self.after_turn.is_empty()
+            && self.steers_before_prompt.is_empty()
             && self.wire.as_ref().is_some_and(|wire| {
                 wire.prompt_in_flight()
                     .is_ok_and(|prompt| prompt.is_some() == self.is_working())
