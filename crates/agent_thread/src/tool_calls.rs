@@ -593,6 +593,15 @@ fn raw_output_text(value: &serde_json::Value) -> Option<String> {
                 if let Some(value) = map.get(key)
                     && let Some(text) = raw_output_text(value)
                 {
+                    if key == "stdout"
+                        && let Some(stderr) = map.get("stderr").and_then(raw_output_text)
+                    {
+                        return Some(if text.ends_with('\n') {
+                            format!("{text}{stderr}")
+                        } else {
+                            format!("{text}\n{stderr}")
+                        });
+                    }
                     return Some(text);
                 }
             }
@@ -725,5 +734,30 @@ impl ToolContent {
         tool_call.images = self.images;
         tool_call.image_sizes = self.image_sizes;
         tool_call.links = self.links;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_output_keeps_stderr_alongside_stdout() {
+        assert_eq!(
+            raw_output_text(&serde_json::json!({"stdout": "out", "stderr": "err"})).as_deref(),
+            Some("out\nerr")
+        );
+        assert_eq!(
+            raw_output_text(&serde_json::json!({"stdout": "out\n", "stderr": "err\n"})).as_deref(),
+            Some("out\nerr\n")
+        );
+        assert_eq!(
+            raw_output_text(&serde_json::json!({"stdout": "out", "stderr": ""})).as_deref(),
+            Some("out")
+        );
+        assert_eq!(
+            raw_output_text(&serde_json::json!({"stdout": "", "stderr": "err"})).as_deref(),
+            Some("err")
+        );
     }
 }
