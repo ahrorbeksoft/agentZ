@@ -43,7 +43,7 @@ A prompt of "refuse" ends its turn as refused (stop reason `refusal`), with noth
 "max-tokens" starts a reply, then ends the turn at its output limit (`max_tokens`).
 A prompt of "command-stream [chunks]" runs a command whose output streams in that many chunks
 (200 by default), ten lines each, as Claude Agent streams a command's
-(`_meta.terminal_output`), then streams a reply as long, a line a chunk, all 2 ms apart, and
+(`_meta.terminal_output`), then streams a reply as long, a line a chunk, at 2 ms a chunk, and
 ends the turn ("command-stream [chunks] permission" asks for permission in place of ending
 it). A prompt of "slow" streams
 "One two three four five" a word at a time, 200 ms apart, and "think" streams a thought a
@@ -1030,19 +1030,21 @@ def command_stream(request_id, session_id, words):
     update(session_id, {"sessionUpdate": "tool_call", **call, "title": "cargo test",
                         "kind": "execute", "status": "in_progress",
                         "rawInput": {"command": "cargo test"}})
+    started = time.monotonic()
     for chunk in range(chunks):
         data = "".join(f"test case_{chunk}_{line} ... ok\n" for line in range(10))
         update(session_id, {"sessionUpdate": "tool_call_update", **call,
                             "_meta": {"terminal_output": {"terminal_id": "stream-1",
                                                           "data": data}}})
-        time.sleep(0.002)
+        keep_pace(started, chunk + 1, 0.002)
     update(session_id, {"sessionUpdate": "tool_call_update", **call, "status": "completed",
                         "_meta": {"terminal_exit": {"terminal_id": "stream-1",
                                                     "exit_code": 0}}})
+    started = time.monotonic()
     for chunk in range(chunks):
         update(session_id, text_chunk("agent_message_chunk",
                                       f"Line {chunk} of the reply, which goes on a while.\n"))
-        time.sleep(0.002)
+        keep_pace(started, chunk + 1, 0.002)
     send_result_cost(session_id)
     if "permission" in words:
         next_request_id += 1
@@ -1055,6 +1057,15 @@ def command_stream(request_id, session_id, words):
                              {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
         return
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+
+
+def keep_pace(started, steps, seconds):
+    """Waits until `steps` steps of `seconds` have passed since `started`. Sleeping `seconds`
+    a step went far slower where a short sleep takes longer: macOS coalesces a background
+    process's timers to about 20 ms, so 1500 steps of 2 ms took a minute, not 3 seconds."""
+    ahead = started + steps * seconds - time.monotonic()
+    if ahead > 0:
+        time.sleep(ahead)
 
 
 def text_chunk(kind, text):
