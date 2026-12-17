@@ -25,11 +25,6 @@ use futures::{FutureExt as _, StreamExt as _};
 /// that hangs costs little.
 pub const HEAD_START: Duration = Duration::from_millis(500);
 
-/// How long a route that connected waits for a route above it that's still trying: the order
-/// is the user's, so a higher route that answers about as fast wins, while one that hangs
-/// costs little.
-pub const GRACE: Duration = Duration::from_millis(300);
-
 /// How a route reaches the machine, in the order they're tried by default.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -198,8 +193,10 @@ fn boxed<'a, F: Future + MaybeSend + 'a>(future: F) -> Boxed<'a, F::Output> {
 type Trying<'a, T> = Boxed<'a, (usize, Result<T>)>;
 
 /// Tries `routes` in order, each within its deadline, until one connects; the others still
-/// trying are dropped. The order wins: a route that connects while one above it is still
-/// trying waits up to [`GRACE`] for it, and the highest that connected by then is kept.
+/// trying are dropped. The order is the user's and always wins (their word of December 17,
+/// 2026: "use the available first option … if fail then next one"): a route that connects
+/// while one above it is still trying is kept only once every route above it has failed or
+/// run out its deadline, and a route above it that connects meanwhile wins.
 ///
 /// Each route starts once the one before has had [`HEAD_START`] or failed, but SSH only once
 /// nothing else is trying, and the routes after it only once it failed. `first`, the route
@@ -252,7 +249,6 @@ where
     }
     // A route that connected, waiting for those above it.
     let mut held: Option<(usize, T)> = None;
-    let mut grace = futures::future::Fuse::terminated();
     let connected = loop {
         if let Some((held_index, _)) = &held
             && !in_flight.iter().any(|index| index < held_index)
@@ -278,9 +274,6 @@ where
                 in_flight.retain(|trying| *trying != index);
                 match result {
                     Ok(connected) => {
-                        if held.is_none() {
-                            grace = boxed(sleep(GRACE)).fuse();
-                        }
                         if held.as_ref().is_none_or(|(held_index, _)| index < *held_index) {
                             held = Some((index, connected));
                         }
@@ -288,7 +281,6 @@ where
                     Err(error) => failures.push((index, error)),
                 }
             },
-            () = grace => break held,
             () = head_start => {
                 let races = held.is_none()
                     && !ssh_trying
@@ -539,8 +531,8 @@ mod tests {
     }
 
     /// Away from home, this network and Tailscale hang: the relay starts a head start after
-    /// each, not once their deadlines ran out, waits out the grace for the two above it, and
-    /// the two still trying are dropped.
+    /// each, not once their deadlines ran out, but is kept only once both above it ran out
+    /// theirs.
     #[tokio::test(start_paused = true)]
     async fn the_next_route_starts_after_a_head_start() {
         let routes = routes_with_relay();
@@ -560,8 +552,10 @@ mod tests {
         .await;
         let (index, kind) = attempt.connected.expect("the relay connects");
         assert_eq!((index, kind), (2, RouteKind::Relay));
-        assert_eq!(started.elapsed(), HEAD_START * 2 + GRACE);
-        assert!(attempt.failures.is_empty());
+        let tailscale_deadline = RouteKind::Tailscale.deadline().expect("a deadline");
+        assert_eq!(started.elapsed(), HEAD_START + tailscale_deadline);
+        let failed: Vec<usize> = attempt.failures.iter().map(|(index, _)| *index).collect();
+        assert_eq!(failed, [0, 1]);
         assert_eq!(
             network.tried(),
             [
@@ -609,7 +603,7 @@ mod tests {
         let failed: Vec<usize> = attempt.failures.iter().map(|(index, _)| *index).collect();
         assert_eq!(failed, [0, 1]);
 
-        // This network hangs: the relay waits out the grace, not this network's deadline.
+        // This network hangs: the relay, above which it is, waits out its deadline.
         network
             .hangs
             .lock()
@@ -625,7 +619,7 @@ mod tests {
         )
         .await;
         assert_eq!(attempt.connected.map(|(index, _)| index), Some(2));
-        assert_eq!(started.elapsed(), GRACE);
+        assert_eq!(Some(started.elapsed()), RouteKind::ThisNetwork.deadline());
 
         // Gone, the relay fails at once, and SSH follows once nothing else is trying.
         network.hangs.lock().expect("lock").clear();
@@ -659,10 +653,10 @@ mod tests {
         ])
     }
 
-    /// The relay last used answers first, but Tailscale, above it, answers within the grace,
-    /// and wins; one that answers later loses to the relay.
+    /// The relay last used answers first, but Tailscale, above it, wins whenever it answers
+    /// within its deadline.
     #[tokio::test(start_paused = true)]
-    async fn a_higher_route_that_answers_within_the_grace_wins() {
+    async fn a_higher_route_that_answers_wins() {
         let routes = tailscale_and_relay();
         let network = FakeNetwork::new(&[RouteKind::Tailscale, RouteKind::Relay]);
         network.delays.lock().expect("lock").extend([
@@ -683,7 +677,7 @@ mod tests {
         );
         assert_eq!(started.elapsed(), Duration::from_millis(250));
 
-        network.delays.lock().expect("lock")[1].1 = Duration::from_millis(400);
+        network.delays.lock().expect("lock")[1].1 = Duration::from_secs(4);
         let started = tokio::time::Instant::now();
         let attempt = connect_first(
             &routes,
@@ -694,9 +688,9 @@ mod tests {
         .await;
         assert_eq!(
             attempt.connected.map(|(_, kind)| kind),
-            Some(RouteKind::Relay)
+            Some(RouteKind::Tailscale)
         );
-        assert_eq!(started.elapsed(), Duration::from_millis(50) + GRACE);
+        assert_eq!(started.elapsed(), Duration::from_secs(4));
     }
 
     /// Reconnect and a route switched on try the order from the top, with no route last

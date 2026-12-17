@@ -5611,14 +5611,15 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   `server_client/connection.rs`): a machine's routes are its socket (This Mac), this network
   and Tailscale (found by discovery for its machine id, or where it was paired, kept in its
   profile's `addresses`), and SSH (its target). Connecting tries them in that order, this
-  network within 3 seconds and Tailscale within 5, and the order wins. Each next route starts
-  after a 500 ms head start rather than once the one before gave up (Happy Eyeballs,
-  `agentz_client::routes::connect_first`), and a route that connects while one above it is
-  still trying waits up to 300 ms (`GRACE`) for it: the highest connected by then is kept and
-  the others are dropped. The route the machine was last reached over (`last_route.rs`,
+  network within 3 seconds and Tailscale within 5, and the order always wins (the user's word
+  of December 17, 2026: the first that's available, and if it fails the next). Each next
+  route starts after a 500 ms head start rather than once the one before gave up (Happy
+  Eyeballs, `agentz_client::routes::connect_first`), but a route that connects while one
+  above it is still trying is kept only once every route above it has failed or run out its
+  deadline; one above it that connects meanwhile wins, and the others are dropped. The route the machine was last reached over (`last_route.rs`,
   `last-routes.json` by machine id, or the page's storage; kept on this device only) starts at
-  once beside every route above it, so the café reaches the relay at once while home, this
-  network still wins; Reconnect and any change to the machine's routes (switched on or off,
+  once beside every route above it, so in the café the relay is ready the moment the routes
+  above it fail, while at home this network still wins; Reconnect and any change to the machine's routes (switched on or off,
   held, reordered) start from the top of the order instead (`RouteState::follow_order`). SSH,
   which may install the server, starts only once every route before it failed (last used,
   it's tried alone first). A TLS route pins the certificate, which only the machine's own key passes, so
