@@ -167,6 +167,7 @@ dependencies = [
  "agentz_protocol",
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "futures",
  "gpui_shared_string",
  "image",
@@ -245,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "agentz_server"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "agent-client-protocol",
  "agent_thread",
@@ -486,7 +487,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "agent-client-protocol",
  "agentz_client",
@@ -4781,7 +4782,7 @@ dependencies = [
 
 [[package]]
 name = "mermaid_web"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "js-sys",
  "mermaid_svg",
@@ -7114,6 +7115,7 @@ dependencies = [
  "anyhow",
  "async-compression",
  "async-fs",
+ "child_process",
  "futures",
  "http_client",
  "log",
@@ -7989,7 +7991,7 @@ dependencies = [
 
 [[package]]
 name = "speech"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -8007,7 +8009,7 @@ dependencies = [
 
 [[package]]
 name = "speech_worker"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "log",
