@@ -1,6 +1,6 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
     WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
@@ -1249,16 +1249,45 @@ impl Element for InteractiveText {
                         window.set_cursor_style(crate::CursorStyle::PointingHand, hitbox)
                     }
 
-                    let text_layout = text_layout.clone();
-                    let mouse_down = interactive_state.mouse_down_index.clone();
-                    if let Some(mouse_down_index) = mouse_down.get() {
+                    window.on_mouse_event({
                         let hitbox = hitbox.clone();
+                        let text_layout = text_layout.clone();
+                        let mouse_down = interactive_state.mouse_down_index.clone();
+                        move |event: &MouseDownEvent, phase, window, _| {
+                            if phase == DispatchPhase::Bubble
+                                && event.button == MouseButton::Left
+                                && hitbox.is_hovered(window)
+                                && let Ok(index) = text_layout.index_for_position(event.position)
+                            {
+                                mouse_down.set(Some(index));
+                                window.refresh();
+                            }
+                        }
+                    });
+
+                    window.on_mouse_event({
+                        let hitbox = hitbox.clone();
+                        let text_layout = text_layout.clone();
+                        let mouse_down = interactive_state.mouse_down_index.clone();
                         let clickable_ranges = mem::take(&mut self.clickable_ranges);
-                        window.on_mouse_event(
-                            move |event: &MouseUpEvent, phase, window: &mut Window, cx| {
-                                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
-                                    if let Ok(mouse_up_index) =
-                                        text_layout.index_for_position(event.position)
+                        let mut captured_mouse_down = None;
+                        move |event: &MouseUpEvent, phase, window, cx| {
+                            if event.button != MouseButton::Left {
+                                return;
+                            }
+                            match phase {
+                                // Clear the press even if another handler stops propagation.
+                                DispatchPhase::Capture => {
+                                    captured_mouse_down = mouse_down.take();
+                                    if captured_mouse_down.is_some() {
+                                        window.refresh();
+                                    }
+                                }
+                                DispatchPhase::Bubble => {
+                                    if let Some(mouse_down_index) = captured_mouse_down.take()
+                                        && hitbox.is_hovered(window)
+                                        && let Ok(mouse_up_index) =
+                                            text_layout.index_for_position(event.position)
                                     {
                                         click_listener(
                                             &clickable_ranges,
@@ -1268,27 +1297,12 @@ impl Element for InteractiveText {
                                             },
                                             window,
                                             cx,
-                                        )
+                                        );
                                     }
-
-                                    mouse_down.take();
-                                    window.refresh();
                                 }
-                            },
-                        );
-                    } else {
-                        let hitbox = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-                            if phase == DispatchPhase::Bubble
-                                && hitbox.is_hovered(window)
-                                && let Ok(mouse_down_index) =
-                                    text_layout.index_for_position(event.position)
-                            {
-                                mouse_down.set(Some(mouse_down_index));
-                                window.refresh();
                             }
-                        });
-                    }
+                        }
+                    });
                 }
 
                 window.on_mouse_event({
@@ -1381,6 +1395,130 @@ impl Element for InteractiveText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{InputEvent, ParentElement as _, Render, TestAppContext, div, point, px};
+
+    #[derive(Clone, Default)]
+    struct LinkView {
+        layout: TextLayout,
+        clicks: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl Render for LinkView {
+        fn render(&mut self, _: &mut Window, _: &mut crate::Context<Self>) -> impl IntoElement {
+            let text = StyledText::new("first and second");
+            self.layout = text.layout().clone();
+            let clicks = self.clicks.clone();
+            div().child(
+                InteractiveText::new("links", text)
+                    .on_click(vec![0..5, 10..16], move |index, _, _| {
+                        clicks.borrow_mut().push(index)
+                    }),
+            )
+        }
+    }
+
+    // Keep the sequence in one update so only explicit draws can repaint the links.
+    fn with_links(cx: &mut TestAppContext, test: impl FnOnce(LinkView, &mut Window, &mut App)) {
+        let (view, cx) = cx.add_window_view(|_, _| LinkView::default());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            test(view.read(cx).clone(), window, cx);
+        });
+    }
+
+    impl LinkView {
+        fn at(&self, index: usize) -> Point<Pixels> {
+            self.layout
+                .position_for_index(index)
+                .expect("the link is laid out")
+                + point(px(1.), px(1.))
+        }
+    }
+
+    fn down(window: &mut Window, cx: &mut App, position: Point<Pixels>, button: MouseButton) {
+        window.dispatch_event(
+            MouseDownEvent {
+                position,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    }
+
+    fn up(window: &mut Window, cx: &mut App, position: Point<Pixels>, button: MouseButton) {
+        window.dispatch_event(
+            MouseUpEvent {
+                position,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    }
+
+    #[crate::test]
+    fn interactive_text_clicks_without_repaint(cx: &mut TestAppContext) {
+        with_links(cx, |links, window, cx| {
+            down(window, cx, links.at(1), MouseButton::Left);
+            up(window, cx, links.at(3), MouseButton::Left);
+            assert_eq!(*links.clicks.borrow(), [0]);
+
+            down(window, cx, links.at(11), MouseButton::Left);
+            up(window, cx, links.at(11), MouseButton::Left);
+            assert_eq!(*links.clicks.borrow(), [0, 1]);
+        });
+    }
+
+    #[crate::test]
+    fn interactive_text_click_across_repaint(cx: &mut TestAppContext) {
+        with_links(cx, |links, window, cx| {
+            down(window, cx, links.at(1), MouseButton::Left);
+            window.draw(cx).clear(cx);
+            up(window, cx, links.at(1), MouseButton::Left);
+            assert_eq!(*links.clicks.borrow(), [0]);
+        });
+    }
+
+    #[crate::test]
+    fn interactive_text_release_away_from_link_cancels_press(cx: &mut TestAppContext) {
+        with_links(cx, |links, window, cx| {
+            let first = links.at(1);
+            for release in [links.at(7), links.at(11), point(px(5.), px(200.))] {
+                down(window, cx, first, MouseButton::Left);
+                window.draw(cx).clear(cx);
+                up(window, cx, release, MouseButton::Left);
+                up(window, cx, first, MouseButton::Left);
+                assert!(links.clicks.borrow().is_empty());
+            }
+            down(window, cx, first, MouseButton::Left);
+            up(window, cx, first, MouseButton::Left);
+            assert_eq!(*links.clicks.borrow(), [0]);
+        });
+    }
+
+    #[crate::test]
+    fn interactive_text_ignores_secondary_button(cx: &mut TestAppContext) {
+        with_links(cx, |links, window, cx| {
+            let first = links.at(1);
+            down(window, cx, first, MouseButton::Right);
+            window.draw(cx).clear(cx);
+            up(window, cx, first, MouseButton::Right);
+            up(window, cx, first, MouseButton::Left);
+            assert!(links.clicks.borrow().is_empty());
+
+            down(window, cx, first, MouseButton::Left);
+            down(window, cx, links.at(11), MouseButton::Right);
+            up(window, cx, first, MouseButton::Right);
+            assert!(links.clicks.borrow().is_empty());
+            up(window, cx, first, MouseButton::Left);
+            assert_eq!(*links.clicks.borrow(), [0]);
+        });
+    }
 
     #[crate::test]
     fn text_measurement_depends_only_on_its_inputs(cx: &mut crate::TestAppContext) {
