@@ -2767,6 +2767,56 @@ impl From<Percentage> for Radians {
 #[repr(transparent)]
 pub struct Pixels(pub(crate) f32);
 
+/// Logical pixels for large coordinates. Convert to `Pixels` after subtracting
+/// the viewport origin so the result retains subpixel precision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, Add, AddAssign, Sub, Neg, Div)]
+#[repr(transparent)]
+pub(crate) struct PrecisePixels(f64);
+
+impl PrecisePixels {
+    pub(crate) const ZERO: Self = Self(0.);
+
+    pub(crate) fn max(self, other: Self) -> Self {
+        Self(self.0.max(other.0))
+    }
+
+    pub(crate) fn clamp(self, min: Self, max: Self) -> Self {
+        Self(self.0.clamp(min.0, max.0))
+    }
+
+    pub(crate) fn round_to_hundredth(self) -> Self {
+        Self((self.0 * 100.).round() / 100.)
+    }
+}
+
+impl From<Pixels> for PrecisePixels {
+    fn from(value: Pixels) -> Self {
+        Self(value.to_f64())
+    }
+}
+
+impl From<PrecisePixels> for Pixels {
+    fn from(value: PrecisePixels) -> Self {
+        Self::from(value.0)
+    }
+}
+
+impl Mul<usize> for PrecisePixels {
+    type Output = Self;
+
+    fn mul(self, rhs: usize) -> Self {
+        Self(self.0 * rhs as f64)
+    }
+}
+
+impl Div for PrecisePixels {
+    type Output = f64;
+
+    fn div(self, rhs: Self) -> f64 {
+        self.0 / rhs.0
+    }
+}
+
 impl Div for Pixels {
     type Output = f32;
 
