@@ -354,6 +354,29 @@ impl ServerClient {
 /// use are tried (t3code moves back up as a route answers).
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// How long a connection left for a better route may take to answer what was asked over it
+/// before it's closed all the same.
+const ANSWERS_AFTER_MOVING: Duration = Duration::from_secs(60);
+
+/// Closes a connection left for a better route once what was asked over it is answered (a
+/// prompt, an upload, a file read), so moving up fails none of it; what's asked from now on
+/// goes over the new one, which subscribed again.
+fn answer_waiting_then_close(
+    connection: Connection,
+    mut events: agentz_client::Events,
+    cx: &mut AsyncApp,
+) {
+    let limit = cx.background_executor().timer(ANSWERS_AFTER_MOVING);
+    cx.spawn(async move |_| {
+        futures::select_biased! {
+            () = events.answer_waiting().fuse() => {}
+            _ = limit.fuse() => log::info!("closing the route left with requests unanswered"),
+        }
+        connection.close();
+    })
+    .detach();
+}
+
 /// A connection over one of the machine's routes.
 pub(super) struct Connected {
     pub(super) connection: Connection,
@@ -407,6 +430,7 @@ pub(super) async fn maintain_connection(
     loop {
         // Shown while installing the server on the machine takes a while.
         let upload_progress = connector.show_upload_progress(&this, cx);
+        let moved_up = moved.is_some();
         let connected = match moved.take() {
             Some(connected) => Ok(connected),
             None => {
@@ -598,7 +622,6 @@ pub(super) async fn maintain_connection(
                                 return;
                             };
                             if let Some(better) = probe.moved {
-                                connection.close();
                                 moved = Some(better);
                                 break "moved to a better route";
                             }
@@ -612,13 +635,13 @@ pub(super) async fn maintain_connection(
                     }
                 };
                 if moved.is_some() {
+                    answer_waiting_then_close(connection, events, cx);
                     continue;
                 }
+                let connected_for = connected_at.elapsed();
                 // Brief connections don't reset the backoff, so a server that keeps dropping
                 // isn't hammered.
-                if connected_at.elapsed() >= STABLE_CONNECTION_PERIOD
-                    || transport == Transport::Local
-                {
+                if connected_for >= STABLE_CONNECTION_PERIOD || transport == Transport::Local {
                     delay = min_delay;
                 }
                 // A drop is tried again at once, over the routes that answered the last
@@ -628,7 +651,16 @@ pub(super) async fn maintain_connection(
                     .update(cx, |this, cx| this.dropped(&route, status, cx))
                     .unwrap_or(true);
                 let status = MachineStatus::Reconnecting(status.into());
-                if !asked {
+                // A route that flapped is tried last for a while, so the next attempt goes to
+                // the next route; one that keeps flapping with nowhere else to go waits out
+                // the backoff.
+                let at_once = !asked
+                    && this
+                        .update(cx, |this, cx| {
+                            this.note_flap(&route, connected_for, moved_up, cx).at_once
+                        })
+                        .unwrap_or(false);
+                if at_once {
                     // No backoff: the quiet while it switches covers this attempt.
                     if this
                         .update(cx, |this, cx| {

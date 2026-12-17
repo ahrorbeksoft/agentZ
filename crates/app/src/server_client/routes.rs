@@ -118,6 +118,8 @@ pub(super) struct RouteState {
     has_settings: bool,
     /// The route the machine was last reached over, once read (`last_route.rs`).
     pub(super) last_used: Option<Option<SavedRoute>>,
+    /// Routes that flapped, tried last for a while (`cooldowns.rs`).
+    pub(super) cooldowns: super::cooldowns::Cooldowns,
 }
 
 /// What one attempt at connecting takes: the routes in order, and what lets the app in on the
@@ -339,12 +341,14 @@ impl ServerClient {
         );
         // Held on one route, it's off the order every machine follows too (topic 4 B).
         let has_own_order = profile.route_order.is_some() || profile.pinned_route.is_some();
-        let changed = saved != self.routes.saved
-            || learned != self.routes.learned
-            || order != self.routes.order
+        // The user's own changes, apart from the addresses found and learned by themselves.
+        let changed_by_user = order != self.routes.order
             || has_own_order != self.routes.has_own_order
             || profile.pinned_route != self.routes.pinned
             || profile.routes_off != self.routes.off;
+        let changed = changed_by_user
+            || saved != self.routes.saved
+            || learned != self.routes.learned;
         if !changed {
             return;
         }
@@ -358,6 +362,11 @@ impl ServerClient {
         // The settings it starts with aren't a change: the first attempt still starts the
         // route last used at once.
         let first_settings = !std::mem::replace(&mut self.routes.has_settings, true);
+        // Reordered, held or switched, the routes are tried as the user has them now, a
+        // route that flapped included.
+        if changed_by_user && !first_settings {
+            self.clear_cooldowns();
+        }
         if self.connection_plan().routes != plan_before && !first_settings {
             self.routes_changed();
         }
@@ -473,8 +482,9 @@ impl ServerClient {
     }
 
     /// The routes an attempt tries, in order: the one held, else every one not switched
-    /// off, those that answered the last check first right after a drop (topic 5 A).
-    fn routes_to_try(&self) -> Vec<Route> {
+    /// off, those that answered the last check first right after a drop (topic 5 A), and
+    /// those that flapped last while they cool down (`cooldowns.rs`).
+    pub(super) fn routes_to_try(&self) -> Vec<Route> {
         let routes = self.all_routes();
         if let Some(pinned) = &self.routes.pinned {
             let held = routes
@@ -496,7 +506,7 @@ impl ServerClient {
                     .is_none_or(|note| !note.answers)
             });
         }
-        routes
+        self.routes.cooldowns.cooled_last(routes, Instant::now())
     }
 
     /// What the next attempt tries; the token is read from its file by the attempt.
@@ -519,11 +529,17 @@ impl ServerClient {
 
     /// [`Self::connection_plan`] for an attempt at connecting: with the route the machine was
     /// last reached over to start at once, unless Reconnect or a change to the routes asked
-    /// for the order from the top.
+    /// for the order from the top, or it flapped (t3code skips its startup route then too).
     pub(super) fn plan_for_attempt(&mut self) -> ConnectionPlan {
         let mut plan = self.connection_plan();
         if !std::mem::take(&mut self.routes.follow_order) {
-            plan.first = self.last_route_index(&plan.routes);
+            let now = Instant::now();
+            plan.first = self.last_route_index(&plan.routes).filter(|index| {
+                !self
+                    .routes
+                    .cooldowns
+                    .is_cooling(&plan.routes[*index], now)
+            });
         }
         plan
     }

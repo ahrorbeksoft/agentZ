@@ -121,6 +121,13 @@ impl Discovery {
             .map(|global| global.0.clone())
     }
 
+    /// Asks the tailnet's machines now, as after the network changed.
+    pub fn ask_tailnet_now(&self) {
+        if let Some(ask) = &self.ask_tailnet {
+            ask.unbounded_send(()).ok();
+        }
+    }
+
     /// Every server found, merged by machine id.
     pub fn found(&self) -> Vec<FoundMachine> {
         merge(&self.bonjour, &self.tailnet)
