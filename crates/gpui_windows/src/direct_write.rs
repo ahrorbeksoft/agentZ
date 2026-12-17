@@ -231,10 +231,7 @@ impl PlatformTextSystem for DirectWriteTextSystem {
             .write()
             .layout_line(&self.components, text, font_size, runs)
             .log_err()
-            .unwrap_or(LineLayout {
-                font_size,
-                ..Default::default()
-            })
+            .unwrap_or_else(|| glyphless_layout(text, font_size))
     }
 
     fn recommended_rendering_mode(
@@ -499,11 +496,7 @@ impl DirectWriteState {
 
         // DirectWrite honors mandatory breaks even without wrapping. Keep each
         // separator at a segment's end so no subsequent text moves to a new baseline.
-        let mut layout = LineLayout {
-            font_size,
-            len: text.len(),
-            ..Default::default()
-        };
+        let mut layout = glyphless_layout(text, font_size);
         let mut remaining_runs = font_runs;
         let mut run_offset = 0;
         let mut text_offset = 0;
@@ -564,10 +557,7 @@ impl DirectWriteState {
         tab_interval: Option<Pixels>,
     ) -> Result<LineLayout> {
         if font_runs.is_empty() {
-            return Ok(LineLayout {
-                font_size,
-                ..Default::default()
-            });
+            return Ok(glyphless_layout(text, font_size));
         }
         unsafe {
             self.layout_line_scratch.clear();
@@ -1918,8 +1908,22 @@ fn is_color_glyph(
 
 const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
 
+/// A line without glyphs keeps its text's length, so callers can still split
+/// it at character boundaries: `ShapedLine::cursor` asserts the lengths match.
+fn glyphless_layout(text: &str, font_size: Pixels) -> LineLayout {
+    LineLayout {
+        font_size,
+        len: text.len(),
+        ..Default::default()
+    }
+}
+
 fn is_line_separator(character: char) -> bool {
-    matches!(character, '\u{2028}' | '\u{2029}')
+    // DirectWrite starts a new line at each of these, even without wrapping.
+    matches!(
+        character,
+        '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 #[cfg(test)]
@@ -1987,6 +1991,29 @@ mod tests {
             ],
         );
         assert_eq!((layout.ascent, layout.descent), (px(20.5), px(5.5)));
+        Ok(())
+    }
+
+    #[test]
+    fn unshaped_lines_preserve_cursor_boundaries() -> Result<()> {
+        let system = Arc::new(DirectWriteTextSystem::new()?);
+        let window = WindowTextSystem::new(Arc::new(TextSystem::new(system)));
+        let text = "éabc";
+        let runs = [TextRun {
+            len: text.len(),
+            font: gpui::font("Segoe UI"),
+            ..Default::default()
+        }];
+        // A zero font size makes DirectWrite reject the text format.
+        for (size, runs) in [(px(0.), &runs[..]), (px(14.), &[][..])] {
+            let line = window.shape_line(text.into(), size, runs, None);
+            assert!(line.runs.is_empty());
+            let mut cursor = line.cursor();
+            assert_eq!(cursor.take_until(2).text.as_ref(), "é");
+            assert_eq!(cursor.take_until(text.len()).text.as_ref(), "abc");
+            assert_eq!(line.x_for_index(2), px(0.));
+            assert_eq!(line.closest_index_for_x(px(1.)), text.len());
+        }
         Ok(())
     }
 
@@ -2250,6 +2277,15 @@ mod tests {
     #[test]
     fn unicode_paragraph_separators_preserve_shaped_line_cursor() -> Result<()> {
         check_unicode_separator_cursor('\u{2029}')
+    }
+
+    #[test]
+    fn other_mandatory_breaks_preserve_shaped_line_cursor() -> Result<()> {
+        // DirectWrite also starts a new line at CR, VT, FF and NEL.
+        for separator in ['\r', '\u{b}', '\u{c}', '\u{85}'] {
+            check_unicode_separator_cursor(separator)?;
+        }
+        Ok(())
     }
 
     fn check_unicode_separator_cursor(separator: char) -> Result<()> {

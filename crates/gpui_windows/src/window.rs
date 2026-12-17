@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     str::FromStr,
-    sync::{Arc, Once, atomic::AtomicBool},
+    sync::{Arc, Once},
     time::{Duration, Instant},
 };
 
@@ -79,9 +79,8 @@ pub struct WindowsWindowState {
     pub force_render_pending: Cell<bool>,
 
     pub click_state: ClickState,
-    pub current_cursor: Cell<Option<HCURSOR>>,
-    /// Shared with [`WindowsPlatformState::cursor_visible`].
-    pub cursor_visible: Arc<AtomicBool>,
+    /// Windows owns the cursor on resize borders until the next WM_SETCURSOR.
+    pub(crate) resizing_cursor: Cell<bool>,
     pub nc_button_pressed: Cell<Option<u32>>,
 
     pub display: Cell<WindowsDisplay>,
@@ -96,7 +95,7 @@ pub struct WindowsWindowState {
 
 pub(crate) struct WindowsWindowInner {
     hwnd: HWND,
-    platform: Weak<WindowsPlatformInner>,
+    pub(crate) platform: Weak<WindowsPlatformInner>,
     pub(crate) destroyed: Cell<bool>,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
     drop_target_helper: IDropTargetHelper,
@@ -120,8 +119,6 @@ impl WindowsWindowState {
         hwnd: HWND,
         graphics: &GraphicsSession,
         window_params: &CREATESTRUCTW,
-        current_cursor: Option<HCURSOR>,
-        cursor_visible: Arc<AtomicBool>,
         display: WindowsDisplay,
         min_size: Option<Size<Pixels>>,
         appearance: WindowAppearance,
@@ -186,8 +183,7 @@ impl WindowsWindowState {
             renderer: RefCell::new(renderer),
             force_render_pending: Cell::new(false),
             click_state,
-            current_cursor: Cell::new(current_cursor),
-            cursor_visible,
+            resizing_cursor: Cell::new(false),
             nc_button_pressed: Cell::new(nc_button_pressed),
             display: Cell::new(display),
             fullscreen: Cell::new(fullscreen),
@@ -260,6 +256,17 @@ impl WindowsWindowState {
 }
 
 impl WindowsWindowInner {
+    pub(crate) fn apply_cursor(&self, cursor: Option<HCURSOR>) -> bool {
+        // SAFETY: The window and the shared system cursor belong to the live UI thread.
+        unsafe {
+            if self.state.resizing_cursor.get() || !IsWindowEnabled(self.hwnd).as_bool() {
+                return false;
+            }
+            SetCursor(cursor);
+        }
+        true
+    }
+
     pub(crate) fn unregister(&self) {
         if let Some(platform) = self.platform.upgrade() {
             platform.unregister_window(self.hwnd);
@@ -282,8 +289,6 @@ impl WindowsWindowInner {
             hwnd,
             &context.graphics,
             cs,
-            context.current_cursor,
-            context.cursor_visible.clone(),
             context.display,
             context.min_size,
             context.appearance,
@@ -431,8 +436,6 @@ struct WindowCreateContext {
     is_minimizable: bool,
     min_size: Option<Size<Pixels>>,
     executor: ForegroundExecutor,
-    current_cursor: Option<HCURSOR>,
-    cursor_visible: Arc<AtomicBool>,
     drop_target_helper: IDropTargetHelper,
     validation_number: usize,
     main_receiver: PriorityQueueReceiver<RunnableVariant>,
@@ -460,8 +463,6 @@ impl WindowsWindow {
         let WindowCreationInfo {
             icon,
             executor,
-            current_cursor,
-            cursor_visible,
             drop_target_helper,
             validation_number,
             main_receiver,
@@ -544,8 +545,6 @@ impl WindowsWindow {
             is_minimizable: params.is_minimizable,
             min_size: params.window_min_size,
             executor,
-            current_cursor,
-            cursor_visible,
             drop_target_helper,
             validation_number,
             main_receiver,
@@ -634,22 +633,24 @@ impl Drop for WindowsWindow {
         self.inner.state.callbacks.visibility_change.take();
         self.inner.dialog_owner.close();
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_HIDE).ok().log_err() };
-        // clone this `Rc` to prevent early release of the pointer
         let this = self.inner.clone();
-        self.inner
-            .executor
-            .spawn(async move {
-                this.dialog_owner.when_idle().await;
-                if this.destroyed.get() {
-                    return;
-                }
-                let handle = this.hwnd;
-                unsafe {
-                    RevokeDragDrop(handle).log_err();
-                    DestroyWindow(handle).log_err();
-                }
-            })
-            .detach();
+        let destruction = self.inner.executor.spawn(async move {
+            this.dialog_owner.when_idle().await;
+            if this.destroyed.get() {
+                return;
+            }
+            // SAFETY: the owner thread still has a live HWND and no dialog is using it.
+            unsafe {
+                RevokeDragDrop(this.hwnd).log_err();
+                DestroyWindow(this.hwnd).log_err();
+            }
+        });
+        // Quitting waits for it, so the window isn't left alive past the app.
+        if let Some(platform) = self.inner.platform.upgrade() {
+            platform.track_window_destruction(destruction);
+        } else {
+            destruction.detach();
+        }
     }
 }
 
@@ -1757,6 +1758,213 @@ mod tests {
     use super::ClickState;
     use gpui::{DevicePixels, MouseButton, point};
     use std::time::Duration;
+
+    /// Opens a hidden window without a system title bar and runs `inspect` on it as
+    /// it's created. `None` when there's no desktop to open it on.
+    #[cfg(feature = "d3d11")]
+    fn with_custom_title_bar<T: 'static>(
+        inspect: impl FnOnce(
+            &gpui::Window,
+            super::HWND,
+            gpui::Bounds<DevicePixels>,
+            &crate::WindowsPlatform,
+        ) -> T
+        + 'static,
+    ) -> anyhow::Result<Option<T>> {
+        use gpui::{AppContext, Application, Bounds, Empty, WindowBounds, WindowOptions, px, size};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostQuitMessage};
+
+        let result = Rc::new(Cell::new(None));
+        let headless = Rc::new(Cell::new(false));
+        let platform = Rc::new(crate::WindowsPlatform::new(false)?);
+        Application::with_platform(platform.clone()).run({
+            let result = result.clone();
+            let headless = headless.clone();
+            move |cx| {
+                if cx.graphical_environment().is_none() {
+                    headless.set(true);
+                    cx.quit();
+                    return;
+                }
+                let bounds = Bounds::centered(None, size(px(400.), px(300.)), cx);
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: None,
+                    show: false,
+                    ..Default::default()
+                };
+                let window = cx.open_window(options, move |window, cx| {
+                    let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)
+                        .expect("the window has a handle")
+                        .as_raw()
+                    else {
+                        unreachable!()
+                    };
+                    let hwnd = HWND(handle.hwnd.get() as _);
+                    let requested = bounds.to_device_pixels(window.scale_factor());
+                    result.set(Some(inspect(window, hwnd, requested, &platform)));
+                    cx.new(|_| Empty)
+                });
+                cx.foreground_executor()
+                    .spawn(async move {
+                        window.await.ok();
+                        // SAFETY: This is the test's own UI thread.
+                        unsafe { PostQuitMessage(0) };
+                    })
+                    .detach();
+            }
+        });
+        if headless.get() {
+            return Ok(None);
+        }
+        Ok(Some(result.take().expect("window did not open")))
+    }
+
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn cursor_selection_reads_the_latest_style_before_dispatch() -> anyhow::Result<()> {
+        use crate::load_cursor;
+        use gpui::{CursorStyle, Platform};
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{HTCLIENT, SendMessageW, SetCursor, WM_SETCURSOR},
+        };
+
+        let Some((displayed, hand)) = with_custom_title_bar(|_, hwnd, _, platform| {
+            let hand = load_cursor(CursorStyle::PointingHand).expect("the hand cursor loads");
+            platform.set_cursor_style(CursorStyle::IBeam);
+            platform.set_cursor_style(CursorStyle::PointingHand);
+            // SAFETY: The test HWND and shared system cursors outlive dispatch.
+            let displayed = unsafe {
+                let previous = SetCursor(None);
+                SendMessageW(
+                    hwnd,
+                    WM_SETCURSOR,
+                    Some(WPARAM(hwnd.0 as usize)),
+                    Some(LPARAM(HTCLIENT as isize)),
+                );
+                SetCursor((!previous.is_invalid()).then_some(previous))
+            };
+            (displayed, hand)
+        })?
+        else {
+            return Ok(());
+        };
+        assert_eq!(displayed, hand);
+        Ok(())
+    }
+
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn restoring_the_cursor_leaves_resize_borders_to_windows() -> anyhow::Result<()> {
+        use crate::load_cursor;
+        use gpui::{CursorStyle, Platform};
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{
+                HTLEFT, SendMessageW, SetCursor, WM_NCMOUSEMOVE, WM_SETCURSOR,
+            },
+        };
+
+        let Some(displayed) = with_custom_title_bar(|_, hwnd, _, platform| {
+            platform.hide_cursor_until_mouse_moves();
+            // SAFETY: Both messages target the live test HWND and carry only scalar values.
+            unsafe {
+                let previous = SetCursor(None);
+                SendMessageW(
+                    hwnd,
+                    WM_SETCURSOR,
+                    Some(WPARAM(hwnd.0 as usize)),
+                    Some(LPARAM((HTLEFT | WM_NCMOUSEMOVE << 16) as isize)),
+                );
+                SendMessageW(hwnd, WM_NCMOUSEMOVE, Some(WPARAM(HTLEFT as usize)), None);
+                SetCursor((!previous.is_invalid()).then_some(previous))
+            }
+        })?
+        else {
+            return Ok(());
+        };
+        assert_eq!(displayed, load_cursor(CursorStyle::ResizeLeftRight)?);
+        Ok(())
+    }
+
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn synthetic_mouse_move_keeps_the_cursor_hidden() -> anyhow::Result<()> {
+        use gpui::Platform;
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_MOUSEMOVE};
+
+        let Some((stationary, moved)) = with_custom_title_bar(|_, hwnd, _, platform| {
+            // SAFETY: The messages target the live test window and carry client coordinates.
+            unsafe {
+                SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(super::LPARAM(0x0010_0010)));
+                platform.hide_cursor_until_mouse_moves();
+                SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(super::LPARAM(0x0010_0010)));
+                let stationary = platform.is_cursor_visible();
+                SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(super::LPARAM(0x0010_0011)));
+                (stationary, platform.is_cursor_visible())
+            }
+        })?
+        else {
+            return Ok(());
+        };
+        assert!(!stationary);
+        assert!(moved);
+        Ok(())
+    }
+
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn cursor_refresh_respects_capture_but_not_stale_hover() -> anyhow::Result<()> {
+        use crate::{WM_GPUI_CURSOR_STYLE_CHANGED, load_cursor};
+        use gpui::{CursorStyle, Platform};
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+            WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SetCursor},
+        };
+
+        let Some((captured, released)) = with_custom_title_bar(|_, hwnd, _, platform| {
+            let inner = super::window_from_hwnd(hwnd).expect("the window is registered");
+            let arrow = load_cursor(CursorStyle::Arrow).expect("the arrow cursor loads");
+            // SAFETY: Dispatch only the platform's cursor notification on its UI thread.
+            let refresh = || unsafe {
+                let mut msg = MSG::default();
+                let previous = SetCursor(Some(arrow));
+                let posted = PeekMessageW(
+                    &mut msg,
+                    Some(inner.platform_window_handle),
+                    WM_GPUI_CURSOR_STYLE_CHANGED,
+                    WM_GPUI_CURSOR_STYLE_CHANGED,
+                    PM_REMOVE,
+                )
+                .as_bool();
+                if posted {
+                    DispatchMessageW(&msg);
+                }
+                let displayed = SetCursor((!previous.is_invalid()).then_some(previous));
+                posted.then_some(displayed)
+            };
+            // SAFETY: Capture is scoped to the live test HWND on this thread.
+            unsafe { SetCapture(hwnd) };
+            platform.set_cursor_style(CursorStyle::IBeam);
+            platform.set_cursor_style(CursorStyle::PointingHand);
+            let captured = refresh();
+            // SAFETY: Release the capture acquired above before processing the next message.
+            unsafe { ReleaseCapture() }.expect("the capture is released");
+            // The hidden window can't own the pointer, even with a pending mouse leave.
+            inner.state.hovered.set(true);
+            let released = refresh();
+            (captured, released)
+        })?
+        else {
+            return Ok(());
+        };
+        assert_eq!(captured, Some(load_cursor(CursorStyle::PointingHand)?));
+        assert_eq!(released, Some(load_cursor(CursorStyle::Arrow)?));
+        Ok(())
+    }
 
     #[test]
     fn test_double_click_interval() {
