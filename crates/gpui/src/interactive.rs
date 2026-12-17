@@ -983,7 +983,9 @@ mod test {
         });
         test_view.update_in(cx, |test_view, window, cx| {
             window.focus(&test_view.focus_handle, cx);
+            window.activate_window();
         });
+        cx.run_until_parked();
 
         cx.simulate_modifiers_change(Modifiers::alt());
         cx.simulate_modifiers_change(Modifiers::alt() | Modifiers::shift());

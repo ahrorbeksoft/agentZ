@@ -2524,6 +2524,8 @@ impl Interactivity {
             || self.tracked_focus_handle.is_some()
             || self.hover_style.is_some()
             || self.group_hover_style.is_some()
+            || self.active_style.is_some()
+            || self.group_active_style.is_some()
             || self.hover_listener.is_some()
             || !self.mouse_up_listeners.is_empty()
             || !self.mouse_pressure_listeners.is_empty()
@@ -2704,10 +2706,8 @@ impl Interactivity {
                                             }
 
                                             if let Some(area) = self.window_control {
-                                                window.insert_window_control_hitbox(
-                                                    area,
-                                                    hitbox.clone(),
-                                                );
+                                                window
+                                                    .insert_window_control_hitbox(area, hitbox.id);
                                             }
 
                                             self.paint_mouse_listeners(
@@ -4755,7 +4755,7 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
+        Keystroke, Modifiers, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
         UniformListScrollHandle, VisualTestContext, WindowHandle, canvas, px, uniform_list,
         util::FluentBuilder as _,
     };
@@ -6291,6 +6291,53 @@ mod tests {
         .unwrap();
     }
 
+    /// A key press or auto-repeat between mouse down and mouse up must not cancel the click.
+    #[test]
+    fn key_down_does_not_cancel_mouse_click() {
+        for is_held in [false, true] {
+            let (mut cx, window, clicks, _focus_a, _focus_b) = setup_keyboard_activation_test();
+
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let position = point(px(10.), px(10.));
+                window.simulate_mouse_move(position, cx);
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: Keystroke::parse("a").expect("valid keystroke"),
+                        is_held,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .expect("the window is open");
+
+            assert_eq!(*clicks.borrow(), vec!["a"], "is_held: {is_held}");
+        }
+    }
+
     /// Pressing and releasing Enter on the same focused element fires a click.
     #[test]
     fn keyboard_activation_fires_click_on_same_element() {
@@ -6965,6 +7012,112 @@ mod tests {
             assert_eq!(handle.max_offset(), point(px(300.), px(300.)));
             assert_eq!(handle.offset(), expected.map(px));
         }
+    }
+
+    #[gpui::test]
+    fn active_styles_apply_to_elements_without_other_mouse_interactivity(cx: &mut TestAppContext) {
+        struct View {
+            element_width: Rc<Cell<Pixels>>,
+            group_width: Rc<Cell<Pixels>>,
+        }
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let element_width = self.element_width.clone();
+                let group_width = self.group_width.clone();
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("active-target")
+                            .size(px(10.))
+                            .active(|style| style.size(px(20.)))
+                            .child(canvas(
+                                move |bounds, _, _| element_width.set(bounds.size.width),
+                                |_, _, _, _| {},
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("button")
+                            .group("button")
+                            .size(px(50.))
+                            .on_click(|_, _, _| {})
+                            .child(
+                                div()
+                                    .id("icon")
+                                    .size(px(10.))
+                                    .group_active("button", |style| style.size(px(30.)))
+                                    .child(canvas(
+                                        move |bounds, _, _| group_width.set(bounds.size.width),
+                                        |_, _, _, _| {},
+                                    )),
+                            ),
+                    )
+            }
+        }
+
+        let element_width = Rc::new(Cell::new(px(0.)));
+        let group_width = Rc::new(Cell::new(px(0.)));
+        let window = AnyWindowHandle::from(cx.add_window({
+            let element_width = element_width.clone();
+            let group_width = group_width.clone();
+            move |_, _| View {
+                element_width,
+                group_width,
+            }
+        }));
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+
+        let press = |cx: &mut TestAppContext, position: Point<Pixels>| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window is open");
+        };
+        let release = |cx: &mut TestAppContext, position: Point<Pixels>| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window is open");
+        };
+
+        // Inside the button, outside both 10px targets.
+        press(cx, point(px(30.), px(30.)));
+        assert_eq!(
+            group_width.get(),
+            px(30.),
+            "group active style while pressed"
+        );
+        release(cx, point(px(30.), px(30.)));
+        assert_eq!(group_width.get(), px(10.));
+
+        press(cx, point(px(5.), px(5.)));
+        assert_eq!(element_width.get(), px(20.), "active style while pressed");
+        release(cx, point(px(5.), px(5.)));
+        assert_eq!(element_width.get(), px(10.));
     }
 
     struct ContentSizedGrid;

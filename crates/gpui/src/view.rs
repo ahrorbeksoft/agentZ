@@ -314,11 +314,22 @@ impl<V: View> ViewElement<V> {
 
 struct ViewElementState {
     prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
+    paint: ViewPaint,
     cache_key: ViewElementCacheKey,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
+}
+
+/// Prepaint may be retried or never followed by paint. Only a completed
+/// recording indexes both buffers of the same frame.
+enum ViewPaint {
+    Pending,
+    Replaying(Range<PaintIndex>),
+    Recorded {
+        frame: u64,
+        range: Range<PaintIndex>,
+    },
 }
 
 struct ViewElementCacheKey {
@@ -542,6 +553,8 @@ fn prepaint_view(
                 // Opacity is compared by bits so that a NaN opacity still matches itself
                 // and the view keeps using its cache.
                 if let Some(mut element_state) = element_state
+                    && let ViewPaint::Recorded { frame, range } = element_state.paint
+                    && frame == window.rendered_frame.generation
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
@@ -555,6 +568,7 @@ fn prepaint_view(
                         .extend_accessed(element_state.accessed_entities.iter().copied());
                     let prepaint_end = window.prepaint_index();
                     element_state.prepaint_range = prepaint_start..prepaint_end;
+                    element_state.paint = ViewPaint::Replaying(range);
 
                     return (None, element_state);
                 }
@@ -576,7 +590,7 @@ fn prepaint_view(
                     ViewElementState {
                         accessed_entities,
                         prepaint_range: prepaint_start..prepaint_end,
-                        paint_range: PaintIndex::default()..PaintIndex::default(),
+                        paint: ViewPaint::Pending,
                         cache_key: ViewElementCacheKey {
                             bounds,
                             content_mask,
@@ -636,14 +650,20 @@ fn paint_view(
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
                     } else {
-                        window.reuse_paint(element_state.paint_range.clone());
+                        let ViewPaint::Replaying(range) = element_state.paint else {
+                            unreachable!("cached view must be prepainted before replay");
+                        };
+                        window.reuse_paint(range);
                         if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
                             window.request_animation_frame();
                         }
                     }
 
                     let paint_end = window.paint_index();
-                    element_state.paint_range = paint_start..paint_end;
+                    element_state.paint = ViewPaint::Recorded {
+                        frame: window.next_frame.generation,
+                        range: paint_start..paint_end,
+                    };
 
                     ((), element_state)
                 },

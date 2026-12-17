@@ -1,10 +1,7 @@
 use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
-    util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
-        round_to_device_pixel,
-    },
+    util::{round_half_toward_zero, round_stroke_to_device_pixel, round_to_device_pixel},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use slotmap::{DefaultKey, KeyData, SecondaryMap};
@@ -530,15 +527,16 @@ impl TaffyLayoutEngine {
                                 return taffy::geometry::Size::default();
                             };
 
+                            let to_logical = |d| logical_measurement_limit(d, scale_factor);
                             let known_dimensions = Size {
-                                width: known_dimensions.width.map(|e| Pixels(e / scale_factor)),
-                                height: known_dimensions.height.map(|e| Pixels(e / scale_factor)),
+                                width: known_dimensions.width.map(to_logical),
+                                height: known_dimensions.height.map(to_logical),
                             };
 
                             let available_space: Size<AvailableSpace> = available_space.into();
                             let untransform = |ev: AvailableSpace| match ev {
                                 AvailableSpace::Definite(pixels) => {
-                                    AvailableSpace::Definite(Pixels(pixels.0 / scale_factor))
+                                    AvailableSpace::Definite(to_logical(pixels.0))
                                 }
                                 AvailableSpace::MinContent => AvailableSpace::MinContent,
                                 AvailableSpace::MaxContent => AvailableSpace::MaxContent,
@@ -738,8 +736,31 @@ impl From<LayoutId> for NodeId {
     }
 }
 
+// A leaf given the device pixels it requested must still fit. Division can
+// round down (36 / 1.2 = 29.999998), even though 30 * 1.2 rounds to 36.
+fn logical_measurement_limit(device: f32, scale_factor: f32) -> Pixels {
+    let logical = device / scale_factor;
+    let next = logical.next_up();
+    Pixels(if next * scale_factor == device {
+        next
+    } else {
+        logical
+    })
+}
+
 fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
-    size.map(|d| ceil_to_device_pixel(d.0.max(0.0), scale_factor))
+    size.map(|d| {
+        let logical = d.0.max(0.);
+        let device = logical * scale_factor;
+        // Conversely, returning the given limit must not request another
+        // pixel when multiplication rounds up (27 / 1.2 * 1.2 = 27.000002).
+        let floor = device.floor();
+        if floor / scale_factor == logical {
+            floor
+        } else {
+            device.ceil()
+        }
+    })
 }
 
 fn border_widths_to_taffy(
@@ -1530,6 +1551,52 @@ mod tests {
             measured, expected,
             "text measurements per frame: {measurements:?}"
         );
+    }
+
+    #[crate::test]
+    fn text_fits_its_measured_width_at_fractional_scale(cx: &mut TestAppContext) {
+        // The test font advances each digit by 0.6 em. At 1.2x the two
+        // digits need exactly 36 and 27 device pixels, respectively.
+        for (font_size, device_width) in [(25., 36.), (18.75, 27.)] {
+            let label = frame(move |window| {
+                window.set_scale_factor(1.2);
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .debug_selector(|| "label".into())
+                            .text_size(px(font_size))
+                            .line_height(px(40.))
+                            .child("15"),
+                    )
+                    .into_any_element()
+            });
+            assert_frames_match_uncached_with(
+                cx,
+                vec![label],
+                |_| {},
+                |window| {
+                    let bounds = window.rendered_frame.debug_bounds["label"];
+                    assert_eq!(bounds.size, size(px(device_width / 1.2), px(40.)));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn measurement_limit_is_the_largest_size_that_fits() {
+        for scale in [1., 1.2, 1.25, 1.3, 1.5, 1.75, 2.] {
+            for device in 1..=4096 {
+                let device = device as f32;
+                let limit = logical_measurement_limit(device, scale);
+                let measured = size(limit, px(limit.0.next_up()));
+                let snapped = snap_measured_size_to_device_pixels(measured, scale);
+                assert_eq!(snapped.width, device, "scale {scale}");
+                assert_eq!(snapped.height, device + 1., "scale {scale}");
+            }
+        }
     }
 
     #[crate::test]
