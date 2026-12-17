@@ -2975,6 +2975,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`Wire::steer_with_prompts`) reports the new prompt taken in (`_agentz/prompt_taken`) right
   after that answer, the prompt goes without v2's `agentz/steered` mark, and the turn ends
   with the last such prompt's answer.
+  A message sent into a turn before the agent works on its prompt waits for it
+  (`AgentThread::steers_before_prompt`, after t3code's #57837): while the prompt waits for the
+  session's settings or the turn's checkpoint, and until the agent sends an update of its work
+  on it (`updates::is_prompt_activity`), or answers it. `agy acp` takes the prompts it has in
+  any order, so one sent earlier ran ahead of the message it steered. A turn that ends first
+  sends them as those the agent didn't take.
   Claude Agent takes such a prompt in only between steps: its adapter hands it to Claude Code
   as a `next` message (`later` while a permission request is open), which the CLI reads once
   the tool calls it waits on return. Claude Code 2.1.337 moved a running command to the

@@ -108,18 +108,30 @@ impl AgentThread {
             return;
         }
         let is_v2 = self.is_v2();
-        let Some(session) = self
-            .session
-            .as_ref()
-            .filter(|_| is_v2 || self.steers_with_prompts)
-        else {
-            self.after_turn.push_back(AfterTurn {
-                parts,
-                steering,
-                from,
-                notice,
-                message_id,
-            });
+        let message = AfterTurn {
+            parts,
+            steering,
+            from,
+            notice,
+            message_id,
+        };
+        if self.session.is_none() || !(is_v2 || self.steers_with_prompts) {
+            self.after_turn.push_back(message);
+            return;
+        }
+        // The turn's own prompt goes first, and the agent works on it before it takes this one.
+        if !self.queued_prompts.is_empty() || !self.prompt_started {
+            self.steers_before_prompt.push(message);
+            return;
+        }
+        let AfterTurn {
+            parts,
+            steering,
+            from,
+            notice,
+            ..
+        } = message;
+        let Some(session) = self.session.as_ref() else {
             return;
         };
         let mut request = acp::PromptRequest::new(
@@ -150,6 +162,40 @@ impl AgentThread {
                 result: response.await,
             }
         });
+    }
+
+    /// The agent works on the turn's prompt (`update` is of its work): the messages sent into
+    /// the turn before it did go now.
+    pub(crate) fn note_prompt_activity(&mut self, update: &acp::SessionUpdate) {
+        if self.prompt_started || !crate::updates::is_prompt_activity(update) {
+            return;
+        }
+        self.prompt_started();
+    }
+
+    /// See [`Self::note_prompt_activity`].
+    pub(crate) fn prompt_started(&mut self) {
+        self.prompt_started = true;
+        for message in std::mem::take(&mut self.steers_before_prompt) {
+            self.steer_into_turn(
+                message.parts,
+                message.steering,
+                message.from,
+                message.notice,
+            );
+        }
+    }
+
+    /// The turn ended before the agent worked on its prompt: the messages sent into it go as
+    /// those it didn't take do, first.
+    pub(crate) fn steers_before_prompt_after_turn(&mut self) {
+        self.prompt_started = true;
+        for message in std::mem::take(&mut self.steers_before_prompt)
+            .into_iter()
+            .rev()
+        {
+            self.after_turn.push_front(message);
+        }
     }
 
     /// The agent took in a message sent into its turn: it shows in the thread now, in the

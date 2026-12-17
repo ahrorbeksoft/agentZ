@@ -456,6 +456,12 @@ pub struct AgentThread {
     queued_prompts: Vec<Vec<MessagePart>>,
     /// Messages sent into a turn that the agent didn't take, sent one a turn as turns end.
     after_turn: VecDeque<AfterTurn>,
+    /// Messages sent into the turn before the agent worked on its prompt, which go once it
+    /// does ([`Self::prompt_started`]): one sent ahead of the prompt, or taken in before it
+    /// (`agy acp` takes the prompts it has in any order), would run before what it steers.
+    steers_before_prompt: Vec<AfterTurn>,
+    /// The agent has shown work on the turn's prompt since it was sent, or no prompt waits.
+    prompt_started: bool,
     /// The first entry that changed since the server last sent this thread's changes, so it
     /// doesn't compare a long conversation's every entry on each update.
     entries_changed_from: Option<usize>,
@@ -877,6 +883,8 @@ impl AgentThread {
             pending_title: None,
             queued_prompts: Vec::new(),
             after_turn: VecDeque::new(),
+            steers_before_prompt: Vec::new(),
+            prompt_started: true,
             entries_changed_from: Some(0),
             handoff_in_flight: Vec::new(),
             agent: None,

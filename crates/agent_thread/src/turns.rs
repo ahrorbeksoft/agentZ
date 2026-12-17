@@ -218,9 +218,20 @@ impl AgentThread {
         }
     }
 
+    /// Sends the first message waiting for the turn to end, once it has.
+    pub(crate) fn send_next_after_turn(&mut self) {
+        if self.is_working() {
+            return;
+        }
+        if let Some(message) = self.after_turn.pop_front() {
+            self.send_after(message);
+        }
+    }
+
     /// Drops the messages waiting for the turn to end, with the agent they were for. Tasks'
     /// notices among them, and those sent into the turn, are the server's to tell again.
     pub(crate) fn clear_after_turn(&mut self) {
+        self.steers_before_prompt_after_turn();
         for message in std::mem::take(&mut self.after_turn) {
             self.drop_held_message(message.message_id);
             if let Some(id) = message.steering {
@@ -373,6 +384,7 @@ impl AgentThread {
         self.prompts_sent += 1;
         let prompt_number = self.prompts_sent;
         self.prompt_in_flight = Some(prompt_number);
+        self.prompt_started = false;
         let abandoned = Arc::new(AtomicBool::new(false));
         self.prompt_abandoned = Some(abandoned.clone());
         let Some(hook) = self.turn_hook.clone() else {
@@ -455,10 +467,12 @@ impl AgentThread {
                 self.queued_prompts.clear();
                 self.turn_outcome = TurnOutcome::Stopped;
                 self.set_working(false);
+                self.send_next_after_turn();
             }
         } else {
             self.queued_prompts.clear();
             self.set_working(false);
+            self.send_next_after_turn();
         }
         self.cancel_permission_requests();
         self.cancel_compactions();
@@ -501,6 +515,7 @@ impl AgentThread {
             self.working_on_its_own = false;
             self.own_work_ending = false;
             self.turn_waits_for_session = false;
+            self.steers_before_prompt_after_turn();
         }
         if working == self.is_working() {
             return;

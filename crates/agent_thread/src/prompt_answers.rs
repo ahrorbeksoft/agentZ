@@ -155,6 +155,8 @@ impl AgentThread {
             });
         }
         if !abandoned && self.turn_goes_on() {
+            // The agent is done with the prompt: what's sent now comes after it.
+            self.prompt_started();
             self.go_on_past_prompt();
         } else {
             self.set_working(false);
