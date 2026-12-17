@@ -16,8 +16,8 @@ use core_text::{
     font::{CTFont, CTFontNameSpecifier},
     font_collection::CTFontCollectionRef,
     font_descriptor::{
-        CTFontDescriptor, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
-        kCTFontWidthTrait,
+        CTFontDescriptor, kCTFontOrientationDefault, kCTFontSlantTrait, kCTFontSymbolicTrait,
+        kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
@@ -25,7 +25,6 @@ use core_text::{
 use font_kit::{
     font::Font as FontKitFont,
     handle::Handle,
-    hinting::HintingOptions,
     metrics::Metrics,
     properties::{Style as FontkitStyle, Weight as FontkitWeight},
     source::SystemSource,
@@ -40,11 +39,7 @@ use gpui::{
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
-use pathfinder_geometry::{
-    rect::{RectF, RectI},
-    transform2d::Transform2F,
-    vector::Vector2F,
-};
+use pathfinder_geometry::{rect::RectF, vector::Vector2F};
 use smallvec::SmallVec;
 use std::{borrow::Cow, char, convert::TryFrom, ptr::NonNull, sync::Arc};
 
@@ -60,7 +55,11 @@ use crate::open_type::{WeightAxis, apply_features_and_fallbacks};
 const kCGImageAlphaOnly: u32 = 7;
 
 /// Apple text system using CoreText for font shaping.
-pub struct AppleTextSystem(RwLock<AppleTextSystemState>);
+pub struct AppleTextSystem {
+    state: RwLock<AppleTextSystemState>,
+    // Cached glyph measurement and drawing need not wait for line layout.
+    sized_fonts: SizedFonts,
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -92,10 +91,12 @@ struct AppleTextSystemState {
     /// The source face includes its features and fallbacks. The coordinate is clamped.
     variations: FxHashMap<(FontId, u64), FontId>,
     tab_paragraph_styles: FxHashMap<(FontId, Pixels), TabParagraphStyle>,
-    /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
-    /// keeps the fonts it sets instead of making a fresh one for each run of each line.
-    sized_fonts: FxHashMap<(FontId, u32), CTFont>,
 }
+
+/// Share fonts across layout, measurement and drawing. Core Text rebuilds
+/// its glyph advance cache for every new `CTFont`.
+#[derive(Default)]
+struct SizedFonts(RwLock<FxHashMap<(FontId, u32), CTFont>>);
 
 /// Font sizes can animate, so the cache is cleared rather than left to grow.
 const MAX_SIZED_FONTS: usize = 256;
@@ -103,7 +104,7 @@ const MAX_SIZED_FONTS: usize = 256;
 impl AppleTextSystem {
     /// Create a new AppleTextSystem.
     pub fn new() -> Self {
-        Self(RwLock::new(AppleTextSystemState {
+        let state = RwLock::new(AppleTextSystemState {
             memory_source: MemSource::empty(),
             system_source: SystemSource::new(),
             fonts: Vec::new(),
@@ -112,8 +113,11 @@ impl AppleTextSystem {
             font_ids_by_font_key: FxHashMap::default(),
             variations: FxHashMap::default(),
             tab_paragraph_styles: FxHashMap::default(),
-            sized_fonts: FxHashMap::default(),
-        }))
+        });
+        Self {
+            state,
+            sized_fonts: SizedFonts::default(),
+        }
     }
 }
 
@@ -125,7 +129,7 @@ impl Default for AppleTextSystem {
 
 impl PlatformTextSystem for AppleTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
-        self.0.write().add_fonts(fonts)
+        self.state.write().add_fonts(fonts)
     }
 
     fn all_font_names(&self) -> Vec<String> {
@@ -156,14 +160,14 @@ impl PlatformTextSystem for AppleTextSystem {
         for descriptor in descriptors.into_iter() {
             names.extend(lenient_font_attributes::family_name(&descriptor));
         }
-        if let Ok(fonts_in_memory) = self.0.read().memory_source.all_families() {
+        if let Ok(fonts_in_memory) = self.state.read().memory_source.all_families() {
             names.extend(fonts_in_memory);
         }
         names
     }
 
     fn font_id(&self, font: &Font) -> Result<FontId> {
-        let lock = self.0.upgradable_read();
+        let lock = self.state.upgradable_read();
         if let Some(font_id) = lock.font_selections.get(font) {
             Ok(*font_id)
         } else {
@@ -204,39 +208,41 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
-        font_kit_metrics_to_metrics(self.0.read().fonts[font_id.0].font.metrics())
+        font_kit_metrics_to_metrics(self.state.read().fonts[font_id.0].font.metrics())
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
         Ok(bounds_from_rect(
-            self.0.read().fonts[font_id.0]
+            self.state.read().fonts[font_id.0]
                 .font
                 .typographic_bounds(glyph_id.0)?,
         ))
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
-        self.0.read().advance(font_id, glyph_id)
+        self.state.read().advance(font_id, glyph_id)
     }
 
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
-        self.0.read().glyph_for_char(font_id, ch)
+        self.state.read().glyph_for_char(font_id, ch)
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.0.read().raster_bounds(params)
+        Ok(self.raster_bounds(params))
     }
 
     fn rasterize_glyph(
         &self,
-        glyph_id: &RenderGlyphParams,
+        params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.read().rasterize_glyph(glyph_id, raster_bounds)
+        self.draw_glyph(params, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        self.state
+            .write()
+            .layout_line(text, font_size, font_runs, &self.sized_fonts)
     }
 
     fn recommended_rendering_mode(
@@ -502,23 +508,43 @@ impl AppleTextSystemState {
             .get(font_id.0)
             .is_some_and(|loaded| loaded.has_color_glyphs)
     }
+}
 
-    fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let font = &self.fonts[params.font_id.0].font;
-        let scale = Transform2F::from_scale(params.scale_factor);
-        let bounds: Bounds<DevicePixels> = bounds_from_rect_i(font.raster_bounds(
-            params.glyph_id.0,
-            params.font_size.into(),
-            scale,
-            HintingOptions::None,
-            font_kit::canvas::RasterizationOptions::GrayscaleAa,
-        )?);
-
-        // Expand the bounds by 1 pixel on each side to give CG room for anti-aliasing.
-        Ok(bounds.dilate(DevicePixels(1)))
+impl AppleTextSystem {
+    fn raster_font(&self, params: &RenderGlyphParams) -> CTFont {
+        self.sized_fonts.get(params.font_id, params.font_size, || {
+            self.state.read().fonts[params.font_id.0].font.native_font()
+        })
     }
 
-    fn rasterize_glyph(
+    fn raster_bounds(&self, params: &RenderGlyphParams) -> Bounds<DevicePixels> {
+        // Optical sizing changes the outline, so measure the font we draw rather
+        // than scaling the bounds of the base font.
+        let rect = self.raster_font(params).get_bounding_rects_for_glyphs(
+            kCTFontOrientationDefault,
+            &[params.glyph_id.0 as CGGlyph],
+        );
+        // Core Text's y axis points up. Flip it, round outward in device pixels,
+        // and leave one pixel on each side for antialiasing.
+        let scale = CGFloat::from(params.scale_factor);
+        let left = rect.origin.x * scale;
+        let top = -(rect.origin.y + rect.size.height) * scale;
+        let right = (rect.origin.x + rect.size.width) * scale;
+        let bottom = -rect.origin.y * scale;
+        Bounds::from_corners(
+            point(
+                DevicePixels(left.floor() as i32),
+                DevicePixels(top.floor() as i32),
+            ),
+            point(
+                DevicePixels(right.ceil() as i32),
+                DevicePixels(bottom.ceil() as i32),
+            ),
+        )
+        .dilate(DevicePixels(1))
+    }
+
+    fn draw_glyph(
         &self,
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
@@ -562,8 +588,7 @@ impl AppleTextSystemState {
                 );
             }
 
-            // Move the origin to bottom left and account for scaling, this
-            // makes drawing text consistent with the font-kit's raster_bounds.
+            // Map Core Text's baseline into the top-left-based raster bounds.
             cx.translate(
                 -glyph_bounds.origin.x.0 as CGFloat,
                 (glyph_bounds.origin.y.0 + glyph_bounds.size.height.0) as CGFloat,
@@ -591,18 +616,14 @@ impl AppleTextSystemState {
             } else {
                 cx.set_gray_fill_color(0.0, 1.0);
             }
-            self.fonts[params.font_id.0]
-                .font
-                .native_font()
-                .clone_with_font_size(f32::from(params.font_size) as CGFloat)
-                .draw_glyphs(
-                    &[params.glyph_id.0 as CGGlyph],
-                    &[CGPoint::new(
-                        (subpixel_shift.x / params.scale_factor) as CGFloat,
-                        (subpixel_shift.y / params.scale_factor) as CGFloat,
-                    )],
-                    cx,
-                );
+            self.raster_font(params).draw_glyphs(
+                &[params.glyph_id.0 as CGGlyph],
+                &[CGPoint::new(
+                    (subpixel_shift.x / params.scale_factor) as CGFloat,
+                    (subpixel_shift.y / params.scale_factor) as CGFloat,
+                )],
+                cx,
+            );
 
             if params.is_emoji {
                 // Convert from RGBA with premultiplied alpha to BGRA with straight alpha.
@@ -614,24 +635,38 @@ impl AppleTextSystemState {
             Ok((bitmap_size, bytes))
         }
     }
+}
 
-    fn sized_font(&mut self, font_id: FontId, size: Pixels) -> CTFont {
+impl SizedFonts {
+    fn get(&self, font_id: FontId, size: Pixels, base_font: impl FnOnce() -> CTFont) -> CTFont {
         let key = (font_id, f32::from(size).to_bits());
-        if let Some(font) = self.sized_fonts.get(&key) {
+        if let Some(font) = self.0.read().get(&key) {
             return font.clone();
         }
-        if self.sized_fonts.len() >= MAX_SIZED_FONTS {
-            self.sized_fonts.clear();
+        // Layout already holds the state lock. Never acquire it from inside
+        // the cache lock when resolving a fallback face for rasterization.
+        let base = base_font();
+        let mut fonts = self.0.write();
+        if let Some(font) = fonts.get(&key) {
+            return font.clone();
         }
-        let font = self.fonts[font_id.0]
-            .font
-            .native_font()
-            .clone_with_font_size(size.into());
-        self.sized_fonts.insert(key, font.clone());
+        if fonts.len() >= MAX_SIZED_FONTS {
+            fonts.clear();
+        }
+        let font = base.clone_with_font_size(size.into());
+        fonts.insert(key, font.clone());
         font
     }
+}
 
-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+impl AppleTextSystemState {
+    fn layout_line(
+        &mut self,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+        sized_fonts: &SizedFonts,
+    ) -> LineLayout {
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
         let mut requested_fonts = SmallVec::<[(CFIndex, CTFont); 4]>::new();
@@ -669,7 +704,7 @@ impl AppleTextSystemState {
                 } else {
                     font_size
                 };
-                let sized_font = self.sized_font(run.font_id, font_size);
+                let sized_font = sized_fonts.get(run.font_id, font_size, || font.native_font());
                 // SAFETY: the range covers this run in the attributed string.
                 unsafe {
                     string.set_attribute(cf_range, kCTFontAttributeName, &sized_font);
@@ -861,13 +896,6 @@ fn bounds_from_rect(rect: RectF) -> Bounds<f32> {
     Bounds {
         origin: point(rect.origin_x(), rect.origin_y()),
         size: size(rect.width(), rect.height()),
-    }
-}
-
-fn bounds_from_rect_i(rect: RectI) -> Bounds<DevicePixels> {
-    Bounds {
-        origin: point(DevicePixels(rect.origin_x()), DevicePixels(rect.origin_y())),
-        size: size(DevicePixels(rect.width()), DevicePixels(rect.height())),
     }
 }
 
