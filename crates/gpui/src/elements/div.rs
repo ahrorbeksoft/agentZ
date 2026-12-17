@@ -25,7 +25,7 @@ use crate::{
     MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement, PinchEvent, Pixels,
     Point, PrecisePixels, Render, ScrollEvent, ScrollReach, SharedString, Size, Style,
     StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea,
-    point, px, size,
+    point, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -33,7 +33,6 @@ use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
     cell::{Cell, RefCell},
-    cmp::Ordering,
     fmt::Debug,
     marker::PhantomData,
     mem,
@@ -2086,8 +2085,11 @@ impl Element for Div {
 
         let mut child_min = point(Pixels::MAX, Pixels::MAX);
         let mut child_max = Point::default();
-        if let Some(handle) = self.interactivity.scroll_anchor.as_ref() {
-            *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
+        if let Some(anchor) = self.interactivity.scroll_anchor.as_ref() {
+            let offset = window.element_offset();
+            let ancestor_offset = offset - anchor.handle.offset();
+            *anchor.last_origin.borrow_mut() = bounds.origin - window.pixel_snap_point(offset)
+                + window.pixel_snap_point(ancestor_offset);
         }
         let content_size = if request_layout.child_layout_ids.is_empty() {
             if let Some(handle) = &self.interactivity.tracked_scroll_handle {
@@ -4533,23 +4535,21 @@ impl ScrollHandleState {
         let offset = self.offset.borrow().y;
         match &self.child_bounds {
             ChildBounds::Explicit(children) => {
-                let position = viewport - offset;
-                let index = match children.binary_search_by(|bounds| {
-                    let bounds = bounds.map(PrecisePixels::from);
-                    if position < bounds.top() {
-                        Ordering::Greater
-                    } else if position > bounds.bottom() {
-                        Ordering::Less
-                    } else {
-                        Ordering::Equal
-                    }
-                }) {
-                    Ok(ix) => ix,
-                    Err(ix) => ix.min(children.len().saturating_sub(1)),
+                let top = ViewportEdge::Top.position(&self.bounds) - offset;
+                let bottom = ViewportEdge::Bottom.position(&self.bounds) - offset;
+                let start =
+                    children.partition_point(|child| ViewportEdge::Bottom.position(child) <= top);
+                let end =
+                    children.partition_point(|child| ViewportEdge::Top.position(child) < bottom);
+                let has_height = |index: &usize| !children[*index].size.height.is_zero();
+                let index = match edge {
+                    ViewportEdge::Top => (start..end).find(has_height),
+                    ViewportEdge::Bottom => (start..end).rfind(has_height),
                 };
-                let distance = children.get(index).map_or(Pixels::ZERO, |child| {
-                    Pixels::from(edge.position(child) + offset - viewport)
-                });
+                let Some(index) = index else {
+                    return (0, Pixels::ZERO);
+                };
+                let distance = Pixels::from(edge.position(&children[index]) + offset - viewport);
                 (index, distance)
             }
             ChildBounds::Uniform(children) => {
@@ -4755,8 +4755,9 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId, WindowHandle,
-        canvas, util::FluentBuilder as _,
+        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
+        UniformListScrollHandle, VisualTestContext, WindowHandle, canvas, px, uniform_list,
+        util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
 
@@ -5201,66 +5202,352 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scroll_handle_resolves_variable_height_children() {
-        let handle = ScrollHandle::new();
-        {
-            let mut state = handle.0.borrow_mut();
-            state.bounds = Bounds::new(point(px(0.), px(10.)), size(px(80.), px(40.)));
-            state.child_bounds = ChildBounds::Explicit(vec![
-                Bounds::new(point(px(0.), px(10.)), size(px(80.), px(10.))),
-                Bounds::new(point(px(0.), px(20.)), size(px(80.), px(30.))),
-                Bounds::new(point(px(0.), px(50.)), size(px(80.), px(20.))),
-            ]);
+    struct ScrollView(Option<AnyElement>);
+
+    impl ScrollView {
+        fn wrap(element: impl IntoElement, cx: &mut App) -> AnyElement {
+            cx.new(|_| ScrollView(Some(element.into_any_element())))
+                .into_any_element()
         }
-        handle.set_offset(point(px(0.), px(-15.)));
-        assert_eq!(handle.logical_scroll_top(), (1, px(-5.)));
-        assert_eq!(handle.logical_scroll_bottom(), (2, px(5.)));
-        assert_eq!(handle.children_count(), 3);
     }
 
-    #[test]
-    fn scroll_handle_aligns_wide_children_to_left_edge() {
-        let handle = ScrollHandle::new();
-        {
-            let mut state = handle.0.borrow_mut();
-            state.bounds = Bounds::new(point(px(0.), px(0.)), size(px(80.), px(20.)));
-            state.child_bounds = ChildBounds::Explicit(vec![Bounds::new(
-                point(px(25.), px(0.)),
-                size(px(200.), px(20.)),
-            )]);
-            state.overflow.x = Overflow::Scroll;
-            state.active_item = Some(ScrollActiveItem {
-                index: 0,
-                strategy: ScrollStrategy::default(),
-            });
+    impl Render for ScrollView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.take().unwrap()
         }
-
-        handle.scroll_to_active_item();
-
-        assert_eq!(handle.offset().x, px(-25.));
     }
 
-    #[test]
-    fn scroll_handle_aligns_tall_children_to_top_edge() {
-        let handle = ScrollHandle::new();
-        {
-            let mut state = handle.0.borrow_mut();
-            state.bounds = Bounds::new(point(px(0.), px(0.)), size(px(20.), px(80.)));
-            state.child_bounds = ChildBounds::Explicit(vec![Bounds::new(
-                point(px(0.), px(25.)),
-                size(px(20.), px(200.)),
-            )]);
-            state.overflow.y = Overflow::Scroll;
-            state.active_item = Some(ScrollActiveItem {
-                index: 0,
-                strategy: ScrollStrategy::default(),
+    #[derive(Default)]
+    struct ScrollColumn {
+        handle: ScrollHandle,
+        origin: Point<Pixels>,
+        height: Pixels,
+        padding: Pixels,
+        border: Pixels,
+        gap: Pixels,
+    }
+
+    impl ScrollColumn {
+        fn draw(&self, cx: &mut VisualTestContext, heights: &[Pixels]) {
+            let rows = Rc::new(RefCell::new(Vec::new()));
+            let viewport = size(px(100.), self.height);
+            cx.draw(self.origin, viewport, |_, cx| {
+                let column = div()
+                    .id("rows")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(self.gap)
+                    .py(self.padding)
+                    .border(self.border)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.handle)
+                    .children(heights.iter().map(|&height| {
+                        let rows = rows.clone();
+                        canvas(
+                            move |bounds, _, _| rows.borrow_mut().push(bounds),
+                            |_, _, _, _| {},
+                        )
+                        .flex_none()
+                        .h(height)
+                        .w_full()
+                    }));
+                ScrollView::wrap(column, cx)
             });
+            let handle = &self.handle;
+            assert_eq!(handle.bounds(), Bounds::new(self.origin, viewport));
+            assert_eq!(handle.children_count(), heights.len());
+            assert_eq!(handle.bounds_for_item(heights.len()), None);
+            let rows = rows.take();
+            assert_eq!(rows.len(), heights.len());
+            for (index, row) in rows.iter().enumerate() {
+                let mut bounds = handle.bounds_for_item(index).unwrap();
+                bounds.origin += handle.offset();
+                assert_eq!(*row, bounds);
+                assert_eq!(row.size.height, heights[index]);
+            }
+            let visible = |row: &Bounds<Pixels>| {
+                row.size.height > px(0.)
+                    && row.bottom() > self.origin.y
+                    && row.top() < self.origin.y + self.height
+            };
+            if let Some(first) = rows.iter().position(visible) {
+                let last = rows.iter().rposition(visible).unwrap();
+                assert_eq!(
+                    handle.logical_scroll_top(),
+                    (first, rows[first].top() - self.origin.y)
+                );
+                assert_eq!(
+                    handle.logical_scroll_bottom(),
+                    (last, rows[last].bottom() - self.origin.y - self.height)
+                );
+            } else {
+                assert_eq!(handle.logical_scroll_top(), (0, px(0.)));
+                assert_eq!(handle.logical_scroll_bottom(), (0, px(0.)));
+            }
+        }
+    }
+
+    #[gpui::property_test]
+    fn scroll_handle_matches_uniform_list(
+        cx: &mut TestAppContext,
+        #[strategy = 1..40usize] count: usize,
+        #[strategy = 1..40u16] height: u16,
+        #[strategy = 1..120u16] viewport: u16,
+        target: proptest::sample::Index,
+    ) {
+        let cx = cx.add_empty_window();
+        let list = UniformListScrollHandle::new();
+        let uniform = list.0.borrow().base_handle.clone();
+        let column = ScrollColumn {
+            height: px(f32::from(viewport)),
+            ..Default::default()
+        };
+        let explicit = &column.handle;
+        let row = px(f32::from(height));
+        let rows = vec![row; count];
+        let target = target.index(count);
+        let draw = |cx: &mut VisualTestContext| {
+            column.draw(cx, &rows);
+            cx.draw(column.origin, size(px(100.), column.height), |_, cx| {
+                let list = uniform_list("list", count, move |range, _, _| {
+                    range.map(|_| div().h(row).w_full()).collect()
+                })
+                .track_scroll(&list)
+                .size_full();
+                ScrollView::wrap(list, cx)
+            });
+            assert_eq!(explicit.bounds(), uniform.bounds());
+            assert_eq!(explicit.max_offset(), uniform.max_offset());
+            assert_eq!(explicit.offset(), uniform.offset());
+            assert_eq!(explicit.children_count(), uniform.children_count());
+            for index in 0..=count {
+                assert_eq!(
+                    explicit.bounds_for_item(index),
+                    uniform.bounds_for_item(index)
+                );
+            }
+            assert_eq!(explicit.logical_scroll_top(), uniform.logical_scroll_top());
+            assert_eq!(
+                explicit.logical_scroll_bottom(),
+                uniform.logical_scroll_bottom()
+            );
+        };
+        draw(cx);
+        for handle in [explicit, &uniform] {
+            handle.scroll_to_top_of_item(target);
+        }
+        draw(cx);
+        for handle in [explicit, &uniform] {
+            handle.scroll_to_item(count - 1 - target);
+        }
+        draw(cx);
+    }
+
+    #[gpui::property_test]
+    fn scroll_handle_tracks_variable_rows_across_layouts(
+        cx: &mut TestAppContext,
+        #[strategy = proptest::collection::vec(0..50u16, 1..20)] heights: Vec<u16>,
+        #[strategy = 10..120u16] viewport: u16,
+        #[strategy = 0..20u16] gap: u16,
+        #[strategy = 0..5u16] padding: u16,
+        #[strategy = 0..500u16] offset: u16,
+    ) {
+        let cx = cx.add_empty_window();
+        let heights = heights
+            .into_iter()
+            .map(|h| px(f32::from(h)))
+            .collect::<Vec<_>>();
+        let mut column = ScrollColumn {
+            height: px(f32::from(viewport)),
+            gap: px(f32::from(gap)),
+            padding: px(f32::from(padding)),
+            ..Default::default()
+        };
+        let content = heights.iter().copied().sum::<Pixels>()
+            + column.gap * (heights.len() - 1) as f32
+            + column.padding * 2.;
+        let mut distance = px(f32::from(offset));
+        column.handle.set_offset(point(px(0.), -distance));
+        for height in [column.height, column.height * 2., column.height] {
+            column.height = height;
+            column.draw(cx, &heights);
+            let max = (content - height).max(px(0.));
+            distance = distance.min(max);
+            assert_eq!(column.handle.max_offset().y, max);
+            assert_eq!(column.handle.offset().y, -distance);
+            column.origin = point(px(7.), px(31.));
+        }
+    }
+
+    #[gpui::test]
+    fn scroll_handle_skips_rows_outside_the_viewport(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let column = ScrollColumn {
+            origin: point(px(7.), px(31.)),
+            height: px(20.),
+            ..Default::default()
+        };
+        let handle = &column.handle;
+        handle.set_offset(point(px(0.), px(-10.)));
+        column.draw(cx, &[px(10.), px(0.), px(20.), px(0.), px(30.)]);
+        assert_eq!(handle.logical_scroll_top(), (2, px(0.)));
+        assert_eq!(handle.logical_scroll_bottom(), (2, px(0.)));
+        column.draw(cx, &[]);
+        assert_eq!(handle.offset().y, px(0.));
+        column.draw(cx, &[px(0.), px(0.)]);
+        let column = ScrollColumn {
+            gap: px(20.),
+            ..column
+        };
+        column.handle.set_offset(point(px(0.), px(-10.)));
+        column.draw(cx, &[px(10.), px(10.)]);
+    }
+
+    #[gpui::test]
+    fn scroll_handle_ignores_collapsed_rows_inside_gaps(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let column = ScrollColumn {
+            height: px(23.),
+            padding: px(2.),
+            border: px(1.),
+            gap: px(4.),
+            ..Default::default()
+        };
+        let rows = [px(0.), px(10.), px(0.), px(20.), px(0.)];
+        column.draw(cx, &rows);
+        assert_eq!(column.handle.logical_scroll_top(), (1, px(7.)));
+        assert_eq!(column.handle.logical_scroll_bottom(), (1, px(-6.)));
+        column.handle.scroll_to_bottom();
+        column.draw(cx, &rows);
+    }
+
+    #[gpui::test]
+    fn scroll_handle_reveals_or_aligns_and_clamps_after_removal(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let column = ScrollColumn {
+            height: px(40.),
+            ..Default::default()
+        };
+        let handle = &column.handle;
+        let rows = [px(10.), px(30.), px(20.), px(45.), px(25.)];
+        handle.scroll_to_item(2);
+        column.draw(cx, &rows);
+        assert_eq!(handle.offset().y, px(-20.));
+        handle.scroll_to_item(2);
+        column.draw(cx, &rows);
+        assert_eq!(handle.offset().y, px(-20.));
+        handle.scroll_to_top_of_item(2);
+        column.draw(cx, &rows);
+        assert_eq!(handle.offset().y, px(-40.));
+        handle.scroll_to_item(1);
+        column.draw(cx, &rows);
+        assert_eq!(handle.offset().y, px(-10.));
+        handle.scroll_to_bottom();
+        column.draw(cx, &rows[..4]);
+        assert_eq!(handle.offset().y, px(-65.));
+        column.draw(cx, &rows);
+        assert_eq!(handle.offset().y, px(-65.));
+        column.draw(cx, &rows[..3]);
+        assert_eq!(handle.offset().y, px(-20.));
+    }
+
+    #[gpui::test]
+    fn scroll_anchor_aligns_nested_target_without_drift(cx: &mut TestAppContext) {
+        struct Nested {
+            outer: ScrollHandle,
+            inner: ScrollHandle,
+            anchor: ScrollAnchor,
+            target: Rc<Cell<Pixels>>,
         }
 
-        handle.scroll_to_active_item();
+        impl Render for Nested {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let target = self.target.clone();
+                let target = div()
+                    .id("target")
+                    .anchor_scroll(Some(self.anchor.clone()))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| target.set(bounds.top()),
+                            |_, _, _, _| {},
+                        )
+                        .h(px(10.)),
+                    );
+                div()
+                    .id("outer")
+                    .size(px(100.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.outer)
+                    .child(div().h(px(50.)))
+                    .child(
+                        div()
+                            .id("inner")
+                            .h(px(60.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.inner)
+                            .child(div().h(px(80.)))
+                            .child(div().pt(px(15.)).child(target))
+                            .child(div().h(px(100.))),
+                    )
+                    .child(div().h(px(100.)))
+            }
+        }
 
-        assert_eq!(handle.offset().y, px(-25.));
+        let outer = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let anchor = ScrollAnchor::for_handle(inner.clone());
+        let target = Rc::new(Cell::new(px(0.)));
+        inner.set_offset(point(px(0.), px(-20.4)));
+        let (_, cx) = cx.add_window_view(|_, _| Nested {
+            outer: outer.clone(),
+            inner: inner.clone(),
+            anchor: anchor.clone(),
+            target: target.clone(),
+        });
+        cx.simulate_scale_factor_change(1.);
+        let window = cx.update(|window, _| window.window_handle());
+        let platform = cx.test_window(window);
+        for offset in [-25.4, -25.4, 0.] {
+            outer.set_offset(point(px(0.), px(offset)));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                anchor.scroll_to(window, cx);
+            });
+            platform.simulate_frame_request(Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(inner.bounds().top(), px(50. + offset.round()));
+            assert_eq!(inner.offset().y, px(-95.));
+            assert_eq!(target.get(), inner.bounds().top());
+        }
+    }
+
+    #[gpui::test]
+    fn scroll_handle_aligns_oversized_child_to_top_left(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let handle = ScrollHandle::new();
+        let origin = point(px(7.), px(11.));
+        handle.scroll_to_item(0);
+        cx.draw(origin, size(px(80.), px(80.)), |_, cx| {
+            let child = canvas(
+                move |bounds, _, _| {
+                    assert_eq!(bounds, Bounds::new(origin, size(px(200.), px(200.))))
+                },
+                |_, _, _, _| {},
+            )
+            .size(px(200.));
+            let viewport = div()
+                .id("viewport")
+                .size_full()
+                .overflow_scroll()
+                .track_scroll(&handle)
+                .pl(px(25.))
+                .pt(px(35.))
+                .child(child);
+            ScrollView::wrap(viewport, cx)
+        });
+        assert_eq!(handle.offset(), point(px(-25.), px(-35.)));
     }
 
     #[test]
