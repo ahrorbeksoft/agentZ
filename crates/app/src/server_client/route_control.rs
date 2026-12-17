@@ -92,8 +92,10 @@ impl ServerClient {
         }
     }
 
-    /// Check Now (topic 10 A): tries every route now, connected or not.
+    /// Check Now (topic 10 A): tries every route now, connected or not, a route that flapped
+    /// included.
     pub fn check_routes(&mut self) {
+        self.clear_cooldowns();
         if self.is_online() {
             if let Some(probe_now) = &self.routes.probe_now {
                 probe_now.unbounded_send(true).ok();
@@ -104,9 +106,10 @@ impl ServerClient {
     }
 
     /// Reconnect (topic 10 E): closes the connection and connects again from the top of the
-    /// order; while offline, Retry Now.
+    /// order, a route that flapped included; while offline, Retry Now.
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
         self.routes.follow_order = true;
+        self.clear_cooldowns();
         match &self.connection {
             Some(connection) if self.is_online() => {
                 self.routes.reconnect_asked = true;

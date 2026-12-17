@@ -111,23 +111,54 @@ impl Events {
         loop {
             match self.incoming.next().await {
                 Some(Incoming::Event(event)) => return Some(event),
-                Some(Incoming::Response { id, result }) => {
-                    let responder = self
-                        .pending
-                        .lock()
-                        .as_mut()
-                        .and_then(|pending| pending.remove(&id));
-                    if let Some(responder) = responder {
-                        responder.send(result).ok();
-                    }
-                }
+                Some(Incoming::Response { id, result }) => self.answer(id, result),
                 None => {
-                    // Dropping the responders fails the requests still waiting.
-                    self.pending.lock().take();
+                    self.ended();
                     return None;
                 }
             }
         }
+    }
+
+    /// Takes in what comes until no request sent over the connection waits for its answer,
+    /// or the connection ends: a connection the app leaves for a better route still answers
+    /// what was asked over it (a prompt, a file, an upload), rather than failing it. Its
+    /// events are dropped meanwhile: the connection taking over subscribed again.
+    pub async fn answer_waiting(&mut self) {
+        loop {
+            let waits = self
+                .pending
+                .lock()
+                .as_ref()
+                .is_some_and(|pending| !pending.is_empty());
+            if !waits {
+                return;
+            }
+            match self.incoming.next().await {
+                Some(Incoming::Event(_)) => {}
+                Some(Incoming::Response { id, result }) => self.answer(id, result),
+                None => {
+                    self.ended();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn answer(&self, id: u64, result: Result<Response, ErrorResponse>) {
+        let responder = self
+            .pending
+            .lock()
+            .as_mut()
+            .and_then(|pending| pending.remove(&id));
+        if let Some(responder) = responder {
+            responder.send(result).ok();
+        }
+    }
+
+    /// Dropping the responders fails the requests still waiting.
+    fn ended(&self) {
+        self.pending.lock().take();
     }
 }
 
@@ -656,6 +687,40 @@ mod tests {
         );
         assert!(connection.is_closed());
         assert!(connection.request(Request::SubscribeSession).await.is_err());
+    }
+
+    /// A connection the app leaves for a better route answers what was asked over it before
+    /// it closes: what's waiting gets its answer, the events coming meanwhile are dropped,
+    /// and with nothing waiting, it's done at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_connection_left_answers_what_was_asked_over_it() {
+        let data_dir = tempfile::tempdir().expect("temp dir");
+        let project_dir = tempfile::tempdir().expect("temp dir");
+        let server = start_server(data_dir.path(), BTreeMap::new());
+        let (connection, mut events) = connect(&server).await;
+        let mut received = Vec::new();
+        request(
+            &connection,
+            &mut events,
+            &mut received,
+            Request::SubscribeSession,
+        )
+        .await
+        .expect("subscribes");
+        // Adding a project sends an event before its answer.
+        let added = connection.request(Request::AddProject {
+            path: project_dir.path().to_path_buf(),
+        });
+        let pinged = connection.request(Request::Ping);
+        tokio::time::timeout(TIMEOUT, events.answer_waiting())
+            .await
+            .expect("in time");
+        assert!(matches!(added.await, Ok(Response::ProjectAdded(_))));
+        assert!(pinged.await.is_ok());
+        tokio::time::timeout(TIMEOUT, events.answer_waiting())
+            .await
+            .expect("nothing waits");
+        connection.close();
     }
 
     /// `None` without python3 to run the mock agent.

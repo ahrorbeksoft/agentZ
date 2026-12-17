@@ -158,6 +158,30 @@ fn waking_retries_and_checks_machines_over_ssh(cx: &mut TestAppContext) {
     assert_eq!(check_requests.try_recv(), Ok(()));
 }
 
+/// t3code's `NetworkChanged`: joining another network tries the routes above the one in use
+/// now, asks the connection to answer, and has a machine waiting to reconnect tried now.
+#[gpui::test]
+fn a_network_change_probes_checks_and_retries(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), spaces(None), cx)
+    });
+    let mut probe_requests = client.update(cx, |client, _| {
+        client.set_transport_for_test(Transport::Ssh("devbox".into()));
+        client.probe_requests_for_test()
+    });
+    let (retry_now, mut retry_requested) = oneshot::channel();
+    let (check_connection, mut check_requests) = mpsc::unbounded();
+    client.update(cx, |client, _| {
+        client.retry_now = Some(retry_now);
+        client.check_connection = Some(check_connection);
+        client.network_changed();
+    });
+    assert_eq!(probe_requests.try_recv().ok(), Some(false));
+    assert_eq!(check_requests.try_recv(), Ok(()));
+    assert_eq!(retry_requested.try_recv(), Ok(Some(Retry::Woke)));
+}
+
 #[gpui::test]
 fn a_pane_agent_that_finishes_is_unseen_until_shown(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
