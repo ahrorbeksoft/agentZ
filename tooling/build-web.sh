@@ -103,18 +103,28 @@ print(h.hexdigest()[:12])
 # browser unpacks it as it downloads (`site/web/worker/wasm.ts`). Mermaid's module is stored
 # the same way. Each is content-hashed with its JS, so browsers and the service worker can
 # cache them forever and still pick up every new deploy at once through index.html.
+# brotli's highest level runs on one core for minutes per module, so the two modules and
+# each one's two copies are compressed at once (`wait` with a job's pid fails as it did).
 store_module() {
-    brotli -q 11 -o "$out/wasm/$1_bg.$2.wasm.br" "$out/$1_bg.wasm"
-    gzip -9 -n -c "$out/$1_bg.wasm" >"$out/wasm/$1_bg.$2.wasm.gz"
+    brotli -q 11 -o "$out/wasm/$1_bg.$2.wasm.br" "$out/$1_bg.wasm" &
+    brotli_job=$!
+    gzip -9 -n -c "$out/$1_bg.wasm" >"$out/wasm/$1_bg.$2.wasm.gz" &
+    gzip_job=$!
+    wait "$brotli_job"
+    wait "$gzip_job"
     rm "$out/$1_bg.wasm"
     mv "$out/$1.js" "$out/$1.$2.js"
 }
 hash=$(hash_files "$out/agentz.js" "$out/agentz_bg.wasm")
 # The page shows how far the download is by the module's unpacked size.
 wasm_size=$(wc -c <"$out/agentz_bg.wasm" | tr -d ' ')
-store_module agentz "$hash"
 mermaid_hash=$(hash_files "$out/mermaid.js" "$out/mermaid_bg.wasm")
-store_module mermaid "$mermaid_hash"
+store_module agentz "$hash" &
+agentz_module=$!
+store_module mermaid "$mermaid_hash" &
+mermaid_module=$!
+wait "$agentz_module"
+wait "$mermaid_module"
 js_file="agentz.$hash.js"
 wasm_file="wasm/agentz_bg.$hash.wasm"
 
