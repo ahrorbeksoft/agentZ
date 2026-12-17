@@ -166,9 +166,12 @@ fill site/web/index.html "$out/index.html" \
 fill site/web/sw.js "$out/sw.js" __BUILD_HASH__ "$hash" __PRECACHE__ "$precache"
 python3 -I -c '
 import json, re, sys
-cargo = open("crates/app/Cargo.toml").read()
-match = re.search(r"^version\s*=\s*\"([^\"]+)\"", cargo, re.M)
+cargo = open("Cargo.toml").read()
+section = re.search(r"^\[workspace\.package\]\s*(.*?)(?:^\[|\Z)", cargo, re.M | re.S)
+match = re.search(r"^version\s*=\s*\"([^\"]+)\"", section.group(1), re.M) if section else None
 version = match.group(1) if match else ""
+if not version:
+    sys.exit("could not read [workspace.package].version from Cargo.toml")
 with open(sys.argv[1], "w") as out:
     json.dump({"build": sys.argv[2], "version": version}, out)
 ' "$out/version.json" "$hash"

@@ -144,6 +144,7 @@ impl UpdatePlan {
             deployed
                 .version
                 .clone()
+                .filter(|version| !version.is_empty())
                 .unwrap_or_else(|| deployed.build.clone())
         });
         Self {
@@ -188,10 +189,9 @@ impl UpdatePlan {
 /// Installed registry agents with a newer version on `client`, sorted by name.
 fn machine_agents_row(client: &Entity<ServerClient>, cx: &App) -> Option<MachineAgentsRow> {
     let server = client.read(cx);
-    if !matches!(
-        server.status(),
-        MachineStatus::Online | MachineStatus::NeedsUpdate { .. }
-    ) {
+    // A `NeedsUpdate` connection speaks only the bare update protocol, so wait until its server
+    // updates and reconnects `Online` before trying to install or update agents there.
+    if !matches!(server.status(), MachineStatus::Online) {
         return None;
     }
     let snapshot = server.registry().read(cx);

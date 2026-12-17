@@ -128,6 +128,8 @@ pub(crate) struct Updates {
     #[cfg(target_family = "wasm")]
     web_check_task: Option<Task<()>>,
     #[cfg(target_family = "wasm")]
+    _web_check_timer: Option<Task<()>>,
+    #[cfg(target_family = "wasm")]
     _web_visibility: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
     /// The version this launch is the first of, after an update installed it.
     updated_notice: Option<String>,
@@ -264,6 +266,8 @@ impl Updates {
             #[cfg(target_family = "wasm")]
             web_check_task: None,
             #[cfg(target_family = "wasm")]
+            _web_check_timer: None,
+            #[cfg(target_family = "wasm")]
             _web_visibility: None,
             updated_notice: None,
             check_task: None,
@@ -332,7 +336,7 @@ impl Updates {
     fn start_web_checks(&mut self, cx: &mut Context<Self>) {
         self.check_web(cx);
         let weak = cx.weak_entity();
-        self.next_check = Some(cx.spawn(async move |_, cx| {
+        self._web_check_timer = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(WEB_CHECK_INTERVAL).await;
                 if weak.update(cx, |this, cx| this.check_web(cx)).is_err() {
