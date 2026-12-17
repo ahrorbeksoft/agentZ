@@ -94,10 +94,11 @@ pub(crate) struct WindowsPlatformState {
     callbacks: PlatformCallbacks,
     menus: RefCell<Vec<OwnedMenu>>,
     jump_list: RefCell<JumpList>,
-    // NOTE: standard cursor handles don't need to close.
-    pub(crate) current_cursor: Cell<Option<HCURSOR>>,
-    /// Shared with each window so `WM_SETCURSOR` can read it directly.
-    pub(crate) cursor_visible: Arc<AtomicBool>,
+    /// The style GPUI asked for and its shared system cursor, which never needs closing.
+    /// Every window reads it as it sets the cursor, so a refresh still waiting in the
+    /// queue never shows an older one.
+    current_cursor: Cell<(CursorStyle, HCURSOR)>,
+    cursor_visible: Cell<bool>,
     /// Shared with each window to coordinate draws across windows on the UI
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
@@ -121,21 +122,20 @@ struct PlatformCallbacks {
 }
 
 impl WindowsPlatformState {
-    fn new() -> Self {
+    fn new() -> Result<Self> {
         let callbacks = PlatformCallbacks::default();
         let jump_list = JumpList::new();
-        let current_cursor = load_cursor(CursorStyle::Arrow);
 
-        Self {
+        Ok(Self {
             callbacks,
             jump_list: RefCell::new(jump_list),
-            current_cursor: Cell::new(current_cursor),
-            cursor_visible: Arc::new(AtomicBool::new(true)),
+            current_cursor: Cell::new((CursorStyle::Arrow, load_cursor(CursorStyle::Arrow)?)),
+            cursor_visible: Cell::new(true),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             graphics: RefCell::new(None),
             low_power_mode_enabled: Cell::new(false),
             menus: RefCell::new(Vec::new()),
-        }
+        })
     }
 }
 
@@ -302,16 +302,6 @@ impl WindowsPlatform {
         self.inner.window_from_hwnd(hwnd)
     }
 
-    #[inline]
-    fn post_message(&self, message: u32, wparam: WPARAM, lparam: LPARAM) {
-        self.raw_window_handles
-            .read()
-            .iter()
-            .for_each(|handle| unsafe {
-                PostMessageW(Some(handle.as_raw()), message, wparam, lparam).log_err();
-            });
-    }
-
     fn generate_creation_info(&self) -> Result<WindowCreationInfo> {
         let graphics = self
             .inner
@@ -323,8 +313,6 @@ impl WindowsPlatform {
         Ok(WindowCreationInfo {
             icon: self.icon,
             executor: self.foreground_executor.clone(),
-            current_cursor: self.inner.state.current_cursor.get(),
-            cursor_visible: self.inner.state.cursor_visible.clone(),
             drop_target_helper: self
                 .drop_target_helper
                 .clone()
@@ -1009,40 +997,40 @@ impl Platform for WindowsPlatform {
     }
 
     fn set_cursor_style(&self, style: CursorStyle) {
-        let hcursor = load_cursor(style);
-        if self.inner.state.current_cursor.get().map(|c| c.0) != hcursor.map(|c| c.0) {
-            self.post_message(
+        let state = &self.inner.state;
+        let (previous_style, previous_handle) = state.current_cursor.get();
+        if style == previous_style {
+            return;
+        }
+        let Some(handle) = load_cursor(style).log_err() else {
+            return;
+        };
+        state.current_cursor.set((style, handle));
+        if handle == previous_handle || !state.cursor_visible.get() {
+            return;
+        }
+        // Windows sends WM_SETCURSOR only on mouse input, so without a refresh a new
+        // style waited for the mouse to move.
+        // SAFETY: Only the platform token crosses the queue. Dispatch reads the latest style.
+        unsafe {
+            PostMessageW(
+                Some(self.handle),
                 WM_GPUI_CURSOR_STYLE_CHANGED,
                 WPARAM(self.inner.validation_number),
-                LPARAM(hcursor.map_or(0, |c| c.0 as isize)),
-            );
-            self.inner.state.current_cursor.set(hcursor);
+                LPARAM(0),
+            )
+            .log_err();
         }
     }
 
     fn hide_cursor_until_mouse_moves(&self) {
-        if !self
-            .inner
-            .state
-            .cursor_visible
-            .swap(false, Ordering::Relaxed)
-        {
-            return;
-        }
-
-        for handle in self.raw_window_handles.read().iter() {
-            let Some(window) = window_from_hwnd(handle.as_raw()) else {
-                continue;
-            };
-            if window.state.hovered.get() {
-                unsafe { SetCursor(None) };
-                break;
-            }
+        if self.inner.state.cursor_visible.replace(false) {
+            self.inner.refresh_cursor();
         }
     }
 
     fn is_cursor_visible(&self) -> bool {
-        self.inner.state.cursor_visible.load(Ordering::Relaxed)
+        self.inner.state.cursor_visible.get()
     }
 
     fn should_auto_hide_scrollbars(&self) -> bool {
@@ -1177,9 +1165,8 @@ impl Platform for WindowsPlatform {
 
 impl WindowsPlatformInner {
     fn new(context: &mut PlatformWindowCreateContext) -> Result<Rc<Self>> {
-        let state = WindowsPlatformState::new();
         Ok(Rc::new(Self {
-            state,
+            state: WindowsPlatformState::new()?,
             raw_window_handles: context.raw_window_handles.clone(),
             shutting_down: Cell::new(false),
             closing_windows: RefCell::default(),
@@ -1203,6 +1190,43 @@ impl WindowsPlatformInner {
             .iter()
             .find(|window| window.as_raw() == hwnd)
             .and_then(|window| window_from_hwnd(window.as_raw()))
+    }
+
+    pub(crate) fn cursor_handle(&self) -> Option<HCURSOR> {
+        let (_, handle) = self.state.current_cursor.get();
+        self.state.cursor_visible.get().then_some(handle)
+    }
+
+    /// Returns whether the cursor was hidden before this call.
+    pub(crate) fn restore_cursor_visibility(&self) -> bool {
+        !self.state.cursor_visible.replace(true)
+    }
+
+    /// Shows the current cursor in the window that owns it now: the one with the mouse
+    /// captured, since Windows sends no WM_SETCURSOR while a drag holds it, or else the
+    /// hovered window under the pointer.
+    fn refresh_cursor(&self) {
+        // SAFETY: GetCapture queries the calling UI thread.
+        let capture = unsafe { GetCapture() };
+        let owner = if capture.is_invalid() {
+            let mut point = POINT::default();
+            // SAFETY: `point` outlives the write and WindowFromPoint takes it by value.
+            unsafe {
+                if GetCursorPos(&mut point).is_err() {
+                    return;
+                }
+                WindowFromPoint(point)
+            }
+        } else {
+            capture
+        };
+        let Some(window) = self.window_from_hwnd(owner) else {
+            return;
+        };
+        if capture.is_invalid() && !window.state.hovered.get() {
+            return;
+        }
+        window.apply_cursor(self.cursor_handle());
     }
 
     fn translate_accelerator(&self, msg: &MSG) -> bool {
@@ -1235,7 +1259,8 @@ impl WindowsPlatformInner {
         lparam: LPARAM,
     ) -> LRESULT {
         let handled = match msg {
-            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
+            WM_GPUI_CURSOR_STYLE_CHANGED
+            | WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED => self.handle_gpui_events(msg, wparam, lparam),
@@ -1265,6 +1290,10 @@ impl WindowsPlatformInner {
             #[cfg(feature = "d3d11")]
             WM_GPUI_FORCE_UPDATE_WINDOW => {
                 self.broadcast_recovery_message(message, lparam);
+                Some(0)
+            }
+            WM_GPUI_CURSOR_STYLE_CHANGED => {
+                self.refresh_cursor();
                 Some(0)
             }
             WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD => self.run_foreground_task(),
@@ -1577,8 +1606,6 @@ impl Drop for WindowsPlatform {
 pub(crate) struct WindowCreationInfo {
     pub(crate) icon: HICON,
     pub(crate) executor: ForegroundExecutor,
-    pub(crate) current_cursor: Option<HCURSOR>,
-    pub(crate) cursor_visible: Arc<AtomicBool>,
     pub(crate) drop_target_helper: IDropTargetHelper,
     pub(crate) validation_number: usize,
     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,

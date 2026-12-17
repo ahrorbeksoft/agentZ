@@ -1,5 +1,3 @@
-use std::sync::OnceLock;
-
 use gpui_util::ResultExt;
 use windows::{
     UI::{
@@ -89,46 +87,26 @@ pub(crate) fn windows_credentials_target_name(url: &str) -> String {
     format!("zed:url={}", url)
 }
 
-pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
-    static ARROW: OnceLock<SafeCursor> = OnceLock::new();
-    static IBEAM: OnceLock<SafeCursor> = OnceLock::new();
-    static CROSS: OnceLock<SafeCursor> = OnceLock::new();
-    static HAND: OnceLock<SafeCursor> = OnceLock::new();
-    static SIZEWE: OnceLock<SafeCursor> = OnceLock::new();
-    static SIZENS: OnceLock<SafeCursor> = OnceLock::new();
-    static SIZENWSE: OnceLock<SafeCursor> = OnceLock::new();
-    static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
-    static NO: OnceLock<SafeCursor> = OnceLock::new();
-    let (lock, name) = match style {
-        CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
-        CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
-        CursorStyle::PointingHand | CursorStyle::DragLink | CursorStyle::ZoomIn => {
-            (&HAND, IDC_HAND)
-        }
+pub(crate) fn load_cursor(style: CursorStyle) -> windows::core::Result<HCURSOR> {
+    let name = match style {
+        CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => IDC_IBEAM,
+        CursorStyle::Crosshair => IDC_CROSS,
+        CursorStyle::PointingHand | CursorStyle::DragLink | CursorStyle::ZoomIn => IDC_HAND,
         CursorStyle::ResizeLeft
         | CursorStyle::ResizeRight
         | CursorStyle::ResizeLeftRight
-        | CursorStyle::ResizeColumn => (&SIZEWE, IDC_SIZEWE),
+        | CursorStyle::ResizeColumn => IDC_SIZEWE,
         CursorStyle::ResizeUp
         | CursorStyle::ResizeDown
         | CursorStyle::ResizeUpDown
-        | CursorStyle::ResizeRow => (&SIZENS, IDC_SIZENS),
-        CursorStyle::ResizeUpLeftDownRight => (&SIZENWSE, IDC_SIZENWSE),
-        CursorStyle::ResizeUpRightDownLeft => (&SIZENESW, IDC_SIZENESW),
-        CursorStyle::OperationNotAllowed => (&NO, IDC_NO),
-        _ => (&ARROW, IDC_ARROW),
+        | CursorStyle::ResizeRow => IDC_SIZENS,
+        CursorStyle::ResizeUpLeftDownRight => IDC_SIZENWSE,
+        CursorStyle::ResizeUpRightDownLeft => IDC_SIZENESW,
+        CursorStyle::OperationNotAllowed => IDC_NO,
+        _ => IDC_ARROW,
     };
-    Some(
-        *(*lock.get_or_init(|| {
-            HCURSOR(
-                unsafe { LoadImageW(None, name, IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE | LR_SHARED) }
-                    .log_err()
-                    .unwrap_or_default()
-                    .0,
-            )
-            .into()
-        })),
-    )
+    // SAFETY: All names are predefined system cursors. Windows owns the shared handle.
+    unsafe { LoadCursorW(None, name) }
 }
 
 /// This function is used to configure the dark mode for the window built-in title bar.
