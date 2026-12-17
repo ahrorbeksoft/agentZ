@@ -346,9 +346,8 @@ impl ServerClient {
             || has_own_order != self.routes.has_own_order
             || profile.pinned_route != self.routes.pinned
             || profile.routes_off != self.routes.off;
-        let changed = changed_by_user
-            || saved != self.routes.saved
-            || learned != self.routes.learned;
+        let changed =
+            changed_by_user || saved != self.routes.saved || learned != self.routes.learned;
         if !changed {
             return;
         }
@@ -534,12 +533,9 @@ impl ServerClient {
         let mut plan = self.connection_plan();
         if !std::mem::take(&mut self.routes.follow_order) {
             let now = Instant::now();
-            plan.first = self.last_route_index(&plan.routes).filter(|index| {
-                !self
-                    .routes
-                    .cooldowns
-                    .is_cooling(&plan.routes[*index], now)
-            });
+            plan.first = self
+                .last_route_index(&plan.routes)
+                .filter(|index| !self.routes.cooldowns.is_cooling(&plan.routes[*index], now));
         }
         plan
     }

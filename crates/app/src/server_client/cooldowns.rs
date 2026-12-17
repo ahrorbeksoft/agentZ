@@ -124,13 +124,10 @@ impl ServerClient {
         cx: &mut Context<Self>,
     ) -> Flap {
         let routes = self.routes_to_try();
-        let flap = self.routes.cooldowns.dropped(
-            route,
-            connected_for,
-            moved_up,
-            &routes,
-            Instant::now(),
-        );
+        let flap =
+            self.routes
+                .cooldowns
+                .dropped(route, connected_for, moved_up, &routes, Instant::now());
         if flap.cooled {
             self.note_route_change(
                 format!(
