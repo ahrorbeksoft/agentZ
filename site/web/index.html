@@ -30,6 +30,11 @@
           route = "sheet";
         } else if (parts.length === 2 && /^\d+$/.test(parts[1])) {
           route = "thread";
+          try {
+            if (sessionStorage.getItem("agentz-sk-draft") === location.pathname) {
+              route = "home";
+            }
+          } catch (_) {}
         }
         root.dataset.route = route;
 
@@ -263,22 +268,32 @@
       .sk-sidebar-list {
         flex: 1;
         min-height: 0;
-        padding: 12px 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-        overflow: hidden;
-      }
-
-      .sk-group {
+        padding: 10px 8px;
         display: flex;
         flex-direction: column;
         gap: 6px;
+        overflow: hidden;
       }
 
-      .sk-row {
-        height: 30px;
-        padding: 0 8px;
+      .sk-card {
+        padding: 9px 10px;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .sk-card-line {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .sk-archived {
+        height: 36px;
+        flex: none;
+        padding: 0 14px;
         display: flex;
         align-items: center;
         gap: 8px;
@@ -406,7 +421,15 @@
         max-width: 680px;
         display: flex;
         flex-direction: column;
-        gap: 24px;
+        align-items: center;
+        gap: 22px;
+      }
+
+      .sk-home-head {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
       }
 
       .sk-composer-card {
@@ -436,7 +459,8 @@
         gap: 8px;
       }
 
-      .sk-composer-left {
+      .sk-composer-left,
+      .sk-composer-right {
         display: flex;
         align-items: center;
         gap: 6px;
@@ -463,8 +487,35 @@
         padding: 14px 12px;
         display: flex;
         flex-direction: column;
-        gap: 20px;
+        gap: 14px;
         overflow: hidden;
+      }
+
+      .sk-panel-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .sk-panel-divider {
+        height: 1px;
+        background: var(--border);
+        margin: 2px 0;
+      }
+
+      .sk-meter-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .sk-meter-track {
+        flex: 1;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--sk-fill);
       }
 
       .sk-inspector-foot {
@@ -472,7 +523,7 @@
         border-top: 1px solid var(--border);
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 10px;
       }
 
       /* Workspaces route hides the thread chrome and shows a calm workspace canvas. */
@@ -547,11 +598,24 @@
       }
 
       .sk-tabs {
-        width: 148px;
-        height: 24px;
-        border-radius: 6px;
+        width: 152px;
+        height: 26px;
+        padding: 2px;
+        border-radius: 7px;
         border: 1px solid var(--border);
         background: var(--sk-fill);
+        display: flex;
+        gap: 2px;
+      }
+
+      .sk-tabs-active {
+        flex: 1;
+        border-radius: 5px;
+        background: var(--sk-fill-strong);
+      }
+
+      .sk-tabs-idle {
+        flex: 1;
       }
 
       /* Error overlay if WebAssembly fails to boot. */
@@ -640,7 +704,11 @@
         <div class="sk" style="width: 24px; height: 24px"></div>
         <div class="sk" style="width: 112px; height: 24px"></div>
         <div class="sk-spacer"></div>
-        <div class="sk-tabs"></div>
+        <div class="sk-tabs">
+          <div class="sk-tabs-active"></div>
+          <div class="sk-tabs-idle"></div>
+        </div>
+        <div class="sk sk-circle sk-strong" style="width: 26px; height: 26px"></div>
         <div class="sk-progress"><div class="sk-progress-bar"></div></div>
       </header>
 
@@ -651,41 +719,72 @@
             <div class="sk" style="width: 24px; height: 24px"></div>
           </div>
           <div class="sk-sidebar-list">
-            <div class="sk-group">
-              <div class="sk sk-strong" style="width: 84px; height: 11px; margin: 0 8px 4px"></div>
-              <div class="sk-row">
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-                <div class="sk" style="flex: 1; height: 12px"></div>
-                <div class="sk" style="width: 22px; height: 10px"></div>
-              </div>
-              <div class="sk-row">
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-                <div class="sk" style="width: 72%; height: 12px"></div>
+            <div class="sk-card">
+              <div class="sk-card-line">
+                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
+                <div class="sk" style="width: 92px; height: 10px"></div>
                 <div class="sk-spacer"></div>
                 <div class="sk" style="width: 18px; height: 10px"></div>
               </div>
-              <div class="sk-row">
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-                <div class="sk" style="width: 58%; height: 12px"></div>
+              <div class="sk sk-strong" style="width: 82%; height: 13px"></div>
+              <div class="sk-card-line">
+                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
+                <div class="sk" style="width: 128px; height: 10px"></div>
                 <div class="sk-spacer"></div>
-                <div class="sk" style="width: 20px; height: 10px"></div>
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
               </div>
             </div>
-            <div class="sk-group">
-              <div class="sk sk-strong" style="width: 102px; height: 11px; margin: 0 8px 4px"></div>
-              <div class="sk-row">
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-                <div class="sk" style="width: 68%; height: 12px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk" style="width: 20px; height: 10px"></div>
-              </div>
-              <div class="sk-row">
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-                <div class="sk" style="width: 80%; height: 12px"></div>
+            <div class="sk-card">
+              <div class="sk-card-line">
+                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
+                <div class="sk" style="width: 68px; height: 10px"></div>
                 <div class="sk-spacer"></div>
                 <div class="sk" style="width: 18px; height: 10px"></div>
               </div>
+              <div class="sk sk-strong" style="width: 72%; height: 13px"></div>
+              <div class="sk-card-line">
+                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
+                <div class="sk" style="width: 128px; height: 10px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+              </div>
             </div>
+            <div class="sk-card">
+              <div class="sk-card-line">
+                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
+                <div class="sk" style="width: 54px; height: 10px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 18px; height: 10px"></div>
+              </div>
+              <div class="sk sk-strong" style="width: 78%; height: 13px"></div>
+              <div class="sk-card-line">
+                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
+                <div class="sk" style="width: 128px; height: 10px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+              </div>
+            </div>
+            <div class="sk-card">
+              <div class="sk-card-line">
+                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
+                <div class="sk" style="width: 68px; height: 10px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk" style="width: 24px; height: 10px"></div>
+              </div>
+              <div class="sk sk-strong" style="width: 90%; height: 13px"></div>
+              <div class="sk-card-line">
+                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
+                <div class="sk" style="width: 128px; height: 10px"></div>
+                <div class="sk-spacer"></div>
+                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
+              </div>
+            </div>
+          </div>
+          <div class="sk-archived">
+            <div class="sk" style="width: 52px; height: 11px"></div>
+            <div class="sk-spacer"></div>
+            <div class="sk" style="width: 18px; height: 10px"></div>
+            <div class="sk" style="width: 10px; height: 10px; border-radius: 3px"></div>
           </div>
           <div class="sk-sidebar-foot">
             <div class="sk" style="width: 86px; height: 28px; border-radius: 7px"></div>
@@ -698,6 +797,7 @@
             <div class="sk" style="width: 88px; height: 18px"></div>
             <div class="sk sk-strong" style="width: 176px; height: 18px"></div>
             <div class="sk-spacer"></div>
+            <div class="sk" style="width: 24px; height: 24px"></div>
             <div class="sk" style="width: 24px; height: 24px"></div>
             <div class="sk" style="width: 24px; height: 24px"></div>
           </div>
@@ -734,17 +834,22 @@
                   <div class="sk-composer-foot">
                     <div class="sk-composer-left">
                       <div class="sk" style="width: 24px; height: 24px"></div>
-                      <div class="sk" style="width: 128px; height: 24px"></div>
-                      <div class="sk" style="width: 64px; height: 24px"></div>
+                      <div class="sk" style="width: 124px; height: 26px; border-radius: 7px"></div>
                     </div>
-                    <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                    <div class="sk-composer-right">
+                      <div class="sk sk-circle" style="width: 24px; height: 24px"></div>
+                      <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div class="sk-home">
                 <div class="sk-home-inner">
-                  <div class="sk sk-strong" style="width: 220px; height: 24px; align-self: center"></div>
+                  <div class="sk-home-head">
+                    <div class="sk sk-strong" style="width: 320px; height: 24px"></div>
+                    <div class="sk" style="width: 92px; height: 11px"></div>
+                  </div>
                   <div class="sk-composer-card">
                     <div class="sk-composer-input">
                       <div class="sk" style="width: 170px; height: 12px"></div>
@@ -752,10 +857,12 @@
                     <div class="sk-composer-foot">
                       <div class="sk-composer-left">
                         <div class="sk" style="width: 24px; height: 24px"></div>
-                        <div class="sk" style="width: 128px; height: 24px"></div>
-                        <div class="sk" style="width: 64px; height: 24px"></div>
+                        <div class="sk" style="width: 124px; height: 26px; border-radius: 7px"></div>
                       </div>
-                      <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                      <div class="sk-composer-right">
+                        <div class="sk sk-circle" style="width: 24px; height: 24px"></div>
+                        <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -764,24 +871,56 @@
 
             <aside class="sk-inspector">
               <div class="sk-inspector-body">
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 68px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 82%; height: 14px"></div>
-                  <div class="sk" style="width: 60%; height: 12px"></div>
+                <div class="sk-panel-row">
+                  <div class="sk" style="width: 14px; height: 14px; border-radius: 3px; flex: none"></div>
+                  <div class="sk sk-strong" style="width: 148px; height: 12px"></div>
+                  <div class="sk-spacer"></div>
+                  <div class="sk" style="width: 14px; height: 14px; border-radius: 3px; flex: none"></div>
                 </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 52px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 74%; height: 14px"></div>
-                  <div class="sk" style="width: 50%; height: 12px"></div>
+                <div class="sk-panel-row">
+                  <div class="sk" style="width: 14px; height: 14px; border-radius: 3px; flex: none"></div>
+                  <div class="sk" style="width: 44px; height: 12px"></div>
+                  <div class="sk-spacer"></div>
+                  <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
                 </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 64px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 88%; height: 14px"></div>
+                <div class="sk-meter-row">
+                  <div class="sk" style="width: 42px; height: 10px; flex: none"></div>
+                  <div class="sk-meter-track"></div>
+                  <div class="sk" style="width: 28px; height: 10px; flex: none"></div>
+                </div>
+                <div class="sk-meter-row">
+                  <div class="sk" style="width: 46px; height: 10px; flex: none"></div>
+                  <div class="sk-meter-track"></div>
+                  <div class="sk" style="width: 72px; height: 10px; flex: none"></div>
+                </div>
+                <div class="sk-meter-row">
+                  <div class="sk" style="width: 32px; height: 10px; flex: none"></div>
+                  <div class="sk-meter-track"></div>
+                  <div class="sk" style="width: 68px; height: 10px; flex: none"></div>
+                </div>
+                <div class="sk-panel-divider"></div>
+                <div class="sk-panel-row">
+                  <div class="sk" style="width: 14px; height: 14px; border-radius: 3px; flex: none"></div>
+                  <div class="sk" style="width: 40px; height: 12px"></div>
+                  <div class="sk-spacer"></div>
+                  <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
                 </div>
               </div>
               <div class="sk-inspector-foot">
-                <div class="sk" style="width: 96px; height: 11px"></div>
-                <div class="sk" style="width: 100%; height: 6px; border-radius: 999px"></div>
+                <div class="sk-panel-row">
+                  <div class="sk sk-circle" style="width: 12px; height: 12px"></div>
+                  <div class="sk" style="width: 142px; height: 11px"></div>
+                </div>
+                <div class="sk-meter-row">
+                  <div class="sk" style="width: 44px; height: 10px; flex: none"></div>
+                  <div class="sk-meter-track"></div>
+                  <div class="sk" style="width: 28px; height: 10px; flex: none"></div>
+                </div>
+                <div class="sk-meter-row">
+                  <div class="sk" style="width: 44px; height: 10px; flex: none"></div>
+                  <div class="sk-meter-track"></div>
+                  <div class="sk" style="width: 20px; height: 10px; flex: none"></div>
+                </div>
               </div>
             </aside>
           </div>
@@ -865,6 +1004,18 @@
           dismissSkeleton();
         }
       }
+
+      // Remember whether the open thread was an empty draft so reloading it shows the centered
+      // new-thread skeleton instead of flashing fake conversation bubbles.
+      window.addEventListener("pagehide", () => {
+        try {
+          if (document.title === "New thread · agentZ") {
+            sessionStorage.setItem("agentz-sk-draft", location.pathname);
+          } else {
+            sessionStorage.removeItem("agentz-sk-draft");
+          }
+        } catch (_) {}
+      });
 
       window.addEventListener(
         "agentz-ready",
