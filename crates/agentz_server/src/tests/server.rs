@@ -66,6 +66,7 @@ async fn an_unreadable_state_stops_the_server_and_keeps_the_threads_files() {
         version: "0.0.0-test".into(),
         http_client: Arc::new(http_client::BlockedHttpClient),
         releases_url: "http://127.0.0.1:9".into(),
+        machine_app: crate::self_update::MachineApp::none(),
         shell_environment_ready: futures::future::ready(()).boxed().shared(),
         custom_agents: BTreeMap::new(),
         agent_control: None,

@@ -1070,12 +1070,24 @@ impl AgentView {
                 mentions: thread.unsent_mentions.clone(),
             })
             .unwrap_or_default();
-        if let Some(text) = &unsent.text {
-            let prompt = unsent_prompt(text, &unsent.mentions);
+        // What the app before a restart into an update carried, which the machine may not
+        // have had yet.
+        let machine = this.store.read(cx).machine();
+        let carried =
+            crate::updates::carried_for(machine, thread_id, cx).map(|(text, mentions)| {
+                UnsentDraft {
+                    text: Some(text),
+                    mentions,
+                }
+            });
+        let shown = carried.unwrap_or_else(|| unsent.clone());
+        if let Some(text) = &shown.text {
+            let prompt = unsent_prompt(text, &shown.mentions);
             this.restore_prompt(&prompt, cx);
         }
         this.observed_unsent_text = unsent.text.clone();
         this.saved_unsent = unsent;
+        crate::updates::register_composer(cx.weak_entity(), cx);
         this.sync_entries(cx);
         let thread = this.thread.clone();
         sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);

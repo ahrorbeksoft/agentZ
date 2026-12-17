@@ -95,13 +95,23 @@ impl UpdateDialog {
     }
 
     /// What stops: nothing, as running turns and terminals carry over, but on a server that
-    /// restarts.
-    pub(crate) fn footer(&self) -> &'static str {
-        if self.plan.servers.iter().any(|server| server.restarts) {
+    /// restarts. A server that downloads its update installs its machine's app with it.
+    pub(crate) fn footer(&self) -> String {
+        let stops = if self.plan.servers.iter().any(|server| server.restarts) {
             "Running turns and terminals carry over, except on servers that restart: their \
              turns continue after."
         } else {
             "Nothing stops: running turns and terminals carry over to the new servers."
+        };
+        if self
+            .plan
+            .servers
+            .iter()
+            .any(|server| server.how == super::plan::How::Download)
+        {
+            format!("{stops} Apps installed there update too.")
+        } else {
+            stops.to_string()
         }
     }
 

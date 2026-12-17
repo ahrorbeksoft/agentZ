@@ -443,3 +443,5 @@ fn a_server_that_cant_hand_off_restarts_as_the_dialog_said(cx: &mut TestAppConte
     assert!(!cx.has_pending_prompt());
     assert_eq!(*asked.borrow(), [true]);
 }
+
+mod catch_up;

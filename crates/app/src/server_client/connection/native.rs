@@ -133,7 +133,9 @@ impl Connector {
             .await;
         Some(match attempt {
             Ok(attempt) => {
+                let newer_server = newer_server(attempt.error());
                 this.update(cx, |this, cx| {
+                    this.newer_server = newer_server;
                     for (index, error) in &attempt.failures {
                         log::info!(
                             "{} over {}: {error:#}",
@@ -206,6 +208,17 @@ pub(in crate::server_client) fn with_token(mut plan: ConnectionPlan) -> Connecti
             .and_then(|mut tokens| tokens.remove(machine_id));
     }
     plan
+}
+
+/// The version of a server that refused this app for speaking a newer protocol.
+fn newer_server(error: Option<&anyhow::Error>) -> Option<String> {
+    let error = error?;
+    error
+        .downcast_ref::<SshError>()
+        .and_then(|ssh| ssh.protocol_mismatch.as_ref())
+        .or_else(|| error.downcast_ref::<agentz_client::ProtocolMismatch>())
+        .filter(|mismatch| !mismatch.server_is_older())
+        .map(|mismatch| mismatch.server_version.clone())
 }
 
 /// How the machine stands when no route connected, by the last one's failure: SSH's sorts

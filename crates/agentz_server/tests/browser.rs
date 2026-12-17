@@ -86,6 +86,7 @@ impl TestServer {
                 version: "0.0.0-test".into(),
                 http_client: Arc::new(http_client::BlockedHttpClient),
                 releases_url: "http://127.0.0.1:9".into(),
+                machine_app: agentz_server::self_update::MachineApp::none(),
                 shell_environment_ready: futures::future::ready(()).boxed().shared(),
                 custom_agents: BTreeMap::from_iter([(
                     AgentId::new("mock"),

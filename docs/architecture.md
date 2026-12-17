@@ -301,7 +301,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `agentz_server` | The `agentz-server` binary (`main.rs`: `run`, `start`, `proxy`, `stop`, `update` (in `update_command.rs`), `mcp-bridge`, `tools`, `call`, and the hidden `open-url`); `self_update.rs` puts a downloaded or uploaded server at its path. `server.rs` owns the state, with its loop in `server/dispatch.rs`, a module per kind of request beside it in `server/`, and agentZ's tools in `server/tools/`; `terminals/`, `workspaces/` and `artifacts/` hold their files' parts, `usage_history/` reads agents' history for Stats, and the tests are in `tests/` by topic. |
 | `agentz_protocol` | Wire format and shared types: framing (`framing.rs`), the handshake, messages and events (`messages.rs`), requests (`request.rs`), threads (`thread.rs`, with entries, logins, elicitations and handoffs in `thread/`), agents (`agents.rs`), agents' accounts (`accounts.rs`), agentZ's skills (`skills.rs`), the user's instructions (`instructions.rs`) and MCP servers (`mcp_servers.rs`), diffs (`diff.rs`), the editors a folder opens in (`editors.rs`), artifacts (`artifacts.rs`), worktrees and pastures (`workspace.rs`), terminals (`terminal.rs`, `terminal_keys.rs`), and spaces and their pane trees (`spaces.rs`, `layout.rs` with `layout/`), and Stats' request and answer (`usage_stats.rs`). |
 | `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` connects over the network, `routes.rs` picks a machine's route, `bonjour.rs` announces and browses `_agentz._tcp`, and `tailscale.rs` runs the `tailscale` CLI. In the web app, `web.rs` reaches one over a browser WebSocket instead, and only `routes.rs`'s types and `web_address.rs` build besides. |
-| `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; `test_support` serves a fake release over HTTP. |
+| `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; installing a release's app in place of the installed one (`app_install`), for the app's own update and a server updating its machine's app; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.9.0 (ACP schema 1.25.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
@@ -468,7 +468,36 @@ for the server's designated requirement, so it survives updates as the app's doe
   (from `LOCALAPPDATA`) installs itself there, and the app's server moves with it by
   restarting into the installed `agentz-server.exe`. The first launch of the version an update
   installed (`updates/updated-to`) shows "Updated to agentZ 0.5.1" in the corner with
-  Release Notes (the GitHub release), for 12 seconds (`updates/notice.rs`).
+  Release Notes (the GitHub release), for 12 seconds (`updates/notice.rs`). The download,
+  check, unpacking and swap are `releases::app_install`'s, which the server shares.
+- **A machine's app follows its server** (`agentz_server`'s `self_update/machine_app.rs`,
+  `releases::app_install`; the app's `updates/catch_up.rs` and `updates/carried_drafts.rs`):
+  a server whose protocol is newer than its app's refuses that app (the protocol gate under
+  Protocol), so a server updated from elsewhere (the web app, another machine's Update or
+  Update Server, `agentz-server update --latest`) never leaves its machine's app behind.
+  The app counts as installed where `install.sh` puts it (`/Applications/agentZ.app`,
+  `~/Applications/agentZ.app`, `~/.local/agentz.app`, `%LOCALAPPDATA%\Programs\agentZ`: the
+  one the server runs from, else the first there), at the version its server prints for
+  `--version`. `UpdateTo` installs the release's app first, as the app installs itself
+  (the platform's asset checked against `SHA256SUMS`, then the renames, noting
+  `updates/updated-to` for its first launch); a failure fails the update, the old server
+  still running. A server running from inside that app then comes with it: nothing else is
+  downloaded (nor written into the bundle), and the hand-off starts the new app's server at
+  the same path, as the One Update hands off to its update's server. Every server also looks
+  as it starts, so one handed off to a binary installed by other means (over SSH, by
+  `install.sh`, plain `update`) installs its own version's app in the background. It leaves
+  the app alone, logging why, when the server is a development build (no
+  `AGENTZ_RELEASE_TAG`, which `release.yml` gives the servers it publishes), the app is
+  already that version or newer, its version can't be read, or its folder isn't writable.
+  The running app follows This Mac's server (`ServerClient::newer_server`, the version of a
+  server that refused it): when it's newer than the app and the app installed in its place
+  is that version, it relaunches into it at once, as Restart does, if the server refuses
+  it, and otherwise shows Update's restart. Each restart carries what's typed in every
+  composer (`updates/carried-drafts.json`), since a composer's text reaches its machine only
+  while it's connected: the next launch opens those composers with it and gives each
+  machine its threads' once it connects (`Request::SetUnsentText`). Update Server's tooltip
+  on another machine, and the Update dialog when a server downloads its update, say its
+  installed app updates too.
 - **One Update for the app and its servers** (`updates/plan.rs`, `run.rs`, `button.rs`,
   `dialog.rs`; topics 2 C, 3 A and 10 D, t3code's UpdateEverythingDialog and capsule):
   one Update in the title bar covers the app's installed update and every outdated or

@@ -467,6 +467,7 @@ async fn serve(
             version: VERSION.to_string(),
             http_client,
             releases_url: releases::releases_url(),
+            machine_app: agentz_server::self_update::MachineApp::installed(paths::data_dir()),
             shell_environment_ready,
             custom_agents,
             agent_control: Some(AgentControl {

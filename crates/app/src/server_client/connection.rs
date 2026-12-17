@@ -61,6 +61,7 @@ impl ServerClient {
         self.watches_storage_sent = false;
         self.session_loaded = false;
         self.is_outdated = is_outdated;
+        self.newer_server = None;
         self.status = MachineStatus::Online;
         #[cfg(not(target_family = "wasm"))]
         {

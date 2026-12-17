@@ -109,6 +109,9 @@ mod titles;
 mod turns;
 #[cfg(unix)]
 mod updates;
+// The apps' stand-in servers are shell scripts.
+#[cfg(unix)]
+mod updates_with_app;
 mod usage;
 mod usage_stats;
 mod workspaces;
@@ -195,6 +198,7 @@ impl TestServer {
             version: "0.0.0-test".into(),
             http_client: Arc::new(http_client::BlockedHttpClient),
             releases_url: "http://127.0.0.1:9".into(),
+            machine_app: crate::self_update::MachineApp::none(),
             shell_environment_ready: futures::future::ready(()).boxed().shared(),
             custom_agents,
             agent_control,

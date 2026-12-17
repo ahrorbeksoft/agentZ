@@ -31,6 +31,10 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::VERSION;
 
 mod button;
+mod carried_drafts;
+// The web app runs no server of its own to catch up with.
+#[cfg(not(target_family = "wasm"))]
+mod catch_up;
 mod dialog;
 #[cfg(not(target_family = "wasm"))]
 mod install;
@@ -44,6 +48,7 @@ mod run;
 mod tests;
 
 pub(crate) use button::{UpdateButton, UpdateButtonEvent};
+pub(crate) use carried_drafts::{CarriedDraft, carried_for, register as register_composer};
 pub(crate) use dialog::UpdateDialog;
 pub(crate) use notice::render_updated_notice;
 
@@ -119,9 +124,19 @@ pub(crate) struct Updates {
     next_check: Option<Task<()>>,
     up_to_date_timer: Option<Task<()>>,
     notice_timer: Option<Task<()>>,
+    /// This Mac's server as last caught up with (`catch_up.rs`), so it's acted on once.
+    #[cfg(not(target_family = "wasm"))]
+    caught_up_with: Option<catch_up::LocalServer>,
+    #[cfg(not(target_family = "wasm"))]
+    catch_up_task: Option<Task<()>>,
     /// Restart to Update was asked for, in a test, where nothing relaunches.
     #[cfg(test)]
     restarted_for_test: bool,
+    /// What the restart in a test carried of the composers.
+    #[cfg(test)]
+    carried_for_test: Vec<CarriedDraft>,
+    #[cfg(test)]
+    installed_version_for_test: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -162,6 +177,13 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
             drop(install::on_runtime(async move {
                 install::remove_previous(&app).await.log_err();
             }));
+        }
+        carried_drafts::restore(carried_drafts::take(&install::updates_dir()), cx);
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(machines) = crate::machines::Machines::try_global(cx) {
+            let local = machines.read(cx).local_client().clone();
+            let subscription = this.watch_local_server(&local, cx);
+            this._subscriptions.push(subscription);
         }
         this
     });
@@ -217,8 +239,16 @@ impl Updates {
             next_check: None,
             up_to_date_timer: None,
             notice_timer: None,
+            #[cfg(not(target_family = "wasm"))]
+            caught_up_with: None,
+            #[cfg(not(target_family = "wasm"))]
+            catch_up_task: None,
             #[cfg(test)]
             restarted_for_test: false,
+            #[cfg(test)]
+            carried_for_test: Vec::new(),
+            #[cfg(test)]
+            installed_version_for_test: None,
             _subscriptions: Vec::new(),
         }
     }
@@ -483,13 +513,21 @@ impl Updates {
         let Ok(app) = self.installed_app.clone() else {
             return;
         };
+        // What's typed goes with it: a composer's text reaches its machine only while it's
+        // connected, and this app may have been refused by its own server's update.
+        let drafts = carried_drafts::collect(cx);
         #[cfg(test)]
         {
             drop(app);
             self.restarted_for_test = true;
+            self.carried_for_test = drafts;
         }
         #[cfg(not(test))]
         cx.spawn(async move |this, cx| {
+            #[cfg(not(target_family = "wasm"))]
+            carried_drafts::write(&install::updates_dir(), &drafts).log_err();
+            #[cfg(target_family = "wasm")]
+            drop(drafts);
             let relaunch = install::on_runtime(async move { install::relaunch(&app).await }).await;
             let relaunch = match relaunch {
                 Ok(result) => result,
@@ -499,6 +537,9 @@ impl Updates {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(error) => {
                     log::error!("restarting into the update failed: {error:#}");
+                    // The composers still hold what was carried.
+                    #[cfg(not(target_family = "wasm"))]
+                    carried_drafts::write(&install::updates_dir(), &[]).log_err();
                     this.update(cx, |this, cx| {
                         this.app = AppUpdate::Failed {
                             error: format!("Couldn't restart: {error:#}"),
@@ -525,5 +566,10 @@ impl Updates {
     #[cfg(test)]
     pub(crate) fn restarted_for_test(&self) -> bool {
         self.restarted_for_test
+    }
+
+    #[cfg(test)]
+    pub(crate) fn carried_for_test(&self) -> &[CarriedDraft] {
+        &self.carried_for_test
     }
 }

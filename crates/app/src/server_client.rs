@@ -198,6 +198,10 @@ pub struct ServerClient {
     /// The machine's server is older than the one installed there now, and keeps running
     /// until the user restarts it.
     is_outdated: bool,
+    /// The version the machine's server runs when it speaks a newer protocol than this app,
+    /// which refuses it: on This Mac, a server updated from elsewhere, whose app is installed
+    /// with it, and this app then relaunches into that (`updates/catch_up.rs`).
+    newer_server: Option<String>,
     /// The copies of the server's session.
     projects: Entity<ProjectStore>,
     registry: Entity<AgentRegistryStore>,
@@ -335,6 +339,7 @@ impl ServerClient {
                 connection: None,
                 status: MachineStatus::Connecting,
                 is_outdated: false,
+                newer_server: None,
                 projects,
                 registry,
                 agent_settings: BTreeMap::new(),
@@ -545,6 +550,16 @@ impl ServerClient {
 
     pub fn is_outdated(&self) -> bool {
         self.is_outdated && self.is_online()
+    }
+
+    /// The version of agentZ the machine's server runs, when it speaks a newer protocol than
+    /// this app and so refused it.
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "a browser has no own server")
+    )]
+    pub fn newer_server(&self) -> Option<&str> {
+        self.newer_server.as_deref()
     }
 
     /// Whether Update Server has something to do: the server is older than the one installed,
@@ -987,6 +1002,14 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_outdated_for_test(&mut self, cx: &mut Context<Self>) {
         self.is_outdated = true;
+        cx.notify();
+    }
+
+    /// Refused by a server of a newer protocol running `version`, as a connection would be.
+    #[cfg(test)]
+    pub fn set_newer_server_for_test(&mut self, version: &str, cx: &mut Context<Self>) {
+        self.newer_server = Some(version.to_string());
+        self.status = MachineStatus::Reconnecting("the server runs a newer agentZ".into());
         cx.notify();
     }
 

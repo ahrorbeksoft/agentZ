@@ -3,46 +3,18 @@
 
 use std::path::Path;
 
+#[cfg(unix)]
+use crate::test_support::{FakeRelease, fake_app_server};
 #[cfg(not(windows))]
 use anyhow::Result;
-#[cfg(unix)]
-use releases::test_support::FakeRelease;
 #[cfg(unix)]
 use reqwest_client::ReqwestClient;
 
 use super::*;
 
-/// What `release.yml` publishes for this machine: a DMG holding `agentZ.app` on a Mac, a
-/// tar.xz holding `agentz.app` on Linux, each app marked with its version.
 #[cfg(unix)]
 fn packaged_app(version: &str, scratch: &Path) -> Result<(String, Vec<u8>)> {
-    let source = scratch.join("source");
-    let app = source.join(APP_NAME);
-    std::fs::create_dir_all(&app)?;
-    std::fs::write(app.join("version"), version)?;
-    let arch = std::env::consts::ARCH;
-    let name = releases::app_asset_name(std::env::consts::OS, arch).expect("released here");
-    let package = scratch.join(&name);
-    let mut command = if cfg!(target_os = "macos") {
-        let mut command = Command::new("hdiutil");
-        command
-            .args(["create", "-quiet", "-volname", "agentZ", "-format", "UDZO"])
-            .arg("-srcfolder")
-            .arg(&source)
-            .arg(&package);
-        command
-    } else {
-        let mut command = Command::new("tar");
-        command
-            .arg("-cJf")
-            .arg(&package)
-            .arg("-C")
-            .arg(&source)
-            .arg(APP_NAME);
-        command
-    };
-    reqwest_client::runtime().block_on(run(&mut command))?;
-    Ok((name, std::fs::read(&package)?))
+    crate::test_support::packaged_app(scratch, |app| std::fs::write(app.join("version"), version))
 }
 
 #[cfg(not(windows))]
@@ -68,9 +40,9 @@ fn installs_a_newer_release_in_place_of_the_app() -> Result<()> {
 
     let http = ReqwestClient::new();
     reqwest_client::runtime().block_on(async {
-        let release = releases::read_release(&http, fake.url(), None).await?;
-        assert!(releases::is_newer(release.version(), "0.5.0"));
-        assert!(!releases::is_newer(release.version(), "9.9.9"));
+        let release = crate::read_release(&http, fake.url(), None).await?;
+        assert!(crate::is_newer(release.version(), "0.5.0"));
+        assert!(!crate::is_newer(release.version(), "9.9.9"));
         let steps = std::sync::Mutex::new(Vec::new());
         download_and_install(&http, &release, &name, &app, &updates, &|step| {
             steps.lock().expect("not poisoned").push(step)
@@ -110,8 +82,8 @@ fn installs_a_newer_release_in_place_of_the_app() -> Result<()> {
 #[test]
 fn installs_nothing_that_fails_its_check() -> Result<()> {
     let scratch = tempfile::tempdir()?;
-    let name = releases::app_asset_name(std::env::consts::OS, std::env::consts::ARCH)
-        .expect("released here");
+    let name =
+        crate::app_asset_name(std::env::consts::OS, std::env::consts::ARCH).expect("released here");
     let fake = FakeRelease::serve(
         "9.9.9",
         vec![(name.clone(), b"damaged".to_vec())],
@@ -121,7 +93,7 @@ fn installs_nothing_that_fails_its_check() -> Result<()> {
     let updates = scratch.path().join("updates");
     let http = ReqwestClient::new();
     let error = reqwest_client::runtime().block_on(async {
-        let release = releases::read_release(&http, fake.url(), None).await?;
+        let release = crate::read_release(&http, fake.url(), None).await?;
         let result = download_and_install(&http, &release, &name, &app, &updates, &|_| {}).await;
         anyhow::Ok(result.expect_err("doesn't match"))
     })?;
@@ -161,25 +133,10 @@ fn swaps_the_app_by_renaming() -> Result<()> {
     Ok(())
 }
 
-/// Where the app runs from says whether it updates itself, and Settings says why not.
+/// Where an app's executable and its server are, for each platform's layout.
 #[test]
-fn says_why_a_build_doesnt_update_itself() {
-    assert_eq!(
-        runs_from(Path::new("/Users/someone/projects/agentZ/target/debug")),
-        if cfg!(windows) {
-            "Runs from target\\debug, so it doesn't update itself."
-        } else {
-            "Runs from target/debug, so it doesn't update itself."
-        }
-    );
+fn finds_the_app_of_an_executable_and_its_server() {
     let home = util::paths::home_dir();
-    assert_eq!(
-        runs_from(&home.join("Downloads").join(APP_NAME)),
-        format!(
-            "Runs from ~/Downloads{}{APP_NAME}, so it doesn't update itself.",
-            std::path::MAIN_SEPARATOR
-        )
-    );
     if cfg!(target_os = "macos") {
         assert_eq!(
             app_of_executable(Path::new("/Applications/agentZ.app/Contents/MacOS/agentz")),
@@ -210,6 +167,20 @@ fn says_why_a_build_doesnt_update_itself() {
         app_of_executable(Path::new("/tmp/target/debug/agentz")),
         None
     );
-    // This test binary is a development build, wherever it runs from.
-    assert!(installed_app().is_err());
+}
+
+/// An app's version is what its server prints for `--version`.
+#[cfg(unix)]
+#[test]
+fn reads_the_installed_apps_version() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let app = installed("0.5.0", scratch.path())?;
+    let runtime = reqwest_client::runtime();
+    assert!(
+        runtime.block_on(installed_version(&app)).is_err(),
+        "no server"
+    );
+    fake_app_server(&app, "0.5.1")?;
+    assert_eq!(runtime.block_on(installed_version(&app))?, "0.5.1");
+    Ok(())
 }

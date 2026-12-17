@@ -104,6 +104,10 @@ jobs:
           - { platform: macOS Intel, target: x86_64-apple-darwin, os: macos-15 }
           - { platform: Windows x64, target: x86_64-pc-windows-msvc, os: windows-latest }
     runs-on: ${{ matrix.os }}
+    env:
+      # A published server installs its machine's app with its own updates
+      # (crates/agentz_server/src/self_update/machine_app.rs); a development build doesn't.
+      AGENTZ_RELEASE_TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust

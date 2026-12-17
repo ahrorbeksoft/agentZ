@@ -97,6 +97,8 @@ pub struct ServerConfig {
     pub http_client: Arc<dyn HttpClient>,
     /// Where the server reads releases to update itself ([`releases::releases_url`]).
     pub releases_url: String,
+    /// The machine's app, which an update to a newer release installs too.
+    pub machine_app: self_update::MachineApp,
     pub shell_environment_ready: ShellEnvironmentReady,
     /// Agents started from a fixed command rather than from the registry.
     pub custom_agents: BTreeMap<AgentId, CustomAgent>,
@@ -273,6 +275,12 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             .agent_control
             .as_ref()
             .map(|control| control.executable.clone()),
+        machine_app: config.machine_app.clone(),
+    });
+    // The machine's app follows the server to its version, however it got here.
+    runtime.spawn({
+        let update = update.clone();
+        async move { self_update::bring_machine_app_along(&update).await }
     });
     let data_dir = config.data_dir.clone();
     let (inputs, inbox) = mpsc::unbounded();

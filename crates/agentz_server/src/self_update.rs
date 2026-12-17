@@ -3,7 +3,8 @@
 //! `install_downloaded_update`), or sent by the client in parts when the server can't reach
 //! the release. Either is checked before it's renamed into place, with the old binary set
 //! aside ([`previous_binary`], as Windows needs), and the old binary stays when anything
-//! fails. [`crate::bare_connection`] serves the requests.
+//! fails. [`crate::bare_connection`] serves the requests. A release's update installs the
+//! machine's app with it ([`machine_app`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,11 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::previous_binary;
 
+mod machine_app;
+
+use machine_app::AppPlan;
+pub use machine_app::MachineApp;
+
 /// The file beside the binary holding its SHA-256, which the SSH installer writes too: the
 /// server reports it as its build, and an app that would upload the same binary sees it's
 /// already there.
@@ -33,6 +39,8 @@ pub(crate) struct UpdateContext {
     pub version: String,
     /// The binary it runs, which a hand-off starts. `None` can't be updated.
     pub executable: Option<PathBuf>,
+    /// The machine's app, updated with the server.
+    pub machine_app: MachineApp,
 }
 
 /// What came of [`install_release`].
@@ -72,6 +80,7 @@ pub(crate) async fn install_release_for(
         &context.releases_url,
         &context.version,
         context.executable()?,
+        &context.machine_app,
         version,
         on_step,
     )
@@ -80,12 +89,15 @@ pub(crate) async fn install_release_for(
 
 /// Downloads this machine's server from the release of `version` (the newest with none),
 /// checks it against the release's `SHA256SUMS` and renames it over `executable`, recording
-/// its SHA-256 beside it. A release of `current_version` downloads nothing.
+/// its SHA-256 beside it. A release of `current_version` downloads nothing. The machine's
+/// app, when one is installed and older, is installed from the release first; a server
+/// inside it then comes with it, and nothing else is downloaded.
 pub async fn install_release(
     http_client: &dyn HttpClient,
     releases_url: &str,
     current_version: &str,
     executable: &Path,
+    machine_app: &MachineApp,
     version: Option<&str>,
     on_step: &(dyn Fn(UpdateStep) + Send + Sync),
 ) -> Result<Installed, UpdateFailure> {
@@ -106,11 +118,6 @@ pub async fn install_release(
     if release.version() == current_version.trim_start_matches('v') {
         return Ok(Installed::AlreadyCurrent(release.version().to_string()));
     }
-    log::info!(
-        "installing agentz-server {} for {platform} at {}",
-        release.version(),
-        executable.display()
-    );
     let report = |step| {
         on_step(match step {
             DownloadStep::Downloading { received, total } => {
@@ -120,6 +127,32 @@ pub async fn install_release(
             DownloadStep::Installing => UpdateStep::Installing,
         })
     };
+    let app = machine_app::plan(machine_app, executable, release.version()).await;
+    if let AppPlan::Install(path) = &app {
+        // A failure fails the update: the server stays on the version its app speaks.
+        machine_app::install(
+            http_client,
+            &release,
+            path,
+            &machine_app.updates_dir,
+            &report,
+        )
+        .await
+        .map_err(download_failure)?;
+    }
+    if app.carries(executable) {
+        log::info!(
+            "agentz-server {} is in place with its app, at {}",
+            release.version(),
+            executable.display()
+        );
+        return Ok(Installed::Version(release.version().to_string()));
+    }
+    log::info!(
+        "installing agentz-server {} for {platform} at {}",
+        release.version(),
+        executable.display()
+    );
     // Unpacked beside the binary first: it's renamed in with the running one set aside, as
     // Windows needs.
     let staged = staged_path(executable);
@@ -131,19 +164,72 @@ pub async fn install_release(
         &report,
     )
     .await
-    .map_err(|error| {
-        let stage = match error.step {
-            FailedStep::Download => UpdateStage::Download,
-            FailedStep::Checksum => UpdateStage::Checksum,
-            FailedStep::Install => UpdateStage::Install,
-        };
-        failure(stage, error.error)
-    })?;
+    .map_err(download_failure)?;
     install_staged(&staged, executable).map_err(|error| failure(UpdateStage::Install, error))?;
     record_build(executable, &digest)
         .await
         .map_err(|error| failure(UpdateStage::Install, error))?;
     Ok(Installed::Version(release.version().to_string()))
+}
+
+/// Installs the release's app of this server's version when the machine's app is older:
+/// a server handed off to a binary installed by other means (uploaded over SSH, by
+/// `install.sh`, or an `update` with no download) would otherwise be left ahead of it. Run as
+/// the server starts; a release's download ([`install_release`]) installs the app before
+/// handing off, so then it finds it current. Failures are logged.
+pub(crate) async fn bring_machine_app_along(context: &UpdateContext) {
+    let Some(executable) = &context.executable else {
+        return;
+    };
+    let AppPlan::Install(app) =
+        machine_app::plan(&context.machine_app, executable, &context.version).await
+    else {
+        return;
+    };
+    let http_client = context.http_client.as_ref();
+    let release =
+        match releases::read_release(http_client, &context.releases_url, Some(&context.version))
+            .await
+        {
+            Ok(release) => release,
+            Err(error) => {
+                log::warn!(
+                    "not updating the app at {} to {}: {error:#}",
+                    app.display(),
+                    context.version
+                );
+                return;
+            }
+        };
+    let installed = machine_app::install(
+        http_client,
+        &release,
+        &app,
+        &context.machine_app.updates_dir,
+        &|_| {},
+    )
+    .await;
+    match installed {
+        Ok(()) => log::info!(
+            "updated the app at {} to {}",
+            app.display(),
+            context.version
+        ),
+        Err(error) => log::warn!(
+            "updating the app at {} to {} failed: {error}",
+            app.display(),
+            context.version
+        ),
+    }
+}
+
+fn download_failure(error: releases::DownloadError) -> UpdateFailure {
+    let stage = match error.step {
+        FailedStep::Download => UpdateStage::Download,
+        FailedStep::Checksum => UpdateStage::Checksum,
+        FailedStep::Install => UpdateStage::Install,
+    };
+    failure(stage, error.error)
 }
 
 /// Where a new binary waits beside `executable` until it's renamed in.

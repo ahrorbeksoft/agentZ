@@ -321,7 +321,19 @@ impl SettingsPage {
             IconButton::new(element_id("update"), IconName::CircleArrowUp)
                 .icon_size(IconSize::Small)
                 .icon_color(Color::Muted)
-                .tooltip(Tooltip::text("Update Server"))
+                // This Mac's app updates itself; elsewhere the server brings its app along.
+                .tooltip(move |_, cx| {
+                    if machine == MachineId::Local && cfg!(not(target_family = "wasm")) {
+                        Tooltip::simple("Update Server", cx)
+                    } else {
+                        Tooltip::with_meta(
+                            "Update Server",
+                            None,
+                            "Its installed app updates too",
+                            cx,
+                        )
+                    }
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.update_server(client.clone(), window, cx)
                 }))

@@ -224,3 +224,62 @@ pub fn gzip(bytes: &[u8]) -> Vec<u8> {
     .expect("compresses");
     compressed
 }
+
+/// What `release.yml` publishes as this machine's app: a DMG holding `agentZ.app` on a Mac, a
+/// tar.xz holding `agentz.app` on Linux, the app's folder filled by `fill`. Made in `scratch`;
+/// returns the asset's name and bytes.
+#[cfg(unix)]
+pub fn packaged_app(
+    scratch: &std::path::Path,
+    fill: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> anyhow::Result<(String, Vec<u8>)> {
+    use anyhow::Context as _;
+
+    let app_name = crate::app_install::APP_NAME;
+    let source = scratch.join("package-source");
+    let app = source.join(app_name);
+    std::fs::create_dir_all(&app)?;
+    fill(&app)?;
+    let name = crate::app_asset_name(std::env::consts::OS, std::env::consts::ARCH)
+        .context("agentZ publishes no app here")?;
+    let package = scratch.join(&name);
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("hdiutil");
+        command
+            .args(["create", "-quiet", "-volname", "agentZ", "-format", "UDZO"])
+            .arg("-srcfolder")
+            .arg(&source)
+            .arg(&package);
+        command
+    } else {
+        let mut command = std::process::Command::new("tar");
+        command
+            .arg("-cJf")
+            .arg(&package)
+            .arg("-C")
+            .arg(&source)
+            .arg(app_name);
+        command
+    };
+    let status = command.status().context("packaging the app")?;
+    anyhow::ensure!(status.success(), "packaging the app failed: {status}");
+    std::fs::remove_dir_all(&source)?;
+    Ok((name, std::fs::read(&package)?))
+}
+
+/// A stand-in for an app's server that prints `version` for `--version`, as
+/// `releases::app_install::installed_version` reads it, at the server's path in `app`.
+#[cfg(unix)]
+pub fn fake_app_server(app: &std::path::Path, version: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let server = crate::app_install::server_in(app);
+    if let Some(folder) = server.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(
+        &server,
+        format!("#!/bin/sh\necho \"agentz-server {version}\"\n"),
+    )?;
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755))
+}

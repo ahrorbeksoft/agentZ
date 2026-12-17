@@ -29,6 +29,12 @@ sha2.workspace = true
 tempfile.workspace = true
 util.workspace = true
 
+# Installing the app runs commands (`hdiutil`, `tar`, the Windows setup), which a browser has
+# none of.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+child_process.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "time"] }
+
 [dev-dependencies]
 reqwest_client.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

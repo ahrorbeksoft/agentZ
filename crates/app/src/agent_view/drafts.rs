@@ -262,6 +262,18 @@ impl AgentView {
         }
     }
 
+    /// What the composer holds, for a restart to carry to the next launch
+    /// (`updates/carried_drafts.rs`).
+    pub(crate) fn draft_to_carry(&self, cx: &App) -> Option<crate::updates::CarriedDraft> {
+        let draft = self.typed_draft(cx);
+        Some(crate::updates::CarriedDraft {
+            machine: self.store.read(cx).machine().slug(),
+            thread: self.thread_id.0,
+            text: draft.text?,
+            mentions: draft.mentions,
+        })
+    }
+
     /// Forgets the composer's text without saving it, for a thread that's going away.
     pub(super) fn forget_unsent_text(&mut self, cx: &App) {
         self._save_unsent_text = Task::ready(());

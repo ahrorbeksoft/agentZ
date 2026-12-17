@@ -547,6 +547,8 @@ async fn copy_hashing(
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub mod app_install;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]

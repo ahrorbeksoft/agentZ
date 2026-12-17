@@ -226,6 +226,7 @@ async fn install_without_server(version: Option<String>) -> Result<()> {
         &releases::releases_url(),
         VERSION,
         &executable,
+        &agentz_server::self_update::MachineApp::installed(paths::data_dir()),
         version.as_deref(),
         &|step| {
             if let Ok(mut printer) = printer.lock() {
