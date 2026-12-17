@@ -121,6 +121,12 @@ fn screen_replays_draw_the_same_screen() {
 #[tokio::test]
 async fn paused_terminals_are_adopted_with_their_process_and_screen() {
     let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    // Typed before the prompt, the output lands beside it ("$ before-…") on a slow runner,
+    // where neither this wait nor the pid's line below would find it.
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with("$")
+    })
+    .await;
     terminal.input(TerminalInput::Bytes(b"echo before-$$\n".to_vec()));
     wait_for(&mut terminal, &mut inbox, |terminal| {
         terminal.screen_text().contains("\nbefore-")
