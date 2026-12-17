@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 
 use super::initialize::{v1_commands, v1_config_options};
 use super::{
-    ANSWERED_PROMPT, PROMPT_TAKEN_NOTIFICATION, Prompt, Translator, error_line, response_line,
-    string, update_line,
+    ANSWERED_PROMPT, PROMPT_MESSAGE_ID_NOTIFICATION, PROMPT_TAKEN_NOTIFICATION, Prompt, Translator,
+    error_line, response_line, string, update_line,
 };
 
 impl Translator {
@@ -46,7 +46,18 @@ impl Translator {
                         .position(|prompt| prompt.session == session && !prompt.echoed)
                 {
                     self.prompts[index].echoed = true;
-                    return self.take_prompt(index);
+                    let mut lines = self.take_prompt(index);
+                    if let Some(message_id) = string(update.get("messageId")) {
+                        lines.push(
+                            json!({
+                                "jsonrpc": "2.0",
+                                "method": PROMPT_MESSAGE_ID_NOTIFICATION,
+                                "params": {"sessionId": session, "messageId": message_id},
+                            })
+                            .to_string(),
+                        );
+                    }
+                    return lines;
                 }
                 message_chunks(&update, "user_message_chunk")
             }

@@ -28,6 +28,10 @@ pub(crate) const STEERED_PROMPT_META: &str = "agentz/steered";
 /// (v2's `user_message` for it), in the session given.
 pub(crate) const PROMPT_TAKEN_NOTIFICATION: &str = "_agentz/prompt_taken";
 
+/// A notification no agent sends: the agent assigned `messageId` to a prompt the thread
+/// already showed locally (v2's echoed `user_message`), so rewind cursors can anchor to it.
+pub(crate) const PROMPT_MESSAGE_ID_NOTIFICATION: &str = "_agentz/prompt_message_id";
+
 /// The error by which an agent refuses the protocol version asked for.
 pub(crate) const UNSUPPORTED_VERSION: i32 = -32022;
 

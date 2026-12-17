@@ -62,6 +62,7 @@ fn asks_for_v2_and_goes_on_with_v1_unchanged() {
     assert_eq!(
         params["capabilities"],
         json!({"auth": {"terminal": {}, "_meta": {"gateway": true}},
+               "session": {"cursors": {}, "rewind": {}},
                "elicitation": {"form": {}}, "_meta": {"terminal-auth": true}})
     );
     let answer = line(json!({"jsonrpc": "2.0", "id": 0, "result": {
@@ -137,7 +138,10 @@ fn answers_a_prompt_when_its_turn_goes_idle() {
         json!({"sessionUpdate": "user_message", "messageId": "u1",
                                   "content": [{"type": "text", "text": "hi"}]}),
     );
-    assert!(translator.incoming(echo).is_empty());
+    let echoed = parse(&translator.incoming(echo));
+    assert_eq!(echoed.len(), 1);
+    assert_eq!(echoed[0]["method"], PROMPT_MESSAGE_ID_NOTIFICATION);
+    assert_eq!(echoed[0]["params"]["messageId"], "u1");
     let receipt = line(json!({"jsonrpc": "2.0", "id": 5, "result": {"messageId": "u1"}}));
     assert!(translator.incoming(receipt).is_empty());
     let running = update(
@@ -248,7 +252,10 @@ fn takes_a_prompt_in_by_its_answer_before_its_echo() {
         json!({"sessionUpdate": "user_message", "messageId": "u2",
                                   "content": [{"type": "text", "text": "more"}]}),
     );
-    assert!(translator.incoming(echo).is_empty());
+    let echoed = parse(&translator.incoming(echo));
+    assert_eq!(echoed.len(), 1);
+    assert_eq!(echoed[0]["method"], PROMPT_MESSAGE_ID_NOTIFICATION);
+    assert_eq!(echoed[0]["params"]["messageId"], "u2");
 }
 
 #[test]

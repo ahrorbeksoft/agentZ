@@ -3343,8 +3343,13 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
   cancels, giving the composer back what was typed before. When files changed since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
-  lists them, puts them back before sending. Sending does what a fork does, in the same thread:
-  ACP can't cut an agent's conversation, so the server cuts the transcript before the message
+  lists them, puts them back before sending. When the live session advertised an ACP rewind
+  cursor right before the message (`agent_thread/src/cursors.rs`, schema 1.25+, Zed's 7de85334;
+  `session.cursors` and `session.rewind` client capabilities), the server calls `session/rewind`
+  in place, waits for both `session_rewound` and the response, keeps the conversation intact on
+  refusal so the client preserves its draft, and sends the edited prompt in the same session.
+  Otherwise sending does what a fork does, in the same thread:
+  the server cuts the transcript before the message
   (`replace_from`: what it replaced is kept in the transcript's `edits`, and the turns, marks and
   times from there go), forgets every session the thread had, and sends the edited message to a
   new session of the same agent and account with the conversation before it
@@ -3421,8 +3426,15 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   `Request::ContinueAtReset`, `AtLimit`, `SettingsPage::render_at_limit`; t3code's "Resume
   at reset", accounts topic 11): each account's card has "When a limit is reached", Stop (the
   thread waits for the user) or Continue at reset, shown when its agent reads usage. When a
-  turn ends with an error on an account set to Continue at reset, the read that follows it
-  decides, as the notice does: with a window used up, the thread waits until its reset
+  turn ends with an error on an account set to Continue at reset, ACP's quota-exceeded error
+  (`-32003`, carrying `poolId`, `meterId` and `resetsAt`) schedules the wait directly from its
+  reset time; otherwise the read that follows it
+  decides, as the notice does. When a running agent advertises ACP's `quota` capability
+  (`agent_thread/src/quota.rs`, `server/quota_reads.rs`, `accounts/quota.rs`), periodic and
+  post-turn reads ask `quota/status` and apply pushed `quota/status_update` snapshots onto the
+  account's windows while preserving the login identity the usage reader found, falling back to
+  the reader when no session runs or the snapshot is empty (Antigravity keeps
+  `no_usage_polling`). With a window used up, the thread waits until its reset
   (`Thread::continues_at`, kept in `state.json`). A read already under way when the turn
   ended is followed by another. The notice's button sets the same wait for one thread, from
   the account's last read. At that time the server queues "Continue." in the thread, which

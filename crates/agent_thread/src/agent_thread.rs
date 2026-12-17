@@ -14,6 +14,7 @@ mod background_work;
 mod choices;
 mod client_handlers;
 mod connection;
+mod cursors;
 mod hand_off;
 mod inbox;
 mod instructions;
@@ -25,6 +26,7 @@ mod own_work;
 mod permissions;
 mod process;
 mod prompt_answers;
+mod quota;
 mod secret_requests;
 mod session_listing;
 mod sessions;
@@ -41,6 +43,7 @@ pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
+pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
 pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
@@ -49,6 +52,8 @@ pub use subagents::Subagent;
 pub use transcripts::{Transcript, TranscriptRef};
 
 use std::collections::{HashMap, HashSet, VecDeque};
+
+use cursors::{PendingRewind, SessionCursors};
 use std::future::Future;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
@@ -165,6 +170,8 @@ pub enum AgentThreadEvent {
         session: String,
         end: projects::TaskEnd,
     },
+    /// The agent pushed a snapshot of its account's quota (`quota/status_update`).
+    QuotaUpdated(Vec<acp::QuotaPool>),
 }
 
 /// Work the owner does around every turn, such as taking checkpoints. The turn waits for it:
@@ -304,6 +311,18 @@ enum MessageKind {
     SteeredTaken {
         session: String,
     },
+    /// An agent on ACP v2 assigned an id to a prompt the thread already inserted locally.
+    PromptMessageId {
+        session: String,
+        message_id: String,
+    },
+    /// A `session/rewind` request completed.
+    RewindFinished {
+        session: acp::SessionId,
+        result: Result<()>,
+    },
+    /// The agent pushed a snapshot of its quota (`quota/status_update`).
+    QuotaUpdated(Vec<acp::QuotaPool>),
     /// The agent answered a message sent into its turn on ACP v2.
     SteeredPromptFinished {
         id: u64,
@@ -450,6 +469,12 @@ pub struct AgentThread {
     agent_version: Option<SharedString>,
     /// How the turn ending ended, for its record.
     turn_outcome: TurnOutcome,
+    /// What the last turn's quota-exceeded error said ([`Self::quota_exceeded`]).
+    quota_exceeded: Option<QuotaExceeded>,
+    /// Announced rewind cursors and ACP message ids for the live session.
+    cursors: SessionCursors,
+    /// In-flight `session/rewind` waiting for `session_rewound` and its response.
+    pending_rewind: Option<PendingRewind>,
     /// The user's last message, as it went to the agent, to send again if it doesn't get
     /// through ([`ThreadState::failed_message`]).
     last_message: Option<SentMessage>,
@@ -857,6 +882,9 @@ impl AgentThread {
             agent: None,
             agent_version: None,
             turn_outcome: TurnOutcome::Completed,
+            quota_exceeded: None,
+            cursors: SessionCursors::default(),
+            pending_rewind: None,
             last_message: None,
             mcp_servers: Vec::new(),
             instructions: None,

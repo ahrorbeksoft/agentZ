@@ -53,6 +53,8 @@ impl AgentThread {
         self.subagent_answers.clear();
         self.replay_completed.clear();
         self.step_plan_tool_calls.clear();
+        self.cursors.clear();
+        self.cancel_pending_rewind("the session changed");
         self.dropping_replay = self.has_conversation && self.previous_session.is_some();
         self.opening_states.clear();
         let opening = open_session(

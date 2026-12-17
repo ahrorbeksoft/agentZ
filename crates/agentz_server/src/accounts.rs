@@ -10,6 +10,7 @@ mod grok;
 mod login_checks;
 mod login_sync;
 mod qoder;
+mod quota;
 mod readers;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +40,7 @@ pub use login_sync::{
     pull_access, set_pull_access, set_target_tokens, store_long_lived_token, synced_token,
     target_tokens,
 };
+pub use quota::apply_quota;
 pub use readers::{LimitResetOutcome, LimitResetUse, RateLimited, Read, Reader, ReaderCommand};
 
 /// Where an API-key account keeps its key, in its folder.

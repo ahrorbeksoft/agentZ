@@ -13,7 +13,7 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use serde_json::Value;
 
-use crate::acp_v2::PROMPT_TAKEN_NOTIFICATION;
+use crate::acp_v2::{PROMPT_MESSAGE_ID_NOTIFICATION, PROMPT_TAKEN_NOTIFICATION};
 use crate::connection::Transport;
 use crate::logins::auth_status;
 use crate::permissions::cancel_elicitation;
@@ -92,6 +92,7 @@ pub(crate) fn client_connection(
     let elicitation_sender = sender.clone();
     let completion_sender = sender.clone();
     let auth_status_sender = sender.clone();
+    let quota_sender = sender.clone();
     let state_sender = sender.clone();
     let permission_sender = sender;
     let (create_host, output_host, wait_host, kill_host, release_host) = (
@@ -135,6 +136,20 @@ pub(crate) fn client_connection(
                     }
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
+                if notification.method == PROMPT_MESSAGE_ID_NOTIFICATION {
+                    if let (Some(session), Some(message_id)) = (
+                        notification.params.get("sessionId").and_then(Value::as_str),
+                        notification.params.get("messageId").and_then(Value::as_str),
+                    ) {
+                        state_sender
+                            .send(MessageKind::PromptMessageId {
+                                session: session.to_string(),
+                                message_id: message_id.to_string(),
+                            })
+                            .ok();
+                    }
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
                 Ok(agent_client_protocol::Handled::No {
                     message: (notification, connection),
                     retry: false,
@@ -172,6 +187,15 @@ pub(crate) fn client_connection(
                         .send(MessageKind::AuthStatus(status))
                         .ok();
                 }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            async move |notification: acp::QuotaStatusUpdateNotification, _connection| {
+                quota_sender
+                    .send(MessageKind::QuotaUpdated(notification.pools))
+                    .ok();
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),

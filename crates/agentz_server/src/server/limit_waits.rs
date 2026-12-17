@@ -5,7 +5,8 @@
 //! goes with the app closed and after a restart.
 //!
 //! A limit is a turn that ended with an error while the account's next read has a window used
-//! up, as the app's notice takes it: the agents' error texts aren't parsed.
+//! up, as the app's notice takes it: the agents' error texts aren't parsed. An agent that ends
+//! the turn with ACP's quota-exceeded error (-32003) says so itself, with the reset.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -52,10 +53,22 @@ impl Server {
             .projects
             .thread(thread_id)
             .is_some_and(|thread| thread.task.is_none());
-        if takes_messages
-            && self.continues_at_reset(agent_id, account)
-            && self.usage_reader(agent_id, account).is_some()
+        if !takes_messages || !self.continues_at_reset(agent_id, account) {
+            return;
+        }
+        // The agent said it's a limit, and when it resets (ACP's quota-exceeded error).
+        let now = SystemTime::now();
+        if let Some(resets_at) = self
+            .threads
+            .get(&thread_id)
+            .and_then(AgentThread::quota_exceeded)
+            .and_then(|exceeded| exceeded.resets_at)
+            .filter(|resets_at| *resets_at > now)
         {
+            self.continue_at(thread_id, resets_at);
+            return;
+        }
+        if self.usage_reader(agent_id, account).is_some() {
             self.failed_turns.insert(thread_id, Instant::now());
         }
     }
@@ -100,7 +113,7 @@ impl Server {
             }
         }
         if read_again {
-            self.read_account_if_it_can(agent_id, account);
+            self.read_usage(agent_id, account);
         }
     }
 
@@ -142,11 +155,14 @@ impl Server {
             .is_some_and(|choices| choices.at_limit == AtLimit::ContinueAtReset)
     }
 
-    /// When the account's last read says the window that stops it resets.
+    /// When the window that stops the account resets: the later of what its last read says
+    /// and what its agent said as a turn ran into the limit.
     fn used_up_until(&self, agent_id: &AgentId, account: Option<AccountId>) -> Option<SystemTime> {
         let accounts = self.accounts.get(agent_id);
-        let read = accounts.status(account)?;
-        used_up_window(&read.status.windows, SystemTime::now())?.resets_at
+        let read = accounts
+            .status(account)
+            .and_then(|read| used_up_window(&read.status.windows, SystemTime::now())?.resets_at);
+        read.max(self.quota_limit(agent_id, account))
     }
 
     fn continue_at(&mut self, thread_id: ThreadId, at: SystemTime) {

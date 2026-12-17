@@ -98,7 +98,7 @@ impl Server {
         for (index, (agent_id, account)) in due.into_iter().enumerate() {
             self.spawn_then(
                 tokio::time::sleep(STAGGER * index as u32),
-                move |server, ()| server.read_account_if_it_can(&agent_id, account),
+                move |server, ()| server.read_usage(&agent_id, account),
             );
         }
     }
@@ -303,7 +303,7 @@ impl Server {
     /// Reads the account again at the earliest reset its last read names, so no window shows
     /// what was used before it reset for longer than the read takes. A later read that names
     /// another reset moves the wait.
-    fn read_at_next_reset(&mut self, agent_id: &AgentId, account: Option<AccountId>) {
+    pub(super) fn read_at_next_reset(&mut self, agent_id: &AgentId, account: Option<AccountId>) {
         let now = SystemTime::now();
         let next = self
             .accounts
@@ -353,7 +353,7 @@ impl Server {
             .any(|client| client.subscribed_to_session)
             && !self.backs_off(agent_id, account, SystemTime::now())
         {
-            self.read_account_if_it_can(agent_id, account);
+            self.read_usage(agent_id, account);
         }
     }
 
@@ -417,7 +417,7 @@ impl Server {
                 .values()
                 .any(|client| client.subscribed_to_session)
         {
-            self.read_account_if_it_can(agent_id, account);
+            self.read_usage(agent_id, account);
         }
     }
 

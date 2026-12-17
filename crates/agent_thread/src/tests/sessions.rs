@@ -358,6 +358,67 @@ async fn forks_the_session_it_was_given_when_the_agent_can() {
     assert_eq!(unforked.thread.session_restore(), Some(SessionRestore::New));
 }
 
+/// An agent that forks sessions but can neither load nor resume them goes on in the fork it
+/// made, as it answered it: the fork isn't opened again by its id, which such an agent
+/// couldn't (Zed's 56fe3b83), and every message after the first goes to it too.
+#[tokio::test(flavor = "multi_thread")]
+async fn goes_on_in_a_fork_the_agent_cant_load() {
+    let history_dir = tempfile::tempdir().expect("temp dir");
+    let history_file = history_dir
+        .path()
+        .join("history.json")
+        .to_string_lossy()
+        .into_owned();
+    let Some(mut command) = mock_agent(&[history_file]) else {
+        return;
+    };
+    command.env.insert("MOCK_FORK".into(), "1".into());
+    command.env.insert("MOCK_NO_LOAD".into(), "1".into());
+    let mut source = start(command.clone(), None);
+    source
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    source.update(|thread| thread.send("hello".into()));
+    source
+        .wait_until(|thread| !thread.is_working() && thread.entries().len() >= 2)
+        .await;
+
+    let mut fork = start(command, None);
+    fork.update(|thread| thread.fork_session(acp::SessionId::new("session-1")));
+    fork.wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(!fork.thread.state.capabilities.load_session);
+    assert!(
+        fork.thread
+            .state
+            .capabilities
+            .session_capabilities
+            .resume
+            .is_none()
+    );
+    assert_eq!(fork.thread.session_restore(), Some(SessionRestore::Forked));
+    for sent in 1..=2 {
+        fork.update(|thread| thread.send("recall".into()));
+        fork.wait_until(|thread| !thread.is_working() && agent_messages(thread).len() >= sent)
+            .await;
+        assert_eq!(
+            last_agent_message(&fork.thread).as_deref(),
+            Some("Remembered: hello")
+        );
+    }
+    assert_eq!(agent_messages(&fork.thread).len(), 2);
+    let sessions: Vec<&str> = fork
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            AgentThreadEvent::SessionStarted(session_id) => Some(&*session_id.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sessions, ["session-1-fork"]);
+    assert_eq!(fork.thread.session_restore(), Some(SessionRestore::Forked));
+}
+
 /// An agent that resumes sessions but can't load them goes on in the previous session,
 /// which it doesn't replay; one that does both loads it, which replays it. When resuming
 /// fails, a new session opens without the conversation.

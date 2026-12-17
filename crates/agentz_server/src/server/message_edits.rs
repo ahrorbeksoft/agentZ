@@ -36,8 +36,7 @@ impl Server {
             return self.respond(client, id, Err(error));
         }
         if !put_files_back {
-            let result = self.replace_from(thread_id, entry, prompt);
-            return self.respond(client, id, result);
+            return self.start_edit_from(client, id, thread_id, entry, prompt);
         }
         let checkpoints = match self.restorable_checkpoints(thread_id) {
             Ok(checkpoints) => checkpoints,
@@ -45,9 +44,9 @@ impl Server {
         };
         self.spawn_then(
             async move { checkpoints.restore_message(entry).await },
-            move |server, restored| {
-                let result = restored.and_then(|()| server.replace_from(thread_id, entry, prompt));
-                server.respond(client, id, result);
+            move |server, restored| match restored {
+                Ok(()) => server.start_edit_from(client, id, thread_id, entry, prompt),
+                Err(error) => server.respond(client, id, Err(error)),
             },
         );
     }
@@ -157,6 +156,75 @@ impl Server {
             return Err(anyhow!(reason));
         }
         self.checkpoints(thread_id).context("no such thread")
+    }
+
+    /// When the live session advertised a rewind cursor before `entry`, rewinds that same
+    /// session (`session/rewind`) and sends `prompt` once `session_rewound` and the response
+    /// arrive; if the agent refuses, leaves the conversation intact for the client to keep its
+    /// draft. Otherwise falls back to starting a new session with a handoff.
+    fn start_edit_from(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<PromptPart>,
+    ) {
+        if let Err(error) = self.check_edit(thread_id, entry) {
+            return self.respond(client, id, Err(error));
+        }
+        let cursor = self
+            .threads
+            .get(&thread_id)
+            .and_then(|thread| thread.rewind_cursor(entry));
+        if let Some(cursor_id) = cursor {
+            let connection = ConnectionId::Thread(thread_id);
+            let rewind =
+                match self.update_thread(connection, |thread| thread.rewind_to(cursor_id, entry)) {
+                    Ok(Some(rewind)) => rewind,
+                    Ok(None) => {
+                        return self.respond(
+                            client,
+                            id,
+                            Err(anyhow!("the session cannot be rewound right now")),
+                        );
+                    }
+                    Err(error) => return self.respond(client, id, Err(error)),
+                };
+            self.spawn_then(rewind, move |server, result| {
+                let answer =
+                    result.and_then(|()| server.finish_rewind_edit(thread_id, entry, prompt));
+                server.respond(client, id, answer);
+            });
+            return;
+        }
+        let result = self.replace_from(thread_id, entry, prompt);
+        self.respond(client, id, result);
+    }
+
+    fn finish_rewind_edit(
+        &mut self,
+        thread_id: ThreadId,
+        entry: usize,
+        prompt: Vec<PromptPart>,
+    ) -> Result<Response> {
+        let forked_from = self
+            .projects
+            .thread(thread_id)
+            .context("no such thread")?
+            .forked_from;
+        if let Some(mut fork_point) = forked_from
+            && fork_point.entries > entry
+        {
+            fork_point.entries = entry;
+            self.projects.set_forked_from(thread_id, fork_point);
+        }
+        if let Some(checkpoints) = self.checkpoints(thread_id) {
+            self.runtime.spawn(async move {
+                checkpoints.forget_messages_from(entry + 1).await.log_err();
+            });
+        }
+        self.prompt(ConnectionId::Thread(thread_id), prompt, None, None)
     }
 
     /// Cuts the conversation before the message at `entry`, opens a new session told what
