@@ -29,7 +29,7 @@ impl AgentLogin {
         let thread = self.thread.read(cx);
         let agent_name = thread.agent_name().clone();
         if let Some(method) = thread.authenticating().cloned() {
-            return Some(self.render_in_progress(&method, cx));
+            return Some(self.render_in_progress(&method, window, cx));
         }
         if let Some(method) = self.entering.clone() {
             let in_dialog = self.layout == LoginLayout::Dialog;
@@ -57,7 +57,7 @@ impl AgentLogin {
                 .iter()
                 .find(|method| method.id() == method_id)
                 .map(|method| render_method_heading(method, cx));
-            let terminal = self.render_terminal(terminal, cx);
+            let terminal = self.render_terminal(terminal, window, cx);
             return Some(
                 v_flex()
                     .gap_2()
@@ -141,10 +141,11 @@ impl AgentLogin {
     fn render_terminal(
         &self,
         terminal: Entity<TerminalView>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent_name = self.thread.read(cx).agent_name().clone();
-        let page = self.render_terminal_page(cx);
+        let page = self.render_terminal_page(window, cx);
         v_flex()
             .w_full()
             .gap_2()
@@ -171,7 +172,7 @@ impl AgentLogin {
 
     /// The page the command in the login terminal opened on the agent's machine (see
     /// [`ThreadView::login_page`]), to open here: the same buttons as a login in progress.
-    fn render_terminal_page(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_terminal_page(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let agent_name = thread.agent_name().clone();
         thread.login_page()?;
@@ -220,6 +221,10 @@ impl AgentLogin {
                     self.forward_error
                         .clone()
                         .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
+                )
+                .children(
+                    self.render_paste_address(window, cx)
+                        .map(|field| div().mt_1().child(field)),
                 )
                 .into_any_element(),
         )
@@ -391,7 +396,12 @@ impl AgentLogin {
 
     /// The login in progress: a one-time code to enter, the browser to finish in, or only that
     /// it's logging in.
-    fn render_in_progress(&self, method: &acp::AuthMethod, cx: &mut Context<Self>) -> AnyElement {
+    fn render_in_progress(
+        &self,
+        method: &acp::AuthMethod,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let agent_name = self.thread.read(cx).agent_name().clone();
         let wait = self.login_wait(cx);
         let host = wait.url.as_deref().and_then(link_host);
@@ -525,8 +535,19 @@ impl AgentLogin {
                     .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
             }))
             .when(copy_link.is_some() || open.is_some(), |panel| {
-                panel.child(h_flex().mt_1().gap_2().children(open).children(copy_link))
+                panel.child(
+                    h_flex()
+                        .debug_selector(|| "login-step-page".into())
+                        .mt_1()
+                        .gap_2()
+                        .children(open)
+                        .children(copy_link),
+                )
             })
+            .children(
+                self.render_paste_address(window, cx)
+                    .map(|field| div().mt_2().w_full().flex().justify_center().child(field)),
+            )
             .into_any_element()
     }
 }

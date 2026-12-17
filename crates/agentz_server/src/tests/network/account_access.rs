@@ -63,6 +63,7 @@ async fn handshake(socket: &mut Socket) {
             bare: false,
             machine: None,
             compress: false,
+            over_ssh: false,
         },
     )
     .await;

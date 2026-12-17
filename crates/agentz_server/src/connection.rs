@@ -17,10 +17,12 @@ use crate::self_update::UpdateContext;
 use crate::server::{ClientId, Input};
 
 /// Serves the client until either side closes the connection or `until` resolves (a
-/// device revoked, a restart closing every connection).
+/// device revoked, a restart closing every connection). `from_network`: it came over the
+/// network, not the server's own socket, so it's on another computer whatever it says.
 pub(crate) async fn serve(
     stream: impl AsyncRead + AsyncWrite + Send + 'static,
     client: ClientId,
+    from_network: bool,
     mut welcome: ServerWelcome,
     inputs: mpsc::UnboundedSender<Input>,
     update: Arc<UpdateContext>,
@@ -79,6 +81,7 @@ pub(crate) async fn serve(
                 kind: hello.client_kind,
                 version: hello.client_version,
                 machine: hello.machine,
+                remote: from_network || hello.over_ssh,
             },
         })
         .map_err(|_| anyhow!("the server has stopped"))?;

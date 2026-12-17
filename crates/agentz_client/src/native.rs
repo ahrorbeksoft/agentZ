@@ -56,6 +56,7 @@ impl Connection {
             bare: false,
             machine: hostname(),
             compress: handshake.compress,
+            over_ssh: handshake.over_ssh,
         };
         // The hellos are plain; what follows the welcome is compressed when asked.
         let mut flight = Vec::new();

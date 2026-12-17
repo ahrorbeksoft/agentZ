@@ -77,6 +77,7 @@ fn starts_proxies_and_stops() {
             bare: false,
             machine: None,
             compress: false,
+            over_ssh: false,
         }))
         .expect("hello");
     let mut stdout = proxy.stdout.take().expect("stdout");

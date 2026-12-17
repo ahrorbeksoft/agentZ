@@ -188,6 +188,7 @@ mod tests {
             bare: false,
             machine: None,
             compress: false,
+            over_ssh: false,
         };
         let request = ClientMessage::Request {
             id: 7,

@@ -29,6 +29,7 @@ mod key_logins;
 mod limit_waits;
 mod local_server_scans;
 mod login_checks;
+mod login_pages;
 mod machine_load_requests;
 mod mcp_cards;
 mod mcp_over_acp;
@@ -261,6 +262,9 @@ pub(crate) struct Server {
     browser_programs: Option<PathBuf>,
     /// Agents' login pages go to the clients: this machine is reached over SSH.
     hands_pages_to_clients: bool,
+    /// The connections whose login a client on another computer started: their login pages
+    /// go to the clients too ([`login_pages`]).
+    remote_logins: HashSet<ConnectionId>,
     terminal_shell: Option<String>,
     /// The shell new terminals start, from Settings › General › Shell ([`terminal_shells`]).
     chosen_shell: Option<agentz_protocol::terminal::TerminalShell>,

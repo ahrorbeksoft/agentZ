@@ -332,6 +332,15 @@ impl Server {
                 client,
                 id,
                 request:
+                    Request::CompleteLoginPage {
+                        connection,
+                        address,
+                    },
+            } => self.complete_login_page(client, id, connection, address),
+            Input::Request {
+                client,
+                id,
+                request:
                     Request::RunApprovedTool {
                         from,
                         name,
@@ -787,12 +796,13 @@ impl Server {
                 method_id,
             } => {
                 self.client(client)?;
+                self.note_login_start(connection, client);
                 self.start_terminal_login(connection, method_id)?;
                 Ok(Response::Ok)
             }
             Request::OpenLoginPage { connection, url } => {
                 let in_terminal_login = self.terminal_login_runs(connection);
-                let for_clients = self.hands_pages_to_clients;
+                let for_clients = self.login_pages_to_clients(connection);
                 // Only a connection that's running: this mustn't start a thread's agent.
                 let runs = match connection {
                     ConnectionId::Thread(thread_id) => self.threads.contains_key(&thread_id),
@@ -1139,6 +1149,7 @@ impl Server {
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
             | Request::CompleteSetupLogin { .. }
+            | Request::CompleteLoginPage { .. }
             | Request::RunApprovedTool { .. }
             | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
         }

@@ -2,8 +2,10 @@
 
 //! Agents' login pages, which the mock agent opens with `xdg-open`: agentZ's own (the real
 //! `agentz-server open-url`). On a machine reached over SSH, the page reaches the clients instead
-//! of a browser there, and the browser's redirect to the agent's callback then logs it in. On
-//! every machine, a session opens no login page nobody asked for.
+//! of a browser there, and the browser's redirect to the agent's callback then logs it in. So
+//! does a login started from another computer on any machine, and the address the browser
+//! ended on, pasted back, completes it. On every machine, a session opens no login page nobody
+//! asked for.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -253,6 +255,41 @@ impl TestServer {
         .expect("timed out waiting for the login check");
     }
 
+    /// Makes the server's client one on another computer that reaches it over SSH, as the
+    /// app does through `agentz-server proxy`: the server can't tell it from a local one but
+    /// by its hello. Returns the local one, to keep it connected.
+    async fn connect_from_another_computer(
+        &mut self,
+    ) -> (agentz_client::Connection, mpsc::UnboundedReceiver<Event>) {
+        let stream = agentz_client::connect_local_stream(&self.socket)
+            .await
+            .expect("connect");
+        let agentz_client::Started {
+            connection,
+            events: mut client_events,
+            ..
+        } = agentz_client::Connection::start(
+            &tokio::runtime::Handle::current(),
+            stream,
+            agentz_client::Handshake {
+                over_ssh: true,
+                ..agentz_client::Handshake::new(ClientKind::App, "0.0.0-test".into(), TIMEOUT)
+            },
+        )
+        .await
+        .expect("the server welcomes it");
+        let (event_sender, events) = mpsc::unbounded();
+        tokio::spawn(async move {
+            while let Some(event) = client_events.next().await {
+                event_sender.unbounded_send(event).ok();
+            }
+        });
+        (
+            std::mem::replace(&mut self.client, connection),
+            std::mem::replace(&mut self.events, events),
+        )
+    }
+
     async fn stop(self) {
         self.server.shut_down();
         tokio::time::timeout(TIMEOUT, self.server.stopped())
@@ -434,6 +471,134 @@ async fn remote_agents_hand_their_login_pages_to_the_clients() {
     );
     assert!(!opened.exists());
 
+    server.stop().await;
+}
+
+/// The address a browser ends on once the user logs in on `page`: its `redirect_uri` with the
+/// vendor's code.
+fn landing_address(page: &str) -> String {
+    let page = url::Url::parse(page).expect("the page is an address");
+    let (_, redirect) = page
+        .query_pairs()
+        .find(|(key, _)| key == "redirect_uri")
+        .expect("the page names its callback");
+    format!("{redirect}?code=from-the-browser")
+}
+
+/// On a machine whose pages open in its own browser (a Mac the user's laptop reaches over the
+/// network, the relay or SSH), a login started from another computer hands its page to the
+/// clients instead: the browser that would open is where the user isn't. The address the
+/// user's browser ends on, which nothing listens on there, is pasted back and completes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_from_another_computer_hands_its_page_to_the_clients() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let (real, opened) = real_xdg_open();
+    let path = std::env::join_paths(std::iter::once(real.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("PATH");
+    command
+        .env
+        .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    let mut server = TestServer::start(data_dir.path(), command, false).await;
+    let (local, _local_events) = server.connect_from_another_computer().await;
+    let (connection, mut view) = server.open_login_session().await;
+    server
+        .wait_until(connection, &mut view, |view| {
+            view.logged_in() == Some(false)
+        })
+        .await;
+
+    server
+        .client
+        .request(Request::Authenticate {
+            connection,
+            method_id: acp::AuthMethodId::new("mock-browser-open-login"),
+            meta: None,
+        })
+        .await
+        .expect("authenticate");
+    server
+        .wait_until(connection, &mut view, |view| view.login_page().is_some())
+        .await;
+    let page = view.login_page().expect("the page").to_string();
+    assert!(page.starts_with("https://example.com/login?redirect_uri=http%3A%2F%2F127.0.0.1%3A"));
+    assert!(!opened.exists(), "the page opened on the agent's machine");
+
+    // Only the address the login comes back to is replayed.
+    let error = server
+        .client
+        .request(Request::CompleteLoginPage {
+            connection,
+            address: "http://127.0.0.1:9/elsewhere?code=from-the-browser".into(),
+        })
+        .await
+        .expect_err("another address");
+    assert!(
+        format!("{error:#}").contains("isn't the address this login comes back to"),
+        "{error:#}"
+    );
+    let response = server
+        .client
+        .request(Request::CompleteLoginPage {
+            connection,
+            address: landing_address(&page),
+        })
+        .await
+        .expect("the pasted address completes the login");
+    assert_eq!(response, Response::Ok);
+    server
+        .wait_until(connection, &mut view, |view| {
+            !view.is_authenticating() && view.logged_in() == Some(true)
+        })
+        .await;
+    assert_eq!(view.login_page(), None);
+    let error = server
+        .client
+        .request(Request::CompleteLoginPage {
+            connection,
+            address: landing_address(&page),
+        })
+        .await
+        .expect_err("no login waits");
+    assert!(
+        format!("{error:#}").contains("isn't logging in"),
+        "{error:#}"
+    );
+
+    // A login command in the login terminal (Claude Agent's `claude auth login`) gets agentZ's
+    // `xdg-open` too, where it otherwise gets the machine's.
+    server
+        .client
+        .request(Request::Logout(connection))
+        .await
+        .expect("log out");
+    server
+        .wait_until(connection, &mut view, |view| {
+            view.logged_in() == Some(false)
+        })
+        .await;
+    server
+        .client
+        .request(Request::TerminalLogin {
+            connection,
+            method_id: acp::AuthMethodId::new("mock-terminal-login"),
+        })
+        .await
+        .expect("start the terminal login");
+    server
+        .wait_until(connection, &mut view, |view| view.login_page().is_some())
+        .await;
+    assert_eq!(
+        view.login_page().map(|page| page.as_ref()),
+        Some("https://example.com/terminal-login")
+    );
+    assert!(!opened.exists(), "the page opened on the agent's machine");
+
+    drop(local);
     server.stop().await;
 }
 

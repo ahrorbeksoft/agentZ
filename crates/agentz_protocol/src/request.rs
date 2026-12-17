@@ -630,6 +630,16 @@ pub enum Request {
         connection: ConnectionId,
         url: String,
     },
+    /// The address the browser ended on after a login's page ([`thread::ThreadState::login_page`]),
+    /// pasted in the app where nothing on the user's computer listens for it: a machine reached
+    /// over the network or the relay, or the web app. The server replays it against the
+    /// loopback listener the agent's login opened on its own machine, once it checks out as
+    /// that page's `redirect_uri`, as [`Request::CompleteSetupLogin`] does. Only the app may
+    /// send it, only while the connection logs in.
+    CompleteLoginPage {
+        connection: ConnectionId,
+        address: String,
+    },
     Reauthenticate(ConnectionId),
     Logout(ConnectionId),
     RetrySession(ConnectionId),

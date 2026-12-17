@@ -248,6 +248,10 @@ pub struct Handshake {
     pub device: Option<agentz_protocol::network::NetworkHello>,
     /// Frames after the welcome are compressed: over a network or SSH.
     pub compress: bool,
+    /// The connection runs over SSH from this computer ([`ClientHello::over_ssh`]).
+    ///
+    /// [`ClientHello::over_ssh`]: agentz_protocol::ClientHello::over_ssh
+    pub over_ssh: bool,
     /// Sent behind the hello; their answers are [`Started::first_responses`].
     pub first_requests: Vec<Request>,
 }
@@ -260,6 +264,7 @@ impl Handshake {
             welcome_timeout,
             device: None,
             compress: false,
+            over_ssh: false,
             first_requests: Vec::new(),
         }
     }

@@ -48,6 +48,11 @@ pub struct ClientHello {
     /// machine's socket. A bare connection never is.
     #[serde(default)]
     pub compress: bool,
+    /// The client reaches this machine's socket over SSH (`agentz-server proxy`), from another
+    /// computer, which the server can't tell from a local client by itself. A client over the
+    /// network the server knows as remote without it.
+    #[serde(default)]
+    pub over_ssh: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

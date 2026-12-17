@@ -38,6 +38,7 @@ impl Server {
         method_id: acp::AuthMethodId,
         meta: Option<acp::Meta>,
     ) {
+        self.note_login_start(connection, client);
         let on_account = self.connection_account(connection);
         let key_login = on_account
             .as_ref()
@@ -181,7 +182,7 @@ impl Server {
         }
     }
 
-    fn connection_thread(&self, connection: ConnectionId) -> Option<&AgentThread> {
+    pub(super) fn connection_thread(&self, connection: ConnectionId) -> Option<&AgentThread> {
         match connection {
             ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
             ConnectionId::LoginSession(login_session_id) => self

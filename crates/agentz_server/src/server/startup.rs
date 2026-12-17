@@ -169,6 +169,7 @@ impl Server {
             agent_control: config.agent_control,
             browser_programs,
             hands_pages_to_clients: config.hands_pages_to_clients,
+            remote_logins: HashSet::default(),
             terminal_shell: config.terminal_shell,
             chosen_shell,
             agent_cli_home: config.agent_cli_home,

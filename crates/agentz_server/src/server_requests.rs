@@ -31,6 +31,7 @@ pub(crate) async fn connect_cli(socket: &Path) -> Result<Option<(Reader, Writer,
         bare: false,
         machine: agentz_client::hostname(),
         compress: false,
+        over_ssh: false,
     };
     write_message(&mut writer, &hello).await?;
     let welcome: ServerWelcome = read_message(&mut reader)

@@ -258,10 +258,11 @@ pub(super) async fn serve_device(
         return;
     };
     server
-        .serve_until(stream, async move {
+        .serve_client_until(stream, true, async move {
             // Revoking drops the sender.
             closed.await.ok();
         })
+        .1
         .await;
     network.disconnected(device, connection);
 }

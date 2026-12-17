@@ -1018,6 +1018,7 @@ async fn connect(
                 bare: false,
                 machine: None,
                 compress: true,
+                over_ssh: false,
             },
         )
         .await?;

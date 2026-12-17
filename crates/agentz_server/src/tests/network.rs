@@ -172,11 +172,24 @@ async fn apps_pair_by_code_once_over_tls_and_pin_the_certificate() {
     let paired_device = paired.device.clone();
     assert_eq!(paired.fingerprint, fingerprint);
     let (paired, _events) = take_events(paired);
-    // The ordinary protocol runs over it.
-    assert!(matches!(
-        paired.request(Request::ServerStatus).await,
-        Ok(Response::ServerStatus(_))
-    ));
+    // The ordinary protocol runs over it, as a client on another computer: a login it starts
+    // hands its page to the clients (`server/login_pages.rs`). The one on the socket is
+    // this computer's.
+    let Ok(Response::ServerStatus(server_status)) = paired.request(Request::ServerStatus).await
+    else {
+        panic!("expected the server's status");
+    };
+    let remote: Vec<bool> = server_status
+        .clients
+        .iter()
+        .map(|client| client.remote)
+        .collect();
+    assert_eq!(
+        remote.iter().filter(|remote| **remote).count(),
+        1,
+        "{remote:?}"
+    );
+    assert!(remote.contains(&false), "{remote:?}");
     match response(&mut client, waiter).await {
         Ok(Response::Network(NetworkResponse::Paired(device))) => {
             assert_eq!(device.name, "Studio");
@@ -472,6 +485,7 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
             bare: false,
             machine: None,
             compress: false,
+            over_ssh: false,
         },
     )
     .await;

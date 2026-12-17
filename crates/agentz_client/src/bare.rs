@@ -49,6 +49,7 @@ impl BareConnection {
             bare: true,
             machine: crate::hostname(),
             compress: false,
+            over_ssh: false,
         };
         let handshake = async {
             write_message(&mut writer, &hello).await?;

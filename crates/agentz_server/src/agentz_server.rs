@@ -26,6 +26,7 @@ mod git_actions;
 pub mod handoff;
 mod keep_awake;
 mod local_servers;
+mod login_callback;
 mod mac_permissions;
 mod machine_kind;
 mod machine_load;
@@ -335,14 +336,16 @@ impl ServerHandle {
         stream: impl AsyncRead + AsyncWrite + Send + 'static,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
-        self.serve_client_until(stream, until).1
+        self.serve_client_until(stream, false, until).1
     }
 
     /// [`Self::serve_until`], with the id the client is served as, for what the network
-    /// keeps of its connection (`network/account_access.rs`).
+    /// keeps of its connection (`network/account_access.rs`). `from_network`: the client
+    /// came over the network, so it's on another computer than this one.
     pub(crate) fn serve_client_until(
         &self,
         stream: impl AsyncRead + AsyncWrite + Send + 'static,
+        from_network: bool,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> (server::ClientId, impl Future<Output = ()> + Send + 'static) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
@@ -356,7 +359,8 @@ impl ServerHandle {
         let update = self.update.clone();
         let serving = async move {
             if let Err(error) =
-                connection::serve(stream, client, welcome, inputs, update, until).await
+                connection::serve(stream, client, from_network, welcome, inputs, update, until)
+                    .await
             {
                 log::warn!("client {client}: {error:#}");
             }

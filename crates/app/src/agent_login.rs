@@ -8,6 +8,7 @@
 
 mod layouts;
 mod login_dialog;
+mod paste_back;
 mod steps;
 
 pub(crate) use layouts::{method_button_label, method_description};
@@ -108,6 +109,12 @@ pub struct AgentLogin {
     forwards: Vec<HeldForward>,
     forward_error: Option<SharedString>,
     _forwarding: Task<()>,
+    /// The address the browser ended on, pasted back where nothing here reaches the agent's
+    /// `localhost` ([`paste_back`]).
+    address: Entity<TextInput>,
+    address_error: Option<SharedString>,
+    submitting_address: bool,
+    _submitting_address: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -138,6 +145,7 @@ impl AgentLogin {
     ) -> Self {
         let api_key = cx.new(|cx| TextInput::new("sk-…", cx).masked());
         let base_url = cx.new(|cx| TextInput::new("https://", cx));
+        let address = cx.new(|cx| TextInput::new("http://localhost:…/callback?code=…", cx));
         let subscriptions = vec![
             cx.observe(&thread, |this, thread, cx| {
                 this.sync_description(cx);
@@ -164,13 +172,15 @@ impl AgentLogin {
                     this.login_terminal = None;
                 }
                 // The login's page and its forwarded ports are done with once it's over.
-                if thread.login_page().is_none() {
+                let page_done = thread.login_page().is_none();
+                let login_done = !thread.is_authenticating()
+                    && page_done
+                    && this.running_terminal_login(cx).is_none();
+                if page_done {
                     this.opened_page = None;
+                    this.clear_address(cx);
                 }
-                if !thread.is_authenticating()
-                    && thread.login_page().is_none()
-                    && this.running_terminal_login(cx).is_none()
-                {
+                if login_done {
                     #[cfg(not(target_family = "wasm"))]
                     this.forwards.clear();
                     this.forward_error = None;
@@ -182,6 +192,11 @@ impl AgentLogin {
             }),
             cx.subscribe(&base_url, |this, _, _: &TextInputEvent, cx| {
                 this.input_changed(cx)
+            }),
+            cx.subscribe(&address, |this, _, event: &TextInputEvent, cx| {
+                if matches!(event, TextInputEvent::Changed) {
+                    this.address_changed(cx)
+                }
             }),
         ];
         let mut this = Self {
@@ -205,6 +220,10 @@ impl AgentLogin {
             forwards: Vec::new(),
             forward_error: None,
             _forwarding: Task::ready(()),
+            address,
+            address_error: None,
+            submitting_address: false,
+            _submitting_address: Task::ready(()),
             _subscriptions: subscriptions,
         };
         this.sync_description(cx);
@@ -414,7 +433,8 @@ impl AgentLogin {
 
     /// Opens the login's page here. Opening the page the agent asked for answers it. A page from
     /// an agent on another machine sends the browser back to `localhost` there, so those ports
-    /// are forwarded from it first, over its SSH connection.
+    /// are forwarded from it first, over its SSH connection; a machine reached without SSH
+    /// takes the address the browser ends on instead ([`paste_back`]).
     fn open(&mut self, wait: &LoginWait, cx: &mut Context<Self>) {
         let Some(url) = wait.url.clone() else {
             return;
@@ -423,8 +443,8 @@ impl AgentLogin {
         if thread.login_page() == Some(&url) {
             self.opened_page = Some(url.clone());
         }
-        // A browser can't forward the machine's ports: a page that comes back to `localhost`
-        // there needs the machine's own browser for now.
+        // A browser can't forward the machine's ports: the address a page that comes back to
+        // `localhost` there ends on is pasted back ([`paste_back`]).
         #[cfg(target_family = "wasm")]
         cx.open_url(&url);
         #[cfg(not(target_family = "wasm"))]
@@ -546,10 +566,18 @@ impl AgentLogin {
 }
 
 #[cfg(not(target_family = "wasm"))]
-/// The ports to forward from the agent's machine for a login page: the page's own, when it's on
-/// `localhost`, and those of the `localhost` addresses it sends the browser back to (OAuth's
-/// `redirect_uri`, and whatever else it names in its query).
+/// The ports to forward from the agent's machine for a login page ([`loopback_ports`]).
 pub(crate) fn loopback_forwards(page: &str) -> Vec<LocalForward> {
+    loopback_ports(page)
+        .into_iter()
+        .map(|(host, port)| LocalForward { host, port })
+        .collect()
+}
+
+/// The `localhost` hosts and ports a login page reaches on the agent's machine: the page's
+/// own, when it's on `localhost`, and those of the `localhost` addresses it sends the browser
+/// back to (OAuth's `redirect_uri`, and whatever else it names in its query).
+fn loopback_ports(page: &str) -> Vec<(String, u16)> {
     let Ok(page) = url::Url::parse(page) else {
         return Vec::new();
     };
@@ -570,7 +598,7 @@ pub(crate) fn loopback_forwards(page: &str) -> Vec<LocalForward> {
         let Some(port) = url.port() else {
             continue;
         };
-        let forward = LocalForward { host, port };
+        let forward = (host, port);
         if !forwards.contains(&forward) {
             forwards.push(forward);
         }

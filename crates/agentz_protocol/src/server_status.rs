@@ -28,6 +28,11 @@ pub struct ConnectedClient {
     pub kind: ClientKind,
     pub version: String,
     pub machine: Option<String>,
+    /// It runs on another computer than the server's: it came over the network (a paired
+    /// device, Tailscale, Cloud Relay, the web app) or over SSH. A login it starts hands its
+    /// page to the clients instead of opening a browser here.
+    #[serde(default)]
+    pub remote: bool,
 }
 
 /// The service manager a boot service is installed with.

@@ -3,7 +3,8 @@
 //! sends its answer to `localhost` there. So agents get agentZ's own `xdg-open` (and `BROWSER`,
 //! and `open` on a Mac), which hand the page to the server while the agent logs in. The clients
 //! show it, and open it where the user is, forwarding its `localhost` port back over SSH. Outside
-//! a login, the real program runs, as it would have.
+//! a login, the real program runs, as it would have. A login started from another computer
+//! hands its page over on any machine (`server/login_pages.rs`).
 //!
 //! Every machine's agents get them: one that opens a page while its session opens, with nobody
 //! asking it to log in, started a login of its own, which the server doesn't open.

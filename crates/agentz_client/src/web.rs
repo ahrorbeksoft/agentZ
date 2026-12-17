@@ -100,6 +100,7 @@ pub async fn connect(
         bare: false,
         machine,
         compress: true,
+        over_ssh: false,
     })?;
     for message in &first_messages {
         for body in message_writer.bodies(message)? {

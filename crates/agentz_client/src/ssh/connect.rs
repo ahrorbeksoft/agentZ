@@ -107,6 +107,7 @@ where
         stream,
         crate::Handshake {
             compress: false,
+            over_ssh: true,
             first_requests,
             ..crate::Handshake::new(
                 client_kind,

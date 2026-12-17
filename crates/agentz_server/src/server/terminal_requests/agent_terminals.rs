@@ -45,8 +45,10 @@ impl Server {
             .get("PATH")
             .cloned()
             .or_else(|| std::env::var("PATH").ok());
+        // The login command opens its page with whatever is first on its `PATH`: agentZ's
+        // own where the page goes to the clients, the machine's browser otherwise.
         if let Some(directory) = &self.browser_programs
-            && self.hands_pages_to_clients
+            && self.login_pages_to_clients(connection)
         {
             env.extend(browser::agent_env(directory, connection, path.as_deref()));
         }

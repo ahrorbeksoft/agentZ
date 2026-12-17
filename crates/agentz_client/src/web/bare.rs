@@ -76,6 +76,7 @@ async fn open_bare(
             bare: true,
             machine,
             compress: false,
+            over_ssh: false,
         })?;
         socket.receive::<ServerWelcome>().await
     };

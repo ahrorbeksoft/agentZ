@@ -3617,6 +3617,27 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   the `localhost` addresses the page names (`redirect_uri`) through the machine's shared SSH
   connection (`ssh -O forward`), then opens it; the forward is cancelled 30 seconds after the
   login ends, so a fixed port (Codex's 1455) isn't left taken on the Mac.
+- **Browser logins started from another computer** (`server/login_pages.rs`,
+  `ConnectedClient::remote`, `ClientHello::over_ssh`, `login_callback`,
+  `Request::CompleteLoginPage`, `agent_login/paste_back.rs`): on any machine, a login a
+  client on another computer started hands its page to the clients as on an SSH machine,
+  since the browser that would open is where the user isn't (the user's laptop logging in
+  to Claude Agent on their Mac over the network). The server knows a client came over the
+  network (a paired device, Tailscale, Cloud Relay, the web app) by the listener it came in
+  on, and an app over SSH by its hello, since `agentz-server proxy` reaches the socket as a
+  local one does; the client that sends `Authenticate` or `TerminalLogin` decides, and one on
+  this computer (or the server's own) opens the page here as before. A login terminal gets the
+  programs first on its `PATH` only then. Where nothing forwards the page's `localhost` port
+  (the web app, or a machine reached without SSH), the browser lands on the user's own
+  `localhost` and the page doesn't load: the login step shows MCP sign-in's paste field under
+  Copy Link and Open ("If the page doesn't load after you log in, copy its address and paste
+  it here"), and a full address goes as `CompleteLoginPage`. The server checks the
+  connection is logging in and the address is its page's own loopback `redirect_uri` (scheme,
+  host, port and path; a login card's paste-back makes the same checks), then replays it with
+  one GET to `127.0.0.1` there. Claude Agent's logins run in its login terminal
+  (`claude-agent-acp --cli auth login --claudeai`, or `claude /login` where it believes it's
+  over SSH), whose `open` is agentZ's then; the terminal still takes the code Claude Code's
+  manual link shows ("Paste code here if prompted").
 - **No login pages nobody asked for** (`AgentThread::open_login_page`,
   `started_login_unasked`, `logins::is_login_page`): every server writes those programs, and
   puts them first for every agent on any machine. A page an agent opens while its session
@@ -4519,7 +4540,8 @@ for `t3_`.
   keeps it open with the session's error and Try again. The web app can't reach the
   agent's `localhost`, so it pastes the address the browser ended on back
   (`Request::CompleteSetupLogin`, `setup/interactive/paste_back.rs`), which the server
-  replays only to the login page's own loopback `redirect_uri` (same port and path). A
+  replays only to the login page's own loopback `redirect_uri` (same port and path), with
+  the checks the login panel's paste-back makes (`login_callback`). A
   pairing card's Allow makes a pairing offer whose code goes back only in that app's
   answer (`Response::Network(Pairing)`), never into the card, transcript or log, and
   folds to "Paired <device>" once one uses it. The MCP sign-in card is a seam

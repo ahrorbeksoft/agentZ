@@ -201,7 +201,7 @@ impl Network {
                 () = expired(expiry) => log::info!("a device's account access expired"),
             }
         };
-        let (client, serving) = server.serve_client_until(stream, until);
+        let (client, serving) = server.serve_client_until(stream, true, until);
         if let Some(open) = self.inner.access.lock().open.get_mut(&id) {
             open.client = Some(client);
         }
