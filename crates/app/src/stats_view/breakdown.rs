@@ -258,11 +258,12 @@ pub(super) fn render_breakdown(
                             .clone()
                             .map(|icon| icon.size(IconSize::Small).color(Color::Muted)),
                     )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(render_row_title(line.name.clone()).truncate()),
-                    )
+                    .child(div().min_w_0().child(crate::privacy::blur_if_email(
+                        format!("stats-row-{index}-{}", line.name),
+                        &line.name,
+                        render_row_title(line.name.clone()).truncate(),
+                        cx,
+                    )))
                     .when(
                         matches!(
                             breakdown,

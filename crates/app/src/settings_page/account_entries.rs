@@ -110,7 +110,12 @@ pub(crate) fn render_account_entry(entry: &AccountEntry, is_current: bool, cx: &
         .w_full()
         .gap_1p5()
         .child(render_entry_avatar(entry, MENU_AVATAR_SIZE, cx))
-        .child(Label::new(entry.name.clone()).truncate())
+        .child(crate::privacy::blur_if_email(
+            format!("account-menu-{:?}-{}", entry.account, entry.name),
+            &entry.name,
+            Label::new(entry.name.clone()).truncate(),
+            cx,
+        ))
         .child(div().flex_1().min_w(px(16.)))
         .when(is_current, |row| {
             row.child(

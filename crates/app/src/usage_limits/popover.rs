@@ -315,12 +315,15 @@ impl Render for UsagePopover {
                     .child(render_entry_avatar(&entry, px(18.), cx)),
             )
             .child(
-                div().min_w_0().child(
+                div().min_w_0().child(crate::privacy::blur_if_email(
+                    format!("usage-popover-{}-{:?}", self.agent_id.0, self.account),
+                    &entry.name,
                     Label::new(entry.name.clone())
                         .size(LabelSize::Custom(rems_from_px(13_f32)))
                         .weight(FontWeight::SEMIBOLD)
                         .truncate(),
-                ),
+                    cx,
+                )),
             )
             .children(entry.plan.clone().map(|plan| {
                 div()

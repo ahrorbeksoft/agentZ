@@ -132,10 +132,13 @@ impl Render for AccountHoverCard {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Label::new(entry.name.clone()).truncate())
+                                    .child(
+                                        Label::new(crate::privacy::mask_emails_in(&entry.name, cx))
+                                            .truncate(),
+                                    )
                                     .when(!detail.is_empty(), |name| {
                                         name.child(
-                                            Label::new(detail)
+                                            Label::new(crate::privacy::mask_emails_in(&detail, cx))
                                                 .size(LabelSize::Small)
                                                 .color(Color::Muted)
                                                 .truncate(),

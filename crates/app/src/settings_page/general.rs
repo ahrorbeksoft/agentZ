@@ -32,6 +32,7 @@ impl SettingsPage {
     ) -> Vec<AnyElement> {
         let mut sections = vec![
             self.render_updates(cx),
+            render_section("Privacy", vec![self.render_privacy_mode_row(cx)], cx),
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
         ];
         // Windows only: Macs and Linux follow the login shell.
@@ -86,6 +87,31 @@ impl SettingsPage {
             ));
         }
         sections
+    }
+
+    fn render_privacy_mode_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().privacy_mode;
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Privacy mode",
+            "Blurs email addresses across the app. Click any email to reveal or hide it; tooltips show masked addresses.",
+            div()
+                .debug_selector(|| "privacy-mode".to_string())
+                .child(
+                    Switch::new("privacy-mode", enabled.into()).on_click(move |state, _, cx| {
+                        let enabled = *state == ToggleState::Selected;
+                        if !enabled {
+                            crate::privacy::clear_revealed(cx);
+                        }
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.privacy_mode = enabled, cx)
+                        });
+                        cx.refresh_windows();
+                    }),
+                )
+                .into_any_element(),
+            cx,
+        )
     }
 
     fn update_general_setting(

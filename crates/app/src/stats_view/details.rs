@@ -310,7 +310,12 @@ impl StatsView {
                         h_flex()
                             .gap_2()
                             .children(line.icon.clone().map(|icon| icon.size(IconSize::Medium)))
-                            .child(render_section_title(line.name.clone()))
+                            .child(crate::privacy::blur_if_email(
+                                format!("stats-detail-{}", line.name),
+                                &line.name,
+                                render_section_title(line.name.clone()),
+                                cx,
+                            ))
                             .child(div().flex_1())
                             .child(
                                 IconButton::new("stats-details-close", IconName::Close)

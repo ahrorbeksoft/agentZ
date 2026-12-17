@@ -806,7 +806,12 @@ impl UsageTimeline<'_> {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(render_row_title(entry.name.clone()).truncate()),
+                                    .child(crate::privacy::blur_if_email(
+                                        format!("timeline-{}", lane.key),
+                                        &entry.name,
+                                        render_row_title(entry.name.clone()).truncate(),
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div().flex_none().visible_on_hover(group).child(

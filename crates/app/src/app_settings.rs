@@ -367,6 +367,10 @@ pub struct AppSettings {
     pub notify_when_unfocused: bool,
     /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still.
     pub reduce_motion: bool,
+    /// Blurs email addresses behind a segmented soft blur (click to reveal/hide each one) and
+    /// masks them in tooltips. Kept local to this device so screen sharing on one machine doesn't
+    /// blur others.
+    pub privacy_mode: bool,
     /// The editor Open in Editor last opened something in (an id of
     /// [`agentz_protocol::editors::EDITORS`]), which its button opens next.
     pub last_editor: Option<String>,
@@ -436,6 +440,7 @@ impl Default for AppSettings {
             sound_volume: 1.,
             notify_when_unfocused: true,
             reduce_motion: false,
+            privacy_mode: false,
             last_editor: None,
             opened_over_ssh: false,
             saved_layouts: Vec::new(),

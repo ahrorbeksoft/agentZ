@@ -273,13 +273,19 @@ fn render_heading(
                 .child(mark),
         )
         .child(
-            div().flex_1().min_w_0().child(
-                Label::new(entry.name.clone())
-                    .size(LabelSize::Small)
-                    .weight(FontWeight::MEDIUM)
-                    .color(Color::Custom(rows::row_text(cx)))
-                    .truncate(),
-            ),
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(crate::privacy::blur_if_email(
+                    format!("panel-usage-{}", entry.name),
+                    &entry.name,
+                    Label::new(entry.name.clone())
+                        .size(LabelSize::Small)
+                        .weight(FontWeight::MEDIUM)
+                        .color(Color::Custom(rows::row_text(cx)))
+                        .truncate(),
+                    cx,
+                )),
         )
         .children(stale.map(|age| {
             let tooltip = format!("Read {age} ago");

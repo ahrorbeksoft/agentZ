@@ -532,11 +532,16 @@ impl Render for ConfirmDialog {
                                 }
                             })),
                     )
-                    .child(
-                        Label::new(self.request.message.clone())
-                            .size(LabelSize::Custom(rems_from_px(13_f32)))
-                            .color(Color::Muted),
-                    )
+                    .child(crate::privacy::blur_emails_in_text(
+                        "confirm-dialog-message",
+                        self.request.message.clone(),
+                        |part| {
+                            Label::new(part)
+                                .size(LabelSize::Custom(rems_from_px(13_f32)))
+                                .color(Color::Muted)
+                        },
+                        cx,
+                    ))
                     .children(self.request.detail.clone().map(|detail| {
                         div()
                             .debug_selector(|| "confirm-dialog-detail".into())

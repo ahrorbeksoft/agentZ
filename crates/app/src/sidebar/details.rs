@@ -266,7 +266,7 @@ impl ThreadDetails {
         if let Some(account) = &self.account {
             rows.push(detail_row(
                 render_entry_avatar(account, px(12.), cx),
-                Label::new(account.name.clone()).truncate(),
+                Label::new(crate::privacy::mask_emails_in(&account.name, cx)).truncate(),
             ));
         }
         if let Some(subthreads) = &self.subthreads {

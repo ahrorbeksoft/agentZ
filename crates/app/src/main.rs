@@ -54,6 +54,7 @@ mod open_in_editor;
 mod pair_modal;
 mod pairing;
 mod panel_layouts;
+mod privacy;
 mod project_copies;
 mod project_icon_picker;
 mod project_info;

@@ -240,17 +240,25 @@ impl UsageView {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(render_row_title(entry.name.clone()).truncate())
+                            .child(crate::privacy::blur_if_email(
+                                format!("usage-name-{key}"),
+                                &entry.name,
+                                render_row_title(entry.name.clone()).truncate(),
+                                cx,
+                            ))
                             .child(
                                 h_flex()
                                     .min_w_0()
                                     .gap_2()
                                     .when(!detail.is_empty(), |row| {
-                                        row.child(
-                                            div()
-                                                .min_w_0()
-                                                .child(render_row_description(detail).truncate()),
-                                        )
+                                        row.child(div().min_w_0().child(
+                                            crate::privacy::blur_emails_in_text(
+                                                &format!("usage-detail-{key}"),
+                                                detail,
+                                                |part| render_row_description(part).truncate(),
+                                                cx,
+                                            ),
+                                        ))
                                     })
                                     .children(machine_tags(account.machines(), cx)),
                             ),

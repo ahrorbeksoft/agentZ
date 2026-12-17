@@ -180,12 +180,24 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_0p5()
-                                .child(Label::new(title).truncate())
+                                .child(crate::privacy::blur_emails_in_text(
+                                    &format!("account-single-title-{title}"),
+                                    title.clone(),
+                                    |part| Label::new(part).truncate(),
+                                    cx,
+                                ))
                                 .children(details.map(|details| {
-                                    Label::new(details)
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .truncate()
+                                    crate::privacy::blur_emails_in_text(
+                                        &format!("account-single-detail-{title}"),
+                                        details,
+                                        |part| {
+                                            Label::new(part)
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted)
+                                                .truncate()
+                                        },
+                                        cx,
+                                    )
                                 })),
                         )
                         .children(actions)
@@ -474,11 +486,14 @@ impl SettingsPage {
                                     h_flex()
                                         .min_w_0()
                                         .gap_2()
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .child(Label::new(entry.name.clone()).truncate()),
-                                        )
+                                        .child(div().min_w_0().child(
+                                            crate::privacy::blur_if_email(
+                                                format!("account-line-name-{key}"),
+                                                &entry.name,
+                                                Label::new(entry.name.clone()).truncate(),
+                                                cx,
+                                            ),
+                                        ))
                                         .when(account.is_none(), |name| {
                                             name.child(account_tag("External", Color::Muted, cx))
                                         })
@@ -489,12 +504,18 @@ impl SettingsPage {
                                         .children(account_sync::synced_tags(found, cx)),
                                 )
                                 .when(!detail.0.is_empty(), |column| {
-                                    column.child(
-                                        Label::new(detail.0)
-                                            .size(LabelSize::XSmall)
-                                            .color(detail.1)
-                                            .truncate(),
-                                    )
+                                    let detail_color = detail.1;
+                                    column.child(crate::privacy::blur_emails_in_text(
+                                        &format!("account-line-detail-{key}"),
+                                        detail.0,
+                                        move |part| {
+                                            Label::new(part)
+                                                .size(LabelSize::XSmall)
+                                                .color(detail_color)
+                                                .truncate()
+                                        },
+                                        cx,
+                                    ))
                                 }),
                         ),
                 )

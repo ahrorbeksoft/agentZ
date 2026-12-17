@@ -81,16 +81,6 @@ enum LoginKey {
     Only(MachineId, AccountId),
 }
 
-fn email_label(label: Option<&str>) -> Option<&str> {
-    let trimmed = label?.trim();
-    let (local, domain) = trimmed.split_once('@')?;
-    (!local.is_empty()
-        && !domain.is_empty()
-        && !domain.contains('@')
-        && !trimmed.chars().any(char::is_whitespace))
-    .then_some(trimmed)
-}
-
 /// Every agent's accounts across `machines` (in the machines' order, This Mac first), by the
 /// agents' names. Accounts found logged out, or never read with limits, are left out, as
 /// their reads are out of date or have nothing to show.
@@ -126,7 +116,7 @@ pub(crate) fn usage_agents(machines: &[MachineAccounts]) -> Vec<UsageAgent> {
                     continue;
                 }
                 let email = read.status.email.as_deref().or_else(|| {
-                    email_label(
+                    crate::privacy::email_label(
                         agent
                             .accounts
                             .choices(listed)

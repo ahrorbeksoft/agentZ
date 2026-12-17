@@ -327,7 +327,12 @@ impl SettingsPage {
                 .into_any_element(),
             None => div()
                 .min_w_0()
-                .child(Label::new(title.clone()).truncate())
+                .child(crate::privacy::blur_emails_in_text(
+                    &format!("account-card-title-{selector}"),
+                    title.clone(),
+                    |part| Label::new(part).truncate(),
+                    cx,
+                ))
                 .into_any_element(),
         };
         let avatar = match &name {
@@ -457,10 +462,17 @@ impl SettingsPage {
                                 .children(tags),
                         )
                         .children(detail.map(|(detail, color)| {
-                            Label::new(detail)
-                                .size(LabelSize::Small)
-                                .color(color)
-                                .truncate()
+                            crate::privacy::blur_emails_in_text(
+                                &format!("account-card-detail-{selector}"),
+                                detail,
+                                move |part| {
+                                    Label::new(part)
+                                        .size(LabelSize::Small)
+                                        .color(color)
+                                        .truncate()
+                                },
+                                cx,
+                            )
                         })),
                 )
                 .children(actions),

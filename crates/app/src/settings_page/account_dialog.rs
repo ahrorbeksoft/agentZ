@@ -390,14 +390,15 @@ impl SettingsPage {
         {
             let body = div()
                 .debug_selector(|| "add-account-duplicate".into())
-                .child(
-                    Label::new(format!(
+                .child(crate::privacy::blur_emails_in_text(
+                    &format!("add-account-duplicate-{id}"),
+                    format!(
                         "{} is already one of {agent_name}'s accounts here, so nothing was added.",
                         duplicate.email
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
+                    ),
+                    |part| Label::new(part).size(LabelSize::Small).color(Color::Muted),
+                    cx,
+                ))
                 .into_any_element();
             return ("Account already added".into(), body, vec![done(cx)]);
         }
@@ -607,14 +608,24 @@ impl SettingsPage {
                                     .flex_1()
                                     .min_w_0()
                                     .gap_px()
-                                    .child(Label::new(entry.name.clone()).truncate())
+                                    .child(crate::privacy::blur_if_email(
+                                        format!("add-account-name-{id}"),
+                                        &entry.name,
+                                        Label::new(entry.name.clone()).truncate(),
+                                        cx,
+                                    ))
                                     .when(!detail.is_empty(), |column| {
-                                        column.child(
-                                            Label::new(detail)
-                                                .size(LabelSize::XSmall)
-                                                .color(Color::Muted)
-                                                .truncate(),
-                                        )
+                                        column.child(crate::privacy::blur_emails_in_text(
+                                            &format!("add-account-detail-{id}"),
+                                            detail,
+                                            |part| {
+                                                Label::new(part)
+                                                    .size(LabelSize::XSmall)
+                                                    .color(Color::Muted)
+                                                    .truncate()
+                                            },
+                                            cx,
+                                        ))
                                     }),
                             ),
                     )

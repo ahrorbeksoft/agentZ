@@ -1325,7 +1325,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and picker, the machine and Shared pickers among them, is framed in the theme's line color
   with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
   `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
-  (combining repositories, Keep running, Experimental), Appearance (Zed's theme modes, the
+  (Updates, Privacy mode — `privacy.rs`, `AppSettings::privacy_mode`, local to this device,
+  obscuring email addresses behind a click-to-toggle segmented soft blur and masking tooltips as
+  `a•••••b@domain` — combining repositories, Keep running, Experimental), Appearance (Zed's theme modes, the
   text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage

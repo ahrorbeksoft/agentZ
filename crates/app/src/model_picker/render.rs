@@ -323,10 +323,11 @@ impl ModelPicker {
             target.agent_id.0
         );
 
+        let label = crate::privacy::mask_emails_in(&target.label(), cx);
         let tooltip: SharedString = if working > 0 {
-            format!("{} · {}", target.label(), working_tooltip(working)).into()
+            format!("{label} · {}", working_tooltip(working)).into()
         } else {
-            target.label()
+            label.into()
         };
 
         div()
@@ -494,7 +495,7 @@ impl ModelPicker {
             .tooltip(Tooltip::text(format!(
                 "{} · {}",
                 favorite.name,
-                target.label()
+                crate::privacy::mask_emails_in(&target.label(), cx)
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
@@ -700,16 +701,22 @@ impl ModelPicker {
             .when(model.takes_images == Some(false), |row| {
                 row.child(no_image_mark(target_index, &value))
             })
-            .child(
-                Label::new(target.row_label())
-                    .size(secondary_size())
-                    .color(Color::Muted),
-            )
+            .child({
+                let row_label = target.row_label();
+                crate::privacy::blur_if_email(
+                    format!("model-picker-row-{index}-{target_index}"),
+                    &row_label,
+                    Label::new(row_label.clone())
+                        .size(secondary_size())
+                        .color(Color::Muted),
+                    cx,
+                )
+            })
             .child(self.star_button(target_index, value.clone(), is_favorite, is_favorite, cx))
             .tooltip(Tooltip::text(format!(
                 "{} · {}",
                 model.full_name(),
-                target.label()
+                crate::privacy::mask_emails_in(&target.label(), cx)
             )))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The highlight follows the pick, not only the ✓.
