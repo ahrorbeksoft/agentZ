@@ -860,6 +860,7 @@ mod tests {
             window.focus(&focus_handle, cx);
             window.activate_window();
         });
+        cx.run_until_parked();
 
         (cx, action_count, secondary_action_count)
     }
@@ -1516,6 +1517,7 @@ mod tests {
             window.focus(&focus_handle, cx);
             window.activate_window();
         });
+        cx.run_until_parked();
         let (observed_keystrokes, _observer) = capture_observed_keystrokes(cx);
 
         simulate_modifier_tap(cx, Modifiers::shift());
@@ -1619,6 +1621,194 @@ mod tests {
                 context_stack: vec![terminal_context()],
             }]
         );
+        assert_eq!(action_count.get(), 1);
+    }
+
+    #[crate::test]
+    fn test_pointer_and_capslock_input_cancel_pending_modifier_tap(cx: &mut TestAppContext) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+        let (observed_keystrokes, _observer) = capture_observed_keystrokes(cx);
+
+        // MouseDown while Shift is held cancels the pending modifier tap.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_mouse_down(
+            crate::point(crate::px(10.0), crate::px(10.0)),
+            crate::MouseButton::Left,
+            Modifiers::shift(),
+        );
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // Scroll while Shift is held cancels the pending modifier tap.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_event(crate::ScrollEvent {
+            modifiers: Modifiers::shift(),
+            ..Default::default()
+        });
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // Toggling Caps Lock while Shift is held cancels the pending modifier tap.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_event(crate::ModifiersChangedEvent {
+            modifiers: Modifiers::shift(),
+            capslock: crate::Capslock { on: true },
+        });
+        cx.simulate_event(crate::ModifiersChangedEvent {
+            modifiers: Modifiers::none(),
+            capslock: crate::Capslock { on: true },
+        });
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // A clean Shift tap afterwards still synthesizes a standalone keystroke.
+        cx.simulate_event(crate::ModifiersChangedEvent {
+            modifiers: Modifiers::shift(),
+            capslock: crate::Capslock { on: true },
+        });
+        cx.simulate_event(crate::ModifiersChangedEvent {
+            modifiers: Modifiers::none(),
+            capslock: crate::Capslock { on: true },
+        });
+        assert_eq!(action_count.get(), 1);
+        assert_eq!(
+            observed_keystrokes.borrow().as_slice(),
+            &[ObservedKeystroke {
+                keystroke: Keystroke::parse("shift").expect("valid modifier"),
+                action_name: Some(TestAction.name()),
+                context_stack: vec![terminal_context()],
+            }]
+        );
+    }
+
+    #[crate::test]
+    fn test_drag_motion_cancels_modifier_tap_but_passive_motion_does_not(cx: &mut TestAppContext) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+        let start = crate::point(crate::px(10.), crate::px(10.));
+        let end = crate::point(crate::px(30.), crate::px(30.));
+        cx.simulate_mouse_down(start, crate::MouseButton::Left, Modifiers::none());
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_mouse_move(end, crate::MouseButton::Left, Modifiers::shift());
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 0);
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+        cx.simulate_mouse_up(end, crate::MouseButton::Left, Modifiers::none());
+
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_mouse_move(start, None, Modifiers::shift());
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 1);
+    }
+
+    #[crate::test]
+    fn test_external_drag_and_drop_cancel_modifier_taps(cx: &mut TestAppContext) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+        let position = crate::point(crate::px(10.), crate::px(10.));
+        cx.simulate_event(crate::FileDropEvent::Entered {
+            position,
+            paths: crate::ExternalPaths(smallvec::smallvec!["file.txt".into()]),
+        });
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_event(crate::FileDropEvent::Pending { position });
+        cx.simulate_modifiers_change(Modifiers::none());
+        let after_motion = action_count.get();
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_event(crate::FileDropEvent::Submit { position });
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!((after_motion, action_count.get()), (0, 0));
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+    }
+
+    #[crate::test]
+    fn test_capslock_change_and_modifier_press_in_one_event(cx: &mut TestAppContext) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+        cx.simulate_event(crate::ModifiersChangedEvent {
+            modifiers: Modifiers::shift(),
+            capslock: crate::Capslock { on: true },
+        });
+        cx.simulate_capslock_change(true);
+        assert_eq!(action_count.get(), 0);
+    }
+
+    #[crate::test]
+    fn test_inactive_window_and_activation_change_cancel_pending_modifier_tap(
+        cx: &mut TestAppContext,
+    ) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+        let (observed_keystrokes, _observer) = capture_observed_keystrokes(cx);
+
+        // Losing and regaining activation while Shift is held resets pending modifier state.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.deactivate_window();
+        assert!(!cx.update(|window, _| window.is_window_active()));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| window.is_window_active()));
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // Modifier changes while inactive never synthesize a standalone tap.
+        cx.deactivate_window();
+        assert!(!cx.update(|window, _| window.is_window_active()));
+        simulate_modifier_tap(cx, Modifiers::shift());
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // Holding Shift while inactive, then activating and releasing Shift, does not synthesize a tap.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert_eq!(action_count.get(), 0);
+        assert!(observed_keystrokes.borrow().is_empty());
+
+        // Once active again, a standalone Shift tap dispatches normally.
+        simulate_modifier_tap(cx, Modifiers::shift());
+        assert_eq!(action_count.get(), 1);
+        assert_eq!(
+            observed_keystrokes.borrow().as_slice(),
+            &[ObservedKeystroke {
+                keystroke: Keystroke::parse("shift").expect("valid modifier"),
+                action_name: Some(TestAction.name()),
+                context_stack: vec![terminal_context()],
+            }]
+        );
+    }
+
+    #[crate::test]
+    fn test_standalone_modifier_tap_switches_input_modality_to_keyboard(cx: &mut TestAppContext) {
+        let (cx, action_count, _) =
+            setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
+
+        cx.simulate_click(
+            crate::point(crate::px(10.0), crate::px(10.0)),
+            Modifiers::none(),
+        );
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+
+        // Cancelled modifier input keeps pointer modality.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        cx.simulate_event(crate::ScrollEvent {
+            modifiers: Modifiers::shift(),
+            ..Default::default()
+        });
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+        assert_eq!(action_count.get(), 0);
+
+        // Pressing a modifier alone does not switch modality until release synthesizes the tap.
+        cx.simulate_modifiers_change(Modifiers::shift());
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
+        cx.simulate_modifiers_change(Modifiers::none());
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
         assert_eq!(action_count.get(), 1);
     }
 
