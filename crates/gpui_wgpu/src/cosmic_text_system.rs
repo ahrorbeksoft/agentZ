@@ -749,7 +749,13 @@ impl CosmicTextSystemState {
                 Ok((bitmap_size, image.data))
             }
             swash::scale::image::Content::Mask => {
-                if params.subpixel_rendering {
+                if params.is_emoji {
+                    // Only reached when swash fell back to the plain outline for a glyph sent
+                    // to the BGRA polychrome atlas; emoji drawn in color are `Content::Color`.
+                    // Draw it black, as DirectWrite does.
+                    let expanded = image.data.iter().flat_map(|&a| [0, 0, 0, a]).collect();
+                    Ok((bitmap_size, expanded))
+                } else if params.subpixel_rendering {
                     // We must always return RGBA data when subpixel rendering is requested.
                     let expanded = image.data.iter().flat_map(|&a| [a, a, a, a]).collect();
                     Ok((bitmap_size, expanded))
@@ -1504,16 +1510,35 @@ fn face_info_into_properties(
     }
 }
 
+/// Whether swash draws some of the font's glyphs in color: from its `COLR` version 0 layers
+/// or its `CBDT` and `sbix` images.
 fn has_color_glyphs(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::ID) -> bool {
     db.with_face_data(id, |data, face_index| {
         ttf_parser::Face::parse(data, face_index)
             .map(|face| {
                 let tables = face.tables();
-                tables.colr.is_some() || tables.cbdt.is_some() || tables.sbix.is_some()
+                colr_v0_base_glyph_count(&face).is_some_and(|count| count > 0)
+                    || tables.cbdt.is_some()
+                    || tables.sbix.is_some()
             })
             .unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+/// The number of base glyph records in the font's `COLR` table, the glyphs it draws with
+/// version 0 layers.
+///
+/// Swash's `Source::ColorOutline` draws only these layers, not COLRv1 paint graphs
+/// (<https://github.com/dfrg/swash/issues/21>). A glyph with only a COLRv1 paint falls back
+/// to its outline, so a font with only those must be drawn as text, in the text color.
+fn colr_v0_base_glyph_count(face: &ttf_parser::Face) -> Option<u16> {
+    // ttf-parser parses `COLR` only alongside the `CPAL` table that swash needs too.
+    face.tables().colr?;
+    let colr = face
+        .raw_face()
+        .table(ttf_parser::Tag::from_bytes(b"COLR"))?;
+    Some(u16::from_be_bytes(colr.get(2..4)?.try_into().ok()?))
 }
 
 #[cfg(test)]

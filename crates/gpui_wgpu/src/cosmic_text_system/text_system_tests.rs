@@ -9,6 +9,9 @@ const IBM_PLEX: &[u8] =
     include_bytes!("../../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
 /// Covers "A" and "m" but not "b", with ascent 800 and descent 200 at 1000 units per em.
 const COLOR_FONT: &[u8] = include_bytes!("../../../gpui/test_fonts/GpuiTestColor.ttf");
+/// Covers "A" with a COLRv1 color glyph that also has a plain outline.
+const COLOR_V1_FONT: &[u8] = include_bytes!("../../../gpui/test_fonts/GpuiTestColorV1.ttf");
+const LILEX: &[u8] = include_bytes!("../../../../assets/fonts/lilex/Lilex-Regular.ttf");
 /// Regular and Bold named instances whose stems differ in width.
 const VARIABLE_FONT: &[u8] = include_bytes!("../../../gpui/test_fonts/GpuiTestVariable.ttf");
 /// A weight axis from 100 to 900 and no named instances; covers "m" and "l".
@@ -291,6 +294,78 @@ fn variable_fallback_fonts_draw_a_weight_the_font_lacks() -> Result<()> {
     assert!(
         widths.is_sorted_by(|a, b| a < b),
         "fallback stems at 100, 400 and 900 should widen, got {widths:?}"
+    );
+    Ok(())
+}
+
+/// Swash draws only COLRv0 layers, so a COLRv1 glyph is drawn as text from its outline: a
+/// coverage mask with 1 byte per pixel, not a color image.
+#[test]
+fn colr_v1_glyphs_are_drawn_as_text() -> Result<()> {
+    let text_system = text_system(&[COLOR_V1_FONT])?;
+    let font_id = text_system.font_id(&gpui::font("GpuiTestColorV1"))?;
+    let font_size = px(24.);
+    let layout = text_system.layout_line("A", font_size, &[FontRun { font_id, len: 1 }]);
+    let glyphs = layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .collect::<Vec<_>>();
+    let [glyph] = glyphs[..] else {
+        anyhow::bail!("expected one glyph for \"A\", got {glyphs:?}");
+    };
+    assert!(!glyph.is_emoji);
+
+    let params = RenderGlyphParams {
+        font_id,
+        glyph_id: glyph.id,
+        font_size,
+        subpixel_variant: Default::default(),
+        scale_factor: 1.,
+        is_emoji: glyph.is_emoji,
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let bounds = text_system.glyph_raster_bounds(&params)?;
+    let (size, pixels) = text_system.rasterize_glyph(&params, bounds)?;
+    assert_eq!(pixels.len(), size.width.0 as usize * size.height.0 as usize);
+    assert!(pixels.iter().any(|&byte| byte > 0), "the glyph is drawn");
+    Ok(())
+}
+
+/// `Window::paint_emoji` sends any glyph to the polychrome atlas, which holds 4 bytes per
+/// pixel, so a glyph without color data is drawn from its outline in black.
+#[test]
+fn plain_glyphs_rasterized_as_emoji_are_drawn_black() -> Result<()> {
+    let text_system = text_system(&[LILEX])?;
+    let font_id = text_system.font_id(&gpui::font("Lilex"))?;
+    let params = RenderGlyphParams {
+        font_id,
+        glyph_id: text_system
+            .glyph_for_char(font_id, 'A')
+            .context("no glyph for 'A'")?,
+        font_size: px(24.),
+        subpixel_variant: Default::default(),
+        scale_factor: 1.,
+        is_emoji: true,
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let bounds = text_system.glyph_raster_bounds(&params)?;
+    let (size, pixels) = text_system.rasterize_glyph(&params, bounds)?;
+    assert_eq!(
+        pixels.len(),
+        size.width.0 as usize * size.height.0 as usize * 4
+    );
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .all(|pixel| matches!(pixel, [0, 0, 0, _])),
+        "every pixel is black"
+    );
+    assert!(
+        pixels.chunks_exact(4).any(|pixel| pixel[3] > 0),
+        "the glyph is drawn"
     );
     Ok(())
 }
