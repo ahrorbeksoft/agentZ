@@ -20,6 +20,8 @@ use std::time::Duration;
 
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::RemotePlatform;
+use agentz_protocol::Request;
+use agentz_protocol::agents::InstallState;
 use agentz_protocol::bare::{BareResponse, UpdateStage, UpdateStep};
 use futures::FutureExt as _;
 use futures::StreamExt as _;
@@ -30,7 +32,9 @@ use gpui::{
 use http_client::HttpClient;
 use util::ResultExt as _;
 
-use super::plan::{How, ServerRow, UpdatePlan};
+use super::plan::{How, MachineAgentsRow, ServerRow, UpdatePlan};
+#[cfg(target_family = "wasm")]
+use super::web_check;
 use super::{AppUpdate, Updates, UpdatesEvent, install};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::MachineId;
@@ -41,6 +45,8 @@ use crate::settings_page::{RestartStops, handoff_failed_message, restart_update_
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
 pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long an individual agent update on a machine may take before failing.
+pub(super) const AGENT_UPDATE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const BACK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(crate) struct UpdateRun {
@@ -131,27 +137,37 @@ impl Updates {
         cx.notify();
     }
 
-    /// Updates every server the plan lists, then restarts the app into its update.
+    /// Updates agents first (per machine, with per-machine progress), then every server the
+    /// plan lists, then restarts the app into its update. On the web, re-checks `/version.json`
+    /// before starting so an outdated page never updates a machine.
     pub(crate) fn start_update(
         &mut self,
         plan: UpdatePlan,
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        if self.is_updating() {
+        if self.is_updating() || self.web_reload.is_some() || !plan.can_update() {
             return;
         }
+        let mut agents = plan.agents;
+        agents.sort_by_key(|row| row.machine == MachineId::Local);
         let mut servers = plan.servers;
         // This Mac's server goes last, with the app.
         servers.sort_by_key(|server| server.machine == MachineId::Local);
-        let rows = servers
+        let mut rows: Vec<RunRow> = agents
             .iter()
-            .map(|server| RunRow {
-                machine: server.machine,
-                label: server.label.clone(),
+            .map(|row| RunRow {
+                machine: row.machine,
+                label: format!("{} · agents", row.label).into(),
                 state: RowState::Waiting,
             })
             .collect();
+        let server_offset = rows.len();
+        rows.extend(servers.iter().map(|server| RunRow {
+            machine: server.machine,
+            label: server.label.clone(),
+            state: RowState::Waiting,
+        }));
         let restarts_app = plan.app.is_some() && self.ready_version().is_some();
         let fallback = Fallback {
             http_client: self.http_client.clone(),
@@ -162,10 +178,24 @@ impl Updates {
                 .map(|app| install::server_in(app)),
         };
         let task = cx.spawn(async move |this, cx| {
-            for (index, server) in servers.into_iter().enumerate() {
-                set_state(&this, index, RowState::Working("starting".into()), cx);
-                let state = update_server(&this, index, server, &fallback, window, cx).await;
+            #[cfg(target_family = "wasm")]
+            if let Some(deployed) = web_check::check_deployed().await {
+                this.update(cx, |this, cx| {
+                    this.run = None;
+                    this.set_web_reload(Some(deployed), cx);
+                })
+                .ok();
+                return;
+            }
+            for (index, machine_agents) in agents.into_iter().enumerate() {
+                let state = update_machine_agents(&this, index, machine_agents, cx).await;
                 set_state(&this, index, state, cx);
+            }
+            for (index, server) in servers.into_iter().enumerate() {
+                let row_index = server_offset + index;
+                set_state(&this, row_index, RowState::Working("starting".into()), cx);
+                let state = update_server(&this, row_index, server, &fallback, window, cx).await;
+                set_state(&this, row_index, state, cx);
             }
             this.update(cx, |this, cx| this.finish(cx)).ok();
         });
@@ -438,6 +468,70 @@ fn ask_to_restart(
         cx.emit(UpdatesEvent::HandOffFailed(request));
     })
     .log_err();
+}
+
+/// Updates each outdated registry agent on one machine, reporting per-machine progress
+/// (t3code `192328533`). Running turns keep going on their current agent and switch when idle
+/// (`server/agent_updates.rs`).
+async fn update_machine_agents(
+    this: &WeakEntity<Updates>,
+    index: usize,
+    machine_agents: MachineAgentsRow,
+    cx: &mut AsyncApp,
+) -> RowState {
+    let total = machine_agents.agents.len();
+    let mut failures = Vec::new();
+    for (pos, agent) in machine_agents.agents.into_iter().enumerate() {
+        let step = if total > 1 {
+            format!("updating {} ({}/{total})", agent.name, pos + 1)
+        } else {
+            format!("updating {}", agent.name)
+        };
+        set_state(this, index, RowState::Working(step.into()), cx);
+        let request = machine_agents.client.read_with(cx, |client, _| {
+            client.request(Request::InstallAgent(agent.id.clone()))
+        });
+        if let Err(error) = request.await {
+            failures.push(format!("{}: {error}", agent.name));
+            continue;
+        }
+        let mut waited = Duration::ZERO;
+        let outcome = loop {
+            cx.background_executor().timer(BACK_POLL_INTERVAL).await;
+            waited += BACK_POLL_INTERVAL;
+            let state = machine_agents.client.read_with(cx, |client, cx| {
+                client
+                    .registry()
+                    .read(cx)
+                    .agents
+                    .iter()
+                    .find(|listing| listing.metadata.id == agent.id)
+                    .map(|listing| listing.install_state.clone())
+            });
+            match state {
+                Some(InstallState::Installed {
+                    update_available: false,
+                    ..
+                }) => break Ok(()),
+                Some(InstallState::Installed { ref version, .. }) if version == &agent.to => {
+                    break Ok(());
+                }
+                Some(InstallState::Failed(error)) => break Err(error.to_string()),
+                _ if waited >= AGENT_UPDATE_TIMEOUT => {
+                    break Err("timed out after 10 minutes".to_string());
+                }
+                _ => {}
+            }
+        };
+        if let Err(error) = outcome {
+            failures.push(format!("{}: {error}", agent.name));
+        }
+    }
+    if failures.is_empty() {
+        RowState::Done
+    } else {
+        RowState::Failed(failures.join("; ").into())
+    }
 }
 
 /// Waits for the machine's server to be a new one (another process, or version), connected

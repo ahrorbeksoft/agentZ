@@ -822,6 +822,7 @@
       const srStatus = document.querySelector("#sr-status");
       const status = document.querySelector("#status");
       const BUILD_HASH = "__BUILD_HASH__";
+      globalThis.__AGENTZ_BUILD_HASH__ = BUILD_HASH;
       // The build's cache, which its service worker keeps (`sw.js`).
       const CACHE = `agentz-assets-${BUILD_HASH}`;
       // The module's unpacked size, by which the download's progress shows.

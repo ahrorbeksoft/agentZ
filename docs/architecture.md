@@ -498,10 +498,22 @@ for the server's designated requirement, so it survives updates as the app's doe
   machine its threads' once it connects (`Request::SetUnsentText`). Update Server's tooltip
   on another machine, and the Update dialog when a server downloads its update, say its
   installed app updates too.
-- **One Update for the app and its servers** (`updates/plan.rs`, `run.rs`, `button.rs`,
-  `dialog.rs`; topics 2 C, 3 A and 10 D, t3code's UpdateEverythingDialog and capsule):
-  one Update in the title bar covers the app's installed update and every outdated or
+- **One Update for the app, its servers, and its agents** (`updates/plan.rs`, `run.rs`,
+  `button.rs`, `dialog.rs`, `web_check.rs`; topics 2 C, 3 A and 10 D, t3code's
+  UpdateEverythingDialog, capsule, and `192328533`):
+  one Update in the title bar covers outdated installed registry agents on every connected
+  machine, the app's installed update, and every outdated or
   too-old server, which lose their own machine marks (offline and attention marks stay).
+  Updates run in order: agents first (per machine, showing `"updating <name> (1/n)"` progress;
+  running turns finish on their current agent and switch when idle via `server/agent_updates.rs`),
+  then servers, then the app last; failures stay in the list with Retry. The button shows
+  `"Updating i/n…"` while multiple rows run, and a manual Check for Updates… refreshes every
+  connected machine's registry. In the browser, `web_check.rs` compares
+  `window.__AGENTZ_BUILD_HASH__` against `/version.json` (written by `tooling/build-web.sh` with
+  `Cache-Control: no-cache, no-store, must-revalidate`) on start, every 5 minutes, on
+  focus/visibility, and right before starting an update; an outdated page cannot update machines
+  or agents and shows "Reload to Update", which triggers `reg.update()`, posts `SKIP_WAITING` to
+  the service worker, drops `agentz-assets-*`/`agentz-wasm-*` caches, and reloads.
   Hovering it lists what it reaches ("This app 0.5.0 → 0.5.1", "This Mac … Its server, with
   the app", "devbox1 0.4.9 → 0.5.1"); clicking opens "Update 3 machines?" with each one's
   versions, the app "restarts last", the turns running on each (on a server that restarts

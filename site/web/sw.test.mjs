@@ -76,6 +76,9 @@ function load({ refuses = () => false } = {}) {
     listeners.install({ waitUntil: (promise) => (done = promise) });
     await done;
   };
+  worker.message = (data) => {
+    listeners.message({ data });
+  };
   return worker;
 }
 
@@ -98,4 +101,12 @@ test("an update with no room for its module still takes over", async () => {
   assert.ok(!kept.has(MODULE_PATH));
   assert.ok(kept.has(`/agentz.${BUILD}.js`));
   assert.equal(worker.warnings.length, 1);
+});
+
+test("SKIP_WAITING message activates the waiting worker", () => {
+  const worker = load();
+  worker.message({ type: "OTHER" });
+  assert.ok(!worker.skippedWaiting);
+  worker.message({ type: "SKIP_WAITING" });
+  assert.ok(worker.skippedWaiting);
 });

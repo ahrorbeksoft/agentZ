@@ -46,6 +46,7 @@ mod plan;
 mod run;
 #[cfg(test)]
 mod tests;
+mod web_check;
 
 pub(crate) use button::{UpdateButton, UpdateButtonEvent};
 pub(crate) use carried_drafts::{CarriedDraft, carried_for, register as register_composer};
@@ -66,6 +67,9 @@ const STARTUP_DELAY: Duration = Duration::from_secs(15);
 const WAKE_DELAY: Duration = Duration::from_secs(15);
 /// t3code's and Zed's poll interval.
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// How often the web app checks `/version.json` for a newer deploy.
+#[cfg(target_family = "wasm")]
+const WEB_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// Zed's `UP_TO_DATE_DISPLAY_DURATION`, for a check asked for from the menu.
 const UP_TO_DATE_DURATION: Duration = Duration::from_secs(4);
 /// How long "Updated to agentZ …" stays in the corner.
@@ -118,6 +122,13 @@ pub(crate) struct Updates {
     /// Check for Updates… found nothing: "Up to Date" shows for a moment.
     showing_up_to_date: bool,
     run: Option<run::UpdateRun>,
+    /// Newer web build detected on the origin; while set, the browser must reload before
+    /// updating any server or agent.
+    web_reload: Option<web_check::WebVersion>,
+    #[cfg(target_family = "wasm")]
+    web_check_task: Option<Task<()>>,
+    #[cfg(target_family = "wasm")]
+    _web_visibility: Option<wasm_bindgen::closure::Closure<dyn FnMut()>>,
     /// The version this launch is the first of, after an update installed it.
     updated_notice: Option<String>,
     check_task: Option<Task<()>>,
@@ -185,6 +196,8 @@ pub(crate) fn init(http_client: Arc<dyn HttpClient>, cx: &mut App) {
             let subscription = this.watch_local_server(&local, cx);
             this._subscriptions.push(subscription);
         }
+        #[cfg(target_family = "wasm")]
+        this.start_web_checks(cx);
         this
     });
     cx.set_global(GlobalUpdates(updates));
@@ -219,6 +232,19 @@ fn automatic_updates(cx: &App) -> bool {
             .download_updates
 }
 
+/// Refreshes the agent registry on every connected machine so manual update checks discover
+/// newly released agent versions too.
+fn refresh_machine_registries(cx: &mut App) {
+    let Some(machines) = crate::machines::Machines::try_global(cx) else {
+        return;
+    };
+    let clients: Vec<_> = machines.read(cx).clients().into_iter().cloned().collect();
+    for client in clients {
+        let registry = client.read(cx).registry().clone();
+        registry.update(cx, |registry, cx| registry.refresh(cx));
+    }
+}
+
 impl Updates {
     fn new(
         http_client: Arc<dyn HttpClient>,
@@ -234,6 +260,11 @@ impl Updates {
             checked_at: None,
             showing_up_to_date: false,
             run: None,
+            web_reload: None,
+            #[cfg(target_family = "wasm")]
+            web_check_task: None,
+            #[cfg(target_family = "wasm")]
+            _web_visibility: None,
             updated_notice: None,
             check_task: None,
             next_check: None,
@@ -259,6 +290,62 @@ impl Updates {
 
     pub(crate) fn app(&self) -> &AppUpdate {
         &self.app
+    }
+
+    pub(crate) fn web_reload(&self) -> Option<&web_check::WebVersion> {
+        self.web_reload.as_ref()
+    }
+
+    #[cfg(any(target_family = "wasm", test))]
+    pub(crate) fn set_web_reload(
+        &mut self,
+        version: Option<web_check::WebVersion>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.web_reload != version {
+            self.web_reload = version;
+            cx.notify();
+        }
+    }
+
+    /// Checks `/version.json` for a newer web build (no-op on native builds).
+    #[cfg_attr(not(target_family = "wasm"), allow(unused_variables))]
+    pub(crate) fn check_web(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_family = "wasm")]
+        {
+            self.web_check_task = Some(cx.spawn(async move |this, cx| {
+                if let Some(deployed) = web_check::check_deployed().await {
+                    this.update(cx, |this, cx| this.set_web_reload(Some(deployed), cx))
+                        .ok();
+                }
+            }));
+        }
+    }
+
+    /// Updates the service worker, drops asset caches, and reloads the browser page.
+    pub(crate) fn hard_reload_web(&self) {
+        #[cfg(target_family = "wasm")]
+        web_check::hard_reload();
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn start_web_checks(&mut self, cx: &mut Context<Self>) {
+        self.check_web(cx);
+        let weak = cx.weak_entity();
+        self.next_check = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(WEB_CHECK_INTERVAL).await;
+                if weak.update(cx, |this, cx| this.check_web(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        let weak = cx.weak_entity();
+        let mut async_app = cx.to_async();
+        self._web_visibility = Some(web_check::watch_visibility(move || {
+            weak.update(&mut async_app, |this, cx| this.check_web(cx))
+                .ok();
+        }));
     }
 
     pub(crate) fn is_checking(&self) -> bool {
@@ -331,9 +418,14 @@ impl Updates {
     pub(crate) fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
         // The web app is updated where it's served (`automatic_updates`).
         if cfg!(target_family = "wasm") {
+            if manual {
+                self.check_web(cx);
+                refresh_machine_registries(cx);
+            }
             return;
         }
         if manual {
+            refresh_machine_registries(cx);
             self.manual = true;
             self.showing_up_to_date = false;
             self.up_to_date_timer = None;

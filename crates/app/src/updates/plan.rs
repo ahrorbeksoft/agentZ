@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use agentz_protocol::agents::{AgentId, InstallState};
 use gpui::{App, Entity, SharedString};
 
 use super::{AppUpdate, Updates, install};
@@ -17,9 +18,31 @@ use crate::settings_page::stops_phrase;
 pub(crate) struct UpdatePlan {
     /// What servers move to: the installed update's version, or this app's.
     pub(crate) version: String,
+    /// When running in a browser behind a newer deploy, the page must reload before updating
+    /// any machine or agent.
+    pub(crate) web_reload: Option<String>,
     pub(crate) app: Option<AppPlan>,
+    pub(crate) agents: Vec<MachineAgentsRow>,
     pub(crate) servers: Vec<ServerRow>,
     pub(crate) skipped: Vec<Skipped>,
+}
+
+/// One installed registry agent with a newer version available.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AgentUpdateRow {
+    pub(crate) id: AgentId,
+    pub(crate) name: SharedString,
+    pub(crate) from: SharedString,
+    pub(crate) to: SharedString,
+}
+
+/// A connected machine's outdated agents, updated ahead of servers in One Update.
+#[derive(Clone)]
+pub(crate) struct MachineAgentsRow {
+    pub(crate) client: Entity<ServerClient>,
+    pub(crate) machine: MachineId,
+    pub(crate) label: SharedString,
+    pub(crate) agents: Vec<AgentUpdateRow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +109,7 @@ impl UpdatePlan {
             .as_ref()
             .ok()
             .map(|app| install::server_in(app));
+        let mut agents = Vec::new();
         let mut servers = Vec::new();
         let mut skipped = Vec::new();
         if let Some(AppPlan::CantUpdate { reason, .. }) = &app {
@@ -95,6 +119,9 @@ impl UpdatePlan {
             });
         }
         for client in Machines::global(cx).read(cx).clients() {
+            if let Some(machine_agents) = machine_agents_row(client, cx) {
+                agents.push(machine_agents);
+            }
             let row = server_row(client, ready.as_deref(), installed_server.as_ref(), cx);
             match row {
                 Ok(Some(row)) => servers.push(row),
@@ -113,9 +140,17 @@ impl UpdatePlan {
                 });
             }
         }
+        let web_reload = updates.web_reload().map(|deployed| {
+            deployed
+                .version
+                .clone()
+                .unwrap_or_else(|| deployed.build.clone())
+        });
         Self {
             version,
+            web_reload,
             app,
+            agents,
             servers,
             skipped,
         }
@@ -123,12 +158,21 @@ impl UpdatePlan {
 
     /// Whether Update has anything to show.
     pub(crate) fn is_empty(&self) -> bool {
-        self.app.is_none() && self.servers.is_empty()
+        self.web_reload.is_none()
+            && self.app.is_none()
+            && self.agents.is_empty()
+            && self.servers.is_empty()
     }
 
-    /// Whether Update has anything to do.
+    /// Whether Update has anything to do (blocked when the web app must reload first).
     pub(crate) fn can_update(&self) -> bool {
-        self.restarts_app() || !self.servers.is_empty()
+        self.web_reload.is_none()
+            && (self.restarts_app() || !self.agents.is_empty() || !self.servers.is_empty())
+    }
+
+    /// Total number of outdated agents across all connected machines.
+    pub(crate) fn agent_count(&self) -> usize {
+        self.agents.iter().map(|row| row.agents.len()).sum()
     }
 
     pub(crate) fn restarts_app(&self) -> bool {
@@ -139,6 +183,45 @@ impl UpdatePlan {
     pub(crate) fn row_count(&self) -> usize {
         usize::from(self.restarts_app()) + self.servers.len()
     }
+}
+
+/// Installed registry agents with a newer version on `client`, sorted by name.
+fn machine_agents_row(client: &Entity<ServerClient>, cx: &App) -> Option<MachineAgentsRow> {
+    let server = client.read(cx);
+    if !matches!(
+        server.status(),
+        MachineStatus::Online | MachineStatus::NeedsUpdate { .. }
+    ) {
+        return None;
+    }
+    let snapshot = server.registry().read(cx);
+    let mut agents: Vec<AgentUpdateRow> = snapshot
+        .agents
+        .iter()
+        .filter(|listing| listing.custom_command.is_none())
+        .filter_map(|listing| match &listing.install_state {
+            InstallState::Installed {
+                version,
+                update_available: true,
+            } => Some(AgentUpdateRow {
+                id: listing.metadata.id.clone(),
+                name: listing.metadata.name.clone(),
+                from: version.clone(),
+                to: listing.metadata.version.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    if agents.is_empty() {
+        return None;
+    }
+    agents.sort_by(|left, right| left.name.cmp(&right.name));
+    Some(MachineAgentsRow {
+        client: client.clone(),
+        machine: server.machine(),
+        label: server.label().clone(),
+        agents,
+    })
 }
 
 /// The client's server, when Update moves it: with an installed update, to that version (this
