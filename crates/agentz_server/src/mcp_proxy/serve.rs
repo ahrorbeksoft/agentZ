@@ -237,7 +237,7 @@ pub(crate) async fn serve(
 
     // The route was taken before the body read; make sure it still stands.
     if !still_routed(inputs, &bearer, &name, session_id.as_deref(), &routed).await? {
-        return Ok(());
+        return route_gone(&mut reader, &mut writing).await;
     }
 
     // The machine's credential for the hop upstream: a signed-in server takes its grant's
@@ -275,7 +275,7 @@ pub(crate) async fn serve(
 
     // The token fetch can outlive the route; make sure it still stands before sending.
     if !still_routed(inputs, &bearer, &name, session_id.as_deref(), &routed).await? {
-        return Ok(());
+        return route_gone(&mut reader, &mut writing).await;
     }
     let mut ended = routed.streams.clone();
     for attempt in 0..2 {
@@ -308,7 +308,20 @@ pub(crate) async fn serve(
         let request = builder.body(AsyncBody::from(body.clone()))?;
         let sent = tokio::select! {
             sent = routed.http_client.send(request) => sent,
-            _ = ended.changed() => return Ok(()),
+            _ = ended.changed() => {
+                // The sign-in changed or ended (another call's token was refused, say)
+                // before upstream answered: the agent is told to try again, which meets
+                // whatever stands now, rather than finding its connection closed with no
+                // answer at all.
+                return mcp_error(
+                    &mut writing,
+                    503,
+                    &request_id,
+                    &name,
+                    "its sign-in changed while the call was on its way; try again",
+                )
+                .await;
+            }
         };
         let mut response = match sent {
             Ok(response) => response,
@@ -337,7 +350,7 @@ pub(crate) async fn serve(
                         if !still_routed(inputs, &bearer, &name, session_id.as_deref(), &routed)
                             .await?
                         {
-                            return Ok(());
+                            return route_gone(&mut reader, &mut writing).await;
                         }
                         continue;
                     }
@@ -440,6 +453,22 @@ pub(crate) async fn serve(
         return Ok(());
     }
     unreachable!("a retried 401 answers before looping again")
+}
+
+/// The route changed under a request whose body was read: it's answered, never left
+/// with its connection closed.
+async fn route_gone(
+    reader: &mut BufReader<OwnedReadHalf>,
+    writing: &mut OwnedWriteHalf,
+) -> Result<()> {
+    refuse(
+        reader,
+        writing,
+        404,
+        "That MCP server isn't given to this session anymore.",
+        Pending::None,
+    )
+    .await
 }
 
 /// Asks the actor whether `bearer`'s route for `name` still resolves to the same

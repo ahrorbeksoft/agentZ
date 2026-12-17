@@ -495,8 +495,11 @@ async fn a_rejected_token_renews_once_under_concurrency() {
     let bearer = session_bearer(&entry);
     let url = relay_url(&server, "fake");
 
-    // The current token "dies" for both calls of the burst: they share the one renewal.
-    fake.fail_mcp(2);
+    // The current token dies for both calls of the burst: they share the one renewal, or
+    // one that comes after it finished takes the renewed token without another. Only that
+    // token dies (not the next two calls, whatever they carry), or under load the first
+    // call's retry could take the second 401 and end the sign-in under the other.
+    fake.kill_access_tokens();
     let first_body = rpc(1, "tools/call");
     let second_body = rpc(2, "tools/call");
     let (first, second) = futures::join!(
@@ -509,6 +512,47 @@ async fn a_rejected_token_renews_once_under_concurrency() {
     // The rows still say SignedIn, with the renewal's stamp.
     let status = sign_in(&client, "fake").expect("a status");
     assert_eq!(status.state, McpSignInState::SignedIn);
+}
+
+/// A call whose sign-in ends while upstream is still answering it is answered, told to try
+/// again, rather than left with its connection closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_whose_sign_in_ends_on_its_way_is_answered() {
+    let server = start_server_with(true);
+    let fake = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    let mut client = connect(&server).await;
+    signed_in(&mut client, &fake, "fake").await;
+    let (entry, _thread_id) = session_server_entry(&mut client, &server, "fake").await;
+    let bearer = session_bearer(&entry);
+    let url = relay_url(&server, "fake");
+
+    fake.hold_mcp_answers(true);
+    let calls = fake.mcp_calls();
+    let call = tokio::spawn({
+        let url = url.clone();
+        async move { relayed(&url, &bearer, &rpc(1, "tools/call")).await }
+    });
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while fake.mcp_calls() == calls {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the call reached upstream"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    client
+        .ok(Request::McpSignIn(McpSignInRequest::LogOut {
+            server: "fake".into(),
+        }))
+        .await;
+    let answer = tokio::time::timeout(TIMEOUT, call)
+        .await
+        .expect("answered in time")
+        .expect("the call's task")
+        .expect("answered");
+    fake.hold_mcp_answers(false);
+    assert_eq!(answer.status, 503, "{answer:?}");
+    assert!(answer.body.contains("try again"), "{}", answer.body);
 }
 
 #[tokio::test(flavor = "multi_thread")]

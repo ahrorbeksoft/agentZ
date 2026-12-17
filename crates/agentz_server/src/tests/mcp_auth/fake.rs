@@ -5,7 +5,7 @@
 //! `/revoke`, and an `/mcp` endpoint that needs a bearer token, answers `initialize` and
 //! counts what it saw. Never a real server: it binds `127.0.0.1:0` only.
 
-use std::collections::HashMap as StdMap;
+use std::collections::{HashMap as StdMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result, bail};
@@ -56,6 +56,8 @@ struct State {
     refresh_error: Option<String>,
     /// This many `/mcp` calls get 401 even with a good token (a token that died early).
     mcp_401s: usize,
+    /// Access tokens that died early: `/mcp` refuses them, and only them, for good.
+    dead_access: HashSet<String>,
     /// The bearer a `/mcp` call last carried — the relay's hop credential, checked in tests.
     last_mcp_token: Option<String>,
     /// Every header the last `/mcp` call carried — the relay's forwarding, checked in tests.
@@ -64,6 +66,8 @@ struct State {
     sse_split: bool,
     /// `/mcp` SSE answers write their first event, then never close.
     sse_holds_open: bool,
+    /// `/mcp` calls wait to answer, before their head, until this is unset.
+    mcp_answers_held: bool,
 }
 
 struct CodeGrant {
@@ -114,10 +118,12 @@ impl FakeOAuth {
             refresh_calls: 0,
             refresh_error: None,
             mcp_401s: 0,
+            dead_access: HashSet::new(),
             last_mcp_token: None,
             last_mcp_headers: StdMap::new(),
             sse_split: false,
             sse_holds_open: false,
+            mcp_answers_held: false,
         }));
         let release = Arc::new(Notify::new());
         let task = tokio::spawn({
@@ -187,6 +193,14 @@ impl FakeOAuth {
         self.state.lock().expect("state").mcp_401s = count;
     }
 
+    /// The access tokens issued so far die: `/mcp` refuses them from now on, while one a
+    /// renewal issues later works, as a server that revoked them early does.
+    pub(crate) fn kill_access_tokens(&self) {
+        let mut state = self.state.lock().expect("state");
+        let issued: Vec<String> = state.access.keys().cloned().collect();
+        state.dead_access.extend(issued);
+    }
+
     /// Every refresh answers `{error}` until `None` — `invalid_grant` ends the sign-in.
     pub(crate) fn set_refresh_error(&self, error: Option<&str>) {
         self.state.lock().expect("state").refresh_error = error.map(str::to_string);
@@ -200,6 +214,20 @@ impl FakeOAuth {
     /// `/mcp` SSE answers come as two `data:` lines, split mid-character over two writes.
     pub(crate) fn set_sse_split(&self, on: bool) {
         self.state.lock().expect("state").sse_split = on;
+    }
+
+    /// `/mcp` calls that arrive while it's on wait to answer, before their head, until it's
+    /// turned off: a server slow to answer.
+    pub(crate) fn hold_mcp_answers(&self, on: bool) {
+        self.state.lock().expect("state").mcp_answers_held = on;
+        if !on {
+            self.release.notify_waiters();
+        }
+    }
+
+    /// The authed `/mcp` calls it has taken.
+    pub(crate) fn mcp_calls(&self) -> usize {
+        self.state.lock().expect("state").mcp_calls
     }
 
     /// `/mcp` SSE answers write their first event, then hold the stream open until this
@@ -515,13 +543,17 @@ async fn mcp_endpoint(
     let authed = token
         .as_deref()
         .is_some_and(|token| state.lock().expect("state").access.contains_key(token));
-    if !authed || state.lock().expect("state").mcp_401s > 0 {
+    let dead = token
+        .as_deref()
+        .is_some_and(|token| state.lock().expect("state").dead_access.contains(token));
+    if !authed || dead || state.lock().expect("state").mcp_401s > 0 {
         {
             let mut guard = state.lock().expect("state");
-            if authed {
-                guard.mcp_401s -= 1;
-            } else {
+            // A dead token's refusal takes nothing off the count.
+            if !authed {
                 guard.unauthed_mcp_calls += 1;
+            } else if !dead {
+                guard.mcp_401s -= 1;
             }
         }
         return write(
@@ -536,11 +568,15 @@ async fn mcp_endpoint(
         )
         .await;
     }
-    {
+    let held = {
         let mut guard = state.lock().expect("state");
         guard.mcp_calls += 1;
         guard.last_mcp_token = token;
         guard.last_mcp_headers = headers.clone();
+        guard.mcp_answers_held
+    };
+    if held {
+        release.notified().await;
     }
     let request: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     let id = request["id"].clone();
