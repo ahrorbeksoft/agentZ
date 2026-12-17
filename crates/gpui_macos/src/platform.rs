@@ -1569,10 +1569,16 @@ extern "C-unwind" fn handle_menu_item(this: &AnyObject, _: Sel, item: *mut AnyOb
             } else {
                 msg_send![item, tag]
             };
-            let index = tag as usize;
-            if let Some((action, _)) = lock.menu_actions.get(index) {
-                let action = action.boxed_clone();
-                drop(lock);
+            // Menu items GPUI didn't create, such as ones an application adds to
+            // the menu bar through AppKit, can reach this method with a tag that
+            // has no action. Release the lock on that path too, before taking it
+            // again below.
+            let action = lock
+                .menu_actions
+                .get(tag as usize)
+                .map(|(action, _)| action.boxed_clone());
+            drop(lock);
+            if let Some(action) = action {
                 callback(&*action);
             }
             platform.0.lock().menu_command.get_or_insert(callback);
@@ -1591,10 +1597,13 @@ extern "C-unwind" fn validate_menu_item(this: &AnyObject, _: Sel, item: *mut Any
             } else {
                 msg_send![item, tag]
             };
-            let index = tag as usize;
-            if let Some((action, disabled)) = lock.menu_actions.get(index) {
-                let (action, disabled) = (action.boxed_clone(), *disabled);
-                drop(lock);
+            // As in `handle_menu_item`, the tag may have no action.
+            let action = lock
+                .menu_actions
+                .get(tag as usize)
+                .map(|(action, disabled)| (action.boxed_clone(), *disabled));
+            drop(lock);
+            if let Some((action, disabled)) = action {
                 result = !disabled && callback(action.as_ref());
             }
             platform
