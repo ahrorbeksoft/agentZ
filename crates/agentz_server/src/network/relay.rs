@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use agentz_protocol::network::{DeviceId, RelayLinkGrant, RelayState, RelayStatus, ServerIdentity};
 use anyhow::{Context as _, Result, anyhow, bail};
+use parking_lot::MutexGuard;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
@@ -92,6 +93,11 @@ pub(super) struct RelayRuntime {
     error: Option<String>,
     cloudflared_installed: bool,
     task: Option<tokio::task::JoinHandle<()>>,
+    /// Which supervisor is the one that runs, raised as each stops. Aborting a task stops it
+    /// only at its next await, so one stopped while it's in the middle of a step on another
+    /// thread finishes that step: it checks it's still the one before it changes anything,
+    /// or Cloud Relay turned off showed Connected again, and could be saved as on.
+    supervisor: u64,
     /// The `cloudflared` tests run in place of the real one; with none, they run none.
     #[cfg(test)]
     cloudflared_for_test: Option<PathBuf>,
@@ -116,6 +122,7 @@ impl RelayRuntime {
             error: None,
             cloudflared_installed,
             task: None,
+            supervisor: 0,
             #[cfg(test)]
             cloudflared_for_test: None,
         }
@@ -144,6 +151,7 @@ impl RelayRuntime {
     }
 
     pub(super) fn stop_task(&mut self) {
+        self.supervisor += 1;
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -342,6 +350,7 @@ impl Network {
     /// supervisor does first for such a link. Answers with the tunnel's token.
     async fn upgrade_legacy_link(
         &self,
+        supervisor: u64,
         stored: &StoredRelay,
         identity: &ServerIdentity,
         port: u16,
@@ -359,11 +368,16 @@ impl Network {
             stored.base_url.clone(),
             stored.account_username.clone(),
         )?;
-        save_stored(&self.inner.folder, &upgraded)?;
+        {
+            let Some(mut relay) = self.supervised(supervisor) else {
+                return Err(RelayApiError::Other(anyhow!("Cloud Relay was stopped")));
+            };
+            save_stored(&self.inner.folder, &upgraded)?;
+            relay.stored = Some(upgraded);
+        }
         if let Some(device) = &stored.device_id {
             self.revoke_legacy_relay_device(device);
         }
-        self.inner.relay.lock().stored = Some(upgraded);
         log::info!("Cloud Relay's link has a credential of its own now");
         Ok(tunnel_token)
     }
@@ -378,9 +392,11 @@ impl Network {
 
     /// The Worker no longer knows this machine's link: it's not linked any more, which
     /// signed-in apps see, and link again with their session.
-    fn relay_link_removed(&self) {
+    fn relay_link_removed(&self, supervisor: u64) {
         {
-            let mut relay = self.inner.relay.lock();
+            let Some(mut relay) = self.supervised(supervisor) else {
+                return;
+            };
             if let Some(stored) = relay.stored.as_mut() {
                 stored.enabled = false;
                 stored.relay_token = None;
@@ -405,10 +421,17 @@ impl Network {
             turned_off_by_user: true,
             ..StoredRelay::default()
         };
-        save_stored(&self.inner.folder, &turned_off)?;
         let previous = {
             let mut relay = self.inner.relay.lock();
+            // Saved once the supervisor stopped, so a step it was in the middle of can't
+            // save the link over it.
             relay.stop_task();
+            if let Err(error) = save_stored(&self.inner.folder, &turned_off) {
+                // Still on, as it's kept.
+                drop(relay);
+                self.sync_relay();
+                return Err(error);
+            }
             relay.state = RelayState::Off;
             relay.error = None;
             relay.stored.replace(turned_off).filter(|s| s.enabled)
@@ -436,20 +459,32 @@ impl Network {
     }
 
     fn spawn_relay_supervisor(&self, initial_token: Option<String>) {
+        let mut relay = self.inner.relay.lock();
+        relay.stop_task();
+        let supervisor = relay.supervisor;
         let network = self.clone();
-        let handle = self.inner.runtime.spawn(async move {
-            network.relay_supervisor_loop(initial_token).await;
-        });
-        self.inner.relay.lock().task = Some(handle);
+        relay.task = Some(self.inner.runtime.spawn(async move {
+            network
+                .relay_supervisor_loop(supervisor, initial_token)
+                .await;
+        }));
     }
 
-    async fn relay_supervisor_loop(&self, mut cached_token: Option<String>) {
+    /// The relay's runtime, while `supervisor` is the one that runs.
+    fn supervised(&self, supervisor: u64) -> Option<MutexGuard<'_, RelayRuntime>> {
+        let relay = self.inner.relay.lock();
+        (relay.supervisor == supervisor).then_some(relay)
+    }
+
+    async fn relay_supervisor_loop(&self, supervisor: u64, mut cached_token: Option<String>) {
         let mut backoff = Duration::from_secs(2);
         let mut use_http2 = false;
 
         loop {
             let stored = {
-                let relay = self.inner.relay.lock();
+                let Some(relay) = self.supervised(supervisor) else {
+                    break;
+                };
                 match relay.stored.clone().filter(|s| s.enabled) {
                     Some(stored) => stored,
                     None => break,
@@ -461,6 +496,7 @@ impl Network {
             };
             let Some(port) = self.port() else {
                 self.set_relay_state(
+                    supervisor,
                     RelayState::Connecting,
                     Some("Waiting for local network listener…".into()),
                 );
@@ -470,11 +506,14 @@ impl Network {
 
             let binary = match self.cloudflared().await {
                 Ok(path) => {
-                    self.inner.relay.lock().cloudflared_installed = true;
+                    if let Some(mut relay) = self.supervised(supervisor) {
+                        relay.cloudflared_installed = true;
+                    }
                     path
                 }
                 Err(error) => {
                     self.set_relay_state(
+                        supervisor,
                         RelayState::Error,
                         Some(format!("cloudflared unavailable: {error:#}")),
                     );
@@ -487,7 +526,7 @@ impl Network {
             let provisioned = match (cached_token.take(), &stored.relay_token) {
                 (Some(token), _) => Ok(token),
                 (None, Some(relay_token)) => {
-                    self.set_relay_state(RelayState::Connecting, None);
+                    self.set_relay_state(supervisor, RelayState::Connecting, None);
                     ensure_tunnel(
                         &stored.base_url,
                         relay_token,
@@ -496,11 +535,12 @@ impl Network {
                         port,
                     )
                     .await
-                    .map(|ensured| self.note_ensured(stored.clone(), ensured))
+                    .map(|ensured| self.note_ensured(supervisor, stored.clone(), ensured))
                 }
                 (None, None) if !stored.session_token.is_empty() => {
-                    self.set_relay_state(RelayState::Connecting, None);
-                    self.upgrade_legacy_link(&stored, &identity, port).await
+                    self.set_relay_state(supervisor, RelayState::Connecting, None);
+                    self.upgrade_legacy_link(supervisor, &stored, &identity, port)
+                        .await
                 }
                 (None, None) => Err(RelayApiError::Unauthorized(LINK_REMOVED.to_string())),
             };
@@ -508,11 +548,11 @@ impl Network {
                 Ok(token) => token,
                 Err(RelayApiError::Unauthorized(msg)) => {
                     log::warn!("Cloud Relay's link was refused: {msg}");
-                    self.relay_link_removed();
+                    self.relay_link_removed(supervisor);
                     break;
                 }
                 Err(RelayApiError::Other(error)) => {
-                    self.set_relay_state(RelayState::Error, Some(format!("{error:#}")));
+                    self.set_relay_state(supervisor, RelayState::Error, Some(format!("{error:#}")));
                     tokio::time::sleep(backoff).await;
                     backoff = (backoff * 2).min(MAX_BACKOFF);
                     continue;
@@ -520,13 +560,10 @@ impl Network {
             };
             // What the loop beats with: the credential the upgrade or link left.
             let Some(relay_token) = self
-                .inner
-                .relay
-                .lock()
-                .linked()
-                .and_then(|linked| linked.relay_token.clone())
+                .supervised(supervisor)
+                .and_then(|relay| relay.linked().and_then(|linked| linked.relay_token.clone()))
             else {
-                self.relay_link_removed();
+                self.relay_link_removed(supervisor);
                 break;
             };
 
@@ -544,6 +581,7 @@ impl Network {
                 Ok(child) => child,
                 Err(error) => {
                     self.set_relay_state(
+                        supervisor,
                         RelayState::Error,
                         Some(format!("failed to start cloudflared: {error}")),
                     );
@@ -554,7 +592,7 @@ impl Network {
             };
 
             let started_at = Instant::now();
-            self.set_relay_state(RelayState::Connected, None);
+            self.set_relay_state(supervisor, RelayState::Connected, None);
 
             let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
             heartbeat.tick().await;
@@ -573,7 +611,7 @@ impl Network {
                             &identity.name,
                             current_port,
                         ).await {
-                            Ok(beat) => self.note_access(beat.account_id, beat.access_key),
+                            Ok(beat) => self.note_access(supervisor, beat.account_id, beat.access_key),
                             Err(HeartbeatError::Reclaimed) => {
                                 needs_reprovision = true;
                                 if let Err(error) = child.kill().await {
@@ -598,7 +636,7 @@ impl Network {
             };
 
             if link_removed {
-                self.relay_link_removed();
+                self.relay_link_removed(supervisor);
                 break;
             }
             if needs_reprovision {
@@ -619,31 +657,33 @@ impl Network {
                 Some(Err(error)) => format!("cloudflared wait failed: {error}"),
                 None => "cloudflared stopped; reconnecting…".to_string(),
             };
-            self.set_relay_state(RelayState::Connecting, Some(detail));
+            self.set_relay_state(supervisor, RelayState::Connecting, Some(detail));
             tokio::time::sleep(backoff).await;
         }
     }
 
     /// Keeps the hostname and access key a re-provisioned tunnel answered with; its token.
-    fn note_ensured(&self, mut stored: StoredRelay, ensured: Ensured) -> String {
+    fn note_ensured(&self, supervisor: u64, mut stored: StoredRelay, ensured: Ensured) -> String {
         let mut changed = stored.learn_access(ensured.account_id, ensured.access_key);
         if stored.hostname.as_deref() != Some(ensured.hostname.as_str()) {
             stored.hostname = Some(ensured.hostname);
             changed = true;
         }
-        if changed {
+        if changed && let Some(mut relay) = self.supervised(supervisor) {
             if let Err(error) = save_stored(&self.inner.folder, &stored) {
                 log::warn!("saving relay hostname: {error:#}");
             }
-            self.inner.relay.lock().stored = Some(stored);
+            relay.stored = Some(stored);
         }
         ensured.tunnel_token
     }
 
     /// Keeps the account and key a heartbeat answered with, when they changed (the Worker's
     /// key rotated, say).
-    fn note_access(&self, account_id: Option<String>, access_key: Option<String>) {
-        let mut relay = self.inner.relay.lock();
+    fn note_access(&self, supervisor: u64, account_id: Option<String>, access_key: Option<String>) {
+        let Some(mut relay) = self.supervised(supervisor) else {
+            return;
+        };
         let Some(stored) = relay.stored.as_mut().filter(|stored| stored.enabled) else {
             return;
         };
@@ -672,9 +712,11 @@ impl Network {
         }
     }
 
-    fn set_relay_state(&self, state: RelayState, error: Option<String>) {
+    fn set_relay_state(&self, supervisor: u64, state: RelayState, error: Option<String>) {
         {
-            let mut relay = self.inner.relay.lock();
+            let Some(mut relay) = self.supervised(supervisor) else {
+                return;
+            };
             relay.state = state;
             relay.error = error;
         }
