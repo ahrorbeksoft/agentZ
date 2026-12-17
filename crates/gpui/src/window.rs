@@ -1062,7 +1062,7 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
-    pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
+    pub(crate) window_control_hitboxes: Vec<(WindowControlArea, HitboxId)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
@@ -1096,6 +1096,7 @@ pub(crate) struct PaintIndex {
     debug_bounds_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
+    window_control_hitboxes_index: usize,
     cursor_styles_index: usize,
     accessed_element_states_index: usize,
     tab_handle_index: usize,
@@ -2603,8 +2604,8 @@ impl Window {
             Box::new(move || {
                 handle
                     .update(&mut cx, |_, window, _cx| {
-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
+                        for (area, hitbox_id) in &window.rendered_frame.window_control_hitboxes {
+                            if window.mouse_hit_test.ids.contains(hitbox_id) {
                                 return Some(*area);
                             }
                         }
@@ -4888,6 +4889,7 @@ impl Window {
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
+            window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
@@ -4922,6 +4924,10 @@ impl Window {
                 [range.start.mouse_listeners_index..range.end.mouse_listeners_index]
                 .iter_mut()
                 .map(|listener| listener.take()),
+        );
+        self.next_frame.window_control_hitboxes.extend_from_slice(
+            &self.rendered_frame.window_control_hitboxes[range.start.window_control_hitboxes_index
+                ..range.end.window_control_hitboxes_index],
         );
         self.next_frame.accessed_element_states.extend(
             self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
@@ -6330,12 +6336,14 @@ impl Window {
         hitbox
     }
 
-    /// Set a hitbox which will act as a control area of the platform window.
+    /// Registers an existing hitbox as a control area of the platform window.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
-    pub fn insert_window_control_hitbox(&mut self, area: WindowControlArea, hitbox: Hitbox) {
+    pub fn insert_window_control_hitbox(&mut self, area: WindowControlArea, hitbox_id: HitboxId) {
         self.invalidator.debug_assert_paint();
-        self.next_frame.window_control_hitboxes.push((area, hitbox));
+        self.next_frame
+            .window_control_hitboxes
+            .push((area, hitbox_id));
     }
 
     /// Sets the key context for the current element. This context will be used to translate
@@ -12072,6 +12080,73 @@ mod tests {
         assert!(!cx.update(|window, _| window.has_image_frame_atlas_entry(image_a.id, 0)));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_b.id, 0)));
         assert!(cx.update(|window, _| window.has_image_frame_atlas_entry(image_c.id, 0)));
+    }
+
+    #[gpui::test]
+    fn cached_view_preserves_window_control_hitboxes(cx: &mut TestAppContext) {
+        use crate::{StyleRefinement, WindowControlArea};
+
+        #[derive(Default)]
+        struct CloseButton {
+            renders: usize,
+        }
+
+        impl Render for CloseButton {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders += 1;
+                div()
+                    .size_full()
+                    .window_control_area(WindowControlArea::Close)
+            }
+        }
+
+        struct Root {
+            button: Entity<CloseButton>,
+        }
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    self.button
+                        .clone()
+                        .cached(StyleRefinement::default().size(px(32.))),
+                )
+            }
+        }
+
+        let button = cx.new(|_| CloseButton::default());
+        let window = cx.add_window(|_, _| Root {
+            button: button.clone(),
+        });
+        let mut platform_window = cx.test_window(window.into());
+        platform_window.simulate_input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(16.), px(16.)),
+            pressed_button: None,
+            modifiers: Default::default(),
+        }));
+        assert_eq!(
+            platform_window.simulate_window_control_hit_test(),
+            Some(WindowControlArea::Close),
+            "the initial paint registers the close button"
+        );
+
+        // Redraw the root without invalidating the cached button. Repeat to
+        // check that the hitbox is available to the following frame too.
+        for _ in 0..2 {
+            window
+                .update(cx, |_, _, cx| cx.notify())
+                .expect("invalidate the root");
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                assert_eq!(button.read(cx).renders, 1, "the close button is reused");
+            })
+            .expect("redraw the window");
+            assert_eq!(
+                platform_window.simulate_window_control_hit_test(),
+                Some(WindowControlArea::Close),
+                "reusing the paint preserves the close button"
+            );
+        }
     }
 
     #[gpui::test]
