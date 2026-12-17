@@ -164,6 +164,14 @@ fill site/web/index.html "$out/index.html" \
     __AGENTZ_WASM__ "$wasm_file" __MERMAID_JS__ "mermaid.$mermaid_hash.js" \
     __MERMAID_WASM__ "wasm/mermaid_bg.$mermaid_hash.wasm"
 fill site/web/sw.js "$out/sw.js" __BUILD_HASH__ "$hash" __PRECACHE__ "$precache"
+python3 -I -c '
+import json, re, sys
+cargo = open("crates/app/Cargo.toml").read()
+match = re.search(r"^version\s*=\s*\"([^\"]+)\"", cargo, re.M)
+version = match.group(1) if match else ""
+with open(sys.argv[1], "w") as out:
+    json.dump({"build": sys.argv[2], "version": version}, out)
+' "$out/version.json" "$hash"
 cat >"$out/_headers" <<'HEADERS'
 /
   Cache-Control: no-cache
@@ -171,6 +179,8 @@ cat >"$out/_headers" <<'HEADERS'
   Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
+/version.json
+  Cache-Control: no-cache, no-store, must-revalidate
 /manifest.webmanifest
   Cache-Control: no-cache
 /agentz.*.js

@@ -4,7 +4,7 @@
 
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    Window,
+    Subscription, Window,
 };
 use ui::prelude::*;
 
@@ -38,6 +38,7 @@ pub(crate) struct UpdateDialog {
     focus_handle: FocusHandle,
     plan: UpdatePlan,
     shows_skipped: bool,
+    _subscription: Subscription,
 }
 
 impl EventEmitter<DismissEvent> for UpdateDialog {}
@@ -53,15 +54,27 @@ impl UpdateDialog {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let plan = UpdatePlan::new(Updates::global(cx).read(cx), cx);
+        let updates = Updates::global(cx);
+        updates.update(cx, |updates, cx| updates.check_web(cx));
+        let plan = UpdatePlan::new(updates.read(cx), cx);
+        let subscription = cx.observe(&updates, |this, updates, cx| {
+            this.plan = UpdatePlan::new(updates.read(cx), cx);
+            cx.notify();
+        });
         Self {
             focus_handle,
             plan,
             shows_skipped: false,
+            _subscription: subscription,
         }
     }
 
     fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        if self.plan.web_reload.is_some() {
+            Updates::global(cx).read(cx).hard_reload_web();
+            cx.emit(DismissEvent);
+            return;
+        }
         if !self.plan.can_update() {
             return;
         }
@@ -77,6 +90,25 @@ impl UpdateDialog {
 
     fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
+        if let Some(target) = &self.plan.web_reload {
+            rows.push(Row {
+                label: "Web app".into(),
+                from: Some(VERSION.to_string()),
+                to: target.clone(),
+                note: Some("reload first".into()),
+            });
+            return rows;
+        }
+        for machine in &self.plan.agents {
+            for agent in &machine.agents {
+                rows.push(Row {
+                    label: format!("{} · {}", machine.label, agent.name).into(),
+                    from: Some(agent.from.to_string()),
+                    to: agent.to.to_string(),
+                    note: Some("agent, updates first".into()),
+                });
+            }
+        }
         if let Some(AppPlan::Restarts { to }) = &self.plan.app {
             rows.push(Row {
                 label: "This app".into(),
@@ -97,13 +129,24 @@ impl UpdateDialog {
     /// What stops: nothing, as running turns and terminals carry over, but on a server that
     /// restarts. A server that downloads its update installs its machine's app with it.
     pub(crate) fn footer(&self) -> String {
+        if self.plan.web_reload.is_some() {
+            return "A newer web app is live. Reload first before updating servers or agents."
+                .to_string();
+        }
+        let has_agents = !self.plan.agents.is_empty();
+        let has_servers = !self.plan.servers.is_empty() || self.plan.restarts_app();
+        if has_agents && !has_servers {
+            return "Nothing stops: running turns finish on their current agent and switch when \
+                    idle."
+                .to_string();
+        }
         let stops = if self.plan.servers.iter().any(|server| server.restarts) {
             "Running turns and terminals carry over, except on servers that restart: their \
              turns continue after."
         } else {
             "Nothing stops: running turns and terminals carry over to the new servers."
         };
-        if self
+        let mut text = if self
             .plan
             .servers
             .iter()
@@ -112,13 +155,34 @@ impl UpdateDialog {
             format!("{stops} Apps installed there update too.")
         } else {
             stops.to_string()
+        };
+        if has_agents {
+            text.push_str(" Agents switch once their running turns end.");
         }
+        text
     }
 
     fn title(&self) -> String {
-        match self.plan.row_count() {
-            1 => "Update 1 machine?".to_string(),
-            count => format!("Update {count} machines?"),
+        if self.plan.web_reload.is_some() {
+            return "Reload web app?".to_string();
+        }
+        let machines = self.plan.row_count();
+        let agents = self.plan.agent_count();
+        let noun = |count: usize, singular: &str, plural: &str| {
+            if count == 1 {
+                format!("1 {singular}")
+            } else {
+                format!("{count} {plural}")
+            }
+        };
+        match (machines, agents) {
+            (0, a) if a > 0 => format!("Update {}?", noun(a, "agent", "agents")),
+            (m, 0) => format!("Update {}?", noun(m, "machine", "machines")),
+            (m, a) => format!(
+                "Update {} and {}?",
+                noun(m, "machine", "machines"),
+                noun(a, "agent", "agents")
+            ),
         }
     }
 }
@@ -234,6 +298,7 @@ impl Render for UpdateDialog {
                     }))
                 })
         });
+        let is_reload = self.plan.web_reload.is_some();
         let can_update = self.plan.can_update();
         let sheet = crate::dialog_layout::in_sheet(window);
         dialog_surface(DialogFrame::Card, px(520.), window, cx)
@@ -294,15 +359,18 @@ impl Render for UpdateDialog {
                             .debug_selector(|| "update-dialog-update".into())
                             .when(sheet, |cell| cell.flex_1())
                             .child(
-                                ActionButton::new("update-dialog-update", "Update")
-                                    .style(ActionStyle::Primary)
-                                    .disabled(!can_update)
-                                    .when(sheet, |button| {
-                                        button.size(crate::controls::ActionSize::Sheet)
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm(&menu::Confirm, window, cx)
-                                    })),
+                                ActionButton::new(
+                                    "update-dialog-update",
+                                    if is_reload { "Reload" } else { "Update" },
+                                )
+                                .style(ActionStyle::Primary)
+                                .disabled(!can_update && !is_reload)
+                                .when(sheet, |button| {
+                                    button.size(crate::controls::ActionSize::Sheet)
+                                })
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.confirm(&menu::Confirm, window, cx),
+                                )),
                             ),
                     ),
             )

@@ -445,3 +445,4 @@ fn a_server_that_cant_hand_off_restarts_as_the_dialog_said(cx: &mut TestAppConte
 }
 
 mod catch_up;
+mod unified;

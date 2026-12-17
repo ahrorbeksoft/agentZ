@@ -50,8 +50,12 @@ pub(crate) enum ButtonState {
         version: String,
     },
     UpToDate,
+    ReloadWeb,
     Update,
-    Updating,
+    Updating {
+        done: usize,
+        total: usize,
+    },
     Failed {
         label: SharedString,
     },
@@ -110,8 +114,19 @@ impl UpdateButton {
 
 /// What the button says now, or nothing to show.
 pub(crate) fn button_state(updates: &Updates, plan: &UpdatePlan) -> Option<ButtonState> {
-    if updates.is_updating() {
-        return Some(ButtonState::Updating);
+    if let Some(run) = updates.run()
+        && !run.finished
+    {
+        let total = run.rows.len();
+        let done = run
+            .rows
+            .iter()
+            .filter(|row| matches!(row.state, RowState::Done | RowState::Failed(_)))
+            .count();
+        return Some(ButtonState::Updating { done, total });
+    }
+    if plan.web_reload.is_some() {
+        return Some(ButtonState::ReloadWeb);
     }
     let failures = updates.failures();
     match failures.as_slice() {
@@ -197,6 +212,25 @@ fn list_rows(updates: &Updates, plan: &UpdatePlan) -> Vec<ListRow> {
         }));
         return rows;
     }
+    if let Some(target) = &plan.web_reload {
+        rows.push(ListRow {
+            label: "Web app".into(),
+            state: arrow(Some(VERSION), target),
+            state_color: Color::Accent,
+            sub: Some("Reload before updating machines.".into()),
+        });
+        return rows;
+    }
+    for machine in &plan.agents {
+        for agent in &machine.agents {
+            rows.push(ListRow {
+                label: format!("{} · {}", machine.label, agent.name).into(),
+                state: arrow(Some(agent.from.as_ref()), agent.to.as_ref()),
+                state_color: Color::Muted,
+                sub: Some("Agent, updates first".into()),
+            });
+        }
+    }
     match &plan.app {
         Some(AppPlan::Restarts { to }) => rows.push(ListRow {
             label: "This app".into(),
@@ -254,10 +288,20 @@ impl Render for UpdateButton {
                 true,
             ),
             ButtonState::UpToDate => (IconName::Check, "Up to Date".into(), Color::Muted, false),
+            ButtonState::ReloadWeb => (
+                IconName::RotateCw,
+                "Reload to Update".into(),
+                Color::Accent,
+                false,
+            ),
             ButtonState::Update => (IconName::Download, "Update".into(), Color::Accent, false),
-            ButtonState::Updating => (
+            ButtonState::Updating { done, total } => (
                 IconName::LoadCircle,
-                "Updating…".into(),
+                if *total > 1 {
+                    format!("Updating {}/{}…", (done + 1).min(*total), total).into()
+                } else {
+                    "Updating…".into()
+                },
                 Color::Accent,
                 true,
             ),
@@ -265,6 +309,7 @@ impl Render for UpdateButton {
                 (IconName::Warning, label.clone(), Color::Error, false)
             }
         };
+        let reloads_web = matches!(state, ButtonState::ReloadWeb);
         let opens_dialog = matches!(state, ButtonState::Update | ButtonState::Failed { .. });
         let colors = cx.theme().colors();
         let status = cx.theme().status();
@@ -294,10 +339,16 @@ impl Render for UpdateButton {
                     .gap_1p5()
                     .rounded_md()
                     .bg(background)
-                    .when(opens_dialog, |button| {
-                        button.cursor_pointer().on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(UpdateButtonEvent::OpenDialog)),
-                        )
+                    .when(opens_dialog || reloads_web, |button| {
+                        button
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                if reloads_web {
+                                    Updates::global(cx).read(cx).hard_reload_web();
+                                } else {
+                                    cx.emit(UpdateButtonEvent::OpenDialog);
+                                }
+                            }))
                     })
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         this.set_hovered(false, *hovered, cx)
