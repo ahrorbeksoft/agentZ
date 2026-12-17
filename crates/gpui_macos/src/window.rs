@@ -783,6 +783,7 @@ impl MacWindowState {
                 buttons.close.updateTrackingAreas();
                 buttons.minimize.updateTrackingAreas();
                 buttons.zoom.updateTrackingAreas();
+                Self::update_button_group_tracking(&titlebar_container);
             }
         }
     }
@@ -881,6 +882,31 @@ impl MacWindowState {
             buttons.close.updateTrackingAreas();
             buttons.minimize.updateTrackingAreas();
             buttons.zoom.updateTrackingAreas();
+            Self::update_button_group_tracking(&titlebar_container);
+        }
+    }
+
+    /// Moves the window frame's hover area for the traffic lights to where the buttons are now.
+    ///
+    /// The buttons show their glyphs while the pointer is over the group, and the window's frame
+    /// view tracks that over the rect the buttons had when it last built its tracking areas.
+    /// Updating the buttons' own tracking areas leaves that rect where it was, so after a move the
+    /// glyphs appear only where the old and new rects overlap and flicker as the pointer crosses
+    /// the edge. AppKit rebuilds the rect from the current button frames in the frame view's
+    /// private `_updateMouseTracking`, which it calls itself after a live resize.
+    fn update_button_group_tracking(titlebar_container: &NSView) {
+        // SAFETY: `titlebar_container` is the titlebar container of a live window, so its
+        // superview is that window's frame view. The private selector is sent only when the view
+        // responds to it, and it takes no arguments and returns nothing.
+        unsafe {
+            let Some(frame_view) = titlebar_container.superview() else {
+                return;
+            };
+            let responds: Bool =
+                msg_send![&*frame_view, respondsToSelector: sel!(_updateMouseTracking)];
+            if responds.as_bool() {
+                let _: () = msg_send![&*frame_view, _updateMouseTracking];
+            }
         }
     }
 
