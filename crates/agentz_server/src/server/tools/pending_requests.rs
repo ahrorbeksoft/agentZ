@@ -17,6 +17,10 @@ impl Server {
                 .thread_id
                 .ok_or_else(|| invalid("threadId is required."))?,
         };
+        // A task on another machine asks there.
+        if let Some(outcome) = self.pending_request_elsewhere(thread_id, arguments) {
+            return outcome;
+        }
         let action = arguments
             .string("action", 16)?
             .ok_or_else(|| invalid("action is required."))?;
