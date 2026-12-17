@@ -13,7 +13,7 @@ use core_graphics::{
     geometry::CGPoint,
 };
 use core_text::{
-    font::CTFont,
+    font::{CTFont, CTFontNameSpecifier},
     font_collection::CTFontCollectionRef,
     font_descriptor::{
         CTFontDescriptor, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
@@ -277,23 +277,41 @@ fn font_smoothing_allowed_by_user() -> bool {
 }
 
 impl AppleTextSystemState {
+    /// Faces without a family or PostScript name are skipped: font-kit's
+    /// `MemSource` reads both through Core Text accessors that panic when a name
+    /// is missing.
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
-        let fonts = fonts
-            .into_iter()
-            .map(|bytes| match bytes {
+        let mut handles = Vec::with_capacity(fonts.len());
+        for bytes in fonts {
+            let font = match bytes {
                 Cow::Borrowed(embedded_font) => {
                     let data_provider = unsafe {
                         core_graphics::data_provider::CGDataProvider::from_slice(embedded_font)
                     };
                     let font = core_graphics::font::CGFont::from_data_provider(data_provider)
                         .map_err(|()| anyhow!("Could not load an embedded font."))?;
-                    let font = font_kit::loaders::core_text::Font::from_core_graphics_font(font);
-                    Ok(Handle::from_native(&font))
+                    font_kit::loaders::core_text::Font::from_core_graphics_font(font)
                 }
-                Cow::Owned(bytes) => Ok(Handle::from_memory(Arc::new(bytes), 0)),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.memory_source.add_fonts(fonts.into_iter())?;
+                Cow::Owned(bytes) => {
+                    font_kit::loaders::core_text::Font::from_bytes(Arc::new(bytes), 0)?
+                }
+            };
+            let native_font = font.native_font();
+            let Some(family) = native_font.get_string_by_name_key(CTFontNameSpecifier::Family)
+            else {
+                log::warn!("skipping an added font without a family name");
+                continue;
+            };
+            if native_font
+                .get_string_by_name_key(CTFontNameSpecifier::PostScript)
+                .is_none()
+            {
+                log::warn!("skipping an added font in family {family:?} without a PostScript name");
+                continue;
+            }
+            handles.push(Handle::from_native(&font));
+        }
+        self.memory_source.add_fonts(handles.into_iter())?;
         Ok(())
     }
 
@@ -315,6 +333,10 @@ impl AppleTextSystemState {
             let mut font = font.load()?;
 
             apply_features_and_fallbacks(&mut font, features, fallbacks)?;
+            let native_font = font.native_font();
+            let full_name = native_font.get_string_by_name_key(CTFontNameSpecifier::Full);
+            let postscript_name =
+                native_font.get_string_by_name_key(CTFontNameSpecifier::PostScript);
             // This block contains a precautionary fix to guard against loading fonts
             // that might cause panics due to `.unwrap()`s up the chain.
             {
@@ -328,16 +350,13 @@ impl AppleTextSystemState {
                 // HACK: The 'Segoe Fluent Icons' font does not have an 'm' glyph,
                 // but we need to be able to load it for rendering Windows icons in
                 // the Storybook (on macOS).
-                let is_segoe_fluent_icons = font.full_name() == "Segoe Fluent Icons";
+                let is_segoe_fluent_icons = full_name.as_deref() == Some("Segoe Fluent Icons");
 
                 if !has_m_glyph && !is_segoe_fluent_icons {
                     // I spent far too long trying to track down why a font missing the 'm'
                     // character wasn't loading. This log statement will hopefully save
                     // someone else from suffering the same fate.
-                    log::warn!(
-                        "font '{}' has no 'm' character and was not loaded",
-                        font.full_name()
-                    );
+                    log::warn!("font {full_name:?} has no 'm' character and was not loaded");
                     continue;
                 }
             }
@@ -345,7 +364,7 @@ impl AppleTextSystemState {
             // We've seen a number of panics in production caused by calling font.properties()
             // which unwraps a downcast to CFNumber. This is an attempt to avoid the panic,
             // and to try and identify the incalcitrant font.
-            let traits = font.native_font().all_traits();
+            let traits = native_font.all_traits();
             if unsafe {
                 !(traits
                     .get(kCTFontSymbolicTrait)
@@ -365,18 +384,14 @@ impl AppleTextSystemState {
                         .is_some())
             } {
                 log::error!(
-                    "Failed to read traits for font {:?} (PostScript name {:?})",
-                    font.full_name(),
-                    font.postscript_name(),
+                    "Failed to read traits for font {full_name:?} (PostScript name {postscript_name:?})"
                 );
                 continue;
             }
 
-            let Some(postscript_name) = font.postscript_name() else {
+            let Some(postscript_name) = postscript_name else {
                 log::warn!(
-                    "font {:?} in family {:?} has no PostScript name; skipping",
-                    font.full_name(),
-                    name,
+                    "font {full_name:?} in family {name:?} has no PostScript name; skipping"
                 );
                 continue;
             };
@@ -387,11 +402,8 @@ impl AppleTextSystemState {
             // font and leave the second call's `font_ids` empty.
             if !postscript_names_seen.insert(postscript_name.clone()) {
                 log::warn!(
-                    "skipping duplicate font {:?} with PostScript name {:?} \
-                     in family {:?}",
-                    font.full_name(),
-                    postscript_name,
-                    name,
+                    "skipping duplicate font {full_name:?} with PostScript name \
+                     {postscript_name:?} in family {name:?}",
                 );
                 continue;
             }
@@ -415,8 +427,14 @@ impl AppleTextSystemState {
         self.fonts[font_id.0].glyph_for_char(ch).map(GlyphId)
     }
 
-    fn id_for_native_font(&mut self, requested_font: CTFont) -> FontId {
-        let postscript_name = requested_font.postscript_name();
+    /// The ID of a font Core Text shaped a run with, found by its PostScript name. Fonts without
+    /// one share an ID, as GPUI has no other name to tell them apart by.
+    fn id_for_native_font(
+        &mut self,
+        requested_font: CTFont,
+        postscript_name: Option<String>,
+    ) -> FontId {
+        let postscript_name = postscript_name.unwrap_or_default();
         if let Some(font_id) = self.font_ids_by_postscript_name.get(&postscript_name) {
             *font_id
         } else {
@@ -673,7 +691,8 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
-            let font_id = self.id_for_native_font(font);
+            let postscript_name = font.get_string_by_name_key(CTFontNameSpecifier::PostScript);
+            let font_id = self.id_for_native_font(font, postscript_name);
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,
