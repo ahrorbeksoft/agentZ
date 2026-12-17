@@ -2,9 +2,13 @@
 
 use super::MAX_SIZED_FONTS;
 use crate::AppleTextSystem;
+use anyhow::Context as _;
 use core_foundation::base::TCFType;
-use gpui::{FontFallbacks, FontFeatures, FontId, FontRun, GlyphId, PlatformTextSystem, font, px};
-use std::sync::Arc;
+use gpui::{
+    Font, FontFallbacks, FontFeatures, FontId, FontRun, FontWeight, GlyphId, PlatformTextSystem,
+    RenderGlyphParams, font, px,
+};
+use std::{borrow::Cow, sync::Arc};
 
 #[test]
 fn color_glyph_support_is_detected_from_tables() {
@@ -65,6 +69,7 @@ fn test_layout_line_sets_a_lone_run_at_its_exact_size() {
     let with_bom = format!("{bom}{text}");
     for size in [11., 17., 22.] {
         let exact = fonts.0.read().fonts[font_id.0]
+            .font
             .native_font()
             .clone_with_font_size(size as f64);
         let mut string = CFMutableAttributedString::new();
@@ -459,4 +464,178 @@ fn test_layout_line_zwnj_edge_cases() {
     let layout = fonts.layout_line(text, px(16.), font_runs);
     assert_eq!(layout.len, 0);
     assert!(layout.runs.is_empty());
+}
+
+const VARIABLE_FONT: &[u8] = include_bytes!("../../../gpui/test_fonts/GpuiTestVariable.ttf");
+/// A weight axis from 100 to 900 and no named instances; covers "m" and "l".
+const WEIGHT_AXIS_FONT: &[u8] = include_bytes!("../../../gpui/test_fonts/GpuiTestWeightAxis.ttf");
+
+/// The width of the ink `glyph_id` draws at 64px.
+fn glyph_ink_width(
+    text_system: &dyn PlatformTextSystem,
+    font_id: FontId,
+    glyph_id: GlyphId,
+) -> anyhow::Result<i32> {
+    let bounds = text_system.glyph_raster_bounds(&RenderGlyphParams {
+        font_id,
+        glyph_id,
+        font_size: px(64.),
+        subpixel_variant: Default::default(),
+        scale_factor: 1.,
+        is_emoji: false,
+        subpixel_rendering: false,
+        dilation: 0,
+    })?;
+    Ok(bounds.size.width.0)
+}
+
+fn ink_width(
+    text_system: &dyn PlatformTextSystem,
+    font_id: FontId,
+    character: char,
+) -> anyhow::Result<i32> {
+    let glyph_id = text_system
+        .glyph_for_char(font_id, character)
+        .with_context(|| format!("no glyph for {character:?}"))?;
+    glyph_ink_width(text_system, font_id, glyph_id)
+}
+
+/// A variable font is drawn at a weight between its default and bold weights.
+#[test]
+fn variable_font_draws_weights_between_its_named_instances() -> anyhow::Result<()> {
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Borrowed(VARIABLE_FONT)])?;
+
+    let widths = [FontWeight::NORMAL, FontWeight(550.), FontWeight::BOLD]
+        .into_iter()
+        .map(|weight| {
+            let font_id = text_system.font_id(&Font {
+                weight,
+                ..font("GpuiTestVariable")
+            })?;
+            ink_width(&text_system, font_id, 'l')
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert!(
+        widths.is_sorted_by(|a, b| a < b),
+        "stems at 400, 550 and 700 should widen, got {widths:?}"
+    );
+    Ok(())
+}
+
+/// A variable font without named instances is drawn at the requested weight.
+#[test]
+fn variable_font_without_named_instances_draws_the_requested_weight() -> anyhow::Result<()> {
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
+
+    let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
+        .into_iter()
+        .map(|weight| {
+            let font_id = text_system.font_id(&Font {
+                weight,
+                ..font("GpuiTestWeightAxis")
+            })?;
+            ink_width(&text_system, font_id, 'l')
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert!(
+        widths.is_sorted_by(|a, b| a < b),
+        "stems at 100, 400 and 900 should widen, got {widths:?}"
+    );
+    Ok(())
+}
+
+/// Text laid out in a variable font is drawn at the requested weight, not only the glyphs looked
+/// up in it directly.
+#[test]
+fn variable_font_lays_out_text_at_the_requested_weight() -> anyhow::Result<()> {
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
+
+    let widths = [FontWeight::THIN, FontWeight::NORMAL, FontWeight::BLACK]
+        .into_iter()
+        .map(|weight| {
+            let font_id = text_system.font_id(&Font {
+                weight,
+                ..font("GpuiTestWeightAxis")
+            })?;
+            let layout = text_system.layout_line("l", px(16.), &[FontRun { font_id, len: 1 }]);
+            let run = layout.runs.first().context("no run for 'l'")?;
+            assert_eq!(run.font_id, font_id);
+            let glyph = run.glyphs.first().context("no glyph for 'l'")?;
+            glyph_ink_width(&text_system, run.font_id, glyph.id)
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    assert!(
+        widths.is_sorted_by(|a, b| a < b),
+        "laid out stems at 100, 400 and 900 should widen, got {widths:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn variable_font_reuses_clamped_weights() -> anyhow::Result<()> {
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
+    let select = |weight| {
+        text_system.font_id(&Font {
+            weight: FontWeight(weight),
+            ..font("GpuiTestWeightAxis")
+        })
+    };
+    let thin = select(80.)?;
+    assert_eq!(thin, select(90.)?);
+    assert_eq!(thin, select(100.)?);
+    Ok(())
+}
+
+#[test]
+fn variable_font_keeps_run_ids_across_feature_changes() -> anyhow::Result<()> {
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Borrowed(WEIGHT_AXIS_FONT)])?;
+    let primary = Font {
+        weight: FontWeight(550.),
+        ..font("GpuiTestWeightAxis")
+    };
+    let first = text_system.font_id(&primary)?;
+    let second = text_system.font_id(&Font {
+        features: FontFeatures::disable_ligatures(),
+        ..primary
+    })?;
+    assert_ne!(first, second);
+    let runs = [first, second].map(|font_id| FontRun { font_id, len: 1 });
+    let layout = text_system.layout_line("ll", px(16.), &runs);
+    let ids = layout
+        .runs
+        .iter()
+        .map(|run| run.font_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [first, second]);
+    Ok(())
+}
+
+#[test]
+fn variable_font_ignores_inverted_weight_bounds() -> anyhow::Result<()> {
+    let mut bytes = WEIGHT_AXIS_FONT.to_vec();
+    // In this fixture the first fvar axis is wght. Swap its 16.16 minimum and maximum.
+    let axis = bytes
+        .windows(4)
+        .position(|tag| tag == b"wght")
+        .context("no wght axis")?;
+    let bounds = &mut bytes[axis + 4..axis + 16];
+    assert_eq!(bounds[..4], (100_i32 << 16).to_be_bytes());
+    assert_eq!(bounds[8..], (900_i32 << 16).to_be_bytes());
+    let (minimum, maximum) = bounds.split_at_mut(8);
+    minimum[..4].swap_with_slice(maximum);
+
+    let text_system = AppleTextSystem::new();
+    text_system.add_fonts(vec![Cow::Owned(bytes)])?;
+    let regular = text_system.font_id(&font("GpuiTestWeightAxis"))?;
+    let bold = text_system.font_id(&Font {
+        weight: FontWeight::BOLD,
+        ..font("GpuiTestWeightAxis")
+    })?;
+    assert_eq!(regular, bold);
+    Ok(())
 }
