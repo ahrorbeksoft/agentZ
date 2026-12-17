@@ -51,6 +51,7 @@ mod bare_update;
 #[cfg(any(target_family = "wasm", test))]
 mod browser_routes;
 mod connection;
+mod cooldowns;
 mod first_flight;
 mod last_route;
 mod liveness;
@@ -768,6 +769,19 @@ impl ServerClient {
     /// keepalives notice only a minute later, so a connection is asked to answer now, and a
     /// machine waiting to reconnect is tried now. A socket on this Mac doesn't go stale.
     pub fn system_woke(&mut self) {
+        self.recover();
+    }
+
+    /// The Mac joined another network or left one (`machines/network_change.rs`; t3code's
+    /// `NetworkChanged`): as on wake, the connection may be dead, a route above it may answer
+    /// now (home again), and a machine waiting to reconnect may be reached. A browser has
+    /// its page's `online` event, which GPUI's web platform reports as a wake.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn network_changed(&mut self) {
+        self.recover();
+    }
+
+    fn recover(&mut self) {
         if self.transport == Transport::Local {
             return;
         }

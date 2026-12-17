@@ -26,6 +26,8 @@ use agentz_protocol::artifacts::{Artifact, PageTheme};
 mod app_calls;
 mod found;
 mod login_pushes;
+#[cfg(not(target_family = "wasm"))]
+mod network_change;
 pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
@@ -226,6 +228,9 @@ pub struct Machines {
     _settings_subscription: Subscription,
     _wake_subscription: Subscription,
     _discovery_subscription: Option<Subscription>,
+    /// Tells the machines as the network changes; none in tests, nor in a browser, whose
+    /// `online` event comes as a wake.
+    _network_watch: Option<Task<()>>,
 }
 
 impl EventEmitter<MachinesEvent> for Machines {}
@@ -271,6 +276,10 @@ pub fn init(cx: &mut App) {
                 .observe(&settings, |this: &mut Machines, _, cx| this.sync(cx)),
             _wake_subscription: Machines::observe_wake(cx),
             _discovery_subscription: Machines::observe_discovery(cx),
+            #[cfg(not(target_family = "wasm"))]
+            _network_watch: Some(Machines::watch_network(cx)),
+            #[cfg(target_family = "wasm")]
+            _network_watch: None,
         };
         // A browser runs no server: it has only the machines it paired with.
         #[cfg(not(target_family = "wasm"))]
@@ -308,6 +317,7 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             }),
             _wake_subscription: Machines::observe_wake(cx),
             _discovery_subscription: Machines::observe_discovery(cx),
+            _network_watch: None,
         };
         for client in clients {
             this.add(client, cx);
