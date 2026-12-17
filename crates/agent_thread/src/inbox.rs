@@ -103,6 +103,7 @@ impl AgentThread {
             }
             MessageKind::Connected(Err(error)) => {
                 log::error!("failed to start agent: {error:#}");
+                self.cancel_pending_rewind("the agent failed to start");
                 self.fail(format!("{error:#}"));
             }
             MessageKind::Incoming(incoming) => self.handle_incoming(incoming),
@@ -112,6 +113,7 @@ impl AgentThread {
                 if let Some(guard) = &self.adopted_process {
                     guard.0.armed.store(false, Ordering::SeqCst);
                 }
+                self.cancel_pending_rewind("the agent exited");
                 self.fail(message)
             }
             MessageKind::PauseMarker => {
@@ -223,6 +225,7 @@ impl AgentThread {
                     .elicitations
                     .retain(|elicitation| elicitation.id != id);
             }
+            MessageKind::QuotaUpdated(pools) => self.quota_updated(pools),
             MessageKind::AuthStatus(status) => {
                 self.auth_status_updated = true;
                 self.apply_auth_status(status);
@@ -344,6 +347,13 @@ impl AgentThread {
                 }
             }
             MessageKind::SteeredTaken { session } => self.steered_prompt_taken(session),
+            MessageKind::PromptMessageId {
+                session,
+                message_id,
+            } => self.prompt_message_id(&session, message_id),
+            MessageKind::RewindFinished { session, result } => {
+                self.rewind_finished(session, result)
+            }
             MessageKind::SteeredPromptFinished { id, result } => {
                 self.steered_prompt_finished(id, result)
             }

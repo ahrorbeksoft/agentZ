@@ -500,6 +500,7 @@ impl AgentThread {
             return None;
         }
         let entries = self.view.entries.split_off(entry);
+        self.cursors.truncate(entry);
         let mark = EditMark {
             entry,
             messages: replaced_message_count(&entries),

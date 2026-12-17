@@ -253,3 +253,92 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
     let diff = client.thread_diff(thread_id, DiffScope::All).await;
     assert_eq!(diff_files(&diff), vec![("a.txt", FileChange::Added, 1, 0)]);
 }
+
+/// When the agent announces a rewind cursor before a user message, editing it rewinds the same
+/// session in place (no new session and no `agentz://handoff`), and leaves files alone. When
+/// the agent refuses or omits `session_rewound`, the edit fails and the transcript stays
+/// untouched.
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_a_message_with_a_rewind_cursor_rewinds_in_place() {
+    for mode in ["1", "fail", "no-update"] {
+        let Some(mut command) = mock_agent() else {
+            return;
+        };
+        command.env.insert("MOCK_REWIND".into(), mode.into());
+        let Some(server) = TestServer::start_with_agent(
+            tempfile::tempdir().expect("temp dir"),
+            tempfile::tempdir().expect("temp dir"),
+            command,
+        ) else {
+            return;
+        };
+        let mut client = server.connect().await;
+        client.ok(Request::SubscribeSession).await;
+        let project_id = client.add_project(server.project_dir.path()).await;
+        let Response::ThreadCreated(thread_id) = client
+            .ok(Request::CreateThread {
+                project_id,
+                agent_id: AgentId::new("mock"),
+                workspace: Default::default(),
+                account: AccountChoice::Default,
+                config_options: Vec::new(),
+            })
+            .await
+        else {
+            panic!("expected a thread");
+        };
+        let connection = ConnectionId::Thread(thread_id);
+        client.subscribe_thread(connection).await;
+        for text in ["first", "second"] {
+            client
+                .ok(Request::Prompt {
+                    connection,
+                    prompt: PromptPart::text(text),
+                    message_id: None,
+                })
+                .await;
+            client
+                .wait_until(|client| {
+                    let thread = client.thread(connection);
+                    !thread.is_working() && agent_text(thread).contains(&format!("Echo: {text}"))
+                })
+                .await;
+        }
+        let second = client
+            .thread(connection)
+            .entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::UserMessage(text) if text == "second"))
+            .expect("second user message");
+        let outcome = client
+            .request(Request::EditMessage {
+                thread_id,
+                entry: second,
+                prompt: PromptPart::text("revised"),
+                put_files_back: false,
+            })
+            .await;
+        if mode == "1" {
+            assert!(outcome.is_ok(), "mode {mode}: {outcome:?}");
+            client
+                .wait_until(|client| {
+                    let thread = client.thread(connection);
+                    !thread.is_working() && agent_text(thread).ends_with("Echo: revised")
+                })
+                .await;
+            let text = agent_text(client.thread(connection));
+            assert!(
+                !text.contains("agentz://handoff"),
+                "unexpected handoff: {text}"
+            );
+            assert!(
+                !text.contains("Echo: second"),
+                "stale reply remained: {text}"
+            );
+            assert_eq!(client.user_messages(thread_id), ["first", "revised"]);
+        } else {
+            assert!(outcome.is_err(), "mode {mode} should fail: {outcome:?}");
+            assert_eq!(client.user_messages(thread_id), ["first", "second"]);
+        }
+    }
+}

@@ -253,6 +253,7 @@ impl Server {
             account_locks: HashMap::default(),
             account_sync: Default::default(),
             limit_reset_attempts: HashMap::default(),
+            quota_limits: HashMap::default(),
             reset_reads: HashMap::default(),
             usage_backoffs: HashMap::default(),
             added_accounts: HashSet::default(),

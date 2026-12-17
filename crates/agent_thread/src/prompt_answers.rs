@@ -10,7 +10,7 @@ use agentz_protocol::thread::{ConnectionStatus, Entry, FailedMessage, TurnOutcom
 
 use crate::antigravity_outcome::{AntigravityTurnFailure, is_antigravity_verification_stub};
 use crate::logins::{auth_description, is_auth_required};
-use crate::{AgentThread, AgentThreadEvent, MessageKind, TurnPoint, error_message};
+use crate::{AgentThread, AgentThreadEvent, MessageKind, QuotaExceeded, TurnPoint, error_message};
 
 /// The number of a prompt an adopted agent had in flight: those this thread sends count from 1.
 pub(crate) const ADOPTED_PROMPT: u64 = 0;
@@ -94,6 +94,7 @@ impl AgentThread {
             Some(reason) => Err(agent_client_protocol::Error::new(-32603, reason)),
             None => result,
         };
+        self.quota_exceeded = result.as_ref().err().and_then(QuotaExceeded::of);
         match (result, antigravity_failure) {
             (Ok(_), Some(failure)) => {
                 if self.view.entries.len() > self.view.state.turn_started_entries

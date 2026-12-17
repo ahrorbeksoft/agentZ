@@ -183,6 +183,13 @@ that `session/load` replays for it. Listing needs a login, as sessions do.
 With MOCK_FORK set, it forks sessions (`session/fork`), as Claude Agent does: the fork, named
 "<session>-fork", knows the messages of the session it forks from its recorded history, which
 "recall" names ("Remembered: hello, build the page"). With MOCK_FORK=fail, forking fails.
+With MOCK_QUOTA set, it reports its home's 5-hour window over ACP's quota (`mock_quota.py`):
+the `quota` capability, `quota/status`, a `quota/status_update` after each reply, and the
+quota-exceeded error (-32003, with the pool, meter and reset) at the limit in place of "Usage
+limit reached". With MOCK_QUOTA=empty its snapshots have no pools.
+
+With MOCK_NO_LOAD set it can't load sessions though it records a history, as an agent that
+forks sessions without `session/load` or `session/resume` can't.
 So does a session told the user's messages by a handoff agentZ embedded in a prompt, from its
 `<message from="user">` items.
 
@@ -612,6 +619,17 @@ if os.environ.get("MOCK_MODELS_FILE"):
 else:
     catalog = None
 
+# ACP's quota (MOCK_QUOTA), from its sibling module, imported only then as the models are.
+if os.environ.get("MOCK_QUOTA"):
+    sys.dont_write_bytecode = True
+    import mock_quota
+else:
+    mock_quota = None
+
+MOCK_REWIND = os.environ.get("MOCK_REWIND")
+rewind_turn = 0
+last_rewind_call = None
+
 
 def antigravity_steers():
     version = (ANTIGRAVITY or "").removeprefix("agy_acp_server_").removeprefix("v")
@@ -748,6 +766,7 @@ def v2_initialize(result):
                for method in result["authMethods"]]
     return {"protocolVersion": 2, "info": result["agentInfo"],
             "capabilities": {"session": session, "auth": {"status": {}},
+                             **({"quota": {}} if "quota" in capabilities else {}),
                              "_meta": result.get("_meta") or {}},
             "authMethods": methods}
 
@@ -1141,18 +1160,24 @@ def stream_reply(request_id, session_id, arguments):
 
 
 def finish_prompt(request_id, session_id, prompt_text, chosen=None):
+    global rewind_turn, last_rewind_call
     update(session_id, text_chunk("agent_message_chunk", "Echo: "))
     update(session_id, text_chunk("agent_message_chunk", prompt_text))
     if prompt_resources:
         update(session_id, text_chunk("agent_message_chunk",
                                       f" [with {', '.join(prompt_resources)}]"))
-    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "call-1",
+    call_id = f"call-{rewind_turn}" if MOCK_REWIND else "call-1"
+    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
                         "title": "Read README.md", "kind": "read", "status": "completed"})
+    if MOCK_REWIND:
+        last_rewind_call = call_id
     if chosen is not None:
         update(session_id, text_chunk("agent_message_chunk", f" (chose {chosen})"))
     if USAGE_FILE:
         with open(USAGE_FILE, "w") as file:
             file.write(str(min(used_percent() + 10, 100)))
+        if mock_quota:
+            send(mock_quota.update(used_percent(), resets_at()))
     write_history(session_id)
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
 
@@ -1758,13 +1783,15 @@ for message in incoming():
               "result": {"protocolVersion": 1,
                          "agentInfo": agent_info,
                          "agentCapabilities": {
-                             "loadSession": HISTORY_PATH is not None or SESSIONS_FILE is not None,
+                             "loadSession": ((HISTORY_PATH is not None or SESSIONS_FILE is not None)
+                                             and not os.environ.get("MOCK_NO_LOAD")),
                              "sessionCapabilities": session_capabilities,
                              "promptCapabilities": {"embeddedContext": True,
                                                     "image": bool(os.environ.get("MOCK_IMAGES"))},
                              "mcpCapabilities": {"http": bool(os.environ.get("MOCK_MCP_HTTP")),
                                                  "acp": bool(os.environ.get("MOCK_MCP_ACP"))},
-                             "auth": {"logout": {}, "status": {}}},
+                             "auth": {"logout": {}, "status": {}},
+                             **({"quota": {}} if mock_quota else {})},
                          "authMethods": auth_methods}})
         send_auth_status()
     elif method == "authenticate":
@@ -1845,6 +1872,19 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "auth/status":
         send({"jsonrpc": "2.0", "id": message["id"], "result": auth_status()})
+    elif method == "quota/status" and mock_quota:
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "result": mock_quota.snapshot(used_percent(), resets_at())})
+    elif method == "session/rewind" and MOCK_REWIND:
+        if MOCK_REWIND == "fail":
+            send({"jsonrpc": "2.0", "id": message["id"],
+                  "error": {"code": -32602, "message": "Rewind refused"}})
+        else:
+            params = message["params"]
+            if MOCK_REWIND != "no-update":
+                update(params["sessionId"],
+                       {"sessionUpdate": "session_rewound", "cursorId": params["cursorId"]})
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "tool_call/cancel":
         # Stops a background command, as Claude Agent's Stop of a background task does.
         for stop, _, tool_call_id in list(background_tasks.values()):
@@ -1926,6 +1966,19 @@ for message in incoming():
         if "agentz/steered" in (params.get("_meta") or {}):
             prompt_resources.append("agentz/steered")
         # As an agent replays it: the instructions agentZ wrapped around it too.
+        if MOCK_REWIND:
+            rewind_turn += 1
+            if last_rewind_call is not None:
+                update(params["sessionId"], {
+                    "sessionUpdate": "cursor_update",
+                    "cursorId": f"before-u{rewind_turn}",
+                    "capabilities": {"rewind": {}},
+                    "anchor": {
+                        "type": "tool_call",
+                        "toolCallId": last_rewind_call,
+                        "position": "after",
+                    },
+                })
         record(text_chunk("user_message_chunk", prompt_text))
         wrapped = INSTRUCTIONS.fullmatch(prompt_text)
         if wrapped:
@@ -1950,7 +2003,8 @@ for message in incoming():
             running_turn = None
         if stops_at_limit():
             send({"jsonrpc": "2.0", "id": message["id"],
-                  "error": {"code": -32603, "message": "Usage limit reached"}})
+                  "error": (mock_quota.exceeded_error(resets_at()) if mock_quota
+                            else {"code": -32603, "message": "Usage limit reached"})})
         elif prompt_text == "network-error" and not network_failed:
             network_failed = True
             update(params["sessionId"], text_chunk("agent_message_chunk", "Let me"))

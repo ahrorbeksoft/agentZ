@@ -358,7 +358,7 @@ fn usage_credits(subscription: &str, credits: &UsageCredits) -> Option<ExtraUsag
 }
 
 /// Claude Code's way of writing an amount of cents: "$228.60", "€5.00", "CHF 5.00", "¥500".
-fn format_money(cents: f64, currency: &str) -> String {
+pub(super) fn format_money(cents: f64, currency: &str) -> String {
     let currency = currency.to_uppercase();
     let symbol = match currency.as_str() {
         "USD" => "$".to_string(),

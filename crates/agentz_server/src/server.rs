@@ -47,6 +47,7 @@ mod project_skill_requests;
 mod prompt_requests;
 mod prompt_suggestions;
 mod queue_requests;
+mod quota_reads;
 mod repo_skill_requests;
 mod repository_reads;
 mod restart_update;
@@ -387,6 +388,9 @@ pub(crate) struct Server {
     /// The attempt each account's limit reset is on until the agent answers it, so a retry
     /// after a timeout (or a second click) is the same attempt and can't spend a second reset.
     limit_reset_attempts: HashMap<(AgentId, Option<AccountId>), String>,
+    /// When the limit each account's agent last said a turn ran into resets (ACP's
+    /// quota-exceeded error), for continuing at the reset ([`quota_reads`]).
+    quota_limits: HashMap<(AgentId, Option<AccountId>), SystemTime>,
     /// The earliest reset each account's last read names, when it's read again, and the wait
     /// for it ([`usage_reads`]).
     reset_reads: HashMap<(AgentId, Option<AccountId>), (SystemTime, tokio::task::AbortHandle)>,

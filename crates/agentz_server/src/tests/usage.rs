@@ -1099,3 +1099,118 @@ async fn failed_reads_hold_back_timed_reads_until_their_wait() {
         })
         .await;
 }
+
+/// An agent advertising ACP's `quota` capability updates its account's windows over
+/// `quota/status` and `quota/status_update` without calling the usage reader, preserves the
+/// login identity the reader found, and schedules Continue at Reset from its -32003 reset
+/// time. With `MOCK_QUOTA=empty`, it falls back to the reader.
+#[tokio::test(flavor = "multi_thread")]
+async fn quota_comes_from_the_agent_and_32003_continues_at_reset() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let external_login = data_dir.path().join("external-login");
+    std::fs::write(&external_login, "").expect("log in the normal home");
+    command.env.insert(
+        "MOCK_LOGIN_FILE".into(),
+        external_login.to_string_lossy().into_owned(),
+    );
+    command.env.insert("MOCK_QUOTA".into(), "1".into());
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        ..mock_accounts()
+    };
+    let work = add_an_account_before_start(data_dir.path());
+    let home = account_home(data_dir.path(), work);
+    std::fs::write(home.join("login"), "").expect("log in the account");
+    let Some(server) = TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
+    ) else {
+        return;
+    };
+    let mock = AgentId::new("mock");
+    let mut client = server.connect().await;
+    let used = |client: &TestClient| {
+        client.accounts("mock").status(Some(work)).and_then(|read| {
+            read.status
+                .windows
+                .first()
+                .map(|window| window.used_percent)
+        })
+    };
+    client.ok(Request::SubscribeSession).await;
+    client.wait_until(|client| used(client) == Some(0.0)).await;
+
+    // Break the reader after the initial login read; the running agent's quota must take over.
+    std::fs::write(home.join("usage_fails"), "").expect("break reader");
+
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateThread {
+            project_id,
+            agent_id: mock.clone(),
+            workspace: Default::default(),
+            account: AccountChoice::Account(work),
+            config_options: Vec::new(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+            message_id: None,
+        })
+        .await;
+    client.wait_until(|client| used(client) == Some(10.0)).await;
+    let read = client
+        .accounts("mock")
+        .status(Some(work))
+        .cloned()
+        .expect("a read");
+    assert_eq!(read.status.email.as_deref(), Some("work@example.com"));
+    assert_eq!(read.status.plan.as_deref(), Some("Pro"));
+
+    // At the limit, -32003's reset time schedules Continue at Reset even with the reader broken.
+    client
+        .ok(Request::UpdateAccount {
+            agent_id: mock,
+            account: Some(work),
+            change: AccountChange::SetAtLimit(AtLimit::ContinueAtReset),
+        })
+        .await;
+    let resets_at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
+        + 3;
+    std::fs::write(home.join("usage"), "100").expect("exhaust usage");
+    std::fs::write(home.join("resets_at"), resets_at.to_string()).expect("set the reset");
+    let continues_at = |client: &TestClient| {
+        client
+            .project_thread(thread_id)
+            .and_then(|thread| thread.continues_at)
+    };
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("again"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| continues_at(client).is_some())
+        .await;
+    assert_eq!(
+        continues_at(&client),
+        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(resets_at))
+    );
+}

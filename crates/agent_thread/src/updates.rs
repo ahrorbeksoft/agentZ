@@ -227,6 +227,8 @@ impl AgentThread {
             acp::SessionUpdate::PromptSuggestionsUpdate(update) => {
                 self.apply_prompt_suggestions(update)
             }
+            acp::SessionUpdate::CursorUpdate(update) => self.apply_cursor_update(update),
+            acp::SessionUpdate::SessionRewound(update) => self.apply_session_rewound(update),
             _ => {}
         }
     }
@@ -365,13 +367,19 @@ impl AgentThread {
             .and_then(existing_text)
         {
             existing.push_str(&text);
-            if message_id.is_some() {
-                self.last_chunk_message_id = message_id;
+            let index = self.view.entries.len() - 1;
+            if let Some(id) = message_id {
+                self.cursors.record_message_id(index, id.clone());
+                self.last_chunk_message_id = Some(id);
             }
-            self.entry_changed(self.view.entries.len() - 1);
+            self.entry_changed(index);
         } else {
+            let index = self.view.entries.len();
             self.push_entry(new_entry(text));
-            self.last_chunk_message_id = message_id;
+            if let Some(id) = message_id {
+                self.cursors.record_message_id(index, id.clone());
+                self.last_chunk_message_id = Some(id);
+            }
         }
     }
 
@@ -439,6 +447,8 @@ pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
             | acp::SessionUpdate::PlanRemoved(_)
             | acp::SessionUpdate::CompactionUpdate(_)
             | acp::SessionUpdate::CompactionSummaryChunk(_)
+            | acp::SessionUpdate::CursorUpdate(_)
+            | acp::SessionUpdate::SessionRewound(_)
     )
 }
 

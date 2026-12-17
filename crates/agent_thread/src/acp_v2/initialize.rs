@@ -67,6 +67,7 @@ pub(super) fn ask_for_v2(params: &mut Map<String, Value>) {
         auth.insert("_meta".into(), meta.clone());
     }
     capabilities.insert("auth".into(), Value::Object(auth));
+    capabilities.insert("session".into(), json!({"cursors": {}, "rewind": {}}));
     for key in ["elicitation", "_meta"] {
         if let Some(value) = v1.get(key).filter(|value| !value.is_null()) {
             capabilities.insert(key.into(), value.clone());
@@ -93,6 +94,7 @@ fn v1_initialize(result: Value) -> Value {
         "additionalDirectories",
         "systemPrompt",
         "fork",
+        "rewind",
         "archive",
         "status",
         "options",
@@ -127,6 +129,8 @@ fn v1_initialize(result: Value) -> Value {
     }
     for (key, pointer) in [
         ("providers", "/capabilities/providers"),
+        // `quota/status` and its updates have the same shape in both.
+        ("quota", "/capabilities/quota"),
         ("_meta", "/capabilities/_meta"),
     ] {
         if let Some(value) = result.pointer(pointer).filter(|value| !value.is_null()) {

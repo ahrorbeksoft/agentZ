@@ -212,9 +212,11 @@ impl Server {
         // the new model with the old one's efforts, so per-model efforts and fusion
         // sidekicks are learned from confirmed reports only.
         let mut model_report = None;
+        let mut quota = None;
 
         for event in events {
             match (connection, event) {
+                (_, AgentThreadEvent::QuotaUpdated(pools)) => quota = Some(pools),
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::WorkingChanged(working)) => {
                     self.projects.set_thread_working(thread_id, working);
                     if working {
@@ -437,12 +439,16 @@ impl Server {
                 logged_in_or_out,
                 reported_login,
             );
+            if let Some(pools) = quota {
+                self.keep_quota(agent_id, account, &pools);
+            }
             // The turn moved its account's limits.
             if turn_ended && !runs_in_parent {
                 if turn_failed && let ConnectionId::Thread(thread_id) = connection {
+                    self.quota_exceeded(thread_id, agent_id, account);
                     self.turn_failed(thread_id, agent_id, account);
                 }
-                self.read_account_if_it_can(agent_id, account);
+                self.read_usage(agent_id, account);
             }
         }
     }
