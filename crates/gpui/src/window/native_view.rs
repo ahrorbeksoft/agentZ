@@ -1,9 +1,9 @@
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
     AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
-    GlobalElementId, Hitbox, HitboxBehavior, HitboxId, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point,
-    Style, Styled, Window, div,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, PaintNativeView, ParentElement, Pixels, Point, Style, Styled, Window,
+    div,
 };
 use anyhow::{Context as _, Result};
 use gpui_util::collections::FxHashSet;
@@ -81,9 +81,6 @@ pub(crate) struct NativeViewState {
     window: AnyWindowHandle,
     focus_handle: FocusHandle,
     background: Cell<Hsla>,
-    /// The hitbox of the occurrence that shows the view, which is the one
-    /// painted first in a frame that paints the view more than once.
-    shown_hitbox: Cell<Option<HitboxId>>,
     reserved_actions: RefCell<FxHashSet<TypeId>>,
     _attachment: Box<dyn Any>,
 }
@@ -118,7 +115,6 @@ impl NativeView {
             window: window.handle,
             focus_handle: cx.focus_handle(),
             background: Cell::new(Hsla::transparent_black()),
-            shown_hitbox: Cell::new(None),
             reserved_actions: RefCell::default(),
             _attachment: attachment,
         });
@@ -219,28 +215,17 @@ impl Element for NativeViewElement {
         if state.window != window.handle {
             return None;
         }
-        // The view is only where it is painted first, so a later occurrence
-        // must not keep mouse input from what is behind it. It still has a
-        // hitbox, which becomes the view's if a frame reuses this occurrence
-        // after the first one has gone. An occurrence that is clipped away
-        // paints nothing, and doesn't count as the first.
+        // The view is only where it is painted first, so only the first visible
+        // occurrence in paint order blocks mouse input. An occurrence that is
+        // clipped away paints nothing and doesn't count as the first.
         let is_visible = !bounds.intersect(&window.content_mask().bounds).is_empty();
-        let is_shown_elsewhere = state.shown_hitbox.get().is_some_and(|shown| {
+        let hitbox_index = window.next_frame.hitboxes.len();
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        if is_visible {
             window
                 .next_frame
-                .hitboxes
-                .iter()
-                .any(|hitbox| hitbox.id == shown)
-        });
-        let shows_view = is_visible && !is_shown_elsewhere;
-        let behavior = if shows_view {
-            HitboxBehavior::BlockMouse
-        } else {
-            HitboxBehavior::Normal
-        };
-        let hitbox = window.insert_hitbox(bounds, behavior);
-        if shows_view {
-            state.shown_hitbox.set(Some(hitbox.id));
+                .native_view_hitboxes
+                .push((state.id, hitbox_index));
         }
         Some(hitbox)
     }
@@ -654,6 +639,209 @@ mod tests {
             .update(&mut cx, |view, _, _| std::mem::take(&mut view.presses))
             .unwrap();
         assert_eq!(presses, ["outside cover", "behind second occurrence"]);
+    }
+
+    #[gpui::test]
+    fn native_view_painted_twice_across_deferred_rounds_takes_input(cx: &mut TestAppContext) {
+        struct Duplicate {
+            view: NativeView,
+            cover: bool,
+        }
+
+        impl Render for Duplicate {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let tile = || {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(100.))
+                        .child(self.view.clone())
+                };
+                div()
+                    .size_full()
+                    .child(crate::deferred(
+                        div().size_full().child(crate::deferred(tile()).priority(1)),
+                    ))
+                    .child(crate::deferred(tile()).priority(20))
+                    .when(self.cover, |this| {
+                        this.child(
+                            crate::deferred(div().absolute().inset_0().occlude()).priority(30),
+                        )
+                    })
+            }
+        }
+
+        let window = cx.add_window(|window, cx| Duplicate {
+            view: new_native_view(window, cx),
+            cover: false,
+        });
+        cx.run_until_parked();
+        let id = window
+            .update(cx, |v, w, _| {
+                assert_eq!(w.rendered_frame.scene.native_views.len(), 1);
+                v.view.0.id
+            })
+            .unwrap();
+        let platform = cx.test_window(window.into());
+        assert_eq!(
+            platform.hit_test_native_view(point(px(40.), px(40.))),
+            Some(id)
+        );
+
+        window
+            .update(cx, |v, _, cx| {
+                v.cover = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(platform.hit_test_native_view(point(px(40.), px(40.))), None);
+    }
+
+    #[gpui::test]
+    fn invisible_duplicate_does_not_steal_blocking(cx: &mut TestAppContext) {
+        struct Pair(NativeView, usize);
+
+        impl Render for Pair {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let tile = |x| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(x))
+                        .size(px(100.))
+                        .child(self.0.clone())
+                };
+                div()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _, _, _| v.1 += 1))
+                    .child(crate::deferred(
+                        div()
+                            .size_full()
+                            .child(crate::deferred(tile(0.).invisible()).priority(1)),
+                    ))
+                    .child(crate::deferred(tile(200.)).priority(20))
+            }
+        }
+
+        let w = cx.add_window(|w, cx| Pair(new_native_view(w, cx), 0));
+        cx.run_until_parked();
+        let mut cx = VisualTestContext::from_window(w.into(), cx);
+        cx.simulate_click(point(px(240.), px(40.)), Modifiers::none());
+        assert_eq!(w.update(&mut cx, |v, _, _| v.1).unwrap(), 0);
+        cx.simulate_click(point(px(40.), px(40.)), Modifiers::none());
+        assert_eq!(w.update(&mut cx, |v, _, _| v.1).unwrap(), 1);
+    }
+
+    #[gpui::test]
+    fn cached_native_view_updates_blocking_when_earlier_copy_toggles(cx: &mut TestAppContext) {
+        struct CachedTile {
+            view: NativeView,
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for CachedTile {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let tile = div()
+                    .absolute()
+                    .top_0()
+                    .left(px(200.))
+                    .size(px(100.))
+                    .child(self.view.clone());
+                div().size_full().child(crate::deferred(
+                    div().size_full().child(crate::deferred(tile).priority(1)),
+                ))
+            }
+        }
+
+        struct Host {
+            view: NativeView,
+            cached: Entity<CachedTile>,
+            show_early: bool,
+            extra_hitboxes: usize,
+            presses: usize,
+        }
+
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|v, _, _, _| v.presses += 1))
+                    .child(div().children((0..self.extra_hitboxes).map(|_| {
+                        div()
+                            .absolute()
+                            .top(px(200.))
+                            .left_0()
+                            .size(px(10.))
+                            .occlude()
+                    })))
+                    .child(div().when(self.show_early, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size(px(100.))
+                                .child(self.view.clone()),
+                        )
+                    }))
+                    .child(
+                        self.cached
+                            .clone()
+                            .cached(crate::StyleRefinement::default().size_full()),
+                    )
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let w = cx.add_window({
+            let renders = renders.clone();
+            move |w, cx| {
+                let view = new_native_view(w, cx);
+                let cached = cx.new({
+                    let view = view.clone();
+                    move |_| CachedTile { view, renders }
+                });
+                Host {
+                    view,
+                    cached,
+                    show_early: true,
+                    extra_hitboxes: 0,
+                    presses: 0,
+                }
+            }
+        });
+        cx.run_until_parked();
+        let mut cx = VisualTestContext::from_window(w.into(), cx);
+
+        let steps = [(true, 0), (false, 3), (true, 1), (false, 4)];
+        for (show_early, extra_hitboxes) in steps {
+            w.update(&mut cx, |v, _, cx| {
+                v.show_early = show_early;
+                v.extra_hitboxes = extra_hitboxes;
+                cx.notify();
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(renders.get(), 1, "cached tile should reuse its prepaint");
+            w.update(&mut cx, |_, window, _| {
+                let root_hitbox = window.rendered_frame.hitboxes[0].id;
+                let root_hovered = |pos| {
+                    let ht = window.rendered_frame.hit_test(pos);
+                    ht.ids[..ht.hover_hitbox_count].contains(&root_hitbox)
+                };
+                assert_eq!(root_hovered(point(px(240.), px(40.))), show_early);
+                assert_eq!(root_hovered(point(px(40.), px(40.))), !show_early);
+            })
+            .unwrap();
+        }
+
+        cx.simulate_click(point(px(240.), px(40.)), Modifiers::none());
+        assert_eq!(w.update(&mut cx, |v, _, _| v.presses).unwrap(), 0);
+        cx.simulate_click(point(px(40.), px(40.)), Modifiers::none());
+        assert_eq!(w.update(&mut cx, |v, _, _| v.presses).unwrap(), 1);
     }
 
     #[gpui::test]
