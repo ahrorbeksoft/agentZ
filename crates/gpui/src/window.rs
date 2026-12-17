@@ -1067,7 +1067,7 @@ pub(crate) struct Frame {
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
-    pub(crate) painted_images: Vec<RenderImageParams>,
+    pub(crate) painted_images: Vec<ImageTileKey>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1230,7 +1230,23 @@ impl Frame {
 
 const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
 
+/// Identifies an image tile in [`WindowImageAtlasCache`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ImageTileKey {
+    Frame(RenderImageParams),
+}
+
+impl ImageTileKey {
+    fn image_id(self) -> ImageId {
+        match self {
+            Self::Frame(params) => params.image_id,
+        }
+    }
+}
+
 struct ResidentImageTile {
+    /// Where the tile is stored in the sprite atlas.
+    params: RenderImageParams,
     texture_id: AtlasTextureId,
     bytes: usize,
     last_used_frame: u64,
@@ -1242,13 +1258,13 @@ struct InactiveTextureGroup {
     has_active: bool,
     max_last_used_frame: u64,
     tile_bytes_sum: usize,
-    inactive_keys: Vec<RenderImageParams>,
+    inactive_keys: Vec<ImageTileKey>,
 }
 
 struct WindowImageAtlasCache {
     frame_counter: u64,
     max_inactive_bytes: usize,
-    resident_tiles: FxHashMap<RenderImageParams, ResidentImageTile>,
+    resident_tiles: FxHashMap<ImageTileKey, ResidentImageTile>,
     live_images: FxHashMap<ImageId, std::sync::Weak<RenderImage>>,
 }
 
@@ -1262,16 +1278,22 @@ impl WindowImageAtlasCache {
         }
     }
 
-    fn record_painted(
+    fn record_tile(
         &mut self,
         data: &Arc<RenderImage>,
-        frame_index: usize,
-        texture_id: AtlasTextureId,
-        bytes: usize,
+        key: ImageTileKey,
+        params: RenderImageParams,
+        sprite_atlas: &dyn PlatformAtlas,
+        tile: AtlasTile,
     ) {
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
+        let size = tile.bounds.size;
+        let tile_bytes = (size.width.0.max(0) as usize)
+            .saturating_mul(size.height.0.max(0) as usize)
+            .saturating_mul(4);
+        let bytes = if size.width.0 > 512 || size.height.0 > 512 {
+            sprite_atlas.texture_bytes(tile.texture_id).max(tile_bytes)
+        } else {
+            tile_bytes
         };
         self.live_images
             .entry(data.id)
@@ -1280,9 +1302,10 @@ impl WindowImageAtlasCache {
         let evict_when_inactive =
             frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
         self.resident_tiles.insert(
-            params,
+            key,
             ResidentImageTile {
-                texture_id,
+                params,
+                texture_id: tile.texture_id,
                 bytes,
                 last_used_frame: self.frame_counter,
                 evict_when_inactive,
@@ -1294,20 +1317,21 @@ impl WindowImageAtlasCache {
         &mut self,
         data: &RenderImage,
         sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
-        next_painted: &[RenderImageParams],
+        rendered_painted: &[ImageTileKey],
+        next_painted: &[ImageTileKey],
     ) {
         for frame_index in 0..data.frame_count() {
             let params = RenderImageParams {
                 image_id: data.id,
                 frame_index,
             };
-            if rendered_painted.contains(&params) || next_painted.contains(&params) {
-                if let Some(tile) = self.resident_tiles.get_mut(&params) {
+            let key = ImageTileKey::Frame(params);
+            if rendered_painted.contains(&key) || next_painted.contains(&key) {
+                if let Some(tile) = self.resident_tiles.get_mut(&key) {
                     tile.evict_when_inactive = true;
                 }
             } else {
-                self.resident_tiles.remove(&params);
+                self.resident_tiles.remove(&key);
                 sprite_atlas.remove(&AtlasKey::from(params));
             }
         }
@@ -1317,7 +1341,7 @@ impl WindowImageAtlasCache {
     fn finish_frame(
         &mut self,
         sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
+        rendered_painted: &[ImageTileKey],
     ) {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         if self.resident_tiles.is_empty() {
@@ -1325,23 +1349,23 @@ impl WindowImageAtlasCache {
         }
         let current_frame = self.frame_counter;
 
-        for params in rendered_painted {
-            if let Some(tile) = self.resident_tiles.get_mut(params) {
+        for key in rendered_painted {
+            if let Some(tile) = self.resident_tiles.get_mut(key) {
                 tile.last_used_frame = current_frame;
             }
         }
 
         let live_images = &self.live_images;
         let mut has_inactive = false;
-        self.resident_tiles.retain(|params, tile| {
+        self.resident_tiles.retain(|key, tile| {
             if tile.last_used_frame == current_frame {
                 return true;
             }
             let image_dropped = live_images
-                .get(&params.image_id)
+                .get(&key.image_id())
                 .is_some_and(|weak| weak.strong_count() == 0);
             if tile.evict_when_inactive || image_dropped {
-                sprite_atlas.remove(&AtlasKey::from(*params));
+                sprite_atlas.remove(&AtlasKey::from(tile.params));
                 return false;
             }
             has_inactive = true;
@@ -1350,14 +1374,14 @@ impl WindowImageAtlasCache {
 
         if has_inactive {
             let mut texture_groups = FxHashMap::<AtlasTextureId, InactiveTextureGroup>::default();
-            for (params, tile) in &self.resident_tiles {
+            for (key, tile) in &self.resident_tiles {
                 let group = texture_groups.entry(tile.texture_id).or_default();
                 if tile.last_used_frame == current_frame {
                     group.has_active = true;
                 } else {
                     group.max_last_used_frame = group.max_last_used_frame.max(tile.last_used_frame);
                     group.tile_bytes_sum = group.tile_bytes_sum.saturating_add(tile.bytes);
-                    group.inactive_keys.push(*params);
+                    group.inactive_keys.push(*key);
                 }
             }
 
@@ -1389,9 +1413,10 @@ impl WindowImageAtlasCache {
                     if total_inactive_bytes <= self.max_inactive_bytes {
                         break;
                     }
-                    for params in keys {
-                        self.resident_tiles.remove(&params);
-                        sprite_atlas.remove(&AtlasKey::from(params));
+                    for key in keys {
+                        if let Some(tile) = self.resident_tiles.remove(&key) {
+                            sprite_atlas.remove(&AtlasKey::from(tile.params));
+                        }
                     }
                     total_inactive_bytes = total_inactive_bytes.saturating_sub(retained_bytes);
                 }
@@ -1404,8 +1429,8 @@ impl WindowImageAtlasCache {
     fn reap_dropped_images(
         &mut self,
         sprite_atlas: &dyn PlatformAtlas,
-        rendered_painted: &[RenderImageParams],
-        next_painted: &[RenderImageParams],
+        rendered_painted: &[ImageTileKey],
+        next_painted: &[ImageTileKey],
     ) {
         if !self
             .live_images
@@ -1415,15 +1440,14 @@ impl WindowImageAtlasCache {
             return;
         }
         let live_images = &self.live_images;
-        self.resident_tiles.retain(|params, _| {
+        self.resident_tiles.retain(|key, tile| {
             let image_dropped = live_images
-                .get(&params.image_id)
+                .get(&key.image_id())
                 .is_some_and(|weak| weak.strong_count() == 0);
-            if !image_dropped || rendered_painted.contains(params) || next_painted.contains(params)
-            {
+            if !image_dropped || rendered_painted.contains(key) || next_painted.contains(key) {
                 return true;
             }
-            sprite_atlas.remove(&AtlasKey::from(*params));
+            sprite_atlas.remove(&AtlasKey::from(tile.params));
             false
         });
         self.prune_dead_live_images();
@@ -1432,10 +1456,7 @@ impl WindowImageAtlasCache {
     fn prune_dead_live_images(&mut self) {
         let resident_tiles = &self.resident_tiles;
         self.live_images.retain(|image_id, weak| {
-            weak.strong_count() > 0
-                || resident_tiles
-                    .keys()
-                    .any(|params| params.image_id == *image_id)
+            weak.strong_count() > 0 || resident_tiles.keys().any(|key| key.image_id() == *image_id)
         });
     }
 }
@@ -5997,16 +6018,11 @@ impl Window {
             image_id: data.id,
             frame_index,
         };
-        let frame_size = data.size(frame_index);
-        let tile_bytes = (frame_size.width.0.max(0) as usize)
-            .saturating_mul(frame_size.height.0.max(0) as usize)
-            .saturating_mul(4);
-
         let tile = self
             .sprite_atlas
             .get_or_insert_with(AtlasKey::from(params), &mut || {
                 Ok(Some((
-                    frame_size,
+                    data.size(frame_index),
                     Cow::Borrowed(
                         data.as_bytes(frame_index)
                             .expect("It's the caller's job to pass a valid frame index"),
@@ -6015,17 +6031,10 @@ impl Window {
             })?
             .expect("Callback above only returns Some");
 
-        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
-            self.sprite_atlas
-                .texture_bytes(tile.texture_id)
-                .max(tile_bytes)
-        } else {
-            tile_bytes
-        };
-
-        self.next_frame.painted_images.push(params);
+        let key = ImageTileKey::Frame(params);
+        self.next_frame.painted_images.push(key);
         self.image_atlas_cache
-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
+            .record_tile(&data, key, params, self.sprite_atlas.as_ref(), tile);
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -12295,14 +12304,16 @@ mod tests {
         let tile_a = atlas
             .insert_image_on_texture(params_a, 0)
             .expect("tile a inserted");
-        cache.record_painted(&image_a, 0, tile_a.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_a]);
+        let key_a = super::ImageTileKey::Frame(params_a);
+        cache.record_tile(&image_a, key_a, params_a, &atlas, tile_a);
+        cache.finish_frame(&atlas, &[key_a]);
 
         let tile_b = atlas
             .insert_image_on_texture(params_b, 1)
             .expect("tile b inserted");
-        cache.record_painted(&image_b, 0, tile_b.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_b]);
+        let key_b = super::ImageTileKey::Frame(params_b);
+        cache.record_tile(&image_b, key_b, params_b, &atlas, tile_b);
+        cache.finish_frame(&atlas, &[key_b]);
 
         assert!(atlas.contains(&AtlasKey::from(params_a)));
         assert!(atlas.contains(&AtlasKey::from(params_b)));
@@ -12311,6 +12322,31 @@ mod tests {
 
         assert!(!atlas.contains(&AtlasKey::from(params_a)));
         assert!(atlas.contains(&AtlasKey::from(params_b)));
+    }
+
+    #[test]
+    fn test_large_animated_frame_is_charged_for_its_whole_texture() {
+        const TEXTURE_BYTES: usize = 4 * 1024 * 1024;
+        let atlas = FixedTextureBytesAtlas::new(TEXTURE_BYTES);
+        let mut cache = super::WindowImageAtlasCache::new(TEXTURE_BYTES);
+
+        // The frames' own pixels fit the budget, but their two textures don't.
+        let image = make_test_render_image(2, 513, 1);
+        let params = crate::RenderImageParams {
+            image_id: image.id,
+            frame_index: 0,
+        };
+        let mut tile = atlas
+            .insert_image_on_texture(params, 0)
+            .expect("tile inserted");
+        tile.bounds.size = image.size(0);
+        let key = super::ImageTileKey::Frame(params);
+        cache.record_tile(&image, key, params, &atlas, tile);
+        cache.finish_frame(&atlas, &[key]);
+        assert!(atlas.contains(&AtlasKey::from(params)));
+
+        cache.finish_frame(&atlas, &[]);
+        assert!(!atlas.contains(&AtlasKey::from(params)));
     }
 
     struct FixedTextureBytesAtlas {
