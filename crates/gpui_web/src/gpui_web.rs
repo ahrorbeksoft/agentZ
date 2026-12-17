@@ -29,6 +29,8 @@ mod ime_mirror;
 mod keyboard;
 #[cfg(target_family = "wasm")]
 mod logging;
+#[cfg(any(target_family = "wasm", test))]
+mod mirror_edit;
 #[cfg(target_family = "wasm")]
 pub mod notifications;
 #[cfg(target_family = "wasm")]
