@@ -188,7 +188,8 @@ pub(crate) struct MacPlatformState {
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
-    menu_actions: Vec<Box<dyn Action>>,
+    /// Each menu item's action and whether the item is disabled, indexed by the item's tag.
+    menu_actions: Vec<(Box<dyn Action>, bool)>,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
     dock_menu: Option<Retained<NSMenu>>,
@@ -274,7 +275,7 @@ impl MacPlatform {
         &self,
         menus: &Vec<Menu>,
         delegate: *mut AnyObject,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Vec<(Box<dyn Action>, bool)>,
         keymap: &Keymap,
     ) -> Retained<NSMenu> {
         unsafe {
@@ -310,7 +311,7 @@ impl MacPlatform {
         &self,
         menu_items: Vec<MenuItem>,
         delegate: *mut AnyObject,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Vec<(Box<dyn Action>, bool)>,
         keymap: &Keymap,
     ) -> Retained<NSMenu> {
         unsafe {
@@ -328,7 +329,7 @@ impl MacPlatform {
         &self,
         item: &MenuItem,
         delegate: *mut AnyObject,
-        actions: &mut Vec<Box<dyn Action>>,
+        actions: &mut Vec<(Box<dyn Action>, bool)>,
         keymap: &Keymap,
     ) -> Retained<NSMenuItem> {
         static DEFAULT_CONTEXT: OnceLock<Vec<KeyContext>> = OnceLock::new();
@@ -436,7 +437,7 @@ impl MacPlatform {
 
                     let tag = actions.len() as NSInteger;
                     item.setTag(tag);
-                    actions.push(action.boxed_clone());
+                    actions.push((action.boxed_clone(), *disabled));
                     item
                 }
                 MenuItem::Submenu(Menu {
@@ -738,7 +739,7 @@ impl Platform for MacPlatform {
     }
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
-        MacWindow::active_window()
+        MacWindow::active_window(self.1)
     }
 
     // Returns the windows ordered front-to-back, meaning that the active
@@ -1568,10 +1569,16 @@ extern "C-unwind" fn handle_menu_item(this: &AnyObject, _: Sel, item: *mut AnyOb
             } else {
                 msg_send![item, tag]
             };
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
-                let action = action.boxed_clone();
-                drop(lock);
+            // Menu items GPUI didn't create, such as ones an application adds to
+            // the menu bar through AppKit, can reach this method with a tag that
+            // has no action. Release the lock on that path too, before taking it
+            // again below.
+            let action = lock
+                .menu_actions
+                .get(tag as usize)
+                .map(|(action, _)| action.boxed_clone());
+            drop(lock);
+            if let Some(action) = action {
                 callback(&*action);
             }
             platform.0.lock().menu_command.get_or_insert(callback);
@@ -1590,11 +1597,14 @@ extern "C-unwind" fn validate_menu_item(this: &AnyObject, _: Sel, item: *mut Any
             } else {
                 msg_send![item, tag]
             };
-            let index = tag as usize;
-            if let Some(action) = lock.menu_actions.get(index) {
-                let action = action.boxed_clone();
-                drop(lock);
-                result = callback(action.as_ref());
+            // As in `handle_menu_item`, the tag may have no action.
+            let action = lock
+                .menu_actions
+                .get(tag as usize)
+                .map(|(action, disabled)| (action.boxed_clone(), *disabled));
+            drop(lock);
+            if let Some((action, disabled)) = action {
+                result = !disabled && callback(action.as_ref());
             }
             platform
                 .0

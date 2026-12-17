@@ -506,6 +506,15 @@ impl MetalRenderer {
         // couldn't start. Any other frame skips rather than wait out an exhausted pool on the
         // main thread.
         let wait_for_pool = self.presents_with_transaction || self.drawable_provider.is_none();
+        // A frame presented with the window's resize transaction first waits for
+        // the frames already committed, so none drawn at an older size is
+        // presented after it.
+        if self.presents_with_transaction
+            && let Some(flush) = self.command_queue.commandBuffer()
+        {
+            flush.commit();
+            flush.waitUntilCompleted();
+        }
         let drawable = match self.take_drawable(&layer) {
             Some(drawable) => drawable,
             None if wait_for_pool => {
