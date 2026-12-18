@@ -3792,8 +3792,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   with a window reset since its read), so no row shows what was used before a reset; after
   each turn on the account; and on demand (`Request::RefreshUsage`). An agent whose
   description sets `no_usage_polling` (Antigravity's, whose vendor asks not to be polled) is
-  read only after a login or a turn and on demand: not as an app opens, every 5 minutes or at
-  a reset (`Server::polls_usage`). A read that fails, or finds the
+  never read every 5 minutes (`Server::polls_usage`): only after a login or a turn, on demand,
+  at a reset and as an app opens for a window reset since its read (the user's word of
+  December 19, 2026: without the reads at resets its rows said "Resetting" until the next
+  turn, and an unused 5-hour window's reset moves with each read). A read that fails, or finds the
   account logged out, keeps the last numbers; one that fails also says why on an agentZ
   account (`Account::read_error`), cleared as the next read starts. After a failed read the
   timed reads (as an app opens, every 5 minutes, at a reset) back off as OpenUsage's do
@@ -3802,8 +3804,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   and after an HTTP 429 as long as `Retry-After` asks, up to an hour (`accounts::RateLimited`,
   from `readers::send`), or doubling when it doesn't say. Once the wait ends the account is
   read again, while an app is open (`read_after_backoff`). Reads after a login or a turn and
-  Refresh Usage read at once, and a read that works ends the wait. `no_usage_polling` agents
-  have no timed reads, so no wait.
+  Refresh Usage read at once, and a read that works ends the wait. A `no_usage_polling`
+  agent's account is read once the wait ends only for a reset its last read missed.
   Claude Agent's description (`accounts/claude.rs`) moves its home with `CLAUDE_CONFIG_DIR`
   (its keychain entry is named after that folder), and runs Claude Code through the
   adapter's `--cli`, after the adapter's own script (`StatusCommand::after_agent_args`): its
@@ -3899,7 +3901,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   A copy the CLI finds signed out reads nothing (it says nothing of the ACP server's login),
   and a CLI older than `usage` fails the read asking for 1.5.22. It gives no email or plan.
   Google asks that Antigravity's quota not be polled, so its description sets
-  `no_usage_polling`.
+  `no_usage_polling`: it's read at its resets, never every 5 minutes.
   Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
   CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
   `agy acp` offers the modes `default`, `accept-edits`, `auto` and `plan` and refuses `yolo`,

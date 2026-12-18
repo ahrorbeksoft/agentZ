@@ -138,7 +138,8 @@ pub(super) fn description() -> AgentDescription {
         // Nothing over ACP gives the quota: the Antigravity CLI's `usage` does.
         reader: Some(Reader::AntigravityCli),
         // Google asks that Antigravity's quota not be polled on a timer (OpenUsage's
-        // providers.md › Antigravity).
+        // providers.md › Antigravity). It's still read at its resets, so no window shows
+        // "Resetting" until the next turn (the user's word of December 19, 2026).
         no_usage_polling: true,
         // "Gemini API key" reads `GEMINI_API_KEY` when `authenticate` brings none.
         key_login: Some(KeyLogin {

@@ -1,7 +1,8 @@
 //! Reading each account's identity and limits with its agent's reader: every 5 minutes while an
 //! app is open (t3code's interval), at the earliest reset its last read names, after each turn
 //! on the account, and on demand (Refresh Usage). An agent whose vendor asks not to be polled
-//! (Antigravity's) is read only after a login or a turn and on demand. After a failed read,
+//! (Antigravity's) isn't read every 5 minutes: only at its resets, as an app opens after one,
+//! after a login or a turn and on demand. After a failed read,
 //! the timed reads (every 5 minutes, at resets) wait as OpenUsage's do ([`backoff`]), and the
 //! account is read again once the wait ends.
 
@@ -60,7 +61,7 @@ impl Server {
     }
 
     /// Reads every account not read lately, while an app is open: those of each installed agent
-    /// with a reader that may be polled.
+    /// with a reader that may be polled, and any account with a window reset since its read.
     pub(super) fn refresh_usage(&mut self) {
         if !self
             .clients
@@ -70,24 +71,20 @@ impl Server {
             return;
         }
         let now = SystemTime::now();
-        // A window that reset since the read, while no app was open to read it then, is out
-        // of date however recent the read.
-        let is_stale = |read: Option<&StatusRead>| {
-            read.is_none_or(|read| {
-                now.duration_since(read.read_at)
-                    .is_ok_and(|age| age >= STALE_AFTER)
-                    || resets(&read.status)
-                        .any(|resets_at| read.read_at < resets_at && resets_at <= now)
-            })
-        };
         let mut due = Vec::new();
         for agent_id in self.agents_with_readers() {
             let accounts = self.accounts.get(&agent_id);
-            if !self.polls_usage(&agent_id) {
-                continue;
-            }
+            let polls = self.polls_usage(&agent_id);
             for account in &accounts.accounts {
-                if is_stale(account.status.as_ref())
+                let read = account.status.as_ref();
+                let is_old = read.is_none_or(|read| {
+                    now.duration_since(read.read_at)
+                        .is_ok_and(|age| age >= STALE_AFTER)
+                });
+                // A window that reset since the read, while no app was open to read it then,
+                // is out of date however recent the read.
+                let is_stale = (polls && is_old) || read.is_some_and(|read| reset_since(read, now));
+                if is_stale
                     && !self.backs_off(&agent_id, Some(account.id), now)
                     && self.usage_reader(&agent_id, Some(account.id)).is_some()
                 {
@@ -309,7 +306,6 @@ impl Server {
             .accounts
             .get(agent_id)
             .status(account)
-            .filter(|_| self.polls_usage(agent_id))
             .and_then(|read| resets(&read.status).filter(|at| *at > now).min());
         let key = (agent_id.clone(), account);
         if self.reset_reads.get(&key).map(|(at, _)| *at) == next {
@@ -365,11 +361,8 @@ impl Server {
     }
 
     /// Holds the account's timed reads back after a failed read, and reads it again once the
-    /// wait ends. An agent that isn't polled is read only when something asks, so it has none.
+    /// wait ends.
     fn back_off(&mut self, agent_id: &AgentId, account: Option<AccountId>, failure: ReadFailure) {
-        if !self.polls_usage(agent_id) {
-            return;
-        }
         let key = (agent_id.clone(), account);
         let previous = self.usage_backoffs.remove(&key).map(|(backoff, retry)| {
             retry.abort();
@@ -400,7 +393,8 @@ impl Server {
     }
 
     /// The read [`Self::back_off`] waited for. With no app open it waits for one:
-    /// [`Self::refresh_usage`] reads the account once its wait is over.
+    /// [`Self::refresh_usage`] reads the account once its wait is over. An agent that isn't
+    /// polled is read again only for a reset its last read missed.
     fn read_after_backoff(
         &mut self,
         agent_id: &AgentId,
@@ -411,7 +405,13 @@ impl Server {
             .usage_backoffs
             .get(&(agent_id.clone(), account))
             .is_some_and(|(backoff, _)| backoff.retry_at == retry_at);
+        let missed_reset = self
+            .accounts
+            .get(agent_id)
+            .status(account)
+            .is_some_and(|read| reset_since(read, SystemTime::now()));
         if waited_for
+            && (self.polls_usage(agent_id) || missed_reset)
             && self
                 .clients
                 .values()
@@ -448,7 +448,8 @@ impl Server {
         key_reader.or(description.reader)
     }
 
-    /// Whether the agent's usage may be read on a timer: every 5 minutes and at its resets.
+    /// Whether the agent's usage may be read every 5 minutes. Every agent is read at its
+    /// resets.
     fn polls_usage(&self, agent_id: &AgentId) -> bool {
         self.account_description(agent_id)
             .is_none_or(|description| !description.no_usage_polling)
@@ -503,4 +504,9 @@ fn resets(status: &AccountStatus) -> impl Iterator<Item = SystemTime> + '_ {
         .iter()
         .chain(status.other_pools.iter().flat_map(|pool| &pool.windows))
         .filter_map(|window| window.resets_at)
+}
+
+/// Whether a window reset since the read, so what it says of that window is out of date.
+fn reset_since(read: &StatusRead, now: SystemTime) -> bool {
+    resets(&read.status).any(|resets_at| read.read_at < resets_at && resets_at <= now)
 }

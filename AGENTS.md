@@ -431,7 +431,9 @@ From Zed's guidelines, which this code follows:
   login file (`antigravity-oauth-token`) in the account's `usage-home`, made before each read
   and removed as the account logs out, as t3code does, so the CLI's renewal never writes the
   login the agent runs on; it runs where `open` does nothing. Google asks that its quota not be
-  polled, so it's read only after a login or a turn and on Refresh (`no_usage_polling`). Don't read an agent's terminal UI for its quota.
+  polled, so it's never read every 5 minutes: only after a login or a turn, at its resets (as
+  an app opens, for one passed meanwhile) and on Refresh (`no_usage_polling`; the user's word of
+  December 19, 2026, as "Resetting" stayed until the next turn). Don't read an agent's terminal UI for its quota.
   Account sync is the other exception, by the user's spec of December 13, 2026
   (`design/account-sync/spec.md`), for these agents and ways only: Claude's long-lived
   `setup-token` login, which agentZ makes itself; Devin's `credentials.toml`; Codex's
