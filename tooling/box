@@ -1,0 +1,144 @@
+#!/bin/bash
+# Builds and tests this checkout on agentZ's Agent37 build box (an Ubuntu VM that sleeps
+# when unused), so cargo doesn't load this Mac.
+#
+#   tooling/box run <command…>   run a command in this checkout on the box, after syncing it
+#                                (tooling/box run cargo test -p agentz_server some_test)
+#   tooling/box check            AGENTS.md's clippy and test lists (fmt runs here, on the Mac)
+#   tooling/box status           the boxes, whether they're awake, the wallet
+#   tooling/box sleep            put every idle box to sleep (they cost only disk then)
+#
+# The box is Linux: code behind cfg(target_os = "macos") is built and tested on this Mac.
+#
+# The checkout's files, uncommitted and untracked ones too (not gitignored ones), go through
+# GitHub as a snapshot commit on the hidden ref refs/builds/<folder>, which the box fetches
+# into /root/work/<folder>. Each folder keeps its own target there, so builds stay
+# incremental; when the disk runs low, the targets of the folders used longest ago go. One
+# run at a time holds a box (flock), and a box goes back to sleep when its run ends, unless
+# another run holds it (BOXES_KEEP=1 leaves it awake for a quick follow-up). Boxes also
+# sleep by themselves after 15 idle minutes, a safety net if this script is killed.
+#
+# The API key is the one `agent37 ssh setup` saved in ~/.config/agent37/config.json.
+set -euo pipefail
+
+api_base=https://api.agent37.com/v1
+repo_url=https://github.com/ahrorbeksoft/agentZ.git
+
+key() {
+  python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.config/agent37/config.json")))["apiKey"])'
+}
+api() { # method path [json]
+  local args=(-sS -X "$1" "$api_base$2" -H "Authorization: Bearer $(key)" -H 'Content-Type: application/json')
+  [ $# -ge 3 ] && args+=(-d "$3")
+  curl "${args[@]}"
+}
+# "name id status" for each of agentZ's boxes, by name.
+boxes() {
+  api GET /instances | python3 -c '
+import json, sys
+data = json.load(sys.stdin).get("data", [])
+rows = [(i["name"], i["id"], i["status"]) for i in data
+        if (i.get("metadata") or {}).get("role") == "az-box" and i["status"] not in ("deleting", "deleted")]
+for row in sorted(rows): print(*row)'
+}
+ssh_box() { # id command
+  ssh -o ConnectTimeout=90 -o ServerAliveInterval=30 -o LogLevel=ERROR "$1.agent37.app" "$2"
+}
+
+cmd_status() {
+  boxes | while read -r name id status; do printf '%-12s %-12s %s\n' "$name" "$id" "$status"; done
+  api GET /billing | python3 -c '
+import json, sys
+b = json.load(sys.stdin)
+print("wallet: $%.2f, awake memory limit %s GB" % (b["balance_usd"], b["memory_limit_gb"]))'
+}
+
+# Sleeps every box whose lock is free, so a run elsewhere keeps its box.
+cmd_sleep() {
+  boxes | while read -r name id status; do
+    [ "$status" = running ] || continue
+    if ssh_box "$id" 'flock -n -o /root/.box.lock true' 2>/dev/null; then
+      api POST "/instances/$id/sleep" >/dev/null && echo "box: $name asleep" >&2
+    else
+      echo "box: $name is busy with another run; left awake" >&2
+    fi
+  done
+}
+
+# Pushes this checkout as a snapshot commit; prints the folder name.
+push_snapshot() {
+  local root name index tree snapshot
+  root=$(git rev-parse --show-toplevel)
+  name=$(basename "$root" | tr -c 'A-Za-z0-9._\n-' '_')
+  index=$(mktemp -t az-box-index)
+  cp "$(git -C "$root" rev-parse --git-path index)" "$index"
+  (cd "$root" && GIT_INDEX_FILE=$index git add -A -- . ':!.claude/worktrees')
+  tree=$(cd "$root" && GIT_INDEX_FILE=$index git write-tree)
+  rm -f "$index"
+  snapshot=$(git -C "$root" commit-tree "$tree" -p HEAD -m "Build snapshot of $name")
+  git -C "$root" push -q -f "$repo_url" "$snapshot:refs/builds/$name"
+  echo "$name"
+}
+
+# The shell prelude on the box: the folder synced to the pushed snapshot, and the
+# environment the tests expect (GIT_CONFIG_GLOBAL=/dev/null: no user's git settings).
+box_prelude() { # name
+  local name=$1 dir=/root/work/$1
+  cat <<EOF
+set -euo pipefail
+. /root/.cargo/env
+export CARGO_INCREMENTAL=1 GIT_CONFIG_GLOBAL=/dev/null
+# When the disk runs low, the targets of the folders used longest ago go.
+while [ "\$(df --output=avail -k /root | tail -1)" -lt 15000000 ]; do
+  oldest=\$(ls -td /root/work/*/target 2>/dev/null | grep -v "^$dir/target\$" | tail -1)
+  [ -n "\$oldest" ] || break
+  echo "== removing \$oldest (low disk)" >&2; rm -rf "\$oldest"
+done
+mkdir -p $dir && cd $dir
+if [ ! -d .git ]; then git init -q; echo /root/repos/agentZ/.git/objects > .git/objects/info/alternates; fi
+git fetch -q $repo_url +refs/builds/$name:refs/builds/$name
+git checkout -q -f --detach refs/builds/$name
+git clean -fdq
+touch $dir
+EOF
+}
+
+# Runs a script on a box holding its lock (-o: what the script leaves running doesn't
+# inherit the lock), and says when it has to wait for another run first.
+box_locked() { # id script
+  ssh_box "$1" "flock -n -o /root/.box.lock true || echo \"box: busy with \$(pgrep -f '^flock .*box.lock' | wc -l) other run(s); waiting for them\" >&2
+    flock -o /root/.box.lock bash -c $(printf '%q' "$2")"
+}
+
+the_box() {
+  local id
+  id=$(boxes | awk 'NR==1{print $2}')
+  [ -n "$id" ] || { echo "box: no box (role az-box) in the workspace" >&2; exit 1; }
+  echo "$id"
+}
+
+cmd_run() {
+  local name id status=0
+  id=$(the_box)
+  name=$(push_snapshot)
+  box_locked "$id" "$(box_prelude "$name"; printf '%q ' "$@")" || status=$?
+  [ "${BOXES_KEEP:-}" = 1 ] || cmd_sleep
+  return $status
+}
+
+cmd_check() {
+  cmd_run sh -c 'cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input \
+      -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets \
+    && cargo test -p app -p agent_thread -p projects -p registry -p releases -p agentz_protocol \
+      -p agentz_server -p agentz_client -p child_process'
+}
+
+command=${1:-status}
+shift || true
+case "$command" in
+  status) cmd_status ;;
+  sleep) cmd_sleep ;;
+  run) cmd_run "$@" ;;
+  check) cmd_check ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
