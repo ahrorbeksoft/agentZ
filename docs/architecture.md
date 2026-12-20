@@ -457,7 +457,8 @@ for the server's designated requirement, so it survives updates as the app's doe
   `~/Applications/agentZ.app`, `~/.local/agentz.app`), in a folder the user can write,
   installs itself; a development build (`target/debug`) or a copy elsewhere checks and shows
   the release ("agentZ 0.5.1 is out. Runs from target/debug, so it doesn't update itself."),
-  nothing more. A check that fails only logs, unless it was asked for. Settings › General ›
+  nothing more, as does a bundle built here, even in `/Applications` ("This is a local build,
+  so it doesn't update itself."). A check that fails only logs, unless it was asked for. Settings › General ›
   Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2 minutes ago",
   "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
   which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's

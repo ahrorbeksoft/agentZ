@@ -35,7 +35,9 @@ pub(crate) fn installed_app() -> Result<PathBuf, String> {
         return Err(runs_from(executable.parent().unwrap_or(&executable)));
     };
     if RELEASE_TAG.is_none() {
-        return Err(runs_from(executable.parent().unwrap_or(&executable)));
+        // A bundle built here may sit where a release goes (AGENTS.md installs one after each
+        // change), so its place says nothing.
+        return Err("This is a local build, so it doesn't update itself.".into());
     }
     if !install_places().contains(&app) {
         return Err(runs_from(&app));
