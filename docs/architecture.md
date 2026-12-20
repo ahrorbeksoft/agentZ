@@ -650,6 +650,9 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and grips just inside the edges to resize by (`window_decorations::frame`). The scale
   comes from `Xft.dpi`, else `GDK_SCALE` (a desktop that scales without `Xft.dpi`), else
   RandR.
+- **Clipboard** (`gpui_linux`'s `x11/clipboard.rs` and `wayland/clipboard.rs`, upstream GPUI's
+  #715): an item with an image is offered in the image's own type (`image/png` for Copy Image)
+  on the clipboard, and its text, if any, as text; the primary selection stays text only.
 - **Keep running** (`boot_service.rs`): a systemd user unit with lingering, so the server runs
   from boot (Keep running, under Machines over SSH).
 - **Sounds** (`sound.rs`): the desktop's player, `pw-play` else `paplay`, on a copy of the sound

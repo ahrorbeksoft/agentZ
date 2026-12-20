@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+use crate::linux::platform::{PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_timeout};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
@@ -174,9 +174,38 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    /// The mime types to offer for `item`: its image's, then text.
+    pub fn mime_types(item: &ClipboardItem) -> Vec<String> {
+        let mut types = Vec::new();
+        if let Some(image) = clipboard_image(item) {
+            types.push(image.format.mime_type().to_string());
+        }
+        if item.text().is_some() {
+            types.extend(TEXT_MIME_TYPES.map(str::to_owned));
+        }
+        types
+    }
+
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        let Some(contents) = self.contents.as_ref() else {
+            return;
+        };
+        if let Some(bytes) = Self::bytes_for(contents, &mime_type) {
+            self.send_bytes(fd, bytes);
+        }
+    }
+
+    /// What `send` writes for a mime type: the image's bytes in its own type, text in a text
+    /// type, nothing for another.
+    fn bytes_for(item: &ClipboardItem, mime_type: &str) -> Option<Vec<u8>> {
+        if let Some(image) = clipboard_image(item)
+            && image.format.mime_type() == mime_type
+        {
+            Some(image.bytes.clone())
+        } else if TEXT_MIME_TYPES.contains(&mime_type) {
+            item.text().map(String::into_bytes)
+        } else {
+            None
         }
     }
 
@@ -253,5 +282,43 @@ impl Clipboard {
                 },
             )
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_offered_in_its_own_format_and_text_as_text() {
+        let png = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
+        let image = ClipboardItem::new_image(&png);
+        assert_eq!(Clipboard::mime_types(&image), ["image/png"]);
+        assert_eq!(
+            Clipboard::bytes_for(&image, "image/png"),
+            Some(vec![1, 2, 3])
+        );
+        assert_eq!(Clipboard::bytes_for(&image, "text/plain"), None);
+
+        let text = ClipboardItem::new_string("hello".into());
+        assert_eq!(Clipboard::mime_types(&text), TEXT_MIME_TYPES);
+        assert_eq!(Clipboard::bytes_for(&text, "image/png"), None);
+
+        let mixed = ClipboardItem {
+            entries: vec![png.into(), "hello".to_owned().into()],
+        };
+        let mut offered = vec!["image/png"];
+        offered.extend(TEXT_MIME_TYPES);
+        assert_eq!(Clipboard::mime_types(&mixed), offered);
+        for mime_type in TEXT_MIME_TYPES {
+            assert_eq!(
+                Clipboard::bytes_for(&mixed, mime_type),
+                Some(b"hello".to_vec())
+            );
+        }
+        assert_eq!(
+            Clipboard::bytes_for(&mixed, "image/png"),
+            Some(vec![1, 2, 3])
+        );
     }
 }

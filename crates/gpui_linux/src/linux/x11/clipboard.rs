@@ -19,7 +19,6 @@
 // https://freedesktop.org/wiki/ClipboardManager/
 
 use std::{
-    borrow::Cow,
     cell::RefCell,
     collections::hash_map::Entry,
     sync::{
@@ -47,6 +46,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
+use crate::linux::platform::clipboard_image;
 use gpui::{ClipboardItem, Image, ImageFormat, hash};
 use gpui_util::collections::FxHashMap;
 use strum::IntoEnumIterator;
@@ -982,19 +982,6 @@ impl Clipboard {
         Ok(Self { inner: ctx })
     }
 
-    pub(crate) fn set_text(
-        &self,
-        message: Cow<'_, str>,
-        selection: ClipboardKind,
-        wait: WaitConfig,
-    ) -> Result<()> {
-        let data = vec![ClipboardData {
-            bytes: message.into_owned().into_bytes(),
-            format: self.inner.atoms.UTF8_STRING,
-        }];
-        self.inner.write(data, selection, wait)
-    }
-
     fn image_format_atom(&self, format: ImageFormat) -> Atom {
         match format {
             ImageFormat::Png => self.inner.atoms.PNG__MIME,
@@ -1009,18 +996,31 @@ impl Clipboard {
         }
     }
 
-    #[allow(unused)]
-    pub(crate) fn set_image(
+    /// Offers an image in its own format, on the clipboard only (as upstream GPUI does, the
+    /// primary selection stays text), and the item's text as `UTF8_STRING`.
+    pub(crate) fn set(
         &self,
-        image: Image,
+        item: &ClipboardItem,
         selection: ClipboardKind,
         wait: WaitConfig,
     ) -> Result<()> {
-        let format = self.image_format_atom(image.format);
-        let data = vec![ClipboardData {
-            bytes: image.bytes,
-            format: self.inner.atoms.PNG__MIME,
-        }];
+        let mut data = Vec::new();
+        if let ClipboardKind::Clipboard = selection
+            && let Some(image) = clipboard_image(item)
+        {
+            data.push(ClipboardData {
+                bytes: image.bytes.clone(),
+                format: self.image_format_atom(image.format),
+            });
+        }
+        let text = item.text();
+        // An item with neither still takes the selection, as writing empty text did.
+        if text.is_some() || data.is_empty() {
+            data.push(ClipboardData {
+                bytes: text.unwrap_or_default().into_bytes(),
+                format: self.inner.atoms.UTF8_STRING,
+            });
+        }
         self.inner.write(data, selection, wait)
     }
 
@@ -1283,6 +1283,93 @@ impl Error {
     pub(crate) fn unknown<M: Into<String>>(message: M) -> Self {
         Error::Unknown {
             description: message.into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another client's read of the clipboard, not our own cached copy.
+    fn paste(target: &str) -> Vec<u8> {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the test thread has nothing else to do while xclip runs"
+        )]
+        let output = std::process::Command::new("xclip")
+            .args(["-selection", "clipboard", "-out", "-target", target])
+            .output()
+            .expect("run xclip");
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    }
+
+    fn targets() -> Vec<String> {
+        String::from_utf8_lossy(&paste("TARGETS"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs an X server in DISPLAY (Xvfb) and xclip"]
+    fn an_image_is_offered_in_its_own_format_and_text_as_text() {
+        let display = std::env::var("DISPLAY").expect("DISPLAY names an X server");
+        let clipboard = Clipboard::new(&display).expect("connect the clipboard");
+        let png = Image::from_bytes(ImageFormat::Png, vec![0x89, b'P', b'N', b'G', 1, 2, 3]);
+        let jpeg = Image::from_bytes(ImageFormat::Jpeg, vec![0xff, 0xd8, 4, 5]);
+        let text = "héllo\n世界";
+        let mixed = ClipboardItem {
+            entries: vec![png.clone().into(), text.to_owned().into()],
+        };
+
+        for (item, offered, missing) in [
+            (
+                ClipboardItem::new_string(text.into()),
+                &[("UTF8_STRING", text.as_bytes())][..],
+                &["image/png"][..],
+            ),
+            (
+                ClipboardItem::new_image(&png),
+                &[("image/png", png.bytes.as_slice())],
+                &["UTF8_STRING"],
+            ),
+            (
+                ClipboardItem::new_image(&jpeg),
+                &[("image/jpeg", jpeg.bytes.as_slice())],
+                &["image/png"],
+            ),
+            (
+                mixed,
+                &[
+                    ("image/png", png.bytes.as_slice()),
+                    ("UTF8_STRING", text.as_bytes()),
+                ],
+                &[],
+            ),
+        ] {
+            clipboard
+                .set(&item, ClipboardKind::Clipboard, WaitConfig::None)
+                .expect("write the clipboard");
+            let targets = targets();
+            for (target, bytes) in offered {
+                assert!(
+                    targets.iter().any(|t| t == target),
+                    "{target} in {targets:?}"
+                );
+                assert_eq!(paste(target), *bytes, "{target}");
+            }
+            for target in missing {
+                assert!(
+                    !targets.iter().any(|t| t == target),
+                    "{target} in {targets:?}"
+                );
+            }
         }
     }
 }
