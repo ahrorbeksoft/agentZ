@@ -3483,7 +3483,11 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   post-turn reads ask `quota/status` and apply pushed `quota/status_update` snapshots onto the
   account's windows while preserving the login identity the usage reader found, falling back to
   the reader when no session runs or the snapshot is empty (Antigravity keeps
-  `no_usage_polling`). With a window used up, the thread waits until its reset
+  `no_usage_polling`). Every thread's agent pushes the limits as it last saw them, with no
+  time of reading, so an idle one sends older, lower numbers: a snapshot never lowers a window
+  that hasn't reset (the same window within 10 minutes of its reset takes the larger use, a
+  later reset a new window), and keeps the windows it leaves out until they reset
+  (`accounts/quota.rs` `merge_windows`); the reader's reads still replace them. With a window used up, the thread waits until its reset
   (`Thread::continues_at`, kept in `state.json`). A read already under way when the turn
   ended is followed by another. The notice's button sets the same wait for one thread, from
   the account's last read. At that time the server queues "Continue." in the thread, which

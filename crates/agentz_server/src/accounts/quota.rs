@@ -5,8 +5,13 @@
 //! names a model's week). A pool of money (Claude's extra usage, Codex's credits) is the
 //! account's extra usage. The snapshot leaves what the reader found of the login (email,
 //! plan, limit resets) as it was.
+//!
+//! Every thread runs its own agent, and each pushes the limits as it last saw them, which for
+//! one that's been idle a while is minutes old; ACP's snapshot says nothing of when it was
+//! read. So a snapshot never lowers a window that hasn't reset: within one window, usage only
+//! grows (`merge_window`).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::parse_quota_time;
@@ -17,8 +22,16 @@ use super::claude::format_money;
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 
-/// Replaces the status's limits with the agent's snapshot. An empty one says nothing.
+/// Two resets this close are the same window's, as the vendor and the agent round them.
+const SAME_RESET: Duration = Duration::from_secs(10 * 60);
+
+/// Replaces the status's limits with the agent's snapshot, never lowering a window that hasn't
+/// reset since. An empty one says nothing.
 pub fn apply_quota(status: &mut AccountStatus, pools: &[acp::QuotaPool]) {
+    apply_quota_at(status, pools, SystemTime::now());
+}
+
+fn apply_quota_at(status: &mut AccountStatus, pools: &[acp::QuotaPool], now: SystemTime) {
     if pools.is_empty() {
         return;
     }
@@ -40,11 +53,72 @@ pub fn apply_quota(status: &mut AccountStatus, pools: &[acp::QuotaPool]) {
             windows.extend(pool_windows);
         }
     }
-    status.windows = windows;
+    status.windows = merge_windows(&status.windows, windows, now);
     status.pool = None;
     status.other_pools.clear();
     if extra_usage.is_some() {
         status.extra_usage = extra_usage;
+    }
+}
+
+/// The snapshot's windows over those already known: each of the snapshot's merged with the
+/// known one of its name, then the known ones it left out that haven't reset (an agent that
+/// hasn't seen a window yet doesn't report it).
+fn merge_windows(
+    known: &[LimitWindow],
+    snapshot: Vec<LimitWindow>,
+    now: SystemTime,
+) -> Vec<LimitWindow> {
+    let current = |window: &&LimitWindow| window.resets_at.is_some_and(|resets_at| resets_at > now);
+    let mut windows: Vec<LimitWindow> = snapshot
+        .into_iter()
+        .map(|window| {
+            match known
+                .iter()
+                .filter(current)
+                .find(|known| known.label == window.label)
+            {
+                Some(known) => merge_window(known, window),
+                None => window,
+            }
+        })
+        .collect();
+    for known in known.iter().filter(current) {
+        if !windows.iter().any(|window| window.label == known.label) {
+            windows.push(known.clone());
+        }
+    }
+    windows
+}
+
+/// A window the snapshot reports, given the one already known, which hasn't reset: the later
+/// window when their resets differ (the earlier one has ended), else the larger use, as an
+/// agent idle since sends what it saw before others' turns.
+fn merge_window(known: &LimitWindow, reported: LimitWindow) -> LimitWindow {
+    let Some(reported_reset) = reported.resets_at else {
+        return LimitWindow {
+            used_percent: reported.used_percent.max(known.used_percent),
+            ..known.clone()
+        };
+    };
+    let Some(known_reset) = known.resets_at else {
+        return reported;
+    };
+    let gap = reported_reset
+        .duration_since(known_reset)
+        .or_else(|_| known_reset.duration_since(reported_reset))
+        .unwrap_or_default();
+    if gap > SAME_RESET {
+        return if reported_reset > known_reset {
+            reported
+        } else {
+            known.clone()
+        };
+    }
+    LimitWindow {
+        used_percent: reported.used_percent.max(known.used_percent),
+        length: reported.length.or(known.length),
+        ..reported
     }
 }
 
@@ -261,6 +335,106 @@ mod tests {
         let before = status.clone();
         apply_quota(&mut status, &[]);
         assert_eq!(status, before);
+    }
+
+    fn window(label: &str, used_percent: f64, resets_at: Option<SystemTime>) -> LimitWindow {
+        LimitWindow {
+            label: label.into(),
+            used_percent,
+            resets_at,
+            length: None,
+        }
+    }
+
+    fn session_pools(used_percent: f64, resets_at: &str) -> Vec<acp::QuotaPool> {
+        pools(serde_json::json!([
+            {"poolId": "plan", "meters": [{"meterId": "five_hour", "usedPercent": used_percent,
+                                           "window": "PT5H", "resetsAt": resets_at}]},
+        ]))
+    }
+
+    fn used(status: &AccountStatus) -> Vec<(&str, f64)> {
+        status
+            .windows
+            .iter()
+            .map(|window| (window.label.as_str(), window.used_percent))
+            .collect()
+    }
+
+    /// Several threads' agents push what each last saw: one idle since sends an older,
+    /// lower number, which must not take the window back.
+    #[test]
+    fn an_older_snapshot_never_lowers_a_window() {
+        let now = parse_quota_time("2026-12-17T12:00:00Z").expect("a time");
+        let resets_at = "2026-12-17T15:00:00Z";
+        let mut status = AccountStatus::default();
+        apply_quota_at(&mut status, &session_pools(80., resets_at), now);
+        apply_quota_at(&mut status, &session_pools(60., resets_at), now);
+        assert_eq!(used(&status), [("Session", 80.)]);
+        // The vendor rounds its reset a little differently from the agent's events.
+        apply_quota_at(
+            &mut status,
+            &session_pools(70., "2026-12-17T15:00:30Z"),
+            now,
+        );
+        assert_eq!(used(&status), [("Session", 80.)]);
+        apply_quota_at(&mut status, &session_pools(85., resets_at), now);
+        assert_eq!(used(&status), [("Session", 85.)]);
+    }
+
+    #[test]
+    fn a_new_window_starts_from_its_own_use() {
+        let now = parse_quota_time("2026-12-17T16:00:00Z").expect("a time");
+        let mut status = AccountStatus {
+            windows: vec![window(
+                "Session",
+                90.,
+                parse_quota_time("2026-12-17T15:00:00Z"),
+            )],
+            ..AccountStatus::default()
+        };
+        apply_quota_at(&mut status, &session_pools(5., "2026-12-17T20:00:00Z"), now);
+        assert_eq!(used(&status), [("Session", 5.)]);
+
+        // An agent that still has the ended window's reset doesn't bring it back.
+        let earlier = parse_quota_time("2026-12-17T12:00:00Z").expect("a time");
+        let mut status = AccountStatus {
+            windows: vec![window(
+                "Session",
+                5.,
+                parse_quota_time("2026-12-17T20:00:00Z"),
+            )],
+            ..AccountStatus::default()
+        };
+        apply_quota_at(
+            &mut status,
+            &session_pools(90., "2026-12-17T15:00:00Z"),
+            earlier,
+        );
+        assert_eq!(used(&status), [("Session", 5.)]);
+    }
+
+    #[test]
+    fn a_window_a_snapshot_leaves_out_stays_until_it_resets() {
+        let now = parse_quota_time("2026-12-17T12:00:00Z").expect("a time");
+        let mut status = AccountStatus {
+            windows: vec![
+                window("Session", 10., parse_quota_time("2026-12-17T15:00:00Z")),
+                window("Weekly", 40., parse_quota_time("2026-12-20T09:00:00Z")),
+                window(
+                    "Weekly · Opus",
+                    7.,
+                    parse_quota_time("2026-12-17T11:00:00Z"),
+                ),
+            ],
+            ..AccountStatus::default()
+        };
+        apply_quota_at(
+            &mut status,
+            &session_pools(12., "2026-12-17T15:00:00Z"),
+            now,
+        );
+        assert_eq!(used(&status), [("Session", 12.), ("Weekly", 40.)]);
     }
 
     #[test]
