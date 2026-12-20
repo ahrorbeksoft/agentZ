@@ -159,9 +159,10 @@ pub(super) fn description() -> AgentDescription {
     }
 }
 
-/// Prepares a registry Antigravity command for the account in `home`. With `agy` installed, it
-/// runs `agy acp --disable-telemetry --gemini-dir <home>/.gemini`, keeping its login in the
-/// account's `.gemini/antigravity-cli` without overriding `HOME` for tools the agent runs.
+/// Prepares a registry Antigravity command for the account in `home`. With the CLI (the
+/// registry's own, else `agy`, [`Cli::find`]), it runs `<cli> acp --disable-telemetry
+/// --gemini-dir <home>/.gemini`, keeping its login in the account's `.gemini/antigravity-cli`
+/// without overriding `HOME` for tools the agent runs.
 /// Either way it believes it runs over SSH ([`SSH_VARIABLE`]), and runs without the variables
 /// t3code takes from it.
 pub fn prepare(command: &mut AgentCommand, home: &Path) {
@@ -354,8 +355,17 @@ struct Cli {
 }
 
 impl Cli {
-    /// `agy` on the account's `PATH`, or where its installer or Homebrew puts it.
+    /// The registry's own copy when the agent's command is the CLI (`antigravity acp`, as the
+    /// registry ships it now), which agentZ installs and updates with the registry: run in
+    /// its place, the user's `agy` kept an older version running and hid every update.
+    /// Else (the registry's older `agy_acp_server`, without `usage` or `--gemini-dir`) `agy`
+    /// on the account's `PATH`, or where its installer or Homebrew puts it.
     fn find(agent: &AgentCommand) -> Self {
+        if agent.args.first().is_some_and(|arg| arg == "acp") && agent.path.is_file() {
+            return Cli {
+                program: Some(agent.path.clone()),
+            };
+        }
         let path = account_variable(agent, "PATH").unwrap_or_default();
         let program = std::env::split_paths(&path)
             .chain(

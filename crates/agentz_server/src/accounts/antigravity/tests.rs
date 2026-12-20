@@ -585,3 +585,34 @@ fn runs_cli_acp_believing_it_runs_over_ssh() {
         Some("10.0.0.1 52000 10.0.0.2 22")
     );
 }
+
+/// The registry ships the CLI itself now: agentZ runs the copy it installs and updates, not an
+/// older `agy` the user has.
+#[test]
+fn runs_the_registrys_cli_over_the_users_agy() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let registry_cli = folder.path().join("antigravity");
+    std::fs::write(&registry_cli, "").expect("a stand-in CLI");
+    let registry = AgentCommand {
+        path: registry_cli.clone(),
+        args: vec!["acp".into(), "--process-per-session".into()],
+        env: Default::default(),
+        env_remove: Vec::new(),
+    };
+    assert_eq!(Cli::find(&registry).program, Some(registry_cli.clone()));
+
+    let home = Path::new("/data/accounts/antigravity-acp/2");
+    let mut prepared = registry.clone();
+    prepare(&mut prepared, home);
+    assert_eq!(prepared.path, registry_cli);
+    assert_eq!(prepared.args[..2], ["acp", "--disable-telemetry"]);
+
+    // The older ACP server isn't the CLI: `agy` stands in for it, wherever it is.
+    let older = AgentCommand {
+        path: folder.path().join("agy_acp_server.par"),
+        args: vec!["--uid=".into()],
+        ..registry
+    };
+    std::fs::write(&older.path, "").expect("a stand-in server");
+    assert_ne!(Cli::find(&older).program, Some(older.path.clone()));
+}

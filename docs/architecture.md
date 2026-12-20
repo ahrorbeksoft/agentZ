@@ -3856,13 +3856,16 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set") and, for the
   registry's older `agy_acp_server`, `AGY_ACP_FORCE_FILE_STORAGE` (which `agy` 1.5 doesn't
   know), so logins stay in files there rather than in a keychain entry every home would share,
-  the user's own login included, which any other `agy` sign-in replaces. When `agy` is
-  installed (on the account's `PATH`, or in `~/.local/bin`, `/opt/homebrew/bin` or
-  `/usr/local/bin`), `Server::agent_command` runs `antigravity-acp` through `agy acp
-  --disable-telemetry --gemini-dir <home>/.gemini` (`antigravity::prepare`), which keeps its
-  login in `.gemini/antigravity-cli` without overriding `HOME` for tools the agent runs;
-  without `agy`, it falls back to the registry's `agy_acp_server` (which writes
-  `.gemini/antigravity-acp/acp_token.json`). Either way, as in t3code
+  the user's own login included, which any other `agy` sign-in replaces. The registry now
+  ships the Antigravity CLI itself (`antigravity acp`), and `Server::agent_command` runs that
+  copy, which agentZ installs and updates (One Update), as `antigravity acp
+  --disable-telemetry --gemini-dir <home>/.gemini` (`antigravity::prepare`, `Cli::find`),
+  which keeps its login in `.gemini/antigravity-cli` without overriding `HOME` for tools the
+  agent runs; its usage reader runs the same copy. Running the user's `agy` in its place, as
+  before, kept an older version running than the one installed, with no update shown. Only
+  for the registry's older `agy_acp_server` does `agy` stand in (on the account's `PATH`, or
+  in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`); without it, that server runs
+  (and writes `.gemini/antigravity-acp/acp_token.json`). Either way, as in t3code
   (`antigravityAuthSupport.ts`), it runs believing it runs over SSH: `SSH_CONNECTION` is
   `127.0.0.1 0 127.0.0.1 0` unless the server has a real one (and a server that inherits that
   value, started from one of its threads, doesn't take itself for an SSH machine). So it keeps
