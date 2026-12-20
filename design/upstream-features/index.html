@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features from the references (Dec 21) · Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../dictation-2/mock-dictation-2.css">
+<link rel="stylesheet" href="mock-upstream.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="upstream-features" data-title="Features from the references (Dec 21)" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>Features the references added lately (t3code, Dictator and OpenUsage, at their latest on December 21, 2026), each as its own decision. Every topic ends with <b>Don’t build</b>, which keeps today’s behavior, so you can skip any of them.</p>
+<p>Each option says where it comes from: the upstream commit it follows, or <b>new</b>. <b>Today</b> on each topic says what agentZ does now; its pictures are recreated from agentZ’s code in HTML at the app’s sizes (no running app was captured), and the three behavior topics (worktree checkouts, branch names’ agent side, switching after a compaction) have no screen.</p>
+<p>Left out because agentZ already has it: <b>sharing the right panel’s width across threads</b> (t3code 259b0c0f7). Settings › Appearance › Panel widths already keeps the thread panel’s and the tabbed panel’s widths per thread (the default) or one for every thread (<code>panel_layouts.rs</code>, <code>design/panels</code>).</p>
+<p>No component topics: every mock uses today’s components (thread cards, the composer, Settings rows, account cards), which aren’t up for change here.</p>`;
+window.ROUND_SOURCES = 'Options name the reference commit they follow (<b>t3code</b>, <b>Dictator</b>, <b>OpenUsage</b>) or <b>new</b>.';
+</script>
+<script src="../dictation-2/mock-dictation-2.js"></script>
+<script src="mock-upstream.js"></script>
+<script src="topics-sidebar.js"></script>
+<script src="topics-thread.js"></script>
+<script src="topics-settings.js"></script>
+<script src="topics-behavior.js"></script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

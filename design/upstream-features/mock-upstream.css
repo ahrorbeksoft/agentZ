@@ -1,0 +1,95 @@
+/* Features from the references (Dec 21): pieces over board/mock.css and dictation-2's mock CSS. */
+.m .uf-tag { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 4px; background: var(--hov); font-size: 11px; white-space: nowrap; flex: none; }
+.m .uf-key { display: inline-flex; align-items: center; height: 18px; min-width: 18px; justify-content: center; padding: 0 5px; border-radius: 4px; border: 1px solid var(--b); background: var(--ed); color: var(--mu); font-size: 11px; white-space: nowrap; flex: none; }
+.m .uf-note { position: absolute; z-index: 40; font: 11px/1.3 -apple-system, "IBM Plex Sans", sans-serif; color: #1b1f26; background: #f5d76e; padding: 3px 7px; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.4); white-space: normal; }
+.m .uf-caption { color: var(--mu); font-size: 12px; line-height: 17px; }
+.m .uf-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(116,173,232,.3); border-top-color: var(--ac); display: inline-block; flex: none; }
+.m .uf-spin.muted { border-color: rgba(169,175,188,.25); border-top-color: var(--mu); }
+.m .uf-abs { position: absolute; z-index: 30; }
+
+/* Sidebar */
+.m .uf-side { height: 100%; display: flex; flex-direction: column; background: var(--panel); position: relative; }
+.m .uf-sb-head { height: 36px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--b); color: var(--ph); }
+.m .uf-sb-head .grow { color: var(--t); }
+.m .uf-sb-head .grow.ph { color: var(--ph); }
+.m .uf-sb-head.focus { box-shadow: inset 0 0 0 1px rgba(71,103,158,.7); background: var(--hov); }
+.m .uf-side-list { flex: 1; min-height: 0; overflow: hidden; padding: 4px 0; display: flex; flex-direction: column; gap: 2px; }
+.m .uf-card { margin: 0 6px; padding: 7px 10px; border-radius: 7px; flex: none; }
+.m .uf-card.on { background: var(--sel); }
+.m .uf-side-label { padding: 8px 14px 4px; font-size: 11px; color: var(--ph); }
+.m .uf-recent { margin: 0 6px; height: 30px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px; font-size: 13px; flex: none; }
+.m .uf-recent.hl { background: var(--hov); }
+.m .uf-recent svg { color: var(--ph); }
+.m .uf-empty { margin: 24px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--mu); font-size: 12.5px; }
+
+/* Window */
+.m .uf-window { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--ed); position: relative; }
+.m .uf-titlebar { height: 34px; flex: none; background: var(--title); border-bottom: 1px solid var(--b); display: flex; align-items: center; padding: 0 8px 0 12px; gap: 10px; }
+.m .uf-picker { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: 5px; font-size: 13px; }
+.m .uf-picker.open { background: var(--hov); }
+.m .uf-window-body { flex: 1; min-height: 0; display: flex; }
+.m .uf-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.m .uf-pop { position: absolute; z-index: 30; background: var(--panel); border: 1px solid var(--b); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.45); font-size: 13px; overflow: hidden; }
+.m .uf-pop-row { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; margin: 0 4px; border-radius: 5px; white-space: nowrap; }
+.m .uf-pop-row.hl { background: var(--hov); }
+.m .uf-pop-label { padding: 8px 14px 4px; font-size: 11px; color: var(--ph); }
+.m .uf-check { width: 14px; height: 14px; border-radius: 3px; flex: none; display: inline-grid; place-items: center; border: 1px solid var(--b); }
+.m .uf-check.on { background: var(--ac); border-color: var(--ac); color: #1b1f26; }
+.m .uf-check.mixed { background: var(--ac); border-color: var(--ac); }
+.m .uf-check.mixed:after { content: ''; width: 7px; height: 2px; background: #1b1f26; border-radius: 1px; }
+
+/* Thread */
+.m .uf-head { height: 36px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--b); background: var(--panel); }
+.m .uf-conv { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.m .uf-col { width: 100%; max-width: 660px; padding: 0 26px 6px; font-size: 13px; line-height: 21px; }
+.m .uf-user { display: flex; justify-content: flex-end; padding: 10px 0 6px; }
+.m .uf-user > div { max-width: 80%; padding: 7px 11px; border-radius: 12px; background: #3d424c; line-height: 20px; }
+.m .uf-agent { padding: 4px 0; }
+.m .uf-reply-foot { gap: 10px; color: var(--ph); padding: 4px 0 8px; }
+.m .uf-reply-foot .hov { background: var(--hov); color: var(--t); }
+.m .uf-slash { position: absolute; z-index: 30; left: 16px; bottom: calc(100% - 4px); background: var(--panel); border: 1px solid var(--b); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.45); padding: 4px; }
+.m .uf-slash-row { height: 30px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 6px; }
+.m .uf-slash-row.hl { background: var(--hov); }
+.m .uf-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--b); background: rgba(255,255,255,.03); font-size: 12px; vertical-align: 1px; white-space: nowrap; }
+.m .uf-chip.warn { border-color: rgba(222,193,132,.45); }
+.m .uf-chip svg { color: var(--warn); }
+.m .uf-toast { position: absolute; z-index: 30; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--b); background: var(--panel); box-shadow: 0 10px 28px rgba(0,0,0,.42); font-size: 13px; white-space: nowrap; }
+
+/* Dialog */
+.m .uf-dialog { background: var(--panel); border: 1px solid var(--b); border-radius: 10px; box-shadow: 0 18px 48px rgba(0,0,0,.5); overflow: hidden; }
+.m .uf-dialog-head { height: 42px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid var(--b); font-size: 14px; }
+.m .uf-dialog-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.m .uf-dialog-foot { padding: 10px 14px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--b); }
+.m .uf-input { height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid var(--b); border-radius: 6px; background: var(--ed); font-size: 13px; }
+.m .uf-input.focus { border-color: var(--bf); box-shadow: 0 0 0 1px var(--bf); }
+.m .uf-input .ph { color: var(--ph); }
+
+/* Thread panel */
+.m .uf-panel { height: 100%; background: var(--panel); padding: 6px 0; display: flex; flex-direction: column; overflow: hidden; }
+.m .uf-pheading { padding: 8px 14px 4px; font-size: 12px; color: var(--mu); font-weight: 500; }
+.m .uf-prow { height: 30px; margin: 0 4px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px; flex: none; }
+.m .uf-prow.open { background: var(--hov); }
+.m .uf-commit { margin: 0 4px 4px; padding: 6px; border-radius: 6px; background: rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 6px; }
+.m .uf-commit-input { padding: 4px 6px; border: 1px solid var(--b); border-radius: 4px; background: var(--ed); min-height: 44px; }
+.m .uf-btn { height: 22px; padding: 0 8px; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; flex: none; }
+.m .uf-btn.subtle { color: var(--t); }
+.m .uf-btn.filled { background: var(--sel); color: var(--t); }
+.m .uf-btn.danger { color: var(--del); }
+.m .uf-btn.dis { opacity: .45; }
+
+/* Background work */
+.m .uf-work-line { display: flex; align-items: baseline; gap: 8px; padding: 6px 0 2px; color: var(--t); font-size: 13px; }
+.m .uf-work-line svg { align-self: center; }
+.m .uf-link { color: var(--mu); font-size: 12px; flex: none; white-space: nowrap; }
+.m .uf-link.on { color: var(--t); }
+.m .uf-task { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; font-size: 13px; position: relative; }
+.m .uf-task .uf-spin { margin-top: 4px; }
+.m .uf-task .uf-link { margin-top: 2px; }
+.m .uf-branch { width: 12px; flex: none; color: var(--b); font-family: "IBM Plex Mono", monospace; font-size: 12px; line-height: 18px; }
+.m .uf-out { margin-top: 4px; padding: 5px 8px; border-radius: 5px; background: var(--term); font: 11.5px/16px "IBM Plex Mono", monospace; color: #aeb3bd; white-space: pre; overflow: hidden; }
+
+/* Diagrams */
+.m .uf-turn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--b); background: var(--panel); font-size: 12px; white-space: nowrap; flex: none; }
+.m .uf-turn.compact { border-style: dashed; color: var(--warn); }
+.m .uf-turn.dim { opacity: .4; }
+.m .uf-turn.new { border-color: var(--bf); }

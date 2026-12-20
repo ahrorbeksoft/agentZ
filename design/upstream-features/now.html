@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Draws one topic's Today (NOW in the topics files) at real size, for img/now-<topic>.png. -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../dictation-2/mock-dictation-2.css">
+<link rel="stylesheet" href="mock-upstream.css">
+<style>html, body { margin: 0; background: #282c33; }</style>
+</head>
+<body>
+<script src="../board/mock.js"></script>
+<script>const TOPICS = [];</script>
+<script src="../dictation-2/mock-dictation-2.js"></script>
+<script src="mock-upstream.js"></script>
+<script src="topics-sidebar.js"></script>
+<script src="topics-thread.js"></script>
+<script src="topics-settings.js"></script>
+<script src="topics-behavior.js"></script>
+<script>
+// #<topic> draws its Today; #<topic>/<key> one of its options, to check a mock at full size.
+const [id, key] = decodeURIComponent(location.hash.slice(1)).split('/');
+const html = key ? TOPICS.find((topic) => topic.id === id).options.find((option) => option.key === key).mock({}) : NOW[id]();
+document.body.insertAdjacentHTML('beforeend', html);
+</script>
+</body>
+</html>
