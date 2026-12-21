@@ -118,6 +118,7 @@ pub(crate) struct SyncedPreferences {
     pub play_sound_when_input_needed: PlaySound,
     pub sound_volume: f32,
     pub notify_when_unfocused: bool,
+    pub notify_only_when_needed: bool,
     pub reduce_motion: bool,
     pub thread_panel_order: Vec<String>,
     pub thread_panel_items: BTreeMap<String, bool>,
@@ -159,6 +160,7 @@ impl SyncedPreferences {
             play_sound_when_input_needed: settings.play_sound_when_input_needed,
             sound_volume: settings.sound_volume,
             notify_when_unfocused: settings.notify_when_unfocused,
+            notify_only_when_needed: settings.notify_only_when_needed,
             reduce_motion: settings.reduce_motion,
             thread_panel_order: settings.thread_panel_order.clone(),
             thread_panel_items: settings.thread_panel_items.clone(),
@@ -192,6 +194,7 @@ impl SyncedPreferences {
         settings.play_sound_when_input_needed = self.play_sound_when_input_needed;
         settings.sound_volume = self.sound_volume;
         settings.notify_when_unfocused = self.notify_when_unfocused;
+        settings.notify_only_when_needed = self.notify_only_when_needed;
         settings.reduce_motion = self.reduce_motion;
         settings.thread_panel_order = self.thread_panel_order.clone();
         settings.thread_panel_items = self.thread_panel_items.clone();

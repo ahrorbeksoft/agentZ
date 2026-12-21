@@ -4503,12 +4503,19 @@ Designed in `design/sounds/` and `design/notifications/`.
   sound once, as macOS's Sound settings do. A Volume row heads the section, as macOS's Alert
   volume: a slider (`slider.rs`, which `ui` lacks) from silent to full, applied to both sounds
   on top of the system's volume (`sound_volume`, full by default), and letting go of it saves
-  the level and plays the finished sound at it. Subthreads make no sound and no
+  the level and plays the finished sound at it. Only when a thread needs you, a switch under
+  System notifications (`notify_only_when_needed`, off by default; t3code 13df8580d's
+  switch, which quiets its sounds too; `design/upstream-features`, topic 1 A), keeps finished
+  turns quiet: no finished sound, no soft tap for background work and no Finished
+  notification, while approvals and questions still sound and notify (`sound::play_for_status`,
+  `attention::should_notify`, threads and Workspaces panes alike). While it's on, the Sound
+  when finished row dims and its dropdown is off. Subthreads make no sound and no
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
 - **Notifications** (`Shell::notify_attention`): "Waiting for tool confirmation", "Waiting for
   your input" or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
-  Notifications › System notifications turns them off). macOS only shows them for an app bundle
+  Notifications › System notifications turns them off, or Finished alone with Only when a
+  thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
 - **Agents in Workspaces panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
   herdr's pane notifications): an agent CLI going idle after working plays the finished sound,

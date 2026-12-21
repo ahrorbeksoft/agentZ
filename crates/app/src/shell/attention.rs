@@ -58,7 +58,7 @@ impl Shell {
         );
         // Its turn is over but not its work: the soft sound says so, and the notification
         // waits for its end.
-        if status == ThreadStatus::Waiting || !should_notify(window, cx) {
+        if status == ThreadStatus::Waiting || !should_notify(status, window, cx) {
             return;
         }
         let machines = self.machines.read(cx);
@@ -110,7 +110,7 @@ impl Shell {
             && self.view == MainView::Workspaces
             && self.spaces_view.read(cx).shows_pane(key, cx);
         sound::play_for_status(status, is_visible, window.is_window_active(), cx);
-        if !should_notify(window, cx) {
+        if !should_notify(status, window, cx) {
             return;
         }
         let machines = self.machines.read(cx);
@@ -176,13 +176,17 @@ pub(super) fn render_waiting_badge(count: usize, status: ThreadStatus, cx: &App)
 }
 
 /// Whether an agent's news gets a macOS notification: only while another app is in front, so
-/// the sidebar and the sound tell the user otherwise.
-fn should_notify(window: &Window, cx: &App) -> bool {
+/// the sidebar and the sound tell the user otherwise, and only for one that needs the user
+/// while Only when a thread needs you is on.
+fn should_notify(status: ThreadStatus, window: &Window, cx: &App) -> bool {
+    let settings = AppSettingsStore::global(cx).read(cx).settings();
+    let needs_user = matches!(
+        status,
+        ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
+    );
     !window.is_window_active()
-        && AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .notify_when_unfocused
+        && settings.notify_when_unfocused
+        && (needs_user || !settings.notify_only_when_needed)
 }
 
 pub(super) fn notification_tag(thread: ThreadKey) -> SharedString {
