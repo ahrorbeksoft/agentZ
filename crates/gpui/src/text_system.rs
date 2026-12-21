@@ -230,6 +230,12 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+/// How many glyphs' raster bounds [`TextSystem`] keeps. Each entry is about a hundred bytes,
+/// so this caps the cache near 6 MiB while holding several thousand glyphs across sizes,
+/// scale factors and CJK sets; without a cap, font-size animations, zooming and display scale
+/// changes grow it for as long as the process runs.
+const MAX_RASTER_BOUNDS: usize = 1 << 16;
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -304,6 +310,8 @@ impl TextSystem {
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)?;
         self.font_ids_by_font.write().clear();
+        // Entries keyed by fonts the new ones replace would otherwise stay for good.
+        self.raster_bounds.write().clear();
         self.missing_glyph_reporter.reset();
         self.font_generation.fetch_add(1, Ordering::Release);
         Ok(())
@@ -545,6 +553,11 @@ impl TextSystem {
         } else {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
+            // Each entry is a pure function of its key, so glyphs still in use are simply
+            // measured again.
+            if raster_bounds.len() >= MAX_RASTER_BOUNDS {
+                raster_bounds.clear();
+            }
             raster_bounds.insert(params.clone(), bounds);
             Ok(bounds)
         }
@@ -1562,6 +1575,9 @@ pub(crate) mod font_resolution_tests {
         assert_eq!(platform.font_metrics_calls.load(Ordering::SeqCst), 3);
     }
 }
+
+#[cfg(test)]
+mod raster_bounds_tests;
 
 #[cfg(test)]
 mod line_wrapper_pool_tests {
