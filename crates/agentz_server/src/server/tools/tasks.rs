@@ -215,9 +215,12 @@ impl Server {
     }
 
     /// Whether messages can steer `thread_id`'s running turn directly, without cutting in
-    /// front of a user prompt being read.
+    /// front of a user prompt being read, or keeping the turn going past a queued message
+    /// that has waited too long for it to end (`Queues::waited_too_long`).
     fn takes_steering_without_a_waiting_prompt(&self, thread_id: ThreadId) -> bool {
-        !self.has_waiting_prompt(thread_id) && self.takes_steering(thread_id)
+        !self.has_waiting_prompt(thread_id)
+            && !self.queues.waited_too_long(thread_id, SystemTime::now())
+            && self.takes_steering(thread_id)
     }
 
     /// Sends an agent's message into a running turn, keeping its creator attribution. It isn't

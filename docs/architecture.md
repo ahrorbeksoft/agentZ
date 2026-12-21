@@ -2963,6 +2963,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
   Linux). They're in the shortcut sheet, and in the command palette only while there's a
   queue. Up in an empty composer edits the last message (see Composer).
+  Agents' messages (`task_send`, `agentz_thread_send` in `auto`) and tasks' results steer
+  a running turn past the queue, and each keeps the turn going, so once a queued message
+  (not a steering one) has waited five minutes they no longer steer it
+  (`Queues::waited_too_long`, `QUEUED_MESSAGE_STEER_WINDOW`, t3code's #58381): they wait
+  for the turn to end, behind the queue, which goes first. The times messages joined are
+  kept in `queues.json`.
 - **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
   `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
   a message showed only once the server sent it back, a round trip later (300 ms or more

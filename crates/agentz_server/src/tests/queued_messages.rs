@@ -537,3 +537,90 @@ async fn thread_send_steers_in_auto_mode_and_queues_in_queue_mode() {
         );
     }
 }
+
+/// Agents' messages steer a running turn past the user's queued message, but not once it has
+/// waited five minutes (t3code's #58381): each steer kept the turn going, so a steady stream
+/// of them kept the queued message waiting forever. They queue behind it then.
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_stop_steering_past_a_message_queued_too_long() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command
+        .env
+        .insert("MOCK_ANTIGRAVITY".into(), "1.5.25".into());
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let sender = client.create_thread_in(project_id).await;
+    let target = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(target);
+    client.wait_until_ready(sender).await;
+    client.wait_until_ready(target).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries.iter().any(
+                |entry| matches!(entry, Entry::ToolCall(call) if call.id.0.as_ref() == "running-1"),
+            )
+        })
+        .await;
+    client.queue(target, "queued").await;
+
+    let steered = client
+        .tool(
+            sender,
+            "agentz_thread_send",
+            json!({"threadId": target.0, "message": "permission", "mode": "auto"}),
+        )
+        .await;
+    assert_eq!(steered["delivery"], json!("steered"), "{steered}");
+    client
+        .wait_until(|client| {
+            !client
+                .thread(connection)
+                .state
+                .permission_requests
+                .is_empty()
+        })
+        .await;
+
+    let (done, backdated) = futures::channel::oneshot::channel();
+    server
+        .handle
+        .inputs
+        .unbounded_send(crate::server::Input::Run(Box::new(move |server| {
+            server.queued_ago(target, Duration::from_secs(6 * 60));
+            done.send(()).expect("the test waits");
+        })))
+        .expect("the actor's inbox");
+    backdated.await.expect("backdated");
+    let late = client
+        .tool(
+            sender,
+            "agentz_thread_send",
+            json!({"threadId": target.0, "message": "late ping", "mode": "auto"}),
+        )
+        .await;
+    assert_eq!(late["delivery"], json!("queued"), "{late}");
+
+    client.answer_permission(target).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(target) == ["running", "permission", "queued", "late ping"]
+                && !client.thread(connection).is_working()
+        })
+        .await;
+}
