@@ -65,6 +65,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE,
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_MAXIMIZED_HORZ,
+        _NET_WM_STATE_HIDDEN,
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_FOCUSED,
         _NET_ACTIVE_WINDOW,
@@ -265,6 +266,7 @@ pub struct Callbacks {
 struct WmState {
     active: bool,
     fullscreen: bool,
+    hidden: bool,
     maximized_vertical: bool,
     maximized_horizontal: bool,
 }
@@ -277,6 +279,8 @@ impl WmState {
                 state.active = true;
             } else if atom == atoms._NET_WM_STATE_FULLSCREEN {
                 state.fullscreen = true;
+            } else if atom == atoms._NET_WM_STATE_HIDDEN {
+                state.hidden = true;
             } else if atom == atoms._NET_WM_STATE_MAXIMIZED_VERT {
                 state.maximized_vertical = true;
             } else if atom == atoms._NET_WM_STATE_MAXIMIZED_HORZ {
@@ -314,11 +318,12 @@ pub struct X11WindowState {
     appearance: WindowAppearance,
     background_appearance: WindowBackgroundAppearance,
     wm_state: WmState,
-    /// Owned by the client's `WindowRef`, which combines the mapped state with
-    /// `VisibilityNotify`; this is the last value it reported.
+    /// Last visibility reported by the client's `WindowRef`.
     visibility: WindowVisibility,
     hovered: bool,
-    force_render_after_recovery: bool,
+    /// The next frame must render: after device recovery, when the renderer needs one, or
+    /// after an Expose that came while the window was hidden.
+    redraw_requested: bool,
     client_side_decorations_supported: bool,
     decorations: WindowDecorations,
     edge_constraints: Option<EdgeConstraints>,
@@ -584,7 +589,7 @@ impl X11WindowState {
                     visual.depth,
                     x_window,
                     visual_set.root,
-                    bounds.origin.x.0 + 2,
+                    bounds.origin.x.0,
                     bounds.origin.y.0,
                     bounds.size.width.0,
                     bounds.size.height.0
@@ -594,7 +599,7 @@ impl X11WindowState {
                 visual.depth,
                 x_window,
                 visual_set.root,
-                (bounds.origin.x.0 + 2) as i16,
+                bounds.origin.x.0 as i16,
                 bounds.origin.y.0 as i16,
                 bounds.size.width.0 as u16,
                 bounds.size.height.0 as u16,
@@ -619,19 +624,6 @@ impl X11WindowState {
                 ),
             )?;
 
-            let reply = get_reply(|| "X11 GetGeometry failed.", xcb.get_geometry(x_window))?;
-            if reply.x == 0 && reply.y == 0 {
-                bounds.origin.x.0 += 2;
-                // Work around a bug where our rendered content appears
-                // outside the window bounds when opened at the default position
-                // (14px, 49px on X + Gnome + Ubuntu 22).
-                let x = bounds.origin.x.0;
-                let y = bounds.origin.y.0;
-                check_reply(
-                    || format!("X11 ConfigureWindow failed. x: {}, y: {}", x, y),
-                    xcb.configure_window(x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
-                )?;
-            }
             if let Some(titlebar) = params.titlebar
                 && let Some(title) = titlebar.title
             {
@@ -886,7 +878,7 @@ impl X11WindowState {
                 // The window is not mapped until the client sees `MapNotify`.
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
-                force_render_after_recovery: false,
+                redraw_requested: false,
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
@@ -1218,12 +1210,17 @@ impl X11WindowStatePtr {
     }
 
     pub fn refresh(&self, mut request_frame_options: RequestFrameOptions) {
+        // An Expose can arrive before the window manager clears _NET_WM_STATE_HIDDEN.
+        if !self.state.borrow().visibility.is_visible() {
+            self.state.borrow_mut().redraw_requested = true;
+            return;
+        }
         let callback = self.callbacks.borrow_mut().request_frame.take();
         if let Some(mut fun) = callback {
             // Expose events can present a frame before the refresh timer runs,
             // so every frame request must rebuild stale atlas references after recovery.
             request_frame_options.force_render |=
-                std::mem::take(&mut self.state.borrow_mut().force_render_after_recovery);
+                std::mem::take(&mut self.state.borrow_mut().redraw_requested);
             fun(request_frame_options);
             self.callbacks.borrow_mut().request_frame = Some(fun);
         }
@@ -1397,6 +1394,10 @@ impl X11WindowStatePtr {
             fun(focus);
             self.callbacks.borrow_mut().hovered_status_change = Some(fun);
         }
+    }
+
+    pub(super) fn is_hidden_by_wm(&self) -> bool {
+        self.state.borrow().wm_state.hidden
     }
 
     pub fn set_visibility(&self, visibility: WindowVisibility) {
@@ -1816,14 +1817,14 @@ impl PlatformWindow for X11Window {
                 }
             }
 
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
             return;
         }
 
         renderer.draw(scene);
 
         if renderer.needs_redraw() {
-            inner.force_render_after_recovery = true;
+            inner.redraw_requested = true;
         }
     }
 
@@ -2135,6 +2136,7 @@ mod tests {
         let atoms = XcbAtoms {
             _NET_WM_STATE_MAXIMIZED_VERT: 1,
             _NET_WM_STATE_MAXIMIZED_HORZ: 2,
+            _NET_WM_STATE_HIDDEN: HIDDEN,
             ..Default::default()
         };
         let vertical = atoms._NET_WM_STATE_MAXIMIZED_VERT;
@@ -2152,6 +2154,29 @@ mod tests {
             assert_eq!(
                 WmState::from_atoms(&atoms, values.iter().copied()).is_maximized(),
                 maximized,
+                "{stage}"
+            );
+        }
+    }
+
+    #[test]
+    fn minimizing_without_unmapping_hides_the_window() {
+        const HIDDEN: xproto::Atom = 3;
+        let atoms = XcbAtoms {
+            _NET_WM_STATE_MAXIMIZED_VERT: 1,
+            _NET_WM_STATE_MAXIMIZED_HORZ: 2,
+            _NET_WM_STATE_HIDDEN: HIDDEN,
+            ..Default::default()
+        };
+        for (stage, values, hidden) in [
+            ("minimized", &[HIDDEN][..], true),
+            ("minimized while maximized", &[1, HIDDEN, 2], true),
+            ("restored", &[1, 2], false),
+            ("plain", &[], false),
+        ] {
+            assert_eq!(
+                WmState::from_atoms(&atoms, values.iter().copied()).hidden,
+                hidden,
                 "{stage}"
             );
         }

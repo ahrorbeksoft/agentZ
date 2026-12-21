@@ -650,6 +650,15 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
   and grips just inside the edges to resize by (`window_decorations::frame`). The scale
   comes from `Xft.dpi`, else `GDK_SCALE` (a desktop that scales without `Xft.dpi`), else
   RandR.
+- **Clipboard** (`gpui_linux`'s `x11/clipboard.rs` and `wayland/clipboard.rs`, upstream GPUI's
+  #715): an item with an image is offered in the image's own type (`image/png` for Copy Image)
+  on the clipboard, and its text, if any, as text; the primary selection stays text only.
+- **Minimized on X11** (`gpui_linux`'s `x11/client.rs` and `x11/window.rs`, upstream GPUI's
+  #714): a window the window manager marks `_NET_WM_STATE_HIDDEN` is hidden and draws no
+  frames, even while it stays mapped (compositing window managers keep it so); an Expose
+  meanwhile is kept for a repaint once it's shown again.
+- **Window origin on X11** (`gpui_linux`'s `x11/window.rs`, upstream GPUI's #710): a window is
+  created at the origin asked for, where it used to be 2 device pixels to the right.
 - **Keep running** (`boot_service.rs`): a systemd user unit with lingering, so the server runs
   from boot (Keep running, under Machines over SSH).
 - **Sounds** (`sound.rs`): the desktop's player, `pw-play` else `paplay`, on a copy of the sound
