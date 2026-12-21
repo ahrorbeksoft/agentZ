@@ -3,8 +3,9 @@
 //! and its git driver.
 //!
 //! - Turn 0 is the baseline, taken before the thread's first turn. Each finished turn then
-//!   takes the next number. The refs are the record, so nothing else is saved and a restart
-//!   loses nothing.
+//!   takes the next number. Each later turn also keeps where it started ([`turn_starts`]), for
+//!   its own diff. The refs are the record, so nothing else is saved and a restart loses
+//!   nothing.
 //! - A checkpoint is a commit of the whole tree, made with a private index and stored under
 //!   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Branches, the user's index and the
 //!   working tree are never touched.
@@ -22,6 +23,7 @@ use projects::ThreadId;
 use crate::git::{base_ref, git, git_limited, is_repository};
 
 mod messages;
+mod turn_starts;
 
 pub(crate) const REF_ROOT: &str = "refs/agentz/checkpoints";
 /// Where each user message's turn started from ([`messages`]).
@@ -57,6 +59,8 @@ pub(crate) struct Checkpoints {
     message_prefix: String,
     /// The refs the latest revert keeps for Undo Revert.
     undo_prefix: String,
+    /// Whether turns take start checkpoints ([`turn_starts`]).
+    turn_starts: bool,
 }
 
 /// A diff between two checkpoints, as git prints it.
@@ -85,7 +89,15 @@ impl Checkpoints {
             prefix: format!("{REF_ROOT}/{machine}/{}", thread_id.0),
             message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
             undo_prefix: format!("{REVERT_UNDO_REF_ROOT}/{machine}/{}", thread_id.0),
+            turn_starts: true,
         }
+    }
+
+    /// For turns seen only once they've started, a terminal agent's: a start checkpoint taken
+    /// then could hold the turn's first edits and leave them out of its diff.
+    pub(crate) fn without_turn_starts(mut self) -> Self {
+        self.turn_starts = false;
+        self
     }
 
     fn turn_ref(&self, turn: u32) -> String {
@@ -102,7 +114,17 @@ impl Checkpoints {
         format!("{}/turns/{turn}", self.undo_prefix)
     }
 
-    /// Takes the baseline before the first turn, and a checkpoint after every turn.
+    /// A reverted turn's start checkpoint ([`turn_starts`]), kept with its own.
+    fn revert_undo_turn_start_ref(&self, turn: u32) -> String {
+        format!(
+            "{}/turns/{turn}{}",
+            self.undo_prefix,
+            turn_starts::START_SUFFIX
+        )
+    }
+
+    /// Takes the baseline before the first turn, a start checkpoint as each later one starts,
+    /// and a checkpoint after every turn.
     pub(crate) async fn on_turn(&self, point: TurnPoint) {
         if let Err(error) = self.try_on_turn(point).await {
             log::error!(
@@ -131,8 +153,11 @@ impl Checkpoints {
             self.clear_revert_undo().await?;
         }
         match (point, self.latest().await?) {
-            (TurnPoint::Starting { .. }, None) => self.capture(0).await,
-            (TurnPoint::Ended, Some(latest)) => self.capture(latest + 1).await,
+            (TurnPoint::Starting { .. }, None) => self.capture(&self.turn_ref(0)).await,
+            (TurnPoint::Starting { .. }, Some(latest)) if self.turn_starts => {
+                self.capture_turn_start(latest + 1).await
+            }
+            (TurnPoint::Ended, Some(latest)) => self.capture(&self.turn_ref(latest + 1)).await,
             // Without a baseline (it failed, or the folder wasn't a repository yet) a turn's
             // checkpoint would have nothing to compare with.
             (TurnPoint::Starting { .. }, Some(_)) | (TurnPoint::Ended, None) => Ok(()),
@@ -157,17 +182,13 @@ impl Checkpoints {
             .max())
     }
 
-    async fn capture(&self, turn: u32) -> Result<()> {
+    async fn capture(&self, reference: &str) -> Result<()> {
         let Some(tree) = self.snapshot_tree().await? else {
             return Ok(());
         };
-        let turn_ref = self.turn_ref(turn);
-        let message = format!("agentZ checkpoint {turn_ref}");
+        let message = format!("agentZ checkpoint {reference}");
         let commit = self.commit_tree(&tree, &message).await?;
-        let mut update_ref = Vec::from(DURABLE_WRITE);
-        update_ref.extend(["update-ref", &turn_ref, &commit]);
-        git(&self.cwd, &update_ref, &[]).await?;
-        Ok(())
+        self.update_ref(reference, &commit).await
     }
 
     async fn commit_tree(&self, tree: &str, message: &str) -> Result<String> {
@@ -270,11 +291,11 @@ impl Checkpoints {
                     return Ok(diff);
                 }
                 let from = match scope {
-                    DiffScope::All => 0,
-                    _ => to - 1,
+                    DiffScope::All => self.turn_ref(0),
+                    _ => self.single_turn_start(to).await?,
                 };
                 Some((
-                    format!("{}^{{commit}}", self.turn_ref(from)),
+                    format!("{from}^{{commit}}"),
                     format!("{}^{{commit}}", self.turn_ref(to)),
                 ))
             }
@@ -410,7 +431,14 @@ impl Checkpoints {
         let mut reverted = Vec::new();
         for turn in target + 1..=turns {
             let commit = self.commit_at(&self.turn_ref(turn)).await?;
-            reverted.push((turn, commit));
+            reverted.push((self.revert_undo_turn_ref(turn), commit));
+        }
+        // Their start checkpoints go with them, and come back with them, so an undone revert's
+        // turns diff as they did.
+        let starts = self.turn_starts_after(target).await?;
+        for (turn, _) in &starts {
+            let commit = self.commit_at(&self.turn_start_ref(*turn)).await?;
+            reverted.push((self.revert_undo_turn_start_ref(*turn), commit));
         }
         let Some(tree) = self.snapshot_tree().await? else {
             anyhow::bail!("a sparse checkout can't keep the pre-revert checkpoint")
@@ -422,9 +450,8 @@ impl Checkpoints {
         // Write the undo refs first: should putting the files back fail, clearing them leaves no
         // undo for a revert that never happened.
         self.update_ref(&undo_ref, &pre_revert).await?;
-        for (turn, commit) in &reverted {
-            self.update_ref(&self.revert_undo_turn_ref(*turn), commit)
-                .await?;
+        for (reference, commit) in &reverted {
+            self.update_ref(reference, commit).await?;
         }
         let target_commit = self.commit_at(&self.turn_ref(target)).await?;
         if let Err(error) = self.put_back(&target_commit).await {
@@ -438,6 +465,9 @@ impl Checkpoints {
         // Undo Revert can still put the folder back as it was.
         for turn in target + 1..=turns {
             git(&self.cwd, &["update-ref", "-d", &self.turn_ref(turn)], &[]).await?;
+        }
+        for (_, name) in starts {
+            git(&self.cwd, &["update-ref", "-d", &name], &[]).await?;
         }
         Ok(())
     }
@@ -462,19 +492,21 @@ impl Checkpoints {
         .await?;
         let mut turns = Vec::new();
         for name in refs.lines() {
-            let Some(turn) = name
-                .rsplit('/')
-                .next()
-                .and_then(|number| number.parse::<u32>().ok())
-            else {
+            let Some(last) = name.rsplit('/').next() else {
                 continue;
             };
-            turns.push((turn, self.commit_at(name).await?));
+            let reference = match last.strip_suffix(turn_starts::START_SUFFIX) {
+                Some(number) => number.parse().ok().map(|turn| self.turn_start_ref(turn)),
+                None => last.parse().ok().map(|turn| self.turn_ref(turn)),
+            };
+            let Some(reference) = reference else {
+                continue;
+            };
+            turns.push((reference, self.commit_at(name).await?));
         }
-        turns.sort_by_key(|(turn, _)| *turn);
         self.put_back(&pre_revert).await?;
-        for (turn, commit) in turns {
-            self.update_ref(&self.turn_ref(turn), &commit).await?;
+        for (reference, commit) in turns {
+            self.update_ref(&reference, &commit).await?;
         }
         self.clear_revert_undo().await
     }

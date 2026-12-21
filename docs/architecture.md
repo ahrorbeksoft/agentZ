@@ -5190,6 +5190,14 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 - **Checkpoints** (`checkpoints.rs`): a commit of the whole tree with a private index, under
   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Turn 0 when the first turn starts, turn N
   when it ends, through `agent_thread`'s turn hook. Never touches branches or the user's index.
+  Each later turn also takes `<turn>-start` as it starts (`checkpoints/turn_starts.rs`, t3code's
+  `turnStartRef`), in every folder, since worktrees and pastures can be shared and the user
+  edits anywhere: Latest turn and Turn N diff from it, so edits other threads or the user made
+  between turns aren't the turn's; without one (turn 1, older turns) they diff from the
+  previous turn's end. A turn started again before its end was checkpointed keeps its first
+  start. Terminal agents' turns take none: they're seen only once working, so a start could
+  take in their first edits. Revert, Edit from Here and the All scope still go by turn ends;
+  the start refs are dropped, kept for Undo Revert and deleted along with their turns'.
   Revert keeps the folder as it was just before it, with the reverted turns' refs, under
   `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's next turn starts; Undo Revert
   (`Request::UndoRevert`) puts both the files and those turn refs back. Each user message's turn
