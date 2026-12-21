@@ -570,3 +570,60 @@ async fn agents_queue_restart_and_interrupt_turns() {
         .await;
     assert_eq!(interrupted["status"], json!("no_active_run"));
 }
+
+/// A page of long-titled threads stays within what an MCP client shows, and its cursor
+/// resumes at the first thread it left out: paging lists every thread once, in order.
+#[tokio::test(flavor = "multi_thread")]
+async fn thread_list_pages_fit_an_mcp_result() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let title: String = "A long title, über lang "
+        .chars()
+        .cycle()
+        .take(500)
+        .collect();
+    let mut created = Vec::new();
+    for _ in 0..60 {
+        let thread_id = client.create_thread_in(project_id).await;
+        client
+            .ok(Request::RenameThread {
+                thread_id,
+                title: title.clone(),
+            })
+            .await;
+        created.push(thread_id.0);
+    }
+    created.reverse();
+
+    let caller = ToolCaller::Directory(server.project_dir.path().to_path_buf());
+    let mut listed = Vec::new();
+    let mut pages = 0;
+    let mut cursor = json!(0);
+    while !cursor.is_null() {
+        let result = client
+            .call_tool(
+                caller.clone(),
+                "agentz_thread_list",
+                json!({"limit": 100, "cursor": cursor}),
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.value);
+        let page = result.value.clone();
+        let shown = crate::mcp_tools::call_result(result);
+        let text = shown["content"][0]["text"].as_str().expect("the text");
+        assert!(text.len() <= 30_000, "a page of {} bytes", text.len());
+        assert_eq!(page["total"], json!(60));
+        listed.extend(thread_ids(&page));
+        pages += 1;
+        cursor = page["nextCursor"].clone();
+    }
+    assert!(pages > 1, "the size cut the page");
+    assert_eq!(listed, created);
+}

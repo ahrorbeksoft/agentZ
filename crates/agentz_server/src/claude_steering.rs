@@ -10,9 +10,12 @@
 //! whose foreground work runs, it asks the CLI to move that work to the background. The work
 //! goes on, and the turn takes the message in at once. Claude Code reports a command as
 //! foreground work only some seconds after it starts it, so a message that comes before then
-//! waits on the tool calls in progress, and the command is moved once it's reported.
+//! waits on the tool calls in progress, and the command is moved once it's reported. Claude
+//! Code starts the next call of a batch (an assistant message's tool calls) as soon as one moves
+//! to the background, so work that a later call in its batch waits on, such as a read of the
+//! file a command writes, stays in the foreground until that call no longer waits.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -132,14 +135,55 @@ type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 #[derive(Default)]
 struct State {
     /// The tasks running in the foreground (Claude Code's `task_started` with
-    /// `is_backgrounded: false`): commands and subagents the turn waits on.
-    foreground: HashSet<String>,
-    /// The main conversation's tool calls that haven't returned.
-    running_tools: HashSet<String>,
+    /// `is_backgrounded: false`): commands and subagents the turn waits on, each with the tool
+    /// call that started it.
+    foreground: HashMap<String, Option<String>>,
+    /// The main conversation's tool calls that haven't returned, in the order they came.
+    running_tools: Vec<RunningTool>,
     /// The tool calls a user message waits on, which ran when it came but weren't reported as
     /// foreground work yet: the work any of them reports goes to the background at once.
     message_waits_on: HashSet<String>,
     requests_sent: u64,
+}
+
+/// A tool call of the main conversation that hasn't returned.
+struct RunningTool {
+    id: String,
+    /// The assistant message whose batch it's in.
+    batch: Option<String>,
+}
+
+impl State {
+    /// Whether a later call in a foreground task's batch hasn't returned: Claude Code would run
+    /// it as soon as the task moved to the background, before what it waits on is done.
+    fn batch_waits_on_foreground(&self) -> bool {
+        self.foreground.values().flatten().any(|tool_id| {
+            let Some(position) = self
+                .running_tools
+                .iter()
+                .position(|tool| &tool.id == tool_id)
+            else {
+                return false;
+            };
+            let batch = &self.running_tools[position].batch;
+            batch.is_some()
+                && self.running_tools[position + 1..]
+                    .iter()
+                    .any(|later| &later.batch == batch)
+        })
+    }
+
+    /// The request to background the foreground work a waiting message needs moved, once
+    /// nothing in its batch waits on it.
+    fn request_for_waiting_message(&mut self) -> Option<String> {
+        if self.message_waits_on.is_empty()
+            || self.foreground.is_empty()
+            || self.batch_waits_on_foreground()
+        {
+            return None;
+        }
+        Some(background_request(self))
+    }
 }
 
 /// The adapter's lines, to the CLI. A user message that finds foreground work running is
@@ -191,12 +235,16 @@ fn write_to_cli(to_cli: &ToCli, line: &[u8], request: Option<&str>) -> std::io::
     to_cli.flush()
 }
 
-/// A user message for the CLI: the request to background the foreground work, if any runs.
-/// Otherwise the message waits on the tool calls running, whose commands Claude Code may not
-/// have reported yet.
+/// A user message for the CLI: the request to background the foreground work, if any runs
+/// and nothing later in its batch waits on it. Otherwise the message waits on the tool calls
+/// running, whose commands Claude Code may not have reported yet or a later call needs done.
 fn message_arrived(state: &mut State) -> Option<String> {
-    if state.foreground.is_empty() {
-        let running = state.running_tools.clone();
+    if state.foreground.is_empty() || state.batch_waits_on_foreground() {
+        let running: Vec<String> = state
+            .running_tools
+            .iter()
+            .map(|tool| tool.id.clone())
+            .collect();
         state.message_waits_on.extend(running);
         return None;
     }
@@ -283,25 +331,46 @@ fn note_work(state: &mut State, message: &Value) -> Option<String> {
         message.get("subtype").and_then(Value::as_str),
     ) {
         (Some("assistant"), _) if is_main_conversation(message) => {
+            // Claude Code sends each of a message's blocks on its own, under the message's id.
+            let batch = message
+                .pointer("/message/id")
+                .and_then(Value::as_str)
+                .map(String::from);
             for id in content_ids(message, "tool_use", "id") {
-                state.running_tools.insert(id);
+                if !state.running_tools.iter().any(|tool| tool.id == id) {
+                    state.running_tools.push(RunningTool {
+                        id,
+                        batch: batch.clone(),
+                    });
+                }
             }
         }
         (Some("user"), _) if is_main_conversation(message) => {
-            for id in content_ids(message, "tool_result", "tool_use_id") {
-                state.running_tools.remove(&id);
+            let returned = content_ids(message, "tool_result", "tool_use_id");
+            if returned.is_empty() {
+                return None;
+            }
+            let was_held = state.batch_waits_on_foreground();
+            for id in returned {
+                state.running_tools.retain(|tool| tool.id != id);
                 // The message is taken in once its step's tool calls return.
                 state.message_waits_on.remove(&id);
+            }
+            // The last call waiting on the foreground work returned while it still runs.
+            if was_held {
+                return state.request_for_waiting_message();
             }
         }
         (Some("system"), Some("task_started")) => {
             if message.get("is_backgrounded").and_then(Value::as_bool) == Some(false)
                 && let Some(task_id) = task_id()
             {
-                state.foreground.insert(task_id);
-                if !state.message_waits_on.is_empty() {
-                    return Some(background_request(state));
-                }
+                let tool_id = message
+                    .get("tool_use_id")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                state.foreground.insert(task_id, tool_id);
+                return state.request_for_waiting_message();
             }
         }
         (Some("system"), Some("task_updated")) => {

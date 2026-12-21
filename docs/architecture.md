@@ -1693,7 +1693,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
     and passes requests and responses through verbatim (SSE included). It renews a token near
     its end, and once on a 401, single-flight per server. Other headers pass through.
-    `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route.
+    `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route,
+    with the session id and negotiated version, or the version a 2026-07-28 request names in
+    `_meta` (for that request alone), and `Mcp-Method` and, for `tools/call`, `prompts/get`
+    and `resources/read`, `Mcp-Name` (base64 between `=?base64?` and `?=` unless plain
+    ASCII), as that revision's transport asks (t3code's `588073aad`). A 2026-07-28 request is
+    cancelled by closing its HTTP request, not by passing `notifications/cancelled` on, so
+    the bridge reads stdin on while one runs.
   - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
     needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in;
     one still unanswered from an earlier turn moves down to the new turn rather than showing
@@ -3077,7 +3083,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   sees. Claude Code reports a command as foreground work only some seconds after it starts
   it, so a message that comes earlier waits on the main conversation's tool calls in progress
   (`tool_use` without its `tool_result`), and the first foreground work one of them reports
-  goes to the background at once; once they return, the message is taken in. The work goes
+  goes to the background at once; once they return, the message is taken in. Claude Code
+  starts a batch's next call (the tool calls of one assistant message, by its `message.id`)
+  as soon as one moves to the background, so while a later call in a foreground task's batch
+  hasn't returned (a read of the file a command writes), nothing is moved and the message
+  waits on the batch; once that call returns, or the batch's next command is reported, the
+  work moves (t3code's `1b7ab4987`). The work goes
   on in the background, listed in v2's `background`, and the turn takes the message in at
   once; tested by hand with the real CLI and adapter. A steer
   never stops the turn.
@@ -4589,7 +4600,9 @@ for `t3_`.
   by `agentId` and `account`; answered from each account's last `StatusRead` and never read
   anew, as some vendors, Antigravity's, ask not to be polled),
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
-  (`tools/threads.rs`),
+  (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, pretty-printed,
+  since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
+  left out, as t3code's `b62f46778`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question

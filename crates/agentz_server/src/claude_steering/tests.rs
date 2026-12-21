@@ -242,3 +242,69 @@ fn passes_everything_else_unchanged() {
     assert!(!is_user_message(b"not json\n"));
     assert!(!is_user_message(br#"{"type":"control_request"}"#));
 }
+
+/// The main conversation's call `id`, sent as Claude Code sends each block of assistant
+/// message `batch`.
+fn tool_use(batch: &str, id: &str) -> Value {
+    json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "id": batch, "content": [{"type": "tool_use", "id": id}]}})
+}
+
+/// A command that a later call in its batch waits on, such as a read of the file it writes,
+/// stays in the foreground when a message comes: Claude Code would start the read as soon as
+/// the command moved. Once the later call returns, the command is moved.
+#[test]
+fn keeps_work_a_later_call_in_its_batch_waits_on() {
+    let mut state = State::default();
+    note_work(&mut state, &tool_use("msg1", "write"));
+    note_work(&mut state, &tool_use("msg1", "read"));
+    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
+                         "tool_use_id": "write", "is_backgrounded": false});
+    assert!(note_work(&mut state, &started).is_none());
+    assert!(
+        message_arrived(&mut state).is_none(),
+        "the read waits on the command"
+    );
+
+    let read_returned = json!({"type": "user", "parent_tool_use_id": null, "message": {
+        "content": [{"type": "tool_result", "tool_use_id": "read"}]}});
+    let request = note_work(&mut state, &read_returned).expect("the command moves now");
+    assert!(request.contains("background_tasks"), "{request}");
+
+    // A batch's last call, or a call alone in its batch, moves at once.
+    let mut state = State::default();
+    note_work(&mut state, &tool_use("msg1", "read"));
+    note_work(&mut state, &tool_use("msg1", "write"));
+    note_work(&mut state, &tool_use("msg2", "other"));
+    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
+                         "tool_use_id": "write", "is_backgrounded": false});
+    note_work(&mut state, &started);
+    assert!(message_arrived(&mut state).is_some());
+}
+
+/// A message held behind a batch moves the batch's next foreground command once it's
+/// reported, unless a call after that one waits on it too.
+#[test]
+fn moves_a_batchs_next_command_for_a_held_message() {
+    let mut state = State::default();
+    for id in ["first", "second", "read"] {
+        note_work(&mut state, &tool_use("msg1", id));
+    }
+    let first = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
+                       "tool_use_id": "first", "is_backgrounded": false});
+    note_work(&mut state, &first);
+    assert!(message_arrived(&mut state).is_none());
+    note_work(
+        &mut state,
+        &json!({"type": "system", "subtype": "task_notification", "task_id": "t1"}),
+    );
+    let returned = json!({"type": "user", "parent_tool_use_id": null, "message": {
+        "content": [{"type": "tool_result", "tool_use_id": "first"}]}});
+    assert!(note_work(&mut state, &returned).is_none());
+    let second = json!({"type": "system", "subtype": "task_started", "task_id": "t2",
+                        "tool_use_id": "second", "is_backgrounded": false});
+    assert!(
+        note_work(&mut state, &second).is_none(),
+        "the read waits on the second command too"
+    );
+}
