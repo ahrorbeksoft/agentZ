@@ -5134,6 +5134,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
   before the answer), and `GitCommit` (`git add -A`, commit, and with `push` a `git push`, or
   `--set-upstream origin HEAD` for a branch not published yet), in the thread's checkout.
+  `GitCommit`'s "Worktree is clean" check reads the index with `-c diff.relative=false` and
+  `--ignore-submodules=none`, so a staged submodule update or a change outside a subfolder
+  commits whatever the user's diff config hides.
 
 ### Worktrees and pastures
 

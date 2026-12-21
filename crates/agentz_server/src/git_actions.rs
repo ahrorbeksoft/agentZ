@@ -93,7 +93,22 @@ pub(crate) async fn commit(cwd: &Path, message: &str, push: bool) -> Result<Comm
     let message = message.trim();
     anyhow::ensure!(!message.is_empty(), "Write a commit message.");
     git(cwd, &["add", "-A"], &[]).await?;
-    let staged = git(cwd, &["diff", "--cached", "--name-only", "-z"], &[]).await?;
+    // git commits the whole index: a submodule's update and paths outside `cwd` too, whatever
+    // the user's `diff.ignoreSubmodules`, `submodule.*.ignore` or `diff.relative` hide.
+    let staged = git(
+        cwd,
+        &[
+            "-c",
+            "diff.relative=false",
+            "diff",
+            "--cached",
+            "--ignore-submodules=none",
+            "--name-only",
+            "-z",
+        ],
+        &[],
+    )
+    .await?;
     anyhow::ensure!(
         !staged.is_empty(),
         "Worktree is clean. Make changes before committing."
@@ -284,6 +299,65 @@ mod tests {
             committed.sha
         );
         assert_eq!(upstream(&checkout).await.as_deref(), Some("origin/feature"));
+    }
+
+    /// A staged submodule update commits, though the user's config hides it from a plain
+    /// `git diff --cached`.
+    #[tokio::test]
+    async fn a_commit_includes_a_submodule_update_diff_config_hides() {
+        let (root, checkout) = cloned_repository().await;
+        let library = root.path().join("library");
+        std::fs::create_dir(&library).expect("the library's folder");
+        run(&library, &["init", "--quiet", "--initial-branch=main"]).await;
+        configure(&library).await;
+        run(
+            &library,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        )
+        .await;
+        run(
+            &checkout,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "--quiet",
+                &library.to_string_lossy(),
+                "lib",
+            ],
+        )
+        .await;
+        run(&checkout, &["commit", "--quiet", "-m", "Add lib"]).await;
+        let submodule = checkout.join("lib");
+        configure(&submodule).await;
+        run(
+            &submodule,
+            &["commit", "--quiet", "--allow-empty", "-m", "update"],
+        )
+        .await;
+        let updated = run(&submodule, &["rev-parse", "HEAD"]).await;
+        run(&checkout, &["add", "lib"]).await;
+        run(&checkout, &["config", "diff.ignoreSubmodules", "all"]).await;
+
+        commit(&checkout, "Update lib", false)
+            .await
+            .expect("the update commits");
+        assert_eq!(run(&checkout, &["rev-parse", "HEAD:lib"]).await, updated);
+
+        // A thread in a subfolder commits changes outside it, whatever `diff.relative` says.
+        let docs = checkout.join("docs");
+        std::fs::create_dir(&docs).expect("a subfolder");
+        std::fs::write(docs.join("notes.md"), "notes\n").expect("a file");
+        commit(&checkout, "Add notes", false)
+            .await
+            .expect("a commit");
+        run(&checkout, &["config", "diff.relative", "true"]).await;
+        std::fs::write(checkout.join("file.txt"), "one\nTWO\n").expect("a change");
+        commit(&docs, "Change a file", false)
+            .await
+            .expect("the change outside the subfolder commits");
+        assert!(run(&checkout, &["status", "--porcelain"]).await.is_empty());
     }
 
     #[tokio::test]
