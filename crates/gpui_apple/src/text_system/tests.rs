@@ -26,7 +26,7 @@ fn color_glyph_support_is_detected_from_tables() {
 
     let monochrome_id = fonts.font_id(&font("Lilex")).unwrap();
     let color_id = fonts.font_id(&font("GpuiTestColor")).unwrap();
-    let state = fonts.0.read();
+    let state = fonts.state.read();
     assert!(!state.is_emoji(monochrome_id));
     assert!(state.is_emoji(color_id));
 }
@@ -68,7 +68,7 @@ fn test_layout_line_sets_a_lone_run_at_its_exact_size() {
     let bom = "\u{feff}";
     let with_bom = format!("{bom}{text}");
     for size in [11., 17., 22.] {
-        let exact = fonts.0.read().fonts[font_id.0]
+        let exact = fonts.state.read().fonts[font_id.0]
             .font
             .native_font()
             .clone_with_font_size(size as f64);
@@ -121,7 +121,7 @@ fn test_tab_paragraph_styles_are_cached_by_font_and_size() {
             fonts.layout_line("abc", font_size, &[FontRun { font_id, len: 3 }]);
             entry_count += 1;
             let style = {
-                let state = fonts.0.read();
+                let state = fonts.state.read();
                 assert_eq!(state.tab_paragraph_styles.len(), entry_count);
                 state
                     .tab_paragraph_styles
@@ -138,7 +138,7 @@ fn test_tab_paragraph_styles_are_cached_by_font_and_size() {
                         len: text.len(),
                     }],
                 );
-                let state = fonts.0.read();
+                let state = fonts.state.read();
                 assert_eq!(state.tab_paragraph_styles.len(), entry_count);
                 assert_eq!(
                     state
@@ -307,9 +307,9 @@ fn test_layout_line_reuses_sized_fonts() {
     let font_id = fonts.font_id(&font("Helvetica")).unwrap();
     let runs = [FontRun { font_id, len: 2 }, FontRun { font_id, len: 3 }];
     fonts.layout_line("fi fl", px(16.), &runs);
-    let first = fonts.0.read().sized_fonts.clone();
+    let first = fonts.sized_fonts.0.read().clone();
     fonts.layout_line("fi fl", px(16.), &runs);
-    let second = fonts.0.read().sized_fonts.clone();
+    let second = fonts.sized_fonts.0.read().clone();
 
     // The exact size and its `next_up()` neighbour for the second run.
     assert_eq!(first.len(), 2);
@@ -330,7 +330,7 @@ fn test_layout_line_bounds_its_sized_fonts() {
         let size = px(10. + step as f32 / 64.);
         fonts.layout_line("a", size, &[FontRun { font_id, len: 1 }]);
     }
-    assert!(fonts.0.read().sized_fonts.len() <= MAX_SIZED_FONTS);
+    assert!(fonts.sized_fonts.0.read().len() <= MAX_SIZED_FONTS);
 }
 
 #[test]
