@@ -17,6 +17,7 @@ use projects::{Workspace, WorkspaceKind};
 use crate::git::{git, is_repository};
 
 mod branches;
+mod checkout_workers;
 mod checkouts;
 mod commits;
 mod pastures;
@@ -154,20 +155,7 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
 async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
     let path_arg = path.to_string_lossy();
     // Without `--no-track`, a branch from `origin/main` would push to origin's `main`.
-    git(
-        repo,
-        &[
-            "worktree",
-            "add",
-            "--no-track",
-            "-b",
-            branch,
-            &path_arg,
-            base,
-        ],
-        &[],
-    )
-    .await?;
+    checkout_workers::worktree_add(repo, &["--no-track", "-b", branch, &path_arg, base]).await?;
     Ok(())
 }
 
@@ -287,7 +275,7 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
             git(repo, &["worktree", "prune"], &[]).await?;
             if has_branch(repo, branch).await {
                 let path_arg = path.to_string_lossy();
-                git(repo, &["worktree", "add", &path_arg, branch], &[]).await?;
+                checkout_workers::worktree_add(repo, &[&path_arg, branch]).await?;
             } else {
                 create_worktree(repo, path, branch, &start).await?;
             }

@@ -5148,6 +5148,12 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 - `workspaces.rs` makes and removes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).
+- **Faster checkouts** (`workspaces/checkout_workers.rs`; t3code e2088b0b0, design round
+  `design/upstream-features/`, topic 12 A): a worktree, new or made again, is checked out with
+  `git -c checkout.workers=N worktree add …`, N the number of cores capped at 6 on macOS (APFS
+  serializes metadata writes, so more only contend) and 0 (one per core) elsewhere. A
+  `checkout.workers` in the user's own git config wins: then no `-c` is given. Pastures copy
+  the folder, so they don't change.
 - **A new thread's** (the new-workspace round, t3code's branch toolbar and thread setup): the
   draft records the plan (`Thread::planned_workspace`: kind, base) and the strip's "From main"
   (`AgentView::render_base_picker`) opens the branch list (`branch_picker.rs`): a search, the
