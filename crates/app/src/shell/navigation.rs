@@ -1,6 +1,6 @@
 //! What the main area shows: opening and starting threads, the Threads and Workspaces tabs,
 //! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
-//! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧], the keys shown while ⌘ is held, and
+//! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab and ⌃Tab), the keys shown while ⌘ is held, and
 //! Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
@@ -563,7 +563,7 @@ impl Shell {
         }
     }
 
-    /// ⌘⇧[: the card above the open thread's.
+    /// ⌘⇧[ or ⌃⇧Tab: the card above the open thread's, or the last above the first.
     pub(super) fn open_previous_card(
         &mut self,
         _: &PreviousThread,
@@ -573,7 +573,7 @@ impl Shell {
         self.open_adjacent_card(Direction::Previous, window, cx);
     }
 
-    /// ⌘⇧]: the card below the open thread's.
+    /// ⌘⇧] or ⌃Tab: the card below the open thread's, or the first below the last.
     pub(super) fn open_next_card(
         &mut self,
         _: &NextThread,

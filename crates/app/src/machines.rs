@@ -32,6 +32,7 @@ pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
 mod sync;
+mod thread_filter;
 mod thread_lists;
 
 pub use thread_lists::by_latest_activity;

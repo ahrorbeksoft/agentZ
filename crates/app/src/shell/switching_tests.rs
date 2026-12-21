@@ -1,6 +1,6 @@
-//! The sidebar's keys as the shell runs them: ⌘1–⌘9 and ⌘⇧[ / ⌘⇧] open cards in the Agents
-//! view and leave the Workspaces view's tabs alone, holding ⌘ shows the cards' keys, and
-//! Escape clears selected cards before anything else takes it.
+//! The sidebar's keys as the shell runs them: ⌘1–⌘9, ⌘⇧[ / ⌘⇧] and ⌃⇧Tab / ⌃Tab open cards in
+//! the Agents view and leave the Workspaces view's tabs alone (and ⌃Tab a terminal's), holding
+//! ⌘ shows the cards' keys, and Escape clears selected cards before anything else takes it.
 
 use std::time::Duration;
 
@@ -27,8 +27,10 @@ fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContex
     assert_eq!(active_thread(&shell, cx), Some(5));
     cx.simulate_keystrokes(secondary!("}"));
     assert_eq!(active_thread(&shell, cx), Some(7));
-    // Past the last card, nothing.
+    // Past the last card, round to the first, and back.
     cx.simulate_keystrokes(secondary!("}"));
+    assert_eq!(active_thread(&shell, cx), Some(6));
+    cx.simulate_keystrokes(secondary!("{"));
     assert_eq!(active_thread(&shell, cx), Some(7));
     cx.simulate_keystrokes(secondary!("{"));
     cx.simulate_keystrokes(secondary!("{"));
@@ -44,6 +46,53 @@ fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContex
     cx.simulate_keystrokes(secondary!("3"));
     assert!(shell.read_with(cx, |shell, _| shell.view == MainView::Workspaces));
     assert_eq!(active_thread(&shell, cx), Some(6));
+}
+
+/// ⌃Tab and ⌃⇧Tab step through the cards as ⌘⇧] and ⌘⇧[ do, round past either end; a
+/// focused terminal keeps ⌃Tab.
+#[gpui::test]
+fn ctrl_tab_steps_through_the_cards_and_goes_round(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(active_thread(&shell, cx), Some(9));
+
+    // From the draft, which has no card, the first card.
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(active_thread(&shell, cx), Some(6));
+    cx.simulate_keystrokes("ctrl-tab ctrl-tab");
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(active_thread(&shell, cx), Some(6));
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    assert_eq!(active_thread(&shell, cx), Some(7));
+    cx.simulate_keystrokes("ctrl-shift-tab");
+    assert_eq!(active_thread(&shell, cx), Some(5));
+
+    // In a terminal no binding takes ⌃Tab, so it reaches the terminal.
+    cx.update(|_, cx| {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let shell_context = gpui::KeyContext::parse("Shell").expect("a context");
+        let terminal_context = gpui::KeyContext::parse("Terminal").expect("a context");
+        for keys in ["ctrl-tab", "ctrl-shift-tab"] {
+            let keystroke = gpui::Keystroke::parse(keys).expect("a keystroke");
+            let (in_shell, _) = keymap.bindings_for_input(
+                std::slice::from_ref(&keystroke),
+                std::slice::from_ref(&shell_context),
+            );
+            assert_eq!(in_shell.len(), 1, "{keys} switches threads");
+            let (in_terminal, _) = keymap.bindings_for_input(
+                &[keystroke],
+                &[shell_context.clone(), terminal_context.clone()],
+            );
+            assert!(in_terminal.is_empty(), "{keys} stays the terminal's");
+        }
+    });
 }
 
 /// Holding ⌘ in the Threads view shows the cards' keys after 200 ms; not in Workspaces.

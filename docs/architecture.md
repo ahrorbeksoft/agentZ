@@ -894,7 +894,20 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
   icon, "Chats", how many and the most urgent chat's dot, with no gear, found by search as a
   project is (`Scope::Chats`, `Machines::{chat_count, chats_status}`). Picked, the title
-  bar's button reads "Chats" with the chat icon. Each
+  bar's button reads "Chats" with the chat icon. Machines (`project_switcher/machine_filter.rs`,
+  `machines/thread_filter.rs`; `design/upstream-features` topic 3 A, t3code's environment
+  filter, 16397d2fb and 31a06fa58) sits at the picker's bottom while there's more than one
+  machine or the filter hides one, open while it does: All machines (ticked, partly or not)
+  and a tick for each machine with its icon, This Mac marked This machine; ticks keep the
+  picker open. Only the ticked machines' threads are listed, in the cards, drafts, shelves,
+  Archived, search and ⌘1–⌘9 (`Machines::is_thread_visible` and `archived`); the picker
+  still lists every project. The title bar's button then adds the filter's name, "All
+  projects · 2 machines" (the one shown, "2 machines" or "No machines", the Usage sheet's
+  `Filter::label`). When the list is empty with the filter on, it says "No threads on the
+  selected machines" with Show all machines (`ThreadListRow::MachinesHidden`). The filter
+  keeps the machines left out (`AppSettings::thread_machines`, a `sheet_header::Filter`, so
+  a machine added later shows) in the app's settings beside the picked project, so it lasts
+  across launches as that does. Each
   machine's server reads the branch checked out in its projects' folders, worktrees and pastures
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
@@ -944,6 +957,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the accent. A slim row's title is muted, full under the mouse or while open. The search
   field (`sidebar/search.rs`) takes the hovered row's fill and a 1px focus ring in the
   theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
+  Recent searches (`sidebar/recent_searches.rs`; `design/upstream-features` topic 4 A,
+  t3code 07d005265): focused and empty, the search shows "Recent searches" in the list's
+  place, newest first, each with ↖, and Clear search history under them; ↑ ↓ highlight one
+  (none until pressed, going round) and Enter or a click fills it in, the search keeping the
+  keys. Typing shows results as before, and leaving the search brings the list back. A query
+  is kept as t3code keeps one (`rememberSearchQuery`: trimmed, once, ten at most) when a
+  result opens, when the search is cleared with × or Escape, and on Enter with no results,
+  in the app's settings (`AppSettings::recent_searches`): this device's alone, as t3code
+  keeps them in the browser's storage.
   Automatic titles (the first prompt, the
   agent, a shell's folder, a terminal's agent CLI) keep updating under the user's own
   (`Thread::automatic_title`), which shows while set; clearing it shows the automatic one
@@ -1095,9 +1117,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the Threads view, Cmd-1–Cmd-9 (Ctrl on Linux, `sidebar::OpenCard`) open the first nine cards
   in the sidebar's order (the cards of the list, the Working group's while it's open; not
   drafts or shelf rows), and Cmd-Shift-[ / Cmd-Shift-] (`PreviousThread`, `NextThread`) the
-  card above or below the open one, none past either end, the first or last when the open
-  thread isn't a card. They're bound in `Shell` and registered only in the Threads view, so the
-  Workspaces view keeps the same keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
+  card above or below the open one, going round past either end (none with one card open),
+  the first or last when the open thread isn't a card. Ctrl-Tab and Ctrl-Shift-Tab do the same
+  as Cmd-Shift-] and Cmd-Shift-[ (`design/upstream-features` topic 2 A, t3code 14ff392f7, which
+  also made its brackets wrap), bound in `Shell && !Terminal` so a focused terminal keeps
+  Ctrl-Tab, and before the brackets so menus and the shortcut sheet name those. They're bound
+  in `Shell` and registered only in the Threads view, so the Workspaces view keeps the same
+  keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
   favorite model first when there's one with that number (`PickFavorite`), and pass the key on
   otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
   change of modifiers restarts it) shows each card's key at its bottom right, in place of its

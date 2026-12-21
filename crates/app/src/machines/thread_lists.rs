@@ -1,4 +1,5 @@
-//! The threads and artifacts the views list across machines, in the sidebar's scope.
+//! The threads and artifacts the views list across machines, in the sidebar's scope and of
+//! the machines its filter shows (`thread_filter.rs`).
 
 use std::cmp::Ordering;
 use std::time::SystemTime;
@@ -10,6 +11,7 @@ use projects::{ProjectId, Thread, ThreadId, ThreadOrder, ThreadSection, order_ke
 
 use crate::app_settings::AppSettingsStore;
 use crate::project_store::ThreadStatus;
+use crate::sheet_header::MachineFilter;
 
 use super::project_groups::CachedProjectGroups;
 use super::{MachineId, Machines, ProjectGroup, ProjectKey, Scope, ThreadKey};
@@ -274,13 +276,14 @@ impl Machines {
     pub fn active_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
+        let filter = Self::thread_machine_filter(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
                 && !thread.in_workspaces()
                 && !self.is_shell(machine, thread, cx)
-                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
         let order = self.thread_order(cx);
         threads.sort_by(|(a_machine, a), (b_machine, b)| {
@@ -376,13 +379,14 @@ impl Machines {
     pub fn typed_drafts(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
+        let filter = Self::thread_machine_filter(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.is_draft
                 && thread.unsent_text.is_some()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.in_workspaces()
-                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| std::cmp::Reverse((thread.created_at, thread.id)));
         threads
@@ -393,12 +397,13 @@ impl Machines {
     pub fn workspaces_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
+        let filter = Self::thread_machine_filter(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.in_workspaces()
                 && thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.is_draft
-                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| {
             std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
@@ -411,12 +416,13 @@ impl Machines {
     pub fn shell_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
+        let filter = Self::thread_machine_filter(cx);
         let mut threads = self.threads_where(cx, |machine, thread| {
             thread.archived_at.is_none()
                 && thread.task.is_none()
                 && !thread.in_workspaces()
                 && self.is_shell(machine, thread, cx)
-                && self.is_thread_visible(&scope, &cached, machine, thread, cx)
+                && self.is_thread_visible(&scope, &cached, &filter, machine, thread, cx)
         });
         threads.sort_by_key(|(_, thread)| {
             std::cmp::Reverse(thread.last_activity_at.or(thread.created_at))
@@ -446,16 +452,20 @@ impl Machines {
         }
     }
 
-    /// Whether the scope's groups show the thread. One in no project shows with all
-    /// projects, and a chat with all projects or under Chats.
+    /// Whether the scope's groups show the thread, on a machine the filter shows. One in no
+    /// project shows with all projects, and a chat with all projects or under Chats.
     fn is_thread_visible(
         &self,
         scope: &Scope,
         cached: &CachedProjectGroups,
+        filter: &MachineFilter,
         machine: MachineId,
         thread: &Thread,
         cx: &App,
     ) -> bool {
+        if !filter.shows(&machine) {
+            return false;
+        }
         if thread.is_chat() {
             return Self::shows_chats(scope, cx);
         }
@@ -510,10 +520,14 @@ impl Machines {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);
         let shows_chats = Self::shows_chats(&scope, cx);
+        let filter = Self::thread_machine_filter(cx);
         let mut threads: Vec<(MachineId, &Thread)> = Vec::new();
         for client in &self.clients {
             let client = client.read(cx);
             let machine = client.machine();
+            if !filter.shows(&machine) {
+                continue;
+            }
             threads.extend(
                 client
                     .projects()
