@@ -1928,7 +1928,9 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
   compiled by `crates/app/build.rs` as `agentz-dictation` beside the app) only records: it
   has the microphone, its permission, the device choice and the level meter, and streams
-  16 kHz mono audio as JSON lines, with the keyboard's languages first. It relaunches itself
+  16 kHz mono audio as JSON lines, with the keyboard's languages first. A device change opens
+  a new audio engine and keeps the old one, stopped, until no change has come for 5 s, since
+  macOS may still be delivering it there (Dictator's crash fix). It relaunches itself
   disclaimed so its embedded microphone usage description is the one macOS checks. On Linux
   and Windows the app records itself through cpal, opened as Zed's `audio` crate opens it
   (ALSA on Linux, so building needs `libasound2-dev`; WASAPI on Windows), on a thread of its
