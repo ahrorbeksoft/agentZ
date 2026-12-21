@@ -208,8 +208,9 @@ impl Sidebar {
         let icon = self.render_row_icon(machine, &thread, project.as_ref(), cx);
         let details = (self.details_thread == Some(thread_id))
             .then(|| self.thread_details(machine, &thread, project.as_ref(), cx));
+        // Only the row under the keyboard or mouse, as t3code's: the open thread marked too
+        // read as a second highlight.
         let is_highlighted = index == self.search_index;
-        let is_active = self.active_thread == Some(thread_id);
         let time = thread
             .last_activity_at
             .map(|time| format_relative_time(time, crate::clock::now()));
@@ -223,6 +224,7 @@ impl Sidebar {
         let faint_text = colors.text_muted.opacity(0.4);
         div()
             .relative()
+            .w_full()
             .child(
                 h_flex()
                     .id(thread_element_id("search-result", thread_id))
@@ -233,10 +235,8 @@ impl Sidebar {
                     .gap_2p5()
                     .rounded_md()
                     .cursor_pointer()
-                    .when(is_highlighted || is_active, |row| {
-                        row.bg(selected_background)
-                    })
-                    .when(!is_highlighted && !is_active, |row| {
+                    .when(is_highlighted, |row| row.bg(selected_background))
+                    .when(!is_highlighted, |row| {
                         row.hover(|row| row.bg(hover_background))
                     })
                     .child(icon)
@@ -244,9 +244,7 @@ impl Sidebar {
                         div().flex_1().min_w_0().child(
                             Label::new(thread.title)
                                 .truncate()
-                                .when(!is_highlighted && !is_active, |label| {
-                                    label.color(Color::Muted)
-                                }),
+                                .when(!is_highlighted, |label| label.color(Color::Muted)),
                         ),
                     )
                     .children(list.map(|list| {
@@ -307,8 +305,11 @@ impl Sidebar {
                     range
                         .filter_map(|index| {
                             let (machine, thread) = results.get(index)?.clone();
+                            // A row is laid out as its own root, so without the list's width
+                            // it grows to its title's and the title is never cut.
                             Some(
                                 v_flex()
+                                    .w_full()
                                     .child(this.render_search_result(index, machine, thread, cx))
                                     .child(div().h_px())
                                     .into_any_element(),

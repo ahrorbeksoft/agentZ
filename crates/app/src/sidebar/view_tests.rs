@@ -1178,3 +1178,23 @@ fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("subagents-badge-1").is_none());
 }
+
+/// A long title in a search result is cut to the sidebar's width with its time still shown,
+/// as a card's is: the row never runs past the sidebar.
+#[gpui::test]
+fn a_long_search_result_fits_the_sidebar(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut long = thread(1, false, None);
+    long.title = "Semashka room 8 NVIDIA drivers and a very long title ".repeat(20);
+    long.last_activity_at = Some(SystemTime::now() - Duration::from_secs(3 * 24 * 3600));
+    show(&store, vec![long], cx);
+
+    let search = sidebar.read_with(cx, |sidebar, _| sidebar.search.clone());
+    let focus = search.read_with(cx, |search, cx| gpui::Focusable::focus_handle(search, cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("s");
+    cx.run_until_parked();
+    let width = cx.update(|window, _| window.viewport_size().width);
+    let row = cx.debug_bounds("search-result-1").expect("the result");
+    assert!(row.right() <= width, "{row:?} in a window {width:?} wide");
+}
