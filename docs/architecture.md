@@ -3915,6 +3915,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   and a CLI older than `usage` fails the read asking for 1.5.22. It gives no email or plan.
   Google asks that Antigravity's quota not be polled, so its description sets
   `no_usage_polling`: it's read at its resets, never every 5 minutes.
+  `agy` writes a new log for each run in `.gemini/antigravity-cli/log` and deletes none
+  (`accounts/antigravity/logs.rs`). Before each read, every `cli-*.log` in the usage home goes
+  but the one `cli.log` links to, unless another read runs there (OpenUsage's `pruneLogs`);
+  and as the server starts an `agy` in the account's home (`AccountEnvironment::apply`), the
+  `acp-server-…`/`acp-login-…` logs whose process (the number in their name) has ended go, on
+  Unix. Only those logs go, never the login.
   Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
   CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
   `agy acp` offers the modes `default`, `accept-edits`, `auto` and `plan` and refuses `yolo`,

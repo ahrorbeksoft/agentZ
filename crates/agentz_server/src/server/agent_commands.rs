@@ -322,6 +322,8 @@ impl AccountEnvironment {
         }
         if self.antigravity {
             accounts::prepare_antigravity(command, &self.home);
+            // Before another `agy` starts there, the ended runs' logs go.
+            accounts::prune_antigravity_logs(&self.home);
         }
         Ok(())
     }
