@@ -43,8 +43,10 @@ impl Server {
                     .projects
                     .git_head_folders()
                     .any(|shown| *shown == folder);
+                let working = self.other_working_threads(thread_id);
                 self.spawn_then(
                     async move {
+                        git_actions::refuse_switch_while_working(&folder, working).await?;
                         git_actions::switch_branch(&folder, &branch, create).await?;
                         // Read here, so the branch shows before the answer rather than at the
                         // next read of every folder's.
@@ -86,6 +88,23 @@ impl Server {
             }
             request => self.respond(client, id, Err(anyhow!("not a git request: {request:?}"))),
         }
+    }
+
+    /// The titles and folders of the threads besides `thread_id` with a turn running or
+    /// about to, for a branch switch to refuse while one works in its checkout.
+    fn other_working_threads(&self, thread_id: ThreadId) -> Vec<(String, PathBuf)> {
+        self.threads
+            .keys()
+            .filter(|other| **other != thread_id && self.is_busy(**other))
+            .filter_map(|other| {
+                let title = self
+                    .projects
+                    .thread(*other)
+                    .map(|thread| thread.title.clone())
+                    .unwrap_or_else(|| other.0.to_string());
+                Some((title, self.git_folder(*other).ok()?))
+            })
+            .collect()
     }
 
     /// Where the thread works, as for its checkpoints: a terminal thread's shell's folder.

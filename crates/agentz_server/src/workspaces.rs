@@ -68,7 +68,7 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
             "rev-parse",
             "--verify",
             "--quiet",
-            &format!("{base}^{{commit}}"),
+            &format!("{}^{{commit}}", qualify_branch(repo, &base).await),
         ],
         &[],
     )
@@ -151,8 +151,19 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
     })
 }
 
+/// The base as a branch's full name when the repository has that branch: git reads a name a
+/// branch and a tag share as the tag (t3code's `qualifyBranchName`).
+async fn qualify_branch(repo: &Path, base: &str) -> String {
+    if !base.starts_with("refs/") && has_branch(repo, base).await {
+        format!("refs/heads/{base}")
+    } else {
+        base.to_string()
+    }
+}
+
 async fn create_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
     let path_arg = path.to_string_lossy();
+    let base = &qualify_branch(repo, base).await;
     // Without `--no-track`, a branch from `origin/main` would push to origin's `main`.
     git(
         repo,
