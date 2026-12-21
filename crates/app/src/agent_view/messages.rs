@@ -714,6 +714,15 @@ impl AgentView {
                     text: text.clone(),
                 },
             ),
+            PromptPart::Secret { name, path } => (
+                name.clone(),
+                IconName::Key,
+                ChipPreview::Text(compact_path(path).into()),
+                Mention::Secret {
+                    name: name.clone(),
+                    path: path.clone(),
+                },
+            ),
             PromptPart::Text(_) => return None,
         })
     }
@@ -733,6 +742,7 @@ impl AgentView {
                 PromptPart::Thread(thread_id) => format!("@{}", self.thread_title(*thread_id, cx)),
                 PromptPart::Image(_) => "@Image".to_string(),
                 PromptPart::Conversation { title, .. } => format!("@{title}"),
+                PromptPart::Secret { name, .. } => format!("@{name}"),
             })
             .collect()
     }

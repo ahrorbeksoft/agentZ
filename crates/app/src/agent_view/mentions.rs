@@ -718,6 +718,7 @@ impl AgentView {
     pub(super) fn render_add_context_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let supports_images = self.thread.read(cx).supports_images();
+        let can_add_secret = self.can_add_secret(cx);
         let colors = cx.theme().colors();
         let trigger = ui::ButtonLike::new("add-context")
             .style(ButtonStyle::Transparent)
@@ -760,6 +761,7 @@ impl AgentView {
                             })
                     };
                     let images = this.clone();
+                    let secret = this.clone();
                     menu.item(kind_entry(
                         "Files & Directories",
                         IconName::File,
@@ -785,6 +787,18 @@ impl AgentView {
                                 images
                                     .update(cx, |this, cx| this.pick_images(window, cx))
                                     .ok();
+                            }),
+                    )
+                    // `design/upstream-features`, topic 5 A.
+                    .separator()
+                    .item(
+                        ContextMenuEntry::new("Secret…")
+                            .icon(IconName::Key)
+                            .icon_color(Color::Muted)
+                            .icon_size(IconSize::XSmall)
+                            .disabled(!can_add_secret)
+                            .handler(move |_, cx| {
+                                secret.update(cx, |this, cx| this.add_secret(cx)).ok();
                             }),
                     )
                 }))

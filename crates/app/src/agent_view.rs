@@ -48,6 +48,7 @@ mod mcp_sign_in;
 mod mentions;
 mod message_edits;
 mod message_menu;
+mod message_secrets;
 mod messages;
 mod model_picker_targets;
 mod model_settings;
@@ -400,6 +401,8 @@ pub enum AgentViewEvent {
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
     OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
+    /// The composer's Secret… or `/secret`: Add a secret over the thread.
+    OpenAddSecret(Entity<crate::message_secret::AddSecretDialog>),
     /// The header's project was clicked: a new thread in it, as in t3code.
     NewThreadInProject(ProjectId),
     /// The new thread was made again with another agent, account, checkout or machine, or as

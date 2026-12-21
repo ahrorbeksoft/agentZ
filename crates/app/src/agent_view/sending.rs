@@ -11,8 +11,66 @@ use search_folding::{SearchText as _, fold_search_text};
 
 /// agentZ's command for a side question in a subchat (t3code's `/btw`).
 const BTW_COMMAND: &str = "btw";
+/// agentZ's command forking from the last finished reply (t3code's `/fork`,
+/// `design/upstream-features`, topic 6 A).
+const FORK_COMMAND: &str = "fork";
+/// agentZ's command adding a secret to the message (t3code's `/secret`, topic 5 A).
+const SECRET_COMMAND: &str = "secret";
 
 impl AgentView {
+    /// agentZ's own commands this thread offers now, each yielding to an agent's command of
+    /// the same name, which the agent runs.
+    fn own_commands(&self, cx: &App) -> Vec<acp::AvailableCommand> {
+        let agent_commands = self.thread.read(cx).available_commands();
+        [
+            (
+                BTW_COMMAND,
+                self.can_start_subchat(cx),
+                "Ask a side question while this thread keeps working",
+            ),
+            (
+                FORK_COMMAND,
+                self.can_fork_command(cx),
+                "Fork from the last response",
+            ),
+            (
+                SECRET_COMMAND,
+                self.can_add_secret(cx),
+                "Add a key or password, kept out of chat",
+            ),
+        ]
+        .into_iter()
+        .filter(|(name, offered, _)| {
+            *offered && !agent_commands.iter().any(|command| command.name == *name)
+        })
+        .map(|(name, _, description)| acp::AvailableCommand::new(name, description))
+        .collect()
+    }
+
+    /// Whether `/name` is one of agentZ's own commands this thread offers now.
+    fn is_own_command(&self, name: &str, cx: &App) -> bool {
+        self.own_commands(cx)
+            .iter()
+            .any(|command| command.name == name)
+    }
+
+    /// `/fork` and `/secret` run as they're picked: they take nothing after them. Whether
+    /// `name` was one of them.
+    fn run_own_command(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(name, FORK_COMMAND | SECRET_COMMAND) || !self.is_own_command(name, cx) {
+            return false;
+        }
+        self.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+        if name == FORK_COMMAND {
+            self.fork_last_reply(cx);
+        } else {
+            self.add_secret(cx);
+        }
+        cx.notify();
+        true
+    }
+
     /// Agent commands matching a `/name` being typed at the start of the message.
     pub(super) fn matching_commands(&self, cx: &App) -> Vec<acp::AvailableCommand> {
         let text = self.composer.read(cx).text();
@@ -27,16 +85,8 @@ impl AgentView {
         }
         let query = fold_search_text(query);
         let commands = self.thread.read(cx).available_commands();
-        // agentZ's own `/btw` (t3code's), unless the agent has a command of that name.
-        let btw = (self.can_start_subchat(cx)
-            && !commands.iter().any(|command| command.name == BTW_COMMAND))
-        .then(|| {
-            acp::AvailableCommand::new(
-                BTW_COMMAND,
-                "Ask a side question while this thread keeps working",
-            )
-        });
-        btw.into_iter()
+        self.own_commands(cx)
+            .into_iter()
             .chain(commands.iter().cloned())
             .filter(|command| command.name.search_starts_with(&query))
             .take(8)
@@ -50,13 +100,8 @@ impl AgentView {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let has_own = self
-            .thread
-            .read(cx)
-            .available_commands()
-            .iter()
-            .any(|command| command.name == BTW_COMMAND);
-        (self.can_start_subchat(cx) && !has_own).then(|| rest.trim().to_string())
+        self.is_own_command(BTW_COMMAND, cx)
+            .then(|| rest.trim().to_string())
     }
 
     pub(super) fn select_next_command(
@@ -126,6 +171,9 @@ impl AgentView {
     }
 
     pub(super) fn accept_command(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.run_own_command(name, cx) {
+            return;
+        }
         let text = format!("/{name} ");
         self.composer
             .update(cx, |composer, cx| composer.set_text(text, cx));
@@ -216,6 +264,12 @@ impl AgentView {
                 let prompt = (!question.is_empty()).then_some(question);
                 inspector.update(cx, |inspector, cx| inspector.new_subchat(prompt, cx));
             }
+            return;
+        }
+        // `/fork` or `/secret` typed out, or completed and sent.
+        if let Some(name) = text.trim().strip_prefix('/')
+            && self.run_own_command(name, cx)
+        {
             return;
         }
         // As in Zed, `/login` and `/logout` bring up the agent's login methods, unless the agent

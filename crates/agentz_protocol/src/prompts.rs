@@ -1,7 +1,7 @@
 //! What a message to an agent is made of, and the folder listings that @ mentions and adding a
 //! project pick from.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,13 @@ pub enum PromptPart {
         title: String,
         text: String,
     },
+    /// A secret the user added to the message (`design/upstream-features`, topic 5 A): its
+    /// name and the owner-only file its value went to ([`Request::SaveMessageSecret`]). The
+    /// agent is told only these ([`secret_reference`]), never the value.
+    Secret {
+        name: String,
+        path: PathBuf,
+    },
 }
 
 impl PromptPart {
@@ -37,6 +44,48 @@ impl PromptPart {
     pub fn text(text: impl Into<String>) -> Vec<PromptPart> {
         vec![PromptPart::Text(text.into())]
     }
+}
+
+/// Whether `name` can name a secret added to a message: letters, digits and underscores,
+/// starting with a letter or underscore, as an environment variable's name (t3code's
+/// `pastedSecretNameProblem`), so it reads plainly in the message and its link.
+pub fn is_secret_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && name.len() <= 64
+}
+
+/// What the agent is told of a secret added to a message, in t3code's words
+/// (`pastedSecretReference`): its name and file, never the value.
+pub fn secret_reference(name: &str, path: &Path) -> String {
+    format!(
+        "{name} (saved in `{}`; read it inside commands and never print it)",
+        path.display()
+    )
+}
+
+const SECRET_URI_PREFIX: &str = "agentz://secret/";
+
+/// A secret's link in the user's message, `agentz://secret/<name>?file=<path>`, which draws as
+/// its chip and brings the secret back when the message is edited. Every character of the
+/// path but letters, digits and `*-._` is percent-encoded, so the link stays one in markdown.
+pub fn secret_uri(name: &str, path: &Path) -> String {
+    let file: String =
+        url::form_urlencoded::byte_serialize(path.to_string_lossy().as_bytes()).collect();
+    format!("{SECRET_URI_PREFIX}{name}?file={file}")
+}
+
+/// The name and file of a secret's link ([`secret_uri`]).
+pub fn parse_secret_uri(uri: &str) -> Option<(String, PathBuf)> {
+    let (name, query) = uri.strip_prefix(SECRET_URI_PREFIX)?.split_once('?')?;
+    if !is_secret_name(name) {
+        return None;
+    }
+    let (_, file) = url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "file")?;
+    Some((name.to_string(), PathBuf::from(file.into_owned())))
 }
 
 /// What @ can mention in a thread's folder.
@@ -89,4 +138,24 @@ pub struct DirectoryListing {
 pub struct DirectoryEntry {
     pub name: String,
     pub path: PathBuf,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_link_keeps_its_name_and_file() {
+        let path = Path::new("/Users/me/Library/Application Support/agentZ/secrets/files/0f(1)");
+        let uri = secret_uri("OPENAI_API_KEY", path);
+        assert!(!uri.contains([' ', '(', ')']));
+        assert_eq!(
+            parse_secret_uri(&uri),
+            Some(("OPENAI_API_KEY".to_string(), path.to_path_buf()))
+        );
+        assert_eq!(parse_secret_uri("agentz://secret/not-a-name?file=x"), None);
+        assert!(is_secret_name("_TOKEN2"));
+        assert!(!is_secret_name("2TOKEN"));
+        assert!(!is_secret_name(""));
+    }
 }

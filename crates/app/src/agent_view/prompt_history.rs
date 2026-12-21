@@ -202,6 +202,9 @@ fn mentioned_part(uri: &str) -> Option<PromptPart> {
     if let Some(id) = uri.strip_prefix("agentz://thread/") {
         return id.parse().ok().map(|id| PromptPart::Thread(ThreadId(id)));
     }
+    if let Some((name, path)) = agentz_protocol::parse_secret_uri(uri) {
+        return Some(PromptPart::Secret { name, path });
+    }
     let path = crate::file_urls::to_path(&url::Url::parse(uri).ok()?)?;
     Some(PromptPart::Path(path))
 }

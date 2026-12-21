@@ -60,7 +60,8 @@ pub use messages::{
     Response, ServerMessage, ServerWelcome, SessionSnapshot, TaskDetails,
 };
 pub use prompts::{
-    DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus, PromptPart,
+    DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus,
+    PromptPart, is_secret_name, parse_secret_uri, secret_reference, secret_uri,
 };
 pub use request::{AgentSettingsChange, Request};
 pub use tool_calls::{

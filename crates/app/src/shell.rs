@@ -230,6 +230,8 @@ pub struct Shell {
     import_skills_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
     /// A server's sign-in, over Settings or a thread's card (design/mcp-auth).
     mcp_sign_in: Option<(Entity<McpSignInDialog>, Subscription)>,
+    /// A composer's Add a secret, over its thread.
+    add_secret: Option<(Entity<crate::message_secret::AddSecretDialog>, Subscription)>,
     overlay: Option<Overlay>,
     /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
@@ -321,6 +323,9 @@ impl Shell {
                     }
                     SpacesViewEvent::OpenMcpSignIn(dialog) => {
                         this.open_mcp_sign_in(dialog.clone(), window, cx)
+                    }
+                    SpacesViewEvent::OpenAddSecret(dialog) => {
+                        this.open_add_secret(dialog.clone(), window, cx)
                     }
                     SpacesViewEvent::SaveLayout { root, panes, name } => {
                         this.open_save_layout(root.clone(), panes.clone(), name.clone(), window, cx)
@@ -567,6 +572,7 @@ impl Shell {
             account_dialog: None,
             import_skills_dialog: None,
             mcp_sign_in: None,
+            add_secret: None,
             overlay: None,
             settings_page: None,
             usage_sheet: None,

@@ -107,6 +107,12 @@ pub(crate) enum Mention {
     },
     /// A project on another machine, in words: the agent reaches it with agentZ's tools.
     Text(String),
+    /// A secret added to the message: its name and the private file its value went to on the
+    /// thread's machine (`design/upstream-features`, topic 5 A).
+    Secret {
+        name: String,
+        path: PathBuf,
+    },
 }
 
 impl Mention {
@@ -121,17 +127,23 @@ impl Mention {
                 text: text.clone(),
             },
             Mention::Text(text) => PromptPart::Text(text.clone()),
+            Mention::Secret { name, path } => PromptPart::Secret {
+                name: name.clone(),
+                path: path.clone(),
+            },
         }
     }
 
     /// How a composer draft keeps it ([`projects::Thread::unsent_mentions`]). Another
-    /// machine's thread or project stays in the draft as its name.
+    /// machine's thread or project, and a secret, stay in the draft as their names.
     pub(crate) fn target(&self) -> Option<Mentioned> {
         Some(match self {
             Mention::Path(path) => Mentioned::Path(path.clone()),
             Mention::Thread(thread_id) => Mentioned::Thread(*thread_id),
             Mention::Image(id) => Mentioned::Image(id.as_str().to_string()),
-            Mention::Conversation { .. } | Mention::Text(_) => return None,
+            Mention::Conversation { .. } | Mention::Text(_) | Mention::Secret { .. } => {
+                return None;
+            }
         })
     }
 
