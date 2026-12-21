@@ -4559,7 +4559,9 @@ for `t3_`.
   by `agentId` and `account`; answered from each account's last `StatusRead` and never read
   anew, as some vendors, Antigravity's, ask not to be polled),
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
-  (`tools/threads.rs`),
+  (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, pretty-printed,
+  since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
+  left out, as t3code's `b62f46778`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question

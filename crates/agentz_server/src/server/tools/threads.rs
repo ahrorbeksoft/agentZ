@@ -21,6 +21,11 @@ use super::{
     fusion, invalid, last_agent_message, plan_status, text_item, truncate,
 };
 
+/// The most a `agentz_thread_list` page shows, as t3code's: Claude Code saves an MCP result
+/// over about 25,000 tokens to a file instead of showing it. Bytes, not characters, since CJK
+/// text runs near a token a character.
+const MAX_LIST_RESULT_BYTES: usize = 30_000;
+
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
         let caller_project = caller.project()?;
@@ -223,20 +228,26 @@ impl Server {
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.id));
         let total = threads.len();
-        let page: Vec<Value> = threads
+        let mut page: Vec<Value> = threads
             .iter()
             .skip(cursor)
             .take(limit)
             .map(|thread| self.thread_summary(caller, thread))
             .collect();
-        let next_cursor = (cursor + page.len() < total).then_some(cursor + page.len());
-        Ok(Step::Done(json!({
+        let mut list = json!({
             "projectId": project_id.map(|project_id| project_id.0),
             "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
-            "threads": page,
-            "nextCursor": next_cursor,
+            "threads": [],
+            // The widest cursor the page can end with, for its size.
+            "nextCursor": total,
             "total": total,
-        })))
+        });
+        // A page cut short for size resumes at the first thread left out.
+        page.truncate(rows_within_budget(shown_bytes(&list, 0), &page));
+        let next_cursor = (cursor + page.len() < total).then_some(cursor + page.len());
+        list["threads"] = Value::Array(page);
+        list["nextCursor"] = json!(next_cursor);
+        Ok(Step::Done(list))
     }
 
     pub(super) fn thread_read(
@@ -698,4 +709,28 @@ impl Server {
             .boxed(),
         ))
     }
+}
+
+/// How many leading rows of a thread list page fit [`MAX_LIST_RESULT_BYTES`] with the rest
+/// of the page (`envelope_bytes`). Never none of a page that has rows, so paging moves on.
+fn rows_within_budget(envelope_bytes: usize, rows: &[Value]) -> usize {
+    let mut bytes = envelope_bytes;
+    let mut count = 0;
+    for row in rows {
+        // A row sits two levels down in the page, after a comma and a line break.
+        bytes += shown_bytes(row, 2) + 2;
+        if count > 0 && bytes > MAX_LIST_RESULT_BYTES {
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// The bytes of `value` as an agent reads it, `depth` levels down in a result:
+/// `mcp_tools::call_result` pretty-prints it, two spaces a level.
+fn shown_bytes(value: &Value, depth: usize) -> usize {
+    let text = serde_json::to_string_pretty(value).unwrap_or_default();
+    let lines = text.matches('\n').count() + 1;
+    text.len() + lines * depth * 2
 }
