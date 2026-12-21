@@ -81,7 +81,7 @@ Agents › Mock, or write it to
   ./target/debug/agentz-server update
   python3 -c 'import os, subprocess; env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "FACTORY_", "AGENTZ_")) and k != "AI_AGENT"}; subprocess.Popen(["./target/debug/agentz"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)'
   ```
-  Relaunch the user's app this way after each change you ship. Your own session's variables
+  Relaunch a development build this way to try a change. Your own session's variables
   (`CLAUDECODE`, `CLAUDE_CODE_*`, Droid's `FACTORY_*`, agentZ's `AGENTZ_*`, …) must not reach
   it: the server it starts passes them to every terminal, and a `claude` run there then thinks
   it's your child session. A plain `open` of the app passes them on too. A plain `nohup … & disown` can be
@@ -110,8 +110,12 @@ Agents › Mock, or write it to
   (`tests/network/tailscale.rs`) or none (`tests/binary.rs`), never the real one, and never
   run `tailscale serve` or change Tailscale's settings on this Mac.
 - **The user's own app is `/Applications/agentZ.app`**, and its server is the one your session
-  runs on. Update it after each change you ship too: `tooling/bundle-mac.sh` (about a minute
-  for a change), then swap the bundle in and relaunch it the same way:
+  runs on. **Never replace it, relaunch it or hand off its server unless the user asks you
+  to** (the user's word of December 21, 2026), releases included: they update it themselves
+  from the published release. A bundle built here has no `AGENTZ_RELEASE_TAG`, so once it's
+  in `/Applications` the app stops updating itself ("This is a local build"), which is how
+  0.7.6 was kept from them. When they do ask, `tooling/bundle-mac.sh` (about a minute for a
+  change), then swap the bundle in and relaunch it the same way:
   ```sh
   tmp=$(mktemp -d /tmp/az-install.XXXX)
   ditto target/bundle/agentZ.app "$tmp/agentZ.app"
