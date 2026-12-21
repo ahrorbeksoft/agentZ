@@ -3045,7 +3045,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   sees. Claude Code reports a command as foreground work only some seconds after it starts
   it, so a message that comes earlier waits on the main conversation's tool calls in progress
   (`tool_use` without its `tool_result`), and the first foreground work one of them reports
-  goes to the background at once; once they return, the message is taken in. The work goes
+  goes to the background at once; once they return, the message is taken in. Claude Code
+  starts a batch's next call (the tool calls of one assistant message, by its `message.id`)
+  as soon as one moves to the background, so while a later call in a foreground task's batch
+  hasn't returned (a read of the file a command writes), nothing is moved and the message
+  waits on the batch; once that call returns, or the batch's next command is reported, the
+  work moves (t3code's `1b7ab4987`). The work goes
   on in the background, listed in v2's `background`, and the turn takes the message in at
   once; tested by hand with the real CLI and adapter. A steer
   never stops the turn.
