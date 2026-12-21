@@ -6,6 +6,7 @@
 //! agent replays of them is dropped ([`without_instructions`]).
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::is_slash_command;
 use serde::{Deserialize, Serialize};
 
 use crate::AgentThread;
@@ -43,7 +44,7 @@ impl AgentThread {
         };
         let is_slash_command = matches!(
             parts.first(),
-            Some(MessagePart::Text(text)) if text.trim_start().starts_with('/')
+            Some(MessagePart::Text(text)) if is_slash_command(text.trim_start())
         );
         let session = session.session_id.0.to_string();
         if is_slash_command
@@ -121,5 +122,17 @@ mod tests {
             Some(text("hello"))
         );
         assert_eq!(without_instructions(text("hello")), Some(text("hello")));
+    }
+
+    /// Only a command's name counts: a path has a second slash.
+    #[test]
+    fn slash_commands_are_names_without_a_second_slash() {
+        assert!(is_slash_command("/compact"));
+        assert!(is_slash_command("/review\nthe diff"));
+        assert!(!is_slash_command("/Users/me/foo.rs fix this"));
+        assert!(!is_slash_command("/tmp/build.log shows a failure."));
+        assert!(!is_slash_command("/ alone"));
+        assert!(!is_slash_command("/"));
+        assert!(!is_slash_command("fix /compact"));
     }
 }

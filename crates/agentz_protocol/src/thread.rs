@@ -36,7 +36,7 @@ pub use login::{
     logs_in_through_terminal, terminal_login_command,
 };
 pub use markdown::thread_markdown;
-pub use message_text::{trim_message_start, trim_message_text};
+pub use message_text::{is_slash_command, trim_message_start, trim_message_text};
 pub use model_switch::{ModelChoice, ModelSwitch, TurnModelChange, note_model_change};
 pub use secret_request::{
     SECRET_ANSWER_FAILED, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,

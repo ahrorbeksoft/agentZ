@@ -199,7 +199,9 @@ Its settings are the process's: a new process's sessions, loaded ones too, start
 as Claude Agent's do. A prompt of "settings" replies "Settings: <model> <effort>", the ones
 the turn runs on. With MOCK_SLOW_MODEL set, it answers a change of model a moment late, while
 it answers other changes at once with the model as it was, as Claude Agent does. Changes of
-model go in the order they came, each once the one before is answered.
+model go in the order they came, each once the one before is answered. With MOCK_KEEPS_MODEL
+(a file) it declines every change of model, answering with its own as it was, and notes each
+in that file, a line each.
 
 With MOCK_MODELS_FILE set to a JSON file of a `model` select's options — the array itself,
 {"options", "efforts", "speeds"} (the last two maps from value prefix to the model's
@@ -1932,6 +1934,11 @@ for message in incoming():
             target=set_model_late,
             args=(message["id"], message["params"]["value"], late_model_change), daemon=True)
         late_model_change.start()
+    elif (method == "session/set_config_option" and os.environ.get("MOCK_KEEPS_MODEL")
+          and message["params"]["configId"] == "model"):
+        with open(os.environ["MOCK_KEEPS_MODEL"], "a") as file:
+            file.write(message["params"]["value"] + "\n")
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": config_options()}})
     elif method == "session/set_config_option":
         params = message["params"]
         apply_config_value(params["configId"], params["value"])

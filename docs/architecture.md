@@ -2963,6 +2963,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
   Linux). They're in the shortcut sheet, and in the command palette only while there's a
   queue. Up in an empty composer edits the last message (see Composer).
+  Agents' messages (`task_send`, `agentz_thread_send` in `auto`) and tasks' results steer
+  a running turn past the queue, and each keeps the turn going, so once a queued message
+  (not a steering one) has waited five minutes they no longer steer it
+  (`Queues::waited_too_long`, `QUEUED_MESSAGE_STEER_WINDOW`, t3code's #58381): they wait
+  for the turn to end, behind the queue, which goes first. The times messages joined are
+  kept in `queues.json`.
 - **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
   `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
   a message showed only once the server sent it back, a round trip later (300 ms or more
@@ -3426,7 +3432,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   t3code's `modelSwitchSince`; `design/composer-subthreads`, topic 5 A): every turn records
   the model and effort it started on (`TurnTime::started_on`) and the user's changes while it
   ran (`TurnModelChange`, merged at one place and dropped when they come back). Whether the
-  running turn uses a change is still up to the agent. A turn's working row names what it
+  running turn uses a change is still up to the agent. One that declines a model change and
+  answers with the model it kept (t3code's c0caa190c) shows that model, and the change is
+  undone in the turn's record as a refused one is; the thread's settings go to the agent
+  only as a session opens, never with each turn, so a declined model isn't asked for again. A turn's working row names what it
   started on; a finished reply's footer does too, or both sides ("Sonnet 5.5 → Opus 5.5",
   effort included where it changed), and the tooltip says "Started on … · switched to …". A
   mid-turn change draws t3code's small divider in the turn where it was made
@@ -4816,8 +4825,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   edited message, a lost conversation, a fork), when they change (the setting), or after the
   prompt that brought them failed; what each session has is kept with the transcript and a
   handed-over agent (`DeliveredInstructions`), so a session loaded after a restart isn't told
-  again. A prompt starting with `/` goes as typed, since an agent runs a slash command only at
-  the start, and the next prompt brings them. Only the agent sees them: the conversation,
+  again. A prompt starting with a slash command (`/` and a name without a second slash, then
+  a space or the end: t3code's `SLASH_COMMAND_PATTERN`) goes as typed, since an agent runs a
+  slash command only at the start, and the next prompt brings them; one starting with an
+  absolute path (`/Users/me/foo.rs fix this`) isn't a command and brings them. Only the agent sees them: the conversation,
   titles, message history and handoffs are built from the message as typed, and what an
   agent replays of them is dropped (`without_instructions`). In the user's words, a
   "subthread", a delegation, a hand-off to a child, or work in the background or for a long

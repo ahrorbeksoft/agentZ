@@ -366,3 +366,61 @@ async fn a_message_sent_while_choices_go_back_names_its_turn_by_them() {
     let message = second.thread.entries().len() - 2;
     assert_eq!(second.thread.model_switch(message), None);
 }
+
+/// An agent that declines a model change mid-turn and keeps its own answers with it: the
+/// thread shows the model it kept, the turn doesn't record a switch that didn't happen, and
+/// the declined model isn't asked for again with the next turn (t3code's c0caa190c).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_model_change_shows_the_model_kept() {
+    let asks_dir = tempfile::tempdir().expect("temp dir");
+    let asks = asks_dir.path().join("model-asks");
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command.env.insert(
+        "MOCK_KEEPS_MODEL".to_string(),
+        asks.to_string_lossy().into_owned(),
+    );
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("permission".into()));
+    let tool_call_id = acp::ToolCallId::new("call-2");
+    thread
+        .wait_until(|thread| thread.permission_request(&tool_call_id).is_some())
+        .await;
+
+    thread.update(|thread| {
+        thread.set_config_option(
+            acp::SessionConfigId::new("model"),
+            acp::SessionConfigOptionValue::value_id("opus".to_string()),
+        )
+    });
+    assert_eq!(current(&thread.thread, "model").as_deref(), Some("opus"));
+    thread
+        .wait_until(|thread| current(thread, "model").as_deref() == Some("sonnet"))
+        .await;
+    assert!(thread.thread.state.turn_model_changes.is_empty());
+
+    thread.update(|thread| {
+        thread.respond_to_permission(&tool_call_id, acp::PermissionOptionId::new("allow"))
+    });
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.state.finished_turns.len() == 1)
+        .await;
+    let turn = thread.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.model.as_deref(), Some("Sonnet"));
+    assert!(turn.model_changes.is_empty());
+
+    assert_eq!(
+        reply_to(&mut thread, "settings").await,
+        "Settings: sonnet medium"
+    );
+    let turn = thread.thread.state.finished_turns.last().expect("the turn");
+    assert_eq!(turn.model.as_deref(), Some("Sonnet"));
+    assert_eq!(
+        std::fs::read_to_string(&asks).expect("the model asks"),
+        "opus\n"
+    );
+}

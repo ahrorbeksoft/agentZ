@@ -3,6 +3,7 @@
 //! saves them in `queues.json` in the data directory, so they outlive the server too.
 
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, QueuedMessage};
@@ -29,7 +30,15 @@ struct Queue {
     /// doesn't take it. Not saved: a server taking over asks the turn to end again.
     #[serde(skip)]
     canceling_for_steer: bool,
+    /// When each message joined the queue, by its id, for [`Queues::waited_too_long`].
+    #[serde(default)]
+    queued_at: HashMap<u64, SystemTime>,
 }
+
+/// How long a queued message waits behind agents' messages steering the running turn before
+/// they wait behind it instead (t3code's `QUEUED_TURN_STEER_WINDOW_MS`, #58381): each steer
+/// keeps the turn going, so a steady stream of them kept the user's message waiting forever.
+const QUEUED_MESSAGE_STEER_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 impl Queue {
     fn clear_steering(&mut self) {
@@ -52,7 +61,7 @@ pub(super) struct Queues {
 
 impl Queues {
     pub(super) fn load(path: PathBuf) -> Self {
-        let queues: Vec<(ThreadId, Queue)> = match std::fs::read(&path) {
+        let mut queues: Vec<(ThreadId, Queue)> = match std::fs::read(&path) {
             Ok(json) => serde_json::from_slice(&json)
                 .with_context(|| format!("reading {}", path.display()))
                 .log_err()
@@ -63,6 +72,13 @@ impl Queues {
                 Vec::new()
             }
         };
+        // A queue saved without the times its messages joined counts them from now.
+        let now = SystemTime::now();
+        for (_, queue) in &mut queues {
+            for message in &queue.messages {
+                queue.queued_at.entry(message.id).or_insert(now);
+            }
+        }
         let next_id = queues
             .iter()
             .flat_map(|(_, queue)| &queue.messages)
@@ -117,6 +133,26 @@ impl Queues {
     /// Whether the first queued message is a steer, and so still belongs to the running agent.
     pub(super) fn is_steering(&self, thread_id: ThreadId) -> bool {
         self.queue(thread_id).is_some_and(|queue| queue.steering)
+    }
+
+    /// Whether a message has waited in the thread's queue so long that agents' messages no
+    /// longer steer its running turn ([`QUEUED_MESSAGE_STEER_WINDOW`]). A steering first
+    /// message isn't waiting for the turn to end: it goes into it.
+    pub(super) fn waited_too_long(&self, thread_id: ThreadId, now: SystemTime) -> bool {
+        let Some(queue) = self.queue(thread_id) else {
+            return false;
+        };
+        let waiting = if queue.steering {
+            queue.messages.get(1..).unwrap_or_default()
+        } else {
+            &queue.messages
+        };
+        waiting.iter().any(|message| {
+            queue.queued_at.get(&message.id).is_some_and(|queued_at| {
+                now.duration_since(*queued_at)
+                    .is_ok_and(|waited| waited >= QUEUED_MESSAGE_STEER_WINDOW)
+            })
+        })
     }
 
     pub(super) fn alloc_id(&mut self) -> u64 {
@@ -293,16 +329,13 @@ impl Server {
             self.update_thread(connection, |_| ())?;
         }
         let id = self.queues.alloc_id();
-        self.queues
-            .queues
-            .entry(thread_id)
-            .or_default()
-            .messages
-            .push(QueuedMessage {
-                id,
-                prompt,
-                message_id,
-            });
+        let queue = self.queues.queues.entry(thread_id).or_default();
+        queue.messages.push(QueuedMessage {
+            id,
+            prompt,
+            message_id,
+        });
+        queue.queued_at.insert(id, SystemTime::now());
         self.queue_changed(thread_id);
         Ok(())
     }
@@ -441,15 +474,28 @@ impl Server {
                 .is_some_and(|thread| thread.archived_at.is_none())
     }
 
+    /// Has the thread's queued messages wait as if they joined the queue `ago` (tests).
+    #[cfg(test)]
+    pub(crate) fn queued_ago(&mut self, thread_id: ThreadId, ago: Duration) {
+        if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
+            let queued_at = SystemTime::now() - ago;
+            for queued in queue.queued_at.values_mut() {
+                *queued = queued_at;
+            }
+        }
+    }
+
     /// Saves the queue, and shows it to the thread's clients.
     fn queue_changed(&mut self, thread_id: ThreadId) {
-        if self
-            .queues
-            .queues
-            .get(&thread_id)
-            .is_some_and(|queue| queue.messages.is_empty())
-        {
-            self.queues.queues.remove(&thread_id);
+        if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
+            if queue.messages.is_empty() {
+                self.queues.queues.remove(&thread_id);
+            } else {
+                let messages = &queue.messages;
+                queue
+                    .queued_at
+                    .retain(|id, _| messages.iter().any(|message| message.id == *id));
+            }
         }
         self.queues.save();
         self.show_queue(thread_id);

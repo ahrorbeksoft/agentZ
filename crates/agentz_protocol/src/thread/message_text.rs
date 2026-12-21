@@ -32,8 +32,10 @@ pub(super) fn without_leading_blank_lines(text: &str) -> &str {
     }
 }
 
-/// Whether `text` starts with a command, as t3code's `SLASH_COMMAND_PATTERN`.
-fn is_slash_command(text: &str) -> bool {
+/// Whether `text` starts with a command, as t3code's `SLASH_COMMAND_PATTERN`
+/// (`^/[^\s/]+(?:\s|$)`): a name without a second slash, so an absolute path
+/// (`/Users/me/foo.rs fix this`) isn't one.
+pub fn is_slash_command(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('/') else {
         return false;
     };

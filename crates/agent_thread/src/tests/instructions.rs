@@ -65,3 +65,32 @@ async fn instructions_go_with_a_sessions_first_prompt() {
         })
         .await;
 }
+
+/// A prompt starting with an absolute path isn't a slash command: it brings them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_starting_with_a_path_brings_them() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread.update(|thread| thread.set_instructions(Some("Use delegate_task.".into())));
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("/Users/me/foo.rs fix this".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.entries().len() >= 3)
+        .await;
+    thread.update(|thread| thread.send("instructions".into()));
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread)
+                    .is_some_and(|message| message.starts_with("Instructions:"))
+        })
+        .await;
+    assert_eq!(
+        last_agent_message(&thread.thread).as_deref(),
+        Some("Instructions: other none")
+    );
+}

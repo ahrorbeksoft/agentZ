@@ -242,7 +242,8 @@ From Zed's guidelines, which this code follows:
   (`compact-fail` fails to), and `idle-compact` compacts by itself half a second after its
   turn on v2, as Claude Agent does before its prompt cache expires (`idle-compact fail`
   fails to). `settings` names the model and effort the turn runs on, and
-  with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does. With
+  with `MOCK_SLOW_MODEL` it answers a model change late, as Claude Agent does
+  (`MOCK_KEEPS_MODEL`, a file, declines each one, keeping its own model, and notes it there). With
   `MOCK_MODELS_FILE` (a JSON file of a `model` select's options — the array itself,
   `{"options", "efforts", "speeds"}` prefix maps of each model's Thinking and Speed
   choices, or a recorded `session/new`; `test_support/devin_models.json` is Devin's list,
