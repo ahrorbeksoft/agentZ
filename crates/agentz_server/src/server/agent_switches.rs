@@ -61,8 +61,16 @@ impl Server {
             "{} isn't installed",
             self.agent_name(&agent_id)
         );
-        // Its conversation goes on only on an account agentZ keeps.
-        let account = self.choose_account(&agent_id, account)?;
+        // Its conversation goes on only on an account agentZ keeps. A paused account takes no
+        // switch, but a thread already on it keeps it, so picking it again changes nothing.
+        let is_own_account = thread.agent_id.as_deref() == Some(&*agent_id.0)
+            && matches!(account, AccountChoice::Account(id) if thread.account == Some(id))
+            && self.is_paused(&agent_id, thread.account);
+        let account = if is_own_account {
+            thread.account
+        } else {
+            self.choose_account(&agent_id, account)?
+        };
         self.runs_on(&agent_id, account)?;
         let to = ThreadAgent {
             agent_id: agent_id.0.to_string(),

@@ -73,6 +73,7 @@ mod message_search;
 mod mid_turn;
 mod network;
 mod orchestration_instructions;
+mod paused_accounts;
 // Its tests make pastures, which are APFS clones.
 #[cfg(target_os = "macos")]
 mod pasture_cleanup;

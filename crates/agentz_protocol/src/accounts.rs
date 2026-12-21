@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::account_sync::{LoginSyncSupport, LongLivedLogin, SyncTarget, SyncedFrom};
 use crate::agents::{AgentId, AgentSettings};
 
+mod paused;
 mod update;
 pub use update::AccountsUpdate;
 
@@ -387,6 +388,10 @@ pub struct AccountChoices {
     /// Its Network exit: the machine its vendor traffic leaves from, or `None` for Direct
     /// ([`crate::Request::SetNetworkExit`]).
     pub network_exit: Option<crate::https_exit::NetworkExit>,
+    /// Its card's Enabled is off (design/upstream-features topic 10): it keeps its login and
+    /// settings, but its usage isn't read and no new thread goes to it
+    /// ([`AgentAccounts::offered`]).
+    pub paused: bool,
 }
 
 /// What an agent's accounts share (`design/settings-2`, topic 3): the Environment and the
@@ -485,6 +490,8 @@ pub enum AccountChange {
     SetAtLimit(AtLimit),
     /// Use for New Threads.
     MakeDefault,
+    /// Its card's Enabled, off ([`AccountChoices::paused`]).
+    SetPaused(bool),
     /// From a newer version.
     #[serde(untagged)]
     Unknown(serde_json::Value),
@@ -617,14 +624,18 @@ impl AgentAccounts {
             })
     }
 
-    /// Use for New Threads' account, else the first one. `None` without any.
+    /// Use for New Threads' account, else the first one. A paused one hands them to the next
+    /// account in the list that isn't paused. `None` without any, or with every one paused.
     pub fn new_thread_account(&self) -> Option<AccountId> {
-        if let Some(id) = self.default_account
-            && self.account(id).is_some()
-        {
-            return Some(id);
-        }
-        self.accounts.first().map(|account| account.id)
+        let start = self
+            .default_account
+            .and_then(|id| self.accounts.iter().position(|account| account.id == id))
+            .unwrap_or(0);
+        let count = self.accounts.len();
+        (0..count)
+            .map(|offset| &self.accounts[(start + offset) % count])
+            .find(|account| !account.choices.paused)
+            .map(|account| account.id)
     }
 
     /// What a new account copies its settings from at first: the account for new threads.
@@ -641,7 +652,11 @@ impl AgentAccounts {
         match choice {
             AccountChoice::Default => Ok(self.new_thread_account()),
             AccountChoice::Account(id) => {
-                self.account(id).context("the account was removed")?;
+                let account = self.account(id).context("the account was removed")?;
+                anyhow::ensure!(
+                    !account.choices.paused,
+                    "the account is paused; turn it on in its card first"
+                );
                 Ok(Some(id))
             }
         }
@@ -809,6 +824,10 @@ impl AgentAccounts {
             .choices_mut(account)
             .context("there's no such account")?;
         if let AccountChange::MakeDefault = change {
+            anyhow::ensure!(
+                !choices.paused,
+                "the account is paused; turn it on in its card first"
+            );
             self.default_account = account;
             return Ok(());
         }
@@ -820,6 +839,7 @@ impl AgentAccounts {
             }
             AccountChange::SetColor(color) => choices.color = color,
             AccountChange::SetAtLimit(at_limit) => choices.at_limit = at_limit,
+            AccountChange::SetPaused(paused) => choices.paused = paused,
             AccountChange::MakeDefault => {}
             AccountChange::Unknown(change) => {
                 anyhow::bail!("unsupported account change: {change}")

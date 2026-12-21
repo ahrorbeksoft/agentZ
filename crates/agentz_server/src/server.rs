@@ -43,6 +43,7 @@ mod model_preferences;
 mod native_subagents;
 mod network_exits;
 mod network_requests;
+mod paused_accounts;
 mod project_skill_requests;
 mod prompt_requests;
 mod prompt_suggestions;

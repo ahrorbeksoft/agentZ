@@ -30,6 +30,7 @@ mod notices;
 mod panel_blocks;
 mod panel_card;
 mod panel_usage;
+mod paused_accounts;
 mod permissions;
 mod phone_actions;
 mod phone_composer;

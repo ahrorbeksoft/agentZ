@@ -55,7 +55,8 @@ impl Server {
                 let accounts = self.accounts.get(agent.id());
                 let default_account = accounts.new_thread_account();
                 let mut shown = Vec::new();
-                for account in accounts.listed() {
+                // A paused account's usage isn't read, as the Usage sheet leaves it out.
+                for account in accounts.offered() {
                     known_accounts.push(format!("{} {}", agent.id().0, account_key(account)));
                     if account_filter
                         .as_deref()

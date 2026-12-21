@@ -49,7 +49,10 @@ impl Server {
     /// Asks a running agent of the account for its quota, when one reports it and the reader
     /// has read the login. Whether it did.
     fn read_quota(&mut self, agent_id: &AgentId, account: Option<AccountId>) -> bool {
-        if account.is_none() || self.accounts.get(agent_id).status(account).is_none() {
+        if account.is_none()
+            || self.is_paused(agent_id, account)
+            || self.accounts.get(agent_id).status(account).is_none()
+        {
             return false;
         }
         let Some(read) = self
@@ -97,7 +100,8 @@ impl Server {
         account: Option<AccountId>,
         pools: &[acp::QuotaPool],
     ) -> bool {
-        if pools.is_empty() || account.is_none() {
+        // A paused account's usage isn't read, so what its threads push isn't kept either.
+        if pools.is_empty() || account.is_none() || self.is_paused(agent_id, account) {
             return false;
         }
         let Some(mut status) = self

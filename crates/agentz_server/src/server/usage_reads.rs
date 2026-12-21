@@ -433,13 +433,17 @@ impl Server {
     }
 
     /// The account's reader: an account that logs in with a key has its key login's, if that
-    /// has one. A thread with no account (on the agent's own login, from before) has none.
+    /// has one. A thread with no account (on the agent's own login, from before) has none, nor
+    /// does a paused account, whose usage isn't read until it's on again.
     pub(super) fn usage_reader(
         &self,
         agent_id: &AgentId,
         account: Option<AccountId>,
     ) -> Option<Reader> {
         account?;
+        if self.is_paused(agent_id, account) {
+            return None;
+        }
         let description = self.account_description(agent_id)?;
         let key_reader = description
             .key_login

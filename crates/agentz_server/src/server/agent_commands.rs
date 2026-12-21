@@ -197,6 +197,14 @@ impl Server {
             "agentZ can't keep {name}'s logins itself, so it doesn't run {name}."
         );
         account.with_context(|| {
+            let accounts = self.accounts.all().get(agent_id);
+            if accounts.is_some_and(|accounts| {
+                !accounts.accounts.is_empty() && accounts.offered().is_empty()
+            }) {
+                return format!(
+                    "Every {name} account is paused. Turn one on in Settings › Agents › {name}."
+                );
+            }
             format!(
                 "agentZ runs {name} only on accounts it keeps, not on {name}'s own login. \
                 Add one in Settings › Agents › {name}."

@@ -112,7 +112,8 @@ pub(crate) fn usage_agents(machines: &[MachineAccounts]) -> Vec<UsageAgent> {
                 let Some(read) = agent.accounts.status(listed).cloned() else {
                     continue;
                 };
-                if entry.is_logged_out || read.status.windows.is_empty() {
+                // A paused account's usage isn't read, so its last numbers aren't shown.
+                if entry.is_logged_out || entry.is_paused || read.status.windows.is_empty() {
                     continue;
                 }
                 let email = read.status.email.as_deref().or_else(|| {

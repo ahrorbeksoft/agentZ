@@ -91,8 +91,9 @@ impl Server {
                 entry["agentId"] = json!(agent.id().0.as_ref());
                 entry["name"] = json!(agent.name().as_ref());
                 entry["canRunChildTask"] = json!(true);
-                // With one account there's nothing to choose, so it's listed as before.
-                let listed = accounts.listed();
+                // With one account there's nothing to choose, so it's listed as before. A paused
+                // account takes no new threads, so it isn't offered.
+                let listed = accounts.offered();
                 if listed.len() > 1 {
                     entry["accounts"] = listed
                         .into_iter()

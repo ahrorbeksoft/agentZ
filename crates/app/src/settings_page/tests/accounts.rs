@@ -789,6 +789,7 @@ impl Render for AccountMenuRows {
             windows: Vec::new(),
             limit_resets: None,
             is_logged_out: false,
+            is_paused: false,
         };
         v_flex()
             .child(

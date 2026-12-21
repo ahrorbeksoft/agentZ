@@ -229,7 +229,7 @@ impl AgentView {
     }
 
     /// The thread's account, for a thread made in its place on this machine; the account for
-    /// new threads once it's no longer listed.
+    /// new threads once it's no longer listed, or paused.
     fn current_account_choice(&self, cx: &App) -> AccountChoice {
         let (Some(agent_id), Some(thread)) = (
             self.agent_id.as_ref(),
@@ -238,7 +238,7 @@ impl AgentView {
             return AccountChoice::Default;
         };
         let accounts = self.client.read(cx).accounts(agent_id);
-        if accounts.listed().contains(&thread.account) {
+        if accounts.offered().contains(&thread.account) {
             AccountChoice::of(thread.account)
         } else {
             AccountChoice::Default

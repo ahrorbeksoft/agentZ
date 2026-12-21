@@ -58,8 +58,8 @@ impl AgentView {
     }
 
     /// The agents and accounts the cascade's first menu lists. An agent with two or more
-    /// accounts has one row for each; another has one row, on this thread's account when it's
-    /// answering and otherwise on its account for new threads.
+    /// accounts has one row for each that isn't paused; another has one row, on this thread's
+    /// account when it's answering and otherwise on its account for new threads.
     pub(super) fn model_picker_targets(&self, picker: PickerFor, cx: &App) -> Vec<PickerTarget> {
         let installed: Vec<_> = {
             let registry = self.registry.read(cx);
@@ -95,7 +95,13 @@ impl AgentView {
                 continue;
             }
             let accounts = client.agent_accounts(&agent_id).unwrap_or(&no_accounts);
-            let entries = account_entries(accounts);
+            // A paused account takes nothing new, but a thread already on it keeps its row.
+            let entries: Vec<_> = account_entries(accounts)
+                .into_iter()
+                .filter(|entry| {
+                    !entry.is_paused || session.as_ref() == Some(&(agent_id.clone(), entry.account))
+                })
+                .collect();
             let multi_account = entries.len() >= 2;
             let account_rows: Vec<_> = if multi_account {
                 entries

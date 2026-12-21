@@ -9,6 +9,7 @@ mod account_card;
 mod account_dialog;
 mod account_entries;
 mod account_limits;
+mod account_pause;
 mod account_sync;
 mod accounts_menu;
 mod accounts_tab;

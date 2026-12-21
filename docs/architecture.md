@@ -1492,6 +1492,26 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   credits, Codex's credits; accounts topic 10) has a line there too, "Usage credits · $228.60
   of $500.00 left this month" (`usage_limits::render_extra_usage`), whose Manage ↗ opens the
   description's usage page. agentZ never turns paid usage on itself.
+  An account can be paused (design/upstream-features topic 10, from OpenUsage's Enabled
+  switch, 235cdf5): the card's Enabled row (`settings_page/account_pause.rs`), first under its
+  hairline, sends `AccountChange::SetPaused`. Off, the account keeps its login, name, color
+  and settings (`AccountChoices::paused`, in `agents/accounts.json`); its line and card say
+  Paused (Zed's pause icon) with the avatar and name faint, its line's cells "Not read while
+  paused", its card "Its usage isn't read while it's paused." with no read, Refresh Usage or
+  Use for New Threads. The server (`server/paused_accounts.rs`) reads none of its usage
+  (`usage_reader` has none for it, nor `read_quota`, and a snapshot its threads push isn't
+  kept), and nothing new picks it (`AgentAccounts::offered`, `accounts/paused.rs` in the
+  protocol): a paused default hands New Threads to the next account that's on, wrapping
+  (`new_thread_account`; the default stays, for when it's on again); `choose` refuses it for a
+  new thread or a switch, though a thread on it picking it again changes nothing; a draft on
+  it starts again on the account for new threads; and the agent pickers
+  (`model_picker_targets`, but for a thread already on it), the composer's gauge and the
+  panel's usage, the Usage sheet, `orchestrator_capabilities`, `agentz_usage`, and
+  `delegate_task`'s and `agentz_thread_launch`'s `account` (refused, naming it paused) leave
+  it out. `agentz_account_list` names it `paused`, and its `defaultAccount` is the account new
+  threads take. With every account paused, a new thread says so (`runs_on`). Threads already
+  on it keep it and run. Turned on again, it's read at once and drafts waiting take it. Its
+  login checks and account sync go on, since it keeps its login.
   Each account has its own login session (`OpenLoginSession` with the account) while the page
   is open, and its login rows while logged out. Add Account (topic 6, t3code's Add account
   dialog) opens a dialog while the server makes the account (`AddingAccount`), which isn't on
@@ -3869,8 +3889,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`Server::kept_to_read`, `AgentThread::read_only`, a failed connection whose reason the
   thread's error callout shows). A draft made while the agent had no account waits, saying so,
   and starts on the first one added (`give_drafts_the_account`). New threads take the account
-  marked Use for New Threads, else the first one (`AccountChoice::Default`), unless the new
-  thread screen's agent picker names one. The agent page without accounts says "Not logged
+  marked Use for New Threads, else the first one (`AccountChoice::Default`), skipping paused
+  ones, unless the new thread screen's agent picker names one. The agent page without accounts says "Not logged
   in · Add an account to log <agent> in.", and its own session there (which the server
   refuses) only names the agent; agentZ leaves the agent's own home untouched.
   Whether each account is logged in is its last login check (`server/login_checks.rs`): what
