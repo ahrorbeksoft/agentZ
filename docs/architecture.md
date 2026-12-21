@@ -3344,7 +3344,14 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   there before (`Thread::other_sessions`, each with how many entries it saw), or in a new one.
   Nothing more shows until the next message, which brings what that session hasn't seen of
   the thread (`HandoffSource::Agent`): all of it for one new to the thread, what happened
-  since it left for one coming back, nothing when that's nothing. The message gets t3code's
+  since it left for one coming back, nothing when that's nothing. A finished compaction
+  retires the sessions that hadn't seen it (`AgentSession::retired`, `switch_thread_agent`'s
+  `compacted_at`; t3code 2d59394e6, `design/upstream-features/`, topic 13 B): going back to
+  an agent whose session is from before another agent's compaction starts a new session,
+  told the thread as it stands after the compaction, its summary and what came after
+  (`agentz_protocol::thread::compacted_handoff`, a `<summary>` item first), not the history the
+  compaction dropped. Without a compaction in between it resumes as before. Retired sessions
+  stay in `other_sessions` for deleting and Stats, and are never gone back to. The message gets t3code's
   "Context handoff" divider over it, from → to with their icons (by account when it's the
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
   which model and effort, and how it ended (`TurnTime`), so the handoff names them. A

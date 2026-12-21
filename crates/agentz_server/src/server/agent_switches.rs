@@ -1,11 +1,13 @@
 //! Switching a thread's agent or account (t3code's in-thread provider switch): at once
 //! between turns, or once the running turn ends when picked while it runs.
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountChoice;
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::thread::{
-    ConnectionStatus, HandoffSource, PendingHandoff, ThreadAgent, handoff_budget, switch_handoff,
+    ConnectionStatus, Entry, HandoffSource, PendingHandoff, ThreadAgent, compacted_handoff,
+    handoff_budget, switch_handoff,
 };
 use anyhow::{Context as _, Result};
 use projects::{NextAgent, ThreadId};
@@ -123,9 +125,24 @@ impl Server {
                 })
                 .unwrap_or(running.entries.len())
         };
-        let returning =
-            self.projects
-                .switch_thread_agent(thread_id, to.agent_id.clone(), to.account, seen);
+        // The latest finished compaction retires the sessions from before it: going back to
+        // one starts a new session from the thread as it stands after it
+        // (`design/upstream-features/`, topic 13 B).
+        let compacted_at = running.entries.iter().rposition(|entry| {
+            matches!(entry, Entry::Compaction(compaction)
+                if compaction.status == acp::CompactionStatus::Completed)
+        });
+        let returning = self.projects.switch_thread_agent(
+            thread_id,
+            to.agent_id.clone(),
+            to.account,
+            seen,
+            compacted_at,
+        );
+        let retired = returning.is_none()
+            && self
+                .projects
+                .has_retired_session(thread_id, &to.agent_id, to.account);
         // The other conversations still go: forks merged back, and a whole conversation this
         // thread hasn't started on yet, which tells the new agent everything.
         let mut handoffs: Vec<PendingHandoff> = pending
@@ -153,10 +170,19 @@ impl Server {
                 .then(|| new_session_window(running.state.usage))
                 .flatten();
             let budget = handoff_budget(window, 0);
-            handoffs.splice(
-                0..0,
-                switch_handoff(running, thread_id, &thread.title, from, to, since, budget),
-            );
+            let handoff = match compacted_at.filter(|_| retired) {
+                Some(compaction) => compacted_handoff(
+                    running,
+                    thread_id,
+                    &thread.title,
+                    from,
+                    to,
+                    compaction,
+                    budget,
+                ),
+                None => switch_handoff(running, thread_id, &thread.title, from, to, since, budget),
+            };
+            handoffs.splice(0..0, handoff);
         }
         if config_options.is_empty() {
             self.pending_session_choices.remove(&thread_id);

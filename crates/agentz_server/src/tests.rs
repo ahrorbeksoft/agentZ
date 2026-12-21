@@ -58,6 +58,7 @@ mod artifacts;
 mod branch_names;
 mod browser_files;
 mod catalog;
+mod compacted_switch;
 mod diffs;
 mod fusion;
 mod github_skills;

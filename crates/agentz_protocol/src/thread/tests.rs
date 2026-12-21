@@ -270,6 +270,79 @@ fn switch_handoffs_tell_what_the_agent_missed() {
     );
 }
 
+/// Back after another agent compacted, a new session is told the summary and what came after,
+/// not what the compaction dropped (`design/upstream-features/`, topic 13 B).
+#[test]
+fn compacted_handoffs_start_from_the_summary() {
+    let claude = ThreadAgent {
+        agent_id: "claude".into(),
+        name: "Claude Agent".into(),
+        account: None,
+    };
+    let codex = ThreadAgent {
+        agent_id: "codex".into(),
+        name: "Codex".into(),
+        account: None,
+    };
+    let mut compaction = Compaction::new(acp::CompactionId::new("c"));
+    compaction.status = acp::CompactionStatus::Completed;
+    compaction.summary = "The login is fixed; tests remain.".into();
+    let mut view = ThreadView::default();
+    view.entries = vec![
+        Entry::UserMessage("Fix the login".into()),
+        Entry::AgentMessage("Fixed.".into()),
+        Entry::UserMessage("/compact".into()),
+        Entry::Compaction(compaction),
+        Entry::UserMessage("Add a test".into()),
+        Entry::AgentMessage("Added.".into()),
+    ];
+    view.state.finished_turns = vec![
+        turn(2..4, &codex, TurnOutcome::Completed),
+        turn(4..6, &codex, TurnOutcome::Completed),
+    ];
+    let handoff = compacted_handoff(
+        &view,
+        projects::ThreadId(7),
+        "Login",
+        codex.clone(),
+        claude.clone(),
+        3,
+        HANDOFF_BUDGET,
+    )
+    .expect("a handoff");
+    assert!(handoff.text.contains(
+        "Since then Codex compacted the conversation (position 3), so you go on in a new \
+         session from the summary it kept and what came after"
+    ));
+    assert!(handoff.text.contains(
+        "<summary from=\"Codex\" turn=\"2\" position=\"3\">\nThe login is fixed; tests remain.\n</summary>"
+    ));
+    assert!(handoff.text.contains("Add a test"));
+    assert!(!handoff.text.contains("Fix the login"));
+    assert_eq!(handoff.messages, 3);
+    assert_eq!(
+        handoff.source,
+        HandoffSource::Agent {
+            from: codex.clone(),
+            to: claude.clone(),
+            since: 3
+        }
+    );
+    // Not a compaction, nothing to start from.
+    assert_eq!(
+        compacted_handoff(
+            &view,
+            projects::ThreadId(7),
+            "Login",
+            codex,
+            claude,
+            2,
+            HANDOFF_BUDGET
+        ),
+        None
+    );
+}
+
 #[test]
 fn handoffs_bring_what_tools_did() {
     let mut command = ToolCall::new(

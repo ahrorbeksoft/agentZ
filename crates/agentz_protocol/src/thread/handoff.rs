@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use super::message_text::without_leading_blank_lines;
 use super::{ContextUsage, Entry, ThreadAgent, ThreadView, ToolAnswer, ToolCall, TurnOutcome};
 
+mod compacted;
+
+pub use compacted::compacted_handoff;
+
 /// Opens the context a handoff brings with a message: [`switch_handoff`], [`fork_handoff`],
 /// [`merge_handoff`], [`session_handoff`], [`edit_handoff`], [`subchat_handoff`].
 pub const HANDOFF_OPENING: &str = "<agentz-handoff";
@@ -455,6 +459,8 @@ enum HandoffItemKind {
     Agent,
     /// A tool call, with what it did: its command and output, the files it changed, its error.
     Tool,
+    /// What a compaction kept of the conversation before it ([`compacted_handoff`]).
+    Summary,
 }
 
 /// One item of a conversation, as a handoff tells it: a user message, a run of the agent's
@@ -486,6 +492,12 @@ impl HandoffItem {
             );
         };
         let agent = attribute(agent);
+        if self.kind == HandoffItemKind::Summary {
+            return format!(
+                "<summary from=\"{agent}\" turn=\"{turn}\" position=\"{position}\">\n{}\n</summary>",
+                escape_tags(&self.text)
+            );
+        }
         if self.kind == HandoffItemKind::Tool {
             let status = self.status.unwrap_or("completed");
             return format!(
@@ -525,6 +537,7 @@ fn escape_tags(text: &str) -> String {
         .replace("</agentz-thread", "<\\/agentz-thread")
         .replace("</message", "<\\/message")
         .replace("</tool", "<\\/tool")
+        .replace("</summary", "<\\/summary")
 }
 
 /// What a tool call did, as t3code hands over its items: its title; for a command, the command,
@@ -768,6 +781,8 @@ fn select_items(items: &[HandoffItem], rendered: &[String], budget: usize) -> Ve
         remaining -= cost;
     };
     let is = |kind: HandoffItemKind| move |item: &HandoffItem| item.kind == kind;
+    // A compaction's summary stands for everything before it.
+    try_add(items.iter().position(is(HandoffItemKind::Summary)));
     // A usage-limit resume ("Continue.") is still history, but carries no new instruction
     // (t3code 1df155847).
     let is_instruction =
