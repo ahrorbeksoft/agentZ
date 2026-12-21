@@ -97,7 +97,7 @@ impl Server {
             return Err(failure("account_unavailable", format!("{error:#}")));
         }
         // Named in errors only when the agent has accounts to tell apart.
-        let offered_by = match self.accounts.get(&agent_id).listed().len() {
+        let offered_by = match self.accounts.get(&agent_id).offered().len() {
             0 | 1 => agent_id.0.to_string(),
             _ => format!("{}'s account {}", agent_id.0, account_key(account)),
         };
@@ -208,8 +208,8 @@ impl Server {
         (mode, mode_option)
     }
 
-    /// The account a launched thread runs on: the `account` argument (a listed account's id
-    /// or name), else the agent's account for new threads.
+    /// The account a launched thread runs on: the `account` argument (an offered account's id
+    /// or name, not a paused one), else the agent's account for new threads.
     fn launch_account(
         &self,
         agent_id: &AgentId,
@@ -224,18 +224,35 @@ impl Server {
                 None => return Ok(accounts.new_thread_account()),
             },
         };
-        let listed = accounts.listed();
-        listed
+        let named = |account: Option<AccountId>| {
+            account_key(account).eq_ignore_ascii_case(&requested)
+                || accounts
+                    .name(account)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&requested))
+        };
+        let offered = accounts.offered();
+        if !offered.iter().copied().any(named)
+            && let Some(paused) = accounts
+                .listed()
+                .into_iter()
+                .find(|&account| named(account))
+        {
+            return Err(failure(
+                "account_unavailable",
+                format!(
+                    "{}'s account {} is paused, so it takes no new threads. Leave out account \
+                     for the default.",
+                    agent_id.0,
+                    account_key(paused)
+                ),
+            ));
+        }
+        offered
             .iter()
             .copied()
-            .find(|account| {
-                account_key(*account).eq_ignore_ascii_case(&requested)
-                    || accounts
-                        .name(*account)
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&requested))
-            })
+            .find(|&account| named(account))
             .ok_or_else(|| {
-                let keys: Vec<String> = listed.iter().copied().map(account_key).collect();
+                let keys: Vec<String> = offered.iter().copied().map(account_key).collect();
                 failure(
                     "account_unavailable",
                     format!(

@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use agentz_protocol::accounts::{
-    AccountChoice, AccountId, AccountSupport, AgentAccounts, SettingsSource, SharedAccountSection,
-    SharedAccountSettings,
+    AccountChange, AccountChoice, AccountId, AccountSupport, AgentAccounts, SettingsSource,
+    SharedAccountSection, SharedAccountSettings,
 };
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::{AgentSettingsChange, ConnectionId, Request, Response};
@@ -53,6 +53,14 @@ impl Server {
             }
             Request::UpdateAccount {
                 agent_id,
+                account: Some(account),
+                change: AccountChange::SetPaused(paused),
+            } => {
+                self.set_account_paused(&agent_id, account, paused)?;
+                Ok(Response::Ok)
+            }
+            Request::UpdateAccount {
+                agent_id,
                 account,
                 change,
             } => {
@@ -75,6 +83,10 @@ impl Server {
                         .account(id)
                         .context("there's no such account")?;
                 }
+                anyhow::ensure!(
+                    !self.is_paused(&agent_id, account),
+                    "the account is paused; its usage isn't read until it's on again"
+                );
                 let reader = self.usage_reader(&agent_id, account).with_context(|| {
                     format!("agentZ can't read {}'s usage", self.agent_name(&agent_id))
                 })?;
@@ -266,7 +278,7 @@ impl Server {
 
     /// Drafts made while the agent had no account start again on the one just added: they
     /// have nothing of a login's yet ([`Server::start_thread`]).
-    fn give_drafts_the_account(&mut self, agent_id: &AgentId) {
+    pub(super) fn give_drafts_the_account(&mut self, agent_id: &AgentId) {
         let drafts: Vec<ThreadId> = self
             .projects
             .threads()

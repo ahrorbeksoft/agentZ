@@ -44,6 +44,8 @@ pub(crate) struct AccountEntry {
     pub(crate) limit_resets: Option<LimitResets>,
     /// Found logged out when last checked.
     pub(crate) is_logged_out: bool,
+    /// Its Enabled is off: nothing new picks it, and its usage isn't read.
+    pub(crate) is_paused: bool,
 }
 
 /// The listed accounts, for the menus that pick one.
@@ -84,6 +86,7 @@ pub(crate) fn account_entry(accounts: &AgentAccounts, account: Option<AccountId>
             .unwrap_or_default(),
         limit_resets: status.and_then(|status| status.limit_resets),
         is_logged_out: logged_in == Some(false),
+        is_paused: accounts.is_paused(account),
     }
 }
 

@@ -43,6 +43,7 @@ mod general;
 mod header;
 mod instructions;
 mod network_exit;
+mod paused_accounts;
 mod permissions;
 mod project_page;
 mod project_skills;

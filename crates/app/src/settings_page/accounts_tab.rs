@@ -14,6 +14,7 @@ use super::account_entries::{
     AccountEntry, account_entry, account_selector, account_tag, login_method_subject,
     render_entry_avatar,
 };
+use super::account_pause::{PAUSED_OPACITY, paused_tag, render_paused_cells};
 use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_section_title, render_status_row};
@@ -393,7 +394,7 @@ impl SettingsPage {
         let mut columns: Vec<String> = Vec::new();
         for window in entries
             .iter()
-            .filter(|entry| !entry.is_logged_out)
+            .filter(|entry| !entry.is_logged_out && !entry.is_paused)
             .flat_map(|entry| &entry.windows)
         {
             if !columns.contains(&window.label) {
@@ -463,6 +464,12 @@ impl SettingsPage {
                 &entry.windows[..]
             };
             let found = account.and_then(|id| accounts.account(id));
+            let is_paused = entry.is_paused;
+            // One note across the cells, since its usage isn't read.
+            let paused_cells = is_paused.then(|| {
+                let cells = columns.len().max(1) as f32;
+                render_paused_cells(USAGE_COLUMN_WIDTH * cells + USAGE_COLUMN_GAP * (cells - 1.))
+            });
             let line_selector = format!("account-line-{selector}");
             let line = h_flex()
                 .id(SharedString::from(line_selector.clone()))
@@ -477,6 +484,7 @@ impl SettingsPage {
                         .flex_1()
                         .min_w_0()
                         .gap_3()
+                        .when(is_paused, |name| name.opacity(PAUSED_OPACITY))
                         .child(render_entry_avatar(&entry, LINE_AVATAR_SIZE, cx))
                         .child(
                             v_flex()
@@ -501,7 +509,10 @@ impl SettingsPage {
                                             name.child(account_tag("Default", Color::Accent, cx))
                                         })
                                         .children(account_sync::target_tags(found, cx))
-                                        .children(account_sync::synced_tags(found, cx)),
+                                        .children(account_sync::synced_tags(found, cx))
+                                        .when(is_paused, |name| {
+                                            name.child(paused_tag(&selector, cx))
+                                        }),
                                 )
                                 .when(!detail.0.is_empty(), |column| {
                                     let detail_color = detail.1;
@@ -519,14 +530,17 @@ impl SettingsPage {
                                 }),
                         ),
                 )
-                .children(columns.iter().enumerate().map(|(index, label)| {
-                    column(
-                        windows
-                            .iter()
-                            .find(|window| window.label == *label)
-                            .map(|window| render_limit_cell(&key, index, window, now, cx)),
-                    )
-                }))
+                .children(columns.iter().enumerate().filter(|_| !is_paused).map(
+                    |(index, label)| {
+                        column(
+                            windows
+                                .iter()
+                                .find(|window| window.label == *label)
+                                .map(|window| render_limit_cell(&key, index, window, now, cx)),
+                        )
+                    },
+                ))
+                .children(paused_cells)
                 .child(
                     div().w(px(16.)).flex_none().child(
                         Icon::new(IconName::ChevronRight)

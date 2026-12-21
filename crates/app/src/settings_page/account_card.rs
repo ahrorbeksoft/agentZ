@@ -20,6 +20,7 @@ use super::account_entries::{
     AccountEntry, account_entries, account_selector, account_tag, render_account_entry,
     render_entry_avatar,
 };
+use super::account_pause::{PAUSED_OPACITY, paused_tag, render_paused_limits};
 use super::accounts_tab::{account_details, logged_in_title};
 use super::agent_panel::AccountState;
 use super::rows::{on_page, render_row};
@@ -85,6 +86,7 @@ impl SettingsPage {
         };
         let read = accounts.status(account);
         let choices = accounts.choices(account).cloned().unwrap_or_default();
+        let paused = choices.paused;
         let color = choices
             .color
             .as_deref()
@@ -298,6 +300,9 @@ impl SettingsPage {
             );
         }
         tags.extend(super::account_sync::synced_tags(kept, cx));
+        if paused {
+            tags.push(paused_tag(&selector, cx));
+        }
         // A synced account's login is its source's: it's removed from here, not logged out.
         let synced_here = kept
             .filter(|found| found.synced_from.is_some())
@@ -339,6 +344,10 @@ impl SettingsPage {
             Some(name) => avatar(name, color, AVATAR_SIZE, cx),
             None => account_badge(AVATAR_SIZE, cx),
         };
+        let avatar = div()
+            .flex_none()
+            .when(paused, |avatar| avatar.opacity(PAUSED_OPACITY))
+            .child(avatar);
 
         let mut actions: Vec<AnyElement> = Vec::new();
         if state == AccountState::Failed {
@@ -351,7 +360,9 @@ impl SettingsPage {
                 .into_any_element(),
             );
         }
-        let shows_read = matches!(state, AccountState::LoggedIn | AccountState::Connecting);
+        // A paused account's read is old and isn't read again, so it isn't shown.
+        let shows_read =
+            !paused && matches!(state, AccountState::LoggedIn | AccountState::Connecting);
         if let Some(read) = read.filter(|_| shows_read) {
             let read_selector = format!("account-read-{selector}");
             actions.push(
@@ -370,9 +381,11 @@ impl SettingsPage {
         let menu = AccountMenu {
             account,
             name: name.map_or_else(|| title.clone(), Into::into),
-            can_make_default: listed_count > 1 && accounts.new_thread_account() != account,
+            can_make_default: listed_count > 1
+                && accounts.new_thread_account() != account
+                && !paused,
             color: choices.color,
-            can_refresh: support.reads_usage && state == AccountState::LoggedIn,
+            can_refresh: support.reads_usage && state == AccountState::LoggedIn && !paused,
             read_at: read.map(|read| read.read_at),
             usage_page: support.usage_page.clone(),
             folder: account
@@ -386,6 +399,7 @@ impl SettingsPage {
 
         let status = read
             .map(|read| read.status.clone())
+            .filter(|_| !paused)
             .filter(|_| matches!(state, AccountState::LoggedIn | AccountState::Connecting));
         let limits = status
             .as_ref()
@@ -432,6 +446,7 @@ impl SettingsPage {
                 cx,
             )
         });
+        let enabled_row = account.map(|id| self.render_enabled(id, paused, cx));
         // Continuing at the reset needs the reset, from the account's limits.
         let at_limit = support.reads_usage.then(|| {
             self.render_at_limit(
@@ -493,14 +508,19 @@ impl SettingsPage {
                 )
             },
         )
+        .when(paused, |card| card.child(render_paused_limits(&selector)))
         .when(
-            network_exit_row.is_some() || at_limit.is_some() || !sync_rows.is_empty(),
+            enabled_row.is_some()
+                || network_exit_row.is_some()
+                || at_limit.is_some()
+                || !sync_rows.is_empty(),
             |card| {
                 card.child(
                     v_flex()
                         .py(px(6.))
                         .border_t_1()
                         .border_color(colors.border)
+                        .children(enabled_row)
                         .children(sync_rows)
                         .children(network_exit_row)
                         .children(at_limit),

@@ -228,7 +228,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_account_list",
             Tier::Read,
-            "List every agent's accounts: each one's agent, number, name, default flag and login state.",
+            "List every agent's accounts: each one's agent, number, name, default flag, login state, and whether it's paused (its usage isn't read and new threads don't use it; the user turns it on in Settings).",
             json!({}),
             &[],
         ),

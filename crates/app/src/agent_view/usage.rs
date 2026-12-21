@@ -158,8 +158,8 @@ impl AgentView {
         cx: &App,
     ) -> Option<LimitWindow> {
         let accounts = self.client.read(cx).accounts(agent_id);
-        // Its last read is from before it logged out.
-        if accounts.logged_in(account) == Some(false) {
+        // Its last read is from before it logged out, or it's paused and isn't read.
+        if accounts.logged_in(account) == Some(false) || accounts.is_paused(account) {
             return None;
         }
         let which = crate::app_settings::AppSettingsStore::global(cx)

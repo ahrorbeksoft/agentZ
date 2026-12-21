@@ -154,6 +154,7 @@ mod tests {
                         windows,
                         limit_resets: None,
                         is_logged_out: false,
+                        is_paused: false,
                     },
                     copies: vec![AccountCopy {
                         machine: MachineId::Local,

@@ -162,6 +162,10 @@ impl AgentView {
             .is_none_or(|support| support.reads_usage);
         let account = self.store.read(cx).thread(self.thread_id)?.account;
         let accounts = self.client.read(cx).accounts(&agent_id);
+        // A paused account's usage isn't read, so the composer's gauge leaves it out.
+        if accounts.is_paused(account) {
+            return None;
+        }
         let entry = account_entry(&accounts, account);
         let read = accounts.status(account).cloned();
         let now = crate::clock::now();

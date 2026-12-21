@@ -101,7 +101,8 @@ fn account_list(server: &Server) -> Result<CatalogAction, Failure> {
                 agent_id.to_string(),
                 json!({
                     "agentId": agent_id.to_string(),
-                    "defaultAccount": accounts.default_account.map(|id| id.0),
+                    // The account new threads start on: a paused default hands them on.
+                    "defaultAccount": accounts.new_thread_account().map(|id| id.0),
                     "accounts": accounts.accounts.iter().map(|account| {
                         json!({
                             "account": account.id.0,
@@ -109,6 +110,7 @@ fn account_list(server: &Server) -> Result<CatalogAction, Failure> {
                             "color": account.choices.color,
                             "loggedIn": account.logged_in,
                             "atLimit": account.choices.at_limit,
+                            "paused": account.choices.paused,
                             "syncTargets": account.sync_targets.len(),
                         })
                     }).collect::<Vec<_>>(),
