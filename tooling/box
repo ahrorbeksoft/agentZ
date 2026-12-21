@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and tests this checkout on agentZ's Agent37 build box (an Ubuntu VM that sleeps
+# Builds and tests this checkout on agentZ's Agent37 build boxes (Ubuntu VMs that sleep
 # when unused), so cargo doesn't load this Mac.
 #
 #   tooling/box run <command…>   run a command in this checkout on the box, after syncing it
@@ -7,22 +7,30 @@
 #   tooling/box check            AGENTS.md's clippy and test lists (fmt runs here, on the Mac)
 #   tooling/box status           the boxes, whether they're awake, the wallet
 #   tooling/box sleep            put every idle box to sleep (they cost only disk then)
+#   tooling/box up [n]           make sure n boxes exist (new ones from the az-box template)
+#   tooling/box snapshot         save az-box-1 as the template new boxes start from
 #
 # The box is Linux: code behind cfg(target_os = "macos") is built and tested on this Mac.
 #
 # The checkout's files, uncommitted and untracked ones too (not gitignored ones), go through
 # GitHub as a snapshot commit on the hidden ref refs/builds/<folder>, which the box fetches
 # into /root/work/<folder>. Each folder keeps its own target there, so builds stay
-# incremental; when the disk runs low, the targets of the folders used longest ago go. One
-# run at a time holds a box (flock), and a box goes back to sleep when its run ends, unless
-# another run holds it (BOXES_KEEP=1 leaves it awake for a quick follow-up). Boxes also
-# sleep by themselves after 15 idle minutes, a safety net if this script is killed.
+# incremental; when the disk runs low, the targets of the folders used longest ago go. A run
+# goes to the box its folder last built on while that box is free (its target is there),
+# else to any free box, else waits for its folder's box. One run at a time holds a box
+# (flock), and a box goes back to sleep when its run ends, unless another run holds it
+# (BOXES_KEEP=1 leaves it awake for a quick follow-up). Boxes also sleep by themselves after
+# 15 idle minutes, a safety net if this script is killed.
 #
 # The API key is the one `agent37 ssh setup` saved in ~/.config/agent37/config.json.
 set -euo pipefail
 
 api_base=https://api.agent37.com/v1
 repo_url=https://github.com/ahrorbeksoft/agentZ.git
+template=az-box
+box_shape='{"cpu":4,"memory":8,"disk":50}'
+# Which box each folder last built on, so its next run finds its target there.
+placements=$HOME/.cache/az-box
 
 key() {
   python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.config/agent37/config.json")))["apiKey"])'
@@ -63,6 +71,31 @@ cmd_sleep() {
       echo "box: $name is busy with another run; left awake" >&2
     fi
   done
+}
+
+cmd_up() {
+  local want=${1:-1} have next
+  have=$(boxes | wc -l | tr -d ' ')
+  next=$((have + 1))
+  while [ "$have" -lt "$want" ]; do
+    echo "box: creating az-box-$next from template $template" >&2
+    api POST /instances "{\"name\":\"az-box-$next\",\"template\":\"$template\",\"resources\":$box_shape,\"auto_sleep\":true,\"idle_timeout_seconds\":900,\"auto_wake\":true,\"metadata\":{\"role\":\"az-box\"}}" \
+      | python3 -c 'import json,sys;r=json.load(sys.stdin);print("box:", r.get("name"), r.get("id"), r.get("status") or r)' >&2
+    have=$((have + 1)); next=$((next + 1))
+  done
+  # A stopped box (only an explicit stop does that) needs a start; a sleeping one wakes on SSH.
+  boxes | while read -r name id status; do
+    [ "$status" = stopped ] && api POST "/instances/$id/start" >/dev/null && echo "box: started $name" >&2
+    true
+  done
+}
+
+cmd_snapshot() {
+  local id
+  id=$(boxes | awk '$1 == "az-box-1" {print $2}')
+  [ -n "$id" ] || { echo "box: no az-box-1 to snapshot" >&2; exit 1; }
+  api POST "/instances/$id/snapshot" "{\"name\":\"$template\",\"description\":\"agentZ build box: Rust, GUI build packages, Xvfb, a clone of agentZ in /root/repos\"}"
+  echo
 }
 
 # Pushes this checkout as a snapshot commit; prints the folder name.
@@ -110,17 +143,35 @@ box_locked() { # id script
     flock -o /root/.box.lock bash -c $(printf '%q' "$2")"
 }
 
-the_box() {
-  local id
-  id=$(boxes | awk 'NR==1{print $2}')
-  [ -n "$id" ] || { echo "box: no box (role az-box) in the workspace" >&2; exit 1; }
-  echo "$id"
+# Whether a box can take a run now: a sleeping one has none, a running one when its lock is free.
+box_free() { # id status
+  case "$2" in
+    sleeping) return 0 ;;
+    running) ssh_box "$1" 'flock -n -o /root/.box.lock true' </dev/null 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+# The box for a folder's run (see the header); remembers it for the folder's next run.
+pick_box() { # folder
+  local folder=$1 list last="" chosen="" name id status
+  list=$(boxes)
+  [ -n "$list" ] || { echo "box: no box (role az-box) in the workspace" >&2; exit 1; }
+  [ -f "$placements/$folder" ] && last=$(cat "$placements/$folder")
+  echo "$list" | awk '{print $2}' | grep -qx "$last" || last=""
+  while read -r name id status; do
+    box_free "$id" "$status" && { chosen=$id; break; }
+  done < <(echo "$list" | awk -v last="$last" '$2 == last {print; next} {rest = rest $0 "\n"} END {printf "%s", rest}')
+  [ -n "$chosen" ] || chosen=${last:-$(echo "$list" | awk 'NR==1{print $2}')}
+  mkdir -p "$placements" && echo "$chosen" > "$placements/$folder"
+  echo "box: running on $(echo "$list" | awk -v id="$chosen" '$2 == id {print $1}')" >&2
+  echo "$chosen"
 }
 
 cmd_run() {
   local name id status=0
-  id=$(the_box)
   name=$(push_snapshot)
+  id=$(pick_box "$name")
   box_locked "$id" "$(box_prelude "$name"; printf '%q ' "$@")" || status=$?
   [ "${BOXES_KEEP:-}" = 1 ] || cmd_sleep
   return $status
@@ -138,7 +189,9 @@ shift || true
 case "$command" in
   status) cmd_status ;;
   sleep) cmd_sleep ;;
+  up) cmd_up "$@" ;;
+  snapshot) cmd_snapshot ;;
   run) cmd_run "$@" ;;
   check) cmd_check ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
