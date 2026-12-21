@@ -33,6 +33,8 @@ enum ThreadListRow {
     Empty {
         has_projects: bool,
     },
+    /// The machine filter leaves out every thread there'd be (t3code 31a06fa58).
+    MachinesHidden,
     DragLabel(DragItem),
     DragCard {
         item: DragItem,
@@ -82,6 +84,7 @@ pub(super) enum ThreadListRowKey {
     DraftDivider,
     Card(ThreadKey),
     Empty,
+    MachinesHidden,
     DragLabel(DragItem),
     DragCard(ThreadKey),
     DragThreadPlaceholder(ThreadKey),
@@ -108,6 +111,7 @@ impl ThreadListRow {
             Self::DraftDivider => ThreadListRowKey::DraftDivider,
             Self::Card { key, .. } => ThreadListRowKey::Card(*key),
             Self::Empty { .. } => ThreadListRowKey::Empty,
+            Self::MachinesHidden => ThreadListRowKey::MachinesHidden,
             Self::DragLabel(item) => ThreadListRowKey::DragLabel(*item),
             Self::DragCard { item, .. } => match item {
                 DragItem::Thread(key) => ThreadListRowKey::DragCard(*key),
@@ -321,6 +325,8 @@ impl Sidebar {
             ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => card_height,
             ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
             ThreadListRowKey::Empty => px(32.),
+            // 98 px at the default text size: its margins, line, gap and button.
+            ThreadListRowKey::MachinesHidden => rem * 6.125,
             ThreadListRowKey::DragLabel(_) => super::drag::DRAG_LABEL_HEIGHT,
             ThreadListRowKey::DragThreadPlaceholder(key) => self
                 .thread_drag
@@ -426,7 +432,11 @@ impl Sidebar {
                     });
                 }
                 if rows.is_empty() && working.is_empty() && snoozed_count == 0 {
-                    rows.push(ThreadListRow::Empty { has_projects });
+                    rows.push(if has_projects && machines.hides_machines(cx) {
+                        ThreadListRow::MachinesHidden
+                    } else {
+                        ThreadListRow::Empty { has_projects }
+                    });
                 }
             }
             // The cards in the order the drag shows them, sliding over to make room for the
@@ -630,6 +640,26 @@ impl Sidebar {
                     })
                     .size(LabelSize::Small)
                     .color(Color::Placeholder),
+                )
+                .into_any_element(),
+            ThreadListRow::MachinesHidden => v_flex()
+                .debug_selector(|| "machines-hidden".into())
+                .mx_4()
+                .my_6()
+                .gap_2p5()
+                .items_center()
+                .child(
+                    Label::new("No threads on the selected machines")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    div().debug_selector(|| "show-all-machines".into()).child(
+                        Button::new("show-all-machines", "Show all machines")
+                            .style(ButtonStyle::Outlined)
+                            .label_size(LabelSize::Small)
+                            .on_click(|_, _, cx| crate::machines::Machines::show_all_machines(cx)),
+                    ),
                 )
                 .into_any_element(),
             ThreadListRow::DragLabel(item) => {

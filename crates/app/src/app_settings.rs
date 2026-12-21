@@ -309,6 +309,10 @@ pub struct AppSettings {
     pub accent_color: AccentColor,
     pub machines: Vec<MachineProfile>,
     pub scope: Scope,
+    /// The machines whose threads the sidebar lists, picked under the project picker's
+    /// Machines (`design/upstream-features` topic 3 A).
+    #[serde(default)]
+    pub(crate) thread_machines: crate::sheet_header::MachineFilter,
     /// How checkouts of one repository are combined in the projects list.
     pub project_grouping: ProjectGroupingMode,
     /// Per project (by [`GroupKey::of_project`]), in place of `project_grouping`.
@@ -417,6 +421,7 @@ impl Default for AppSettings {
             accent_color: AccentColor::default(),
             machines: Vec::new(),
             scope: Scope::default(),
+            thread_machines: Default::default(),
             project_grouping: ProjectGroupingMode::default(),
             project_grouping_overrides: Default::default(),
             last_combined_grouping: ProjectGroupingMode::default(),

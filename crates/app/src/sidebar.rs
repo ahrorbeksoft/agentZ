@@ -27,6 +27,8 @@ mod emphasis_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
+mod machine_filter_tests;
+#[cfg(test)]
 mod menu_tests;
 mod parts;
 mod phone_gestures;

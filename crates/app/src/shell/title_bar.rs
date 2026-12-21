@@ -158,6 +158,12 @@ impl Shell {
                 "All projects".into(),
             ),
         };
+        // The machine filter, while it leaves any out: "All projects · 2 machines".
+        let scope_label: SharedString = if machines.hides_machines(cx) {
+            format!("{scope_label} · {}", machines.machine_filter_label(cx)).into()
+        } else {
+            scope_label
+        };
         let shell = cx.entity().downgrade();
         // Zed's ToggleButtonGroup, filled, its selected side tinted with the accent
         // (`design/theme-colors`, topic 3).

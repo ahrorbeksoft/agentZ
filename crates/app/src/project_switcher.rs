@@ -1,6 +1,7 @@
 //! The project picker behind the title bar's project button, modeled on Zed's recent-projects
 //! popover: search, "All projects", Chats, the projects with their icons, and Add Project. With
-//! other machines, projects are listed under their machine, and combined ones above them.
+//! other machines, projects are listed under their machine, and combined ones above them, and
+//! the Machines group at the bottom picks whose threads show (`machine_filter.rs`).
 
 use std::rc::Rc;
 
@@ -19,6 +20,8 @@ use crate::OpenFolder;
 use crate::project_info::render_project_icon;
 use crate::sidebar::{render_chat_icon, render_status_dot};
 use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
+
+mod machine_filter;
 
 const KEY_CONTEXT: &str = "ProjectSwitcher";
 const ALL_PROJECTS_LABEL: &str = "All projects";
@@ -61,6 +64,8 @@ pub struct ProjectSwitcher {
     match_positions: Vec<Vec<usize>>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
+    /// Whether the Machines group is open: as it opens, while the filter leaves a machine out.
+    machines_expanded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -87,6 +92,7 @@ impl ProjectSwitcher {
             cx.observe(&machines, |this, _, cx| this.update_entries(cx)),
         ];
         window.focus(&search.focus_handle(cx), cx);
+        let machines_expanded = machines.read(cx).hides_machines(cx);
 
         let mut this = Self {
             machines,
@@ -97,6 +103,7 @@ impl ProjectSwitcher {
             match_positions: Vec::new(),
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
+            machines_expanded,
             _subscriptions: subscriptions,
         };
         this.update_entries(cx);
@@ -441,6 +448,7 @@ impl Render for ProjectSwitcher {
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
             )
+            .children(self.render_machine_filter(cx))
             .child(
                 h_flex().p_1().border_t_1().border_color(divider).child(
                     ButtonLike::new("add-project")

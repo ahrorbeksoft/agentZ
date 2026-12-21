@@ -885,7 +885,20 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
   icon, "Chats", how many and the most urgent chat's dot, with no gear, found by search as a
   project is (`Scope::Chats`, `Machines::{chat_count, chats_status}`). Picked, the title
-  bar's button reads "Chats" with the chat icon. Each
+  bar's button reads "Chats" with the chat icon. Machines (`project_switcher/machine_filter.rs`,
+  `machines/thread_filter.rs`; `design/upstream-features` topic 3 A, t3code's environment
+  filter, 16397d2fb and 31a06fa58) sits at the picker's bottom while there's more than one
+  machine or the filter hides one, open while it does: All machines (ticked, partly or not)
+  and a tick for each machine with its icon, This Mac marked This machine; ticks keep the
+  picker open. Only the ticked machines' threads are listed, in the cards, drafts, shelves,
+  Archived, search and ⌘1–⌘9 (`Machines::is_thread_visible` and `archived`); the picker
+  still lists every project. The title bar's button then adds the filter's name, "All
+  projects · 2 machines" (the one shown, "2 machines" or "No machines", the Usage sheet's
+  `Filter::label`). When the list is empty with the filter on, it says "No threads on the
+  selected machines" with Show all machines (`ThreadListRow::MachinesHidden`). The filter
+  keeps the machines left out (`AppSettings::thread_machines`, a `sheet_header::Filter`, so
+  a machine added later shows) in the app's settings beside the picked project, so it lasts
+  across launches as that does. Each
   machine's server reads the branch checked out in its projects' folders, worktrees and pastures
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
