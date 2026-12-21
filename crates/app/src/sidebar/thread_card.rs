@@ -397,8 +397,8 @@ impl Sidebar {
                 })
                 .child(div().w_6().h_full().bg(gpui::linear_gradient(
                     90.,
-                    gpui::linear_color_stop(cover, 1.),
                     gpui::linear_color_stop(cover.opacity(0.), 0.),
+                    gpui::linear_color_stop(cover, 1.),
                 )))
                 .child(
                     h_flex()

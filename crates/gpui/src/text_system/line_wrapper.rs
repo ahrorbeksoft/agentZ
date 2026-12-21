@@ -35,6 +35,9 @@ pub struct LineWrapper {
     text_buffer: String,
 }
 
+/// How many non-ASCII widths a cache may hold and still be pooled once its wrapper is returned.
+const MAX_POOLED_NON_ASCII_WIDTHS: usize = 4096;
+
 /// Cached character widths for one font and size.
 pub(crate) struct CharWidthCache {
     ascii: [Option<Pixels>; 128],
@@ -69,8 +72,11 @@ impl LineWrapper {
         }
     }
 
-    pub(crate) fn into_char_widths(self) -> CharWidthCache {
-        self.char_widths
+    /// The widths to pool for the next wrapper of this font and size, unless they grew too
+    /// large to keep idle. They're dropped on return, not during measurement, so one long
+    /// text keeps its widths while it's measured.
+    pub(super) fn into_poolable_widths(self) -> Option<CharWidthCache> {
+        (self.char_widths.other.len() <= MAX_POOLED_NON_ASCII_WIDTHS).then_some(self.char_widths)
     }
 
     /// Wrap a line of text to the given width with this wrapper's font and font size.
@@ -683,6 +689,9 @@ impl Boundary {
         Self { ix, next_indent }
     }
 }
+
+#[cfg(test)]
+mod pool_tests;
 
 #[cfg(test)]
 mod tests {

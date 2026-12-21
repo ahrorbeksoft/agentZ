@@ -265,6 +265,7 @@ globset = "0.4"
 handlebars = "4.3"
 hdrhistogram = { version = "7", default-features = false }
 heapless = "0.9.2"
+hashlink = "0.9.1"
 heck = "0.5"
 heed = { version = "0.21", default-features = false, features = ["read-txn-no-tls", "serde-bincode", "serde-json"] }
 hex = "0.4.3"

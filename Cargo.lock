@@ -3036,6 +3036,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_util",
  "gpui_web",
+ "hashlink",
  "hdrhistogram",
  "heapless",
  "http_client",
@@ -3278,6 +3279,7 @@ dependencies = [
  "gpui_web",
  "gpui_wgpu",
  "gpui_windows",
+ "image",
 ]
 
 [[package]]

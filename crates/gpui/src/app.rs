@@ -546,12 +546,21 @@ pub enum QuitMode {
 pub enum CursorHideMode {
     /// Never hide the cursor automatically.
     Never,
-    /// Hide on character-producing key presses (typing).
+    /// Hide on character-producing key presses and text input, including IME composition.
     OnTyping,
-    /// Hide on character-producing key presses, *and* when a key binding
+    /// Hide as for [`Self::OnTyping`], *and* when a key binding
     /// resolves to an action that consumes the keystroke.
     #[default]
     OnTypingAndAction,
+}
+
+impl CursorHideMode {
+    pub(crate) fn hides_on_typing(self) -> bool {
+        match self {
+            Self::Never => false,
+            Self::OnTyping | Self::OnTypingAndAction => true,
+        }
+    }
 }
 
 #[doc(hidden)]

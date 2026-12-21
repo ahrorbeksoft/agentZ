@@ -855,11 +855,16 @@ pub fn solid_background(color: impl Into<Hsla>) -> Background {
     }
 }
 
-/// Creates a LinearGradient background color.
+/// Creates a two-stop linear gradient background.
 ///
-/// The gradient line's angle of direction. A value of `0.` is equivalent to top; increasing values rotate clockwise from there.
+/// The `angle` is in degrees, measured clockwise from up (`0.` points up,
+/// `90.` points right). The angle does not change with the box's aspect ratio.
+/// Stop positions `0.` and `1.` are the ends of the gradient line, which spans
+/// the projection of the box onto that line.
 ///
-/// The `angle` is in degrees value in the range 0.0 to 360.0.
+/// Colors interpolate between the stops and extend unchanged outside them.
+/// If `to` is at or before `from`, the color switches from `from` to `to` at
+/// `from`'s position.
 ///
 /// <https://developer.mozilla.org/en-US/docs/Web/CSS/gradient/linear-gradient>
 pub fn linear_gradient(

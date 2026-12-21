@@ -21,8 +21,9 @@ use core::fmt;
 use derive_more::{Add, Deref, FromStr, Sub};
 use gpui_util::{
     canonical_float_bits,
-    collections::{FxHashMap, FxHashSet},
+    collections::{FxBuildHasher, FxHashMap, FxHashSet},
 };
+use hashlink::LruCache;
 use itertools::Itertools;
 use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::{SmallVec, smallvec};
@@ -230,13 +231,24 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+/// How many glyphs' raster bounds [`TextSystem`] keeps. Each entry is about a hundred bytes,
+/// so this caps the cache near 6 MiB while holding several thousand glyphs across sizes,
+/// scale factors and CJK sets; without a cap, font-size animations, zooming and display scale
+/// changes grow it for as long as the process runs.
+const MAX_RASTER_BOUNDS: usize = 1 << 16;
+
+/// How many idle character width caches [`TextSystem`] keeps, one per font and size, so text
+/// truncated at many fractional sizes doesn't leave one behind for each.
+const MAX_IDLE_WRAPPERS: usize = 64;
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
-    wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
+    /// Idle character widths, least recently returned first.
+    wrapper_pool: Mutex<LruCache<FontIdWithSize, CharWidthCache, FxBuildHasher>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
@@ -260,7 +272,7 @@ impl TextSystem {
             font_metrics: RwLock::default(),
             raster_bounds: RwLock::default(),
             font_ids_by_font: RwLock::default(),
-            wrapper_pool: Mutex::default(),
+            wrapper_pool: Mutex::new(LruCache::with_hasher(MAX_IDLE_WRAPPERS, FxBuildHasher)),
             fallback_font_stack: smallvec![
                 // TODO: Remove this when Linux have implemented setting fallbacks.
                 font(".ZedMono"),
@@ -299,12 +311,19 @@ impl TextSystem {
 
     /// Add a font's data to the text system.
     ///
-    /// Cached font resolution and line layouts are invalidated after installation.
+    /// Cached font resolution, pooled character widths and line layouts are invalidated after
+    /// installation; acquire a new line wrapper to use the new fonts.
     /// Layouts already in progress may complete against the previous font set.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)?;
         self.font_ids_by_font.write().clear();
+        // Entries keyed by fonts the new ones replace would otherwise stay for good.
+        self.raster_bounds.write().clear();
         self.missing_glyph_reporter.reset();
+        // Held while the generation advances, so a wrapper returned meanwhile is either
+        // cleared here or turned away by its old generation.
+        let mut pool = self.wrapper_pool.lock();
+        pool.clear();
         self.font_generation.fetch_add(1, Ordering::Release);
         Ok(())
     }
@@ -518,18 +537,19 @@ impl TextSystem {
 
     /// Returns a handle to a line wrapper, for the given font and font size.
     pub fn line_wrapper(self: &Arc<Self>, font: Font, font_size: Pixels) -> LineWrapperHandle {
-        let lock = &mut self.wrapper_pool.lock();
+        let font_generation = self.font_generation.load(Ordering::Acquire);
         let font_id = self.resolve_font(&font);
-        let char_widths = lock
-            .entry(FontIdWithSize { font_id, font_size })
-            .or_default()
-            .pop()
+        let char_widths = self
+            .wrapper_pool
+            .lock()
+            .remove(&FontIdWithSize { font_id, font_size })
             .unwrap_or_default();
         let wrapper = LineWrapper::new(font_id, font_size, self.clone(), char_widths);
 
         LineWrapperHandle {
             wrapper: Some(wrapper),
             text_system: self.clone(),
+            font_generation,
         }
     }
 
@@ -545,6 +565,11 @@ impl TextSystem {
         } else {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
+            // Each entry is a pure function of its key, so glyphs still in use are simply
+            // measured again.
+            if raster_bounds.len() >= MAX_RASTER_BOUNDS {
+                raster_bounds.clear();
+            }
             raster_bounds.insert(params.clone(), bounds);
             Ok(bounds)
         }
@@ -1049,19 +1074,28 @@ struct FontIdWithSize {
 pub struct LineWrapperHandle {
     wrapper: Option<LineWrapper>,
     text_system: Arc<TextSystem>,
+    /// The font generation the widths were measured in, so widths from before
+    /// [`TextSystem::add_fonts`] aren't pooled after it.
+    font_generation: usize,
 }
 
 impl Drop for LineWrapperHandle {
     fn drop(&mut self) {
-        let mut state = self.text_system.wrapper_pool.lock();
-        let wrapper = self.wrapper.take().unwrap();
-        state
-            .get_mut(&FontIdWithSize {
-                font_id: wrapper.font_id,
-                font_size: wrapper.font_size,
-            })
-            .unwrap()
-            .push(wrapper.into_char_widths());
+        let Some(wrapper) = self.wrapper.take() else {
+            return;
+        };
+        let key = FontIdWithSize {
+            font_id: wrapper.font_id,
+            font_size: wrapper.font_size,
+        };
+        let Some(widths) = wrapper.into_poolable_widths() else {
+            return;
+        };
+        let mut pool = self.text_system.wrapper_pool.lock();
+        if self.font_generation != self.text_system.font_generation.load(Ordering::Acquire) {
+            return;
+        }
+        pool.insert(key, widths);
     }
 }
 
@@ -1562,6 +1596,9 @@ pub(crate) mod font_resolution_tests {
         assert_eq!(platform.font_metrics_calls.load(Ordering::SeqCst), 3);
     }
 }
+
+#[cfg(test)]
+mod raster_bounds_tests;
 
 #[cfg(test)]
 mod line_wrapper_pool_tests {

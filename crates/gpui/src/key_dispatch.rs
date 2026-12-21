@@ -2336,6 +2336,8 @@ mod tests {
         assert_eq!(secondary_action_count.get(), 0);
     }
 
+    mod cursor_hide_tests;
+
     #[crate::test]
     fn test_ime_shortcut_candidates(cx: &mut TestAppContext) {
         let (test, cx) = cx.add_window_view(|_, cx| PendingTextInputTestView::new(cx));

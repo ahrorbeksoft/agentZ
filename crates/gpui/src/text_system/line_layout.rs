@@ -666,6 +666,26 @@ fn keep_held_layouts<V>(
     cache.extend(unused.drain());
 }
 
+/// Readies a frame's emptied buffers for the next frame. A frame much larger than the ones
+/// around it would otherwise leave its map and list of uses sized for that peak for good, so
+/// each shrinks toward recent demand once it's well past it (and past a floor, so ordinary
+/// frames never reallocate). Which layouts survive the frame is up to `keep_held_layouts`.
+fn recycle_layout_buffers<V>(
+    unused: &mut FxHashMap<Arc<CacheKey>, V>,
+    uses: &mut Vec<Arc<CacheKey>>,
+    live: &FxHashMap<Arc<CacheKey>, V>,
+    latest_uses: &[Arc<CacheKey>],
+) {
+    let recent = uses.len().max(latest_uses.len());
+    uses.clear();
+    if unused.capacity() > 1024.max(live.len().max(recent).saturating_mul(4)) {
+        unused.shrink_to(live.len());
+    }
+    if uses.capacity() > 1024.max(recent.saturating_mul(4)) {
+        uses.shrink_to(recent);
+    }
+}
+
 pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
     wrap_scratch: RefCell<WrapScratch>,
@@ -786,8 +806,18 @@ impl LineLayoutCache {
             &mut current_frame.wrapped_lines,
         );
         keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
-        current_frame.used_lines.clear();
-        current_frame.used_wrapped_lines.clear();
+        recycle_layout_buffers(
+            &mut current_frame.lines,
+            &mut current_frame.used_lines,
+            &previous_frame.lines,
+            &previous_frame.used_lines,
+        );
+        recycle_layout_buffers(
+            &mut current_frame.wrapped_lines,
+            &mut current_frame.used_wrapped_lines,
+            &previous_frame.wrapped_lines,
+            &previous_frame.used_wrapped_lines,
+        );
     }
 
     #[cfg(test)]
@@ -1062,6 +1092,9 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
         *self
     }
 }
+
+#[cfg(test)]
+mod buffer_tests;
 
 #[cfg(test)]
 mod tests {

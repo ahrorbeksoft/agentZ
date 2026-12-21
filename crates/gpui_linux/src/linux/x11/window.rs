@@ -1267,6 +1267,19 @@ impl X11WindowStatePtr {
         }
     }
 
+    /// Commits a composition because the pointer was pressed, which isn't typing.
+    pub fn handle_ime_commit_on_pointer_press(&self, text: String) {
+        if self.is_blocked() {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        if let Some(mut input_handler) = state.input_handler.take() {
+            drop(state);
+            input_handler.commit_text_on_pointer_press(&text);
+            self.state.borrow_mut().input_handler = Some(input_handler);
+        }
+    }
+
     pub fn handle_ime_preedit(&self, text: String) {
         if self.is_blocked() {
             return;

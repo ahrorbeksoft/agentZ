@@ -1270,34 +1270,22 @@ float4 background_color(PreparedBackground prepared, Background background,
       // -90 degrees to match the CSS gradient angle.
       float radians = (fmod(background.gradient_angle_or_pattern_height, 360.0) - 90.0) *
                       (M_PI_F / 180.0);
+      // CSS keeps the angle whatever the box's shape, and the gradient line spans the box's
+      // projection onto it. Stops at or before the first one switch colors there.
       float2 direction = float2(cos(radians), sin(radians));
-
-      // Expand the short side to be the same as the long side
-      if (size.x > size.y) {
-        direction.y *= size.y / size.x;
-      } else {
-        direction.x *= size.x / size.y;
-      }
-
-      float extent = abs(direction.x) > abs(direction.y) ? size.x : size.y;
-      float direction_length = length(direction);
-      float span = background.colors[1].percentage - background.colors[0].percentage;
-      // The half-extent term is exactly half of `extent`, so the
-      // position-independent part reduces to this.
-      float offset = 0.5 - background.colors[0].percentage;
-
-      // t = dot(position - center, gradient.xy) + gradient.z
-      float3 gradient = float3(0.0);
-      if (direction_length != 0.0 && extent != 0.0) {
-        if (span == 0.0) {
-          const float STEP = 1e30;
-          gradient = float3(direction / (direction_length * extent) * STEP, offset * STEP);
+      float extent = dot(abs(direction), size);
+      float t = 0.0;
+      if (extent > 0.0) {
+        float2 center = origin + size * 0.5;
+        float progress = 0.5 + dot(position - center, direction) / extent;
+        float start = background.colors[0].percentage;
+        float end = background.colors[1].percentage;
+        if (end > start) {
+          t = saturate((progress - start) / (end - start));
         } else {
-          gradient = float3(direction / (direction_length * extent * span), offset / span);
+          t = step(start, progress);
         }
       }
-      float2 center = origin + size * 0.5;
-      float t = saturate(dot(position - center, gradient.xy) + gradient.z);
       color = mix(prepared.color0, prepared.color1, t);
       if (background.color_space == 1u) {
         color = oklab_to_srgb(color);

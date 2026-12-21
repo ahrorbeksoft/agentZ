@@ -2271,6 +2271,14 @@ pub struct PlatformInputHandler {
     focus_id: Option<crate::FocusId>,
 }
 
+/// Text from an IME (or Windows' `WM_CHAR`) can arrive without a character-producing key
+/// press, so it hides the pointer as typing does.
+fn hide_cursor_for_text_input(text: &str, cx: &App) {
+    if !text.is_empty() && cx.cursor_hide_mode.hides_on_typing() {
+        cx.platform.hide_cursor_until_mouse_moves();
+    }
+}
+
 #[expect(missing_docs)]
 #[cfg_attr(
     all(
@@ -2340,9 +2348,18 @@ impl PlatformInputHandler {
     pub fn replace_text_in_range(&mut self, replacement_range: Option<Range<usize>>, text: &str) {
         self.cx
             .update(|window, cx| {
+                hide_cursor_for_text_input(text, cx);
                 self.handler
                     .replace_text_in_range(replacement_range, text, window, cx);
             })
+            .ok();
+    }
+
+    /// Commits a composition because the pointer was pressed, without hiding the pointer
+    /// as new typing would.
+    pub fn commit_text_on_pointer_press(&mut self, text: &str) {
+        self.cx
+            .update(|window, cx| self.handler.replace_text_in_range(None, text, window, cx))
             .ok();
     }
 
@@ -2354,6 +2371,7 @@ impl PlatformInputHandler {
     ) {
         self.cx
             .update(|window, cx| {
+                hide_cursor_for_text_input(new_text, cx);
                 self.handler.replace_and_mark_text_in_range(
                     range_utf16,
                     new_text,

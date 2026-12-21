@@ -378,7 +378,17 @@ impl TestWindow {
         self.0.lock().request_frame_callback = Some(callback);
     }
 
+    /// Shows the pointer again, as moving the mouse does on a real platform.
+    pub(crate) fn restore_cursor_visibility(&self) {
+        if let Some(platform) = self.0.lock().platform.upgrade() {
+            platform.restore_cursor_visibility();
+        }
+    }
+
     pub fn simulate_input(&mut self, event: PlatformInput) -> bool {
+        if let PlatformInput::MouseMove(_) = &event {
+            self.restore_cursor_visibility();
+        }
         let mut lock = self.0.lock();
         let Some(mut callback) = lock.input_callback.take() else {
             return false;
