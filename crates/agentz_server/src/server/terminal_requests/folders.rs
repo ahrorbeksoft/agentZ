@@ -43,7 +43,8 @@ impl Server {
         let checkpoints = self
             .projects
             .thread(thread_id)
-            .and_then(|_| self.checkpoints(thread_id));
+            .and_then(|_| self.checkpoints(thread_id))
+            .map(Checkpoints::without_turn_starts);
         let Some(checkpoints) = checkpoints else {
             if let Some(then) = then {
                 then(self);

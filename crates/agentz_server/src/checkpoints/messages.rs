@@ -129,6 +129,9 @@ impl Checkpoints {
                 )
                 .await?;
             }
+            for (_, name) in self.turn_starts_after(restored).await? {
+                git(&self.cwd, &["update-ref", "-d", &name], &[]).await?;
+            }
         }
         self.forget_messages_from(entry).await
     }
