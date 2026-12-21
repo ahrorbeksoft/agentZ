@@ -175,6 +175,10 @@ pub enum Response {
         sha: String,
         pushed: bool,
     },
+    /// Answers [`Request::GitPush`]: pushed, or `stopped` by [`Request::StopGitPush`].
+    GitPushed {
+        stopped: bool,
+    },
     ProjectGit(ProjectGit),
     WorkspaceRemoval(WorkspaceRemoval),
     WorkspaceCreated(PathBuf),

@@ -192,6 +192,7 @@ impl Server {
             mcp_sign_in_wait_generation: 0,
             follow_ups: HashMap::default(),
             moving_threads: HashMap::default(),
+            git_pushes: HashMap::default(),
             pending_session_choices: HashMap::default(),
             pending_tool_calls: Vec::new(),
             pending_prompts: Vec::new(),

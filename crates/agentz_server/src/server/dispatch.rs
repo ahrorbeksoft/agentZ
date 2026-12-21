@@ -162,7 +162,9 @@ impl Server {
                 request:
                     request @ (Request::ListBranches { .. }
                     | Request::SwitchBranch { .. }
-                    | Request::GitCommit { .. }),
+                    | Request::GitCommit { .. }
+                    | Request::GitPush { .. }
+                    | Request::StopGitPush { .. }),
             } => self.git_request(client, id, request),
             Input::Request {
                 client,
@@ -1044,7 +1046,9 @@ impl Server {
             }
             Request::ListBranches { .. }
             | Request::SwitchBranch { .. }
-            | Request::GitCommit { .. } => Err(anyhow!("git requests are handled separately")),
+            | Request::GitCommit { .. }
+            | Request::GitPush { .. }
+            | Request::StopGitPush { .. } => Err(anyhow!("git requests are handled separately")),
             request @ (Request::DrawerTerminals(_)
             | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)

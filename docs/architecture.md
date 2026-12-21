@@ -2291,7 +2291,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`DismissedSuggestions`). The switch is "Suggest next prompt" in Settings › General ›
   Experimental (topic 3 A).
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
-  `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
+  `thread_inspector/push.rs`, `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
   `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,
   `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`,
   `thread_panel/arrange.rs` and `thread_panel/arrange/menu.rs`; t3code's
@@ -2364,7 +2364,11 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
-  commits and pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs
+  commits and pushes (`Request::GitCommit`, then `Request::GitPush`), saying how it went under
+  the row. While it pushes, the buttons give way to "Pushing… 6s" and Stop
+  (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
+  Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already
+  took isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs
   origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
   turn ends), which opens the diff panel at that scope
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
@@ -5134,6 +5138,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
   before the answer), and `GitCommit` (`git add -A`, commit, and with `push` a `git push`, or
   `--set-upstream origin HEAD` for a branch not published yet), in the thread's checkout.
+  The Commit block commits with `push: false`, then pushes with `GitPush`, which
+  `StopGitPush` stops (`Server::git_pushes`, a stop per thread whose push runs): the push's
+  future is dropped, which kills git (`git::command` kills on drop), and it answers
+  `GitPushed { stopped: true }`.
 
 ### Worktrees and pastures
 
