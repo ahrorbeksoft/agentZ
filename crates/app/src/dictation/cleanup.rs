@@ -4,7 +4,8 @@
 //! asks its own machine; the web app the machine Settings › Dictation names, else the
 //! thread's. Only the text is sent, never the audio. A dictation under three words isn't sent,
 //! and an answer that isn't the same text corrected ([`accept`], Dictator's checks as Ovoz
-//! has them) is thrown away: the words stay as heard.
+//! has them) is thrown away: the words stay as heard. So do they when an answer changes their
+//! numbers ([`corrected`]).
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use agentz_protocol::title_generation::TitleGeneration;
 use anyhow::{Context as _, anyhow, bail};
 use futures::FutureExt as _;
 use gpui::{App, AppContext as _, Task};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::app_settings::{AppSettingsStore, CleanupInstructions, DictationCleanup};
@@ -109,13 +111,39 @@ pub fn clean(
         let Response::CleanedUp(answer) = answer else {
             bail!("The server answered {answer:?}");
         };
-        let text = accept(&text, &answer)
+        let text = corrected(&text, &answer)
             .context("The answer wasn’t the words cleaned up, so they stay as heard.")?;
         Ok(Cleaned {
             text,
             took: started.elapsed(),
         })
     })
+}
+
+/// What a clean-up's answer leaves in the composer: the answer if [`accept`] takes it, but the
+/// words as heard if it changed their numbers, as Dictator does. A model rewriting "15 boxes"
+/// as "50 boxes" or swapping two shelves' numbers passes every check on the words, and is
+/// worse than no clean-up, so the words stay without a failure: their other fixes are lost.
+pub fn corrected(original: &str, answer: &str) -> Option<String> {
+    let value = accept(original, answer)?;
+    let before = digit_groups(original);
+    if before.is_empty() {
+        return Some(value);
+    }
+    let after = digit_groups(&value);
+    // An answer with no digits left wrote them out as words, which isn't checked.
+    Some(if after.is_empty() || before == after {
+        value
+    } else {
+        original.to_string()
+    })
+}
+
+/// Each run of decimal digits, in order, in any script's digits ("٤٥" as well as "45").
+fn digit_groups(text: &str) -> Vec<&str> {
+    text.split(|character: char| character.general_category() != GeneralCategory::DecimalNumber)
+        .filter(|group| !group.is_empty())
+        .collect()
 }
 
 /// The answer, if it's `original` corrected rather than something else: Dictator's checks that
@@ -307,6 +335,55 @@ mod tests {
                 "The sea is wide and blue, the waves roll in anew, and I think of you."
             ),
             None
+        );
+    }
+
+    #[test]
+    fn an_answer_that_changes_digits_keeps_the_words_as_heard() {
+        let cases = [
+            (
+                "please order 15 boxes for the team today",
+                "Please order 50 boxes for the team today.",
+            ),
+            (
+                "the meeting starts at 14:30 in the main hall",
+                "The meeting starts at 14:00 in the main hall.",
+            ),
+            (
+                "please use 2.5 meters of cable for the test",
+                "Please use 25 meters of cable for the test.",
+            ),
+            (
+                "move 12 boxes from shelf 3 to shelf 4 today",
+                "Move 12 boxes from shelf 4 to shelf 3 today.",
+            ),
+            (
+                "заказ ٤٥ будет готов завтра после обеда",
+                "Заказ ٤٦ будет готов завтра после обеда.",
+            ),
+        ];
+        for (heard, changed) in cases {
+            assert!(
+                accept(heard, changed).is_some(),
+                "the words alone pass: {changed}"
+            );
+            assert_eq!(
+                corrected(heard, changed).as_deref(),
+                Some(heard),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_that_keeps_digits_is_taken() {
+        assert_eq!(
+            corrected(
+                "lets meet at 14:30 in room 12 tomorrow",
+                "Let's meet at 14:30 in room 12 tomorrow."
+            )
+            .as_deref(),
+            Some("Let's meet at 14:30 in room 12 tomorrow.")
         );
     }
 

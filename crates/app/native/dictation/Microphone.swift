@@ -233,6 +233,12 @@ final class Microphone: @unchecked Sendable {
   private let onSamples: ([Float]) -> Void
   private let onFailure: (RecognitionError) -> Void
   private var engine = AVAudioEngine()
+  /// Engines a device change replaced, stopped but kept until no change has come for
+  /// `retirementDelay`: macOS may still be delivering that change to one on another thread,
+  /// and freeing it at once crashed Dictator (its `bf5ad54`).
+  private var retiredEngines: [AVAudioEngine] = []
+  private var retirementGeneration = 0
+  private static let retirementDelay = DispatchTimeInterval.seconds(5)
   private var observer: NSObjectProtocol?
   private var deviceListeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
   private var resampler: Resampler?
@@ -363,12 +369,25 @@ final class Microphone: @unchecked Sendable {
   }
 
   private func devicesChanged() {
+    // Every change, used or not, postpones freeing the retired engines.
+    defer { releaseRetiredEnginesWhenQuiet() }
     guard wanted, let choice = AudioDevices.chosen(preferredUID: preferredUID), choice.uid != startedUID else { return }
     // A new engine, so it opens on the newly chosen device.
     halt()
+    retiredEngines.append(engine)
     engine = AVAudioEngine()
     observe(engine)
     scheduleRestart()
+  }
+
+  private func releaseRetiredEnginesWhenQuiet() {
+    guard !retiredEngines.isEmpty else { return }
+    retirementGeneration += 1
+    let generation = retirementGeneration
+    queue.asyncAfter(deadline: .now() + Self.retirementDelay) { [weak self] in
+      guard let self, self.retirementGeneration == generation else { return }
+      self.retiredEngines.removeAll()
+    }
   }
 
   private func scheduleRestart() {

@@ -1928,7 +1928,9 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,
   compiled by `crates/app/build.rs` as `agentz-dictation` beside the app) only records: it
   has the microphone, its permission, the device choice and the level meter, and streams
-  16 kHz mono audio as JSON lines, with the keyboard's languages first. It relaunches itself
+  16 kHz mono audio as JSON lines, with the keyboard's languages first. A device change opens
+  a new audio engine and keeps the old one, stopped, until no change has come for 5 s, since
+  macOS may still be delivering it there (Dictator's crash fix). It relaunches itself
   disclaimed so its embedded microphone usage description is the one macOS checks. On Linux
   and Windows the app records itself through cpal, opened as Zed's `audio` crate opens it
   (ALSA on Linux, so building needs `libasound2-dev`; WASAPI on Windows), on a thread of its
@@ -1987,6 +1989,9 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   The Mac app asks its own machine; the web app asks the thread's machine or the one picked in
   Settings. The words are dimmed meanwhile, with "Cleaning up…" and Skip over the mic. The
   answer is kept only if it's the same words corrected (Dictator's checks, `accept`), and
+  then only if it kept their decimal digits' groups as they were, in order (`corrected`, as
+  Dictator does; "15 boxes" as "50 boxes" keeps the words as heard, without a failure, and
+  so does 1000 as 1,000; numbers written out as words aren't checked). It
   replaces them as its own undo step, so ⌘Z brings back the words as heard. A failure keeps
   them, with Retry and Settings, and the CLI's own error as titles report it ("Claude failed:
   API Error: 400 …").
@@ -3919,6 +3924,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   and a CLI older than `usage` fails the read asking for 1.5.22. It gives no email or plan.
   Google asks that Antigravity's quota not be polled, so its description sets
   `no_usage_polling`: it's read at its resets, never every 5 minutes.
+  `agy` writes a new log for each run in `.gemini/antigravity-cli/log` and deletes none
+  (`accounts/antigravity/logs.rs`). Before each read, every `cli-*.log` in the usage home goes
+  but the one `cli.log` links to, unless another read runs there (OpenUsage's `pruneLogs`);
+  and as the server starts an `agy` in the account's home (`AccountEnvironment::apply`), the
+  `acp-server-…`/`acp-login-…` logs whose process (the number in their name) has ended go, on
+  Unix. Only those logs go, never the login.
   Its key login is "Gemini API key" (`GEMINI_API_KEY`). Its answers in a new home, and the
   CLI's usage in the shape OpenUsage's tests give it, are in `accounts/antigravity_reads/`.
   `agy acp` offers the modes `default`, `accept-edits`, `auto` and `plan` and refuses `yolo`,

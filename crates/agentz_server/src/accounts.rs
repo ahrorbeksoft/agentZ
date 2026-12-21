@@ -28,6 +28,7 @@ use crate::agent_settings::read_json;
 pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
     TERMINAL_LOGIN as ANTIGRAVITY_TERMINAL_LOGIN, prepare as prepare_antigravity,
+    prune_agent_logs as prune_antigravity_logs,
 };
 pub use codex::renew_login as renew_codex_login;
 pub use descriptions::{

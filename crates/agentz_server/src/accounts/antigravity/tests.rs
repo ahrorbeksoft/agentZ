@@ -237,6 +237,12 @@ const FAKE_CLI: &str = r#"#!/bin/sh
     echo "open=$(command -v open)"
     echo "xdg-open=$(command -v xdg-open)"
 } > "$FAKE_LOG"
+# A log of its own for the run, which `cli.log` then links to, as `agy` 1.5 leaves them.
+if [ -n "$FAKE_CLI_LOG" ]; then
+    mkdir -p "$HOME/.gemini/antigravity-cli/log"
+    touch "$HOME/.gemini/antigravity-cli/log/$FAKE_CLI_LOG"
+    ln -sfn "log/$FAKE_CLI_LOG" "$HOME/.gemini/antigravity-cli/cli.log"
+fi
 [ -f "$FAKE_ANSWER" ] && cat "$FAKE_ANSWER"
 [ -f "$FAKE_ERRORS" ] && cat "$FAKE_ERRORS" >&2
 exit "${FAKE_STATUS:-0}"
@@ -393,6 +399,106 @@ async fn an_account_reads_a_copy_of_its_login() {
     Reader::AntigravityCli
         .logged_out(&home)
         .expect("forget again");
+}
+
+fn file_names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("the folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn each_read_deletes_the_cli_logs_before_the_current_one() {
+    let fake = FakeCli::new();
+    let folder = fake.path("reader");
+    std::fs::write(fake.path("answer"), USAGE).expect("write");
+    fake.log_in("login");
+    let profile = fake.home().join(USAGE_HOME).join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(profile.join("log")).expect("create");
+    std::fs::write(profile.join("log/notes.txt"), "").expect("write");
+    for run in 1..=5 {
+        let mut agent = fake.agent();
+        agent.env.insert(
+            "FAKE_CLI_LOG".into(),
+            format!("cli-20261208_11560{run}.log"),
+        );
+        read_with(agent, &folder, &fake.cli).await.expect("read");
+    }
+    // The run before the last one's, which `cli.log` linked to as the last began, and the
+    // last one's; and what isn't the CLI's log.
+    assert_eq!(
+        file_names(&profile.join("log")),
+        [
+            "cli-20261208_115604.log",
+            "cli-20261208_115605.log",
+            "notes.txt"
+        ]
+    );
+    assert_eq!(
+        std::fs::read_link(profile.join("cli.log")).expect("the link"),
+        Path::new("log/cli-20261208_115605.log")
+    );
+    assert_eq!(
+        std::fs::read_to_string(profile.join(LOGIN_FILE)).expect("the copy"),
+        "login"
+    );
+
+    // Another run in the folder may be about to link `cli.log` to a log: none go meanwhile.
+    let other_run = logs::UsageRun::start(&fake.home().join(USAGE_HOME));
+    std::fs::write(profile.join("log/cli-20261208_115500.log"), "").expect("write");
+    read_with(fake.agent(), &folder, &fake.cli)
+        .await
+        .expect("read");
+    assert!(profile.join("log/cli-20261208_115500.log").exists());
+    drop(other_run);
+    read_with(fake.agent(), &folder, &fake.cli)
+        .await
+        .expect("read");
+    assert!(!profile.join("log/cli-20261208_115500.log").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn starting_the_agent_deletes_the_logs_of_ended_runs() {
+    let home = tempfile::tempdir().expect("temp dir");
+    let profile = home.path().join(".gemini/antigravity-cli");
+    let log = profile.join("log");
+    std::fs::create_dir_all(&log).expect("create");
+    // Above any system's highest process number, so surely not running. (Starting and
+    // waiting for a process here would race the fake CLIs other tests write and run.)
+    let ended_pid = i32::MAX - 1;
+    let running = std::process::id();
+    let names = [
+        format!("acp-server-20261211_025022-{ended_pid}.log"),
+        format!("acp-login-20261211_025024-{ended_pid}.log"),
+        format!("acp-server-20261221_014355-{running}.log"),
+        "cli-20261211_025053.log".to_string(),
+        "notes.txt".to_string(),
+    ];
+    for name in &names {
+        std::fs::write(log.join(name), "").expect("write");
+    }
+    std::fs::write(profile.join(LOGIN_FILE), "login").expect("write");
+
+    prune_agent_logs(home.path());
+
+    let mut kept = names[2..].to_vec();
+    kept.sort();
+    assert_eq!(file_names(&log), kept);
+    assert_eq!(
+        std::fs::read_to_string(profile.join(LOGIN_FILE)).expect("the login"),
+        "login"
+    );
 }
 
 #[cfg(unix)]

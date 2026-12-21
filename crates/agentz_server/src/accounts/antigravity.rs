@@ -16,6 +16,8 @@ use super::login_checks::account_command;
 use super::readers::{Read, account_variable};
 use super::{AgentDescription, KeyLogin, LoginCheck, LoginSync, Reader};
 
+pub use logs::prune_agent_logs;
+
 const HOME_VARIABLE: &str = "GEMINI_HOME";
 const GEMINI_FOLDER: &str = ".gemini";
 /// Read only by the registry's older `agy_acp_server`: `agy` 1.5 doesn't know it.
@@ -222,6 +224,7 @@ async fn read_with(mut agent: AgentCommand, folder: &Path, cli: &Cli) -> Result<
         // Logged out: nothing to read, which says nothing of whether the agent is.
         return Ok(Read::default());
     };
+    let _run = logs::UsageRun::start(&usage_home);
     agent
         .env
         .insert("HOME".into(), usage_home.to_string_lossy().into_owned());
@@ -597,5 +600,6 @@ fn reset_time(text: &str) -> Result<SystemTime> {
     Ok(time.into())
 }
 
+mod logs;
 #[cfg(test)]
 mod tests;
