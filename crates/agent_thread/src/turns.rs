@@ -243,17 +243,23 @@ impl AgentThread {
     /// Whether the thread has word of `task`'s end to tell the agent: waiting for the turn to
     /// end, or sent into it with no answer yet.
     pub fn holds_task_notice(&self, task: projects::ThreadId) -> bool {
-        self.after_turn.iter().any(|message| {
-            message
-                .notice
-                .as_ref()
-                .is_some_and(|notice| notice.tasks.contains(&task))
-        }) || self.steered_prompts.iter().any(|prompt| {
-            prompt
-                .notice
-                .as_ref()
-                .is_some_and(|notice| notice.tasks.contains(&task))
-        })
+        // A notice steered before the turn's prompt started waits with the steers held for
+        // it; missing it there had the server announce the task again on every change.
+        self.after_turn
+            .iter()
+            .chain(&self.steers_before_prompt)
+            .any(|message| {
+                message
+                    .notice
+                    .as_ref()
+                    .is_some_and(|notice| notice.tasks.contains(&task))
+            })
+            || self.steered_prompts.iter().any(|prompt| {
+                prompt
+                    .notice
+                    .as_ref()
+                    .is_some_and(|notice| notice.tasks.contains(&task))
+            })
     }
 
     /// Drops word of `task`'s end that hasn't reached the agent, as the agent read it with
@@ -268,13 +274,15 @@ impl AgentThread {
                 }
             }
         }
-        self.after_turn.retain_mut(|message| {
+        let forget = |message: &mut AfterTurn| {
             let Some(notice) = &mut message.notice else {
                 return true;
             };
             notice.tasks.retain(|held| *held != task);
             !notice.tasks.is_empty()
-        });
+        };
+        self.after_turn.retain_mut(forget);
+        self.steers_before_prompt.retain_mut(forget);
     }
 
     /// Sends a message an agent wrote, marked as coming from it.

@@ -399,3 +399,32 @@ async fn a_message_steered_before_the_prompt_starts_goes_after_it() {
     assert!(command < hello, "{command:?} {hello:?}");
     assert!(thread.thread.steers_before_prompt.is_empty());
 }
+
+/// A task's notice steered before the agent works on the turn's prompt is held with the
+/// steers waiting for it, and counts as held there, so the server doesn't announce the task
+/// again on every change (a parent got the same notice sixteen times at once). Forgetting it
+/// drops it there too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_held_before_the_prompt_starts_counts_as_held() {
+    let Some(command) = antigravity_mock_agent("agy_acp_server_1.5.2") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let task = projects::ThreadId(7);
+    thread.update(|thread| {
+        thread.send("running".into());
+        thread.steer_task_notice(
+            "Delegated task 7 [completed]".into(),
+            projects::ThreadCreator::Thread(task),
+            vec![task],
+        );
+    });
+    assert_eq!(thread.thread.steers_before_prompt.len(), 1);
+    assert!(thread.thread.holds_task_notice(task));
+    thread.update(|thread| thread.forget_task_notice(task));
+    assert!(thread.thread.steers_before_prompt.is_empty());
+    assert!(!thread.thread.holds_task_notice(task));
+}

@@ -49,8 +49,18 @@ rows = [(i["name"], i["id"], i["status"]) for i in data
         if (i.get("metadata") or {}).get("role") == "az-box" and i["status"] not in ("deleting", "deleted")]
 for row in sorted(rows): print(*row)'
 }
+# A sleeping box wakes on SSH, but the first tries while it wakes are refused (409, 502):
+# ssh's own failures (255) are tried again for a minute or so.
 ssh_box() { # id command
-  ssh -o ConnectTimeout=90 -o ServerAliveInterval=30 -o LogLevel=ERROR "$1.agent37.app" "$2"
+  local try status
+  for try in 1 2 3 4 5 6; do
+    status=0
+    ssh -o ConnectTimeout=90 -o ServerAliveInterval=30 -o LogLevel=ERROR "$1.agent37.app" "$2" || status=$?
+    [ "$status" = 255 ] || return "$status"
+    echo "box: $1 not reachable yet; trying again" >&2
+    sleep 10
+  done
+  return "$status"
 }
 
 cmd_status() {
