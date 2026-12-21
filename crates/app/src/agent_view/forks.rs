@@ -1,6 +1,7 @@
-//! Forks: forking a thread from a reply, merging a fork back, the fork's source pill, and
-//! the dividers where forks left or came back.
+//! Forks: forking a thread from a reply (or the last one, with `/fork`), merging a fork back,
+//! the fork's source pill, and the dividers where forks left or came back.
 
+use agentz_protocol::thread::Entry;
 use gpui::{Anchor, AnyElement, App, Context};
 use projects::ThreadId;
 use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
@@ -100,6 +101,42 @@ impl AgentView {
     /// a subthread belongs to its parent's turn.
     pub(super) fn can_fork(&self, cx: &App) -> bool {
         self.header_parent(cx).is_none()
+    }
+
+    /// `/fork` (`design/upstream-features`, topic 6 A, t3code's): offered where a reply's
+    /// Fork from This Response is, and in a subchat too (t3code's 9d4864c19), but only
+    /// between turns with nothing waiting on the user (cadb3f253): no approval or question,
+    /// no message being edited, and a finished reply to fork from.
+    pub(super) fn can_fork_command(&self, cx: &App) -> bool {
+        let is_subchat = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| thread.is_subchat());
+        let thread = self.thread.read(cx);
+        (self.can_fork(cx) || is_subchat)
+            && !self.is_archived
+            && self.editing.is_none()
+            && self.editing_queued.is_none()
+            && !thread.is_working()
+            && !thread.is_awaiting_input()
+            && thread.state.permission_requests.is_empty()
+            && self.last_finished_reply(cx).is_some()
+    }
+
+    /// The last reply with a footer: the one `/fork` forks from.
+    fn last_finished_reply(&self, cx: &App) -> Option<usize> {
+        let entries = self.thread.read(cx).entries();
+        (0..entries.len()).rev().find(|index| {
+            matches!(entries[*index], Entry::AgentMessage(_)) && self.has_reply_footer(*index, cx)
+        })
+    }
+
+    /// `/fork`: forks from the last finished reply, as its Fork from This Response does.
+    pub(super) fn fork_last_reply(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.last_finished_reply(cx) {
+            self.fork_from(index, cx);
+        }
     }
 
     /// Fork from This Response: a new thread in the same folder that begins with the

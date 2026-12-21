@@ -588,7 +588,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
 | `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), and a design's picks (`picks/<version>.json`) |
-| `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
+| `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
@@ -2796,7 +2796,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`MenuScroll`). A pick becomes a chip, an
   outlined box with the kind's icon and the name in the code font, which the cursor steps over
   and Backspace removes whole; hovering shows its path. Zed's + button (Add Context) types @
-  narrowed to Files & Directories, Threads or Artifacts, or picks images. A thread dragged
+  narrowed to Files & Directories, Threads or Artifacts, or picks images; under a line,
+  Secret… adds a secret (Secret requests, From the composer). A thread dragged
   from the sidebar (a card or a shelf's row) and let go on a composer is mentioned at its
   cursor, as picking it from the @ menu does; the composer shows the drop target's color while
   it's held there, as Zed's agent panel does for files (`sidebar::DraggedThread`, which the
@@ -3487,6 +3488,14 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   a sent thread's: the agent picker changes the agent of a thread that exists, and the machine
   is only a label beside the branch, as its checkout and machine are its source's. Once it has a message of its own the
   copied conversation shows in full, as in any thread.
+  `/fork` (t3code's aafbbc2b5, cadb3f253 and 9d4864c19; `design/upstream-features`, topic
+  6 A; `AgentView::can_fork_command` and `fork_last_reply` in `agent_view/forks.rs`, listed by
+  `own_commands` in `agent_view/sending.rs`) is in the / menu as "Fork from the last
+  response": picked, or typed and sent, it forks at once from the last reply with a footer,
+  as that reply's Fork from This Response would, and opens the fork. It's offered only
+  between turns with nothing waiting on the user (no approval, question or edit in progress)
+  and where Fork is (not in a subthread), and in a `/btw` subchat too, whose fork is a thread
+  of its own. An agent's own `/fork` wins, as with `/btw` (t3code hides the agent's instead).
   t3code's pill dividers link the two where they part: Forked from conversation in the fork,
   Conversation fork in the source (one for each fork from there), each opening the other.
   The fork's header pill (above) has Merge Back, between the fork's turns: what happened in
@@ -3535,7 +3544,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   finished turn (`HandoffSource::Fork`, dropped when its agent forks the parent's idle session),
   and what a subchat is with the parent's activity since, within 8,000 bytes
   (`HandoffSource::Subchat`). In the app, `/btw <question>` in a thread's composer (t3code's
-  `/side` and `/btw`; listed in its slash menu, unless the agent has its own `/btw`) starts one
+  `/side` and `/btw`; listed in its slash menu with agentZ's `/fork` and `/secret`, unless
+  the agent has its own `/btw`) starts one
   with the question sent, which opens full screen as a subthread does (`AgentView::btw_question`,
   `ThreadInspector::new_subchat`; `design/thread-panel-2`, topics 5 and 6).
 - **Model switches** (`agentz_protocol::thread::model_switch`, `ThreadView::model_switch`,
@@ -4926,9 +4936,29 @@ of an owner-only file holding it, to read inside the command that needs it
   (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
   so a parent shows Awaiting Input for its subthreads' cards, though not for their questions.
+- **From the composer** (`design/upstream-features`, topic 5 A, after t3code's 431cfeb14
+  `AddSecretDialog`): Secret… in the paperclip's menu and `/secret` in the / menu (unless
+  the agent has its own) open Add a secret (`app/src/message_secret.rs`, in the shell's modal
+  layer through `AgentViewEvent::OpenAddSecret`): Value, masked with the eye to show it, and
+  Name, filled in from a known key shape until the user types one
+  (`message_secret/key_shapes.rs`, t3code's `detectPastedSecret`: vendors' documented
+  prefixes and lengths, a pasted `NAME=value` keeping its name and only the key), which must
+  be letters, digits and underscores and not already in the message. Add to message empties
+  the field and sends the value once (`Request::SaveMessageSecret`, a `SecretValue`) to the
+  thread's server, which writes it as a card's answer is written (`save_message_secret`,
+  indexed under `secret_files::MESSAGE_SECRETS`, so it goes after 24 hours or with the
+  thread) and answers only the path. The composer gets a key chip
+  (`agent_view/message_secrets.rs`, `Mention::Secret`, `PromptPart::Secret { name, path }`).
+  The agent is told "NAME (saved in `…/secrets/files/…`; read it inside commands and never
+  print it)" (`agentz_protocol::secret_reference`); the conversation keeps
+  `[@NAME](agentz://secret/NAME?file=…)` (`secret_uri`), which draws as the key chip
+  (`secret_chip`), opens nothing, and comes back as the chip when the message is edited or
+  recalled; a title made from the message names only NAME.
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
   and `secret-cancel <json>` prompts over MCP-over-ACP, and searches the data folder, the
-  thread's state and `agentz_thread_read` for the value.
+  thread's state and `agentz_thread_read` for the value; `tests/message_secrets.rs` sends a
+  message with a secret added and searches the same. `app/src/message_secret/tests.rs` and
+  `agent_view/tests/message_secrets.rs` drive the dialog and the composer.
 
 ### Subthreads
 

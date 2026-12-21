@@ -72,6 +72,7 @@ mod mcp_cards;
 mod mcp_proxy;
 mod message_edits;
 mod message_search;
+mod message_secrets;
 mod mid_turn;
 mod network;
 mod orchestration_instructions;

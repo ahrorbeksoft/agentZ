@@ -441,6 +441,9 @@ impl Shell {
                 AgentViewEvent::OpenMcpSignIn(dialog) => {
                     this.open_mcp_sign_in(dialog.clone(), window, cx)
                 }
+                AgentViewEvent::OpenAddSecret(dialog) => {
+                    this.open_add_secret(dialog.clone(), window, cx)
+                }
                 AgentViewEvent::NewThreadInProject(project) => this.start_draft(
                     ProjectKey {
                         machine: key.machine,

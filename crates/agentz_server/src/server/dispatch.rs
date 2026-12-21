@@ -775,6 +775,9 @@ impl Server {
                 request,
                 answer,
             } => self.answer_secret_request(connection, request, answer),
+            Request::SaveMessageSecret { connection, value } => {
+                self.save_message_secret(connection, &value)
+            }
             Request::DeleteSecretFiles {
                 connection,
                 request,

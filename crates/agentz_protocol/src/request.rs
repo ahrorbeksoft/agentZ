@@ -486,6 +486,13 @@ pub enum Request {
         request: u64,
         answer: crate::thread::SecretAnswer,
     },
+    /// Saves a secret the user adds to a message (`design/upstream-features`, topic 5 A) to a
+    /// private file of the thread, as a `request_secret` answer's, and answers
+    /// [`Response::SecretFile`] with its path. Its only error is `SECRET_NOT_STORED`.
+    SaveMessageSecret {
+        connection: ConnectionId,
+        value: crate::thread::SecretValue,
+    },
     /// Deletes a saved secret's files at once (the row's Delete now).
     DeleteSecretFiles {
         connection: ConnectionId,

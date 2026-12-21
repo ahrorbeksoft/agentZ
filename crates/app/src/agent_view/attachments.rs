@@ -176,7 +176,9 @@ impl AgentView {
             .context("a pasted mention")
             .log_err()
             .filter(|copied| match copied.part {
-                PromptPart::Path(_) | PromptPart::Thread(_) => copied.machine == machine,
+                PromptPart::Path(_) | PromptPart::Thread(_) | PromptPart::Secret { .. } => {
+                    copied.machine == machine
+                }
                 PromptPart::Image(_) => self.thread.read(cx).supports_images(),
                 PromptPart::Conversation { .. } | PromptPart::Text(_) => true,
             });

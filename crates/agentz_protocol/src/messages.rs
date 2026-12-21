@@ -258,6 +258,10 @@ pub enum Response {
     McpSignInStarted {
         authorization_url: String,
     },
+    /// [`Request::SaveMessageSecret`]'s answer: the file the value went to.
+    SecretFile {
+        path: std::path::PathBuf,
+    },
 }
 
 /// Which copy of the projects a client has: the server's run (`epoch`, random as it

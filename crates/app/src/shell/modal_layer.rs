@@ -1,6 +1,6 @@
 //! The shell's modal layer: which modal shows (New Thread, Add Project, Worktree, machine,
-//! confirmation, account, Import Skills, MCP sign-in, then the overlay), and how it is
-//! presented — centered or near the top on desktop, a bottom sheet, full-height sheet or
+//! confirmation, account, Import Skills, MCP sign-in, Add a secret, then the overlay), and
+//! how it is presented — centered or near the top on desktop, a bottom sheet, full-height sheet or
 //! card on a phone (`design/mobile-view`, topic 13 A).
 
 use gpui::{AnyElement, AnyView, Context, MouseButton, Window, div, px};
@@ -12,7 +12,7 @@ use crate::dialog_layout::{DIALOG_MARGIN, PhoneDialog, SHEET_TOP_GAP, render_pho
 use crate::responsive::SafeAreaInsets;
 
 /// The modal on screen (first of: New Thread, Add Project, Worktree, machine, confirmation,
-/// account, Import Skills, MCP sign-in, then the overlay), how it shows on a phone, and
+/// account, Import Skills, MCP sign-in, Add a secret, then the overlay), how it shows on a phone, and
 /// whether it is centered on desktop (dialogs) or sits near the top as Zed's pickers.
 pub(super) struct ShownModal {
     pub(super) view: AnyView,
@@ -52,6 +52,9 @@ impl Shell {
             return Some(shown(dialog.clone(), PhoneDialog::BottomSheet, true));
         }
         if let Some((dialog, _)) = &self.mcp_sign_in {
+            return Some(shown(dialog.clone(), PhoneDialog::BottomSheet, true));
+        }
+        if let Some((dialog, _)) = &self.add_secret {
             return Some(shown(dialog.clone(), PhoneDialog::BottomSheet, true));
         }
         let overlay = self.overlay.as_ref()?;

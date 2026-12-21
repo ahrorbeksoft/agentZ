@@ -7,8 +7,8 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{
-    ConnectionStatus, SecretAnswer, StateChange, ThreadState, ThreadUpdate, ThreadView,
-    secret_answer_error,
+    ConnectionStatus, SecretAnswer, SecretValue, StateChange, ThreadState, ThreadUpdate,
+    ThreadView, secret_answer_error,
 };
 use agentz_protocol::{ConnectionId, Request, Response};
 use anyhow::anyhow;
@@ -685,6 +685,30 @@ impl AgentThread {
             response
                 .await
                 .map_err(|error| secret_answer_error(&format!("{error:#}")))
+        })
+    }
+
+    /// Saves a secret the user adds to a message to a private file on the thread's machine
+    /// (`design/upstream-features`, topic 5 A), answering its path. Errors are only the known
+    /// `SECRET_*` messages ([`secret_answer_error`]), never what was typed.
+    pub fn save_message_secret(
+        &mut self,
+        value: SecretValue,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<std::path::PathBuf, &'static str>> {
+        let Some(connection) = self.connection else {
+            return Task::ready(Err(secret_answer_error("")));
+        };
+        let response = self
+            .client
+            .read(cx)
+            .request(Request::SaveMessageSecret { connection, value });
+        cx.background_spawn(async move {
+            match response.await {
+                Ok(Response::SecretFile { path }) => Ok(path),
+                Ok(_) => Err(secret_answer_error("")),
+                Err(error) => Err(secret_answer_error(&format!("{error:#}"))),
+            }
         })
     }
 

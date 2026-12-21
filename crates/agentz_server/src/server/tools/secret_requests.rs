@@ -11,13 +11,15 @@
 //!
 //! [`Server::answer_secret_request`] and [`Server::delete_secret_files`] are the card's side,
 //! for the app's requests (and any other build that shows the card).
+//! [`Server::save_message_secret`] saves a secret the user adds to a message themselves
+//! (`design/upstream-features`, topic 5 A) to the same kind of file.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::{
     SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED, SECRET_REQUEST_GONE,
-    SecretAnswer, SecretField, SecretRequest, SecretStatus, is_web_address,
+    SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue, is_web_address,
 };
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Result, anyhow};
@@ -314,6 +316,43 @@ impl Server {
         if let Some(thread) = self.secret_thread(thread_id) {
             thread.mark_secret_files_deleted(|request| request.id == id);
         }
+    }
+
+    /// A secret the user adds to a message (`design/upstream-features`, topic 5 A): its value
+    /// goes to a private file of the thread at once, as a request's answer's does, and only
+    /// the file's path comes back, for the message to name. No request asks for it, so its
+    /// file is indexed under [`crate::secret_files::MESSAGE_SECRETS`]; it goes when its time
+    /// is up or the thread is archived or deleted, as the requests' files do.
+    pub(in crate::server) fn save_message_secret(
+        &mut self,
+        connection: ConnectionId,
+        value: &SecretValue,
+    ) -> Result<Response> {
+        let not_stored = || anyhow!(SECRET_NOT_STORED);
+        let ConnectionId::Thread(thread_id) = connection else {
+            return Err(not_stored());
+        };
+        let value = value.expose().trim();
+        if self.projects.thread(thread_id).is_none()
+            || value.is_empty()
+            || value.chars().count() > MAX_VALUE_CHARS
+        {
+            return Err(not_stored());
+        }
+        let (files, _) = self
+            .secret_files
+            .write(
+                thread_id,
+                crate::secret_files::MESSAGE_SECRETS,
+                &[(String::new(), value)],
+                projects::clock::now(),
+            )
+            .map_err(|error| {
+                log::error!("saving a message's secret: {error:#}");
+                not_stored()
+            })?;
+        let (_, path) = files.into_iter().next().ok_or_else(not_stored)?;
+        Ok(Response::SecretFile { path })
     }
 
     /// Deletes the files whose time is up, at the server's start and every hour.

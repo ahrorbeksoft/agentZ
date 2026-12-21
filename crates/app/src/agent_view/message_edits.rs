@@ -581,8 +581,8 @@ fn messages_label(count: usize) -> String {
     }
 }
 
-/// A sent message's markdown as the composer's prompt: its text, with the files, threads and
-/// images it mentions as their chips. Mentions the composer can't bring back whole (another
+/// A sent message's markdown as the composer's prompt: its text, with the files, threads,
+/// images and secrets it mentions as their chips. Mentions the composer can't bring back whole (another
 /// machine's thread, a reply) go back as their `@name`.
 pub(super) fn message_prompt(markdown: &str) -> Vec<PromptPart> {
     let text = without_handoff(markdown);
@@ -598,6 +598,8 @@ pub(super) fn message_prompt(markdown: &str) -> Vec<PromptPart> {
         plain.push_str(&rest[..start]);
         let part = if let Some(id) = AttachmentId::from_uri(uri) {
             Some(PromptPart::Image(id))
+        } else if let Some((name, path)) = agentz_protocol::parse_secret_uri(uri) {
+            Some(PromptPart::Secret { name, path })
         } else if uri.starts_with("file://") {
             url::Url::parse(uri)
                 .ok()

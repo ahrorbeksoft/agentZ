@@ -1,6 +1,6 @@
 //! The parts of a message the user sends ([`MessagePart`]): its text and the files, folders,
-//! threads and images it mentions, as markdown for the conversation and as content for the
-//! agent.
+//! threads, images and secrets it mentions, as markdown for the conversation and as content
+//! for the agent.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +29,12 @@ pub enum MessagePart {
     Image {
         id: AttachmentId,
         data: String,
+    },
+    /// A secret the user added: its name and the file its value went to. Neither the agent
+    /// nor the conversation ever gets the value, only these.
+    Secret {
+        name: String,
+        path: PathBuf,
     },
 }
 
@@ -71,6 +77,9 @@ impl MessagePart {
                 acp::ContentBlock::Image(acp::ImageContent::new(data, id.mime_type()))
             }
             MessagePart::Image { .. } => return None,
+            MessagePart::Secret { name, path } => acp::ContentBlock::Text(acp::TextContent::new(
+                agentz_protocol::secret_reference(&name, &path),
+            )),
         })
     }
 }
@@ -110,6 +119,9 @@ pub(crate) fn message_markdown(parts: &[MessagePart]) -> String {
             }
             MessagePart::Thread { uri, title, .. } => format!("[@{title}]({uri})"),
             MessagePart::Image { id, .. } => id.markdown_link(),
+            MessagePart::Secret { name, path } => {
+                format!("[@{name}]({})", agentz_protocol::secret_uri(name, path))
+            }
         })
         .collect()
 }
@@ -125,6 +137,7 @@ pub(crate) fn message_title(parts: &[MessagePart]) -> String {
             }
             MessagePart::Thread { title, .. } => format!("@{title}"),
             MessagePart::Image { .. } => "@Image".to_string(),
+            MessagePart::Secret { name, .. } => name.clone(),
         })
         .collect()
 }
