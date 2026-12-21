@@ -37,6 +37,9 @@ mod phone_gestures_tests;
 mod phone_home;
 #[cfg(test)]
 mod phone_home_tests;
+mod recent_searches;
+#[cfg(test)]
+mod recent_searches_tests;
 mod search;
 mod selection;
 mod selection_menu;
@@ -185,6 +188,8 @@ pub struct Sidebar {
     search: Entity<TextInput>,
     /// The highlighted search result, which Enter opens.
     search_index: usize,
+    /// The highlighted recent search, which Enter fills in, once ↑ or ↓ picked one.
+    recent_search_index: Option<usize>,
     search_scroll: UniformListScrollHandle,
     /// Search results while the thread data and query stay as they were, so hovering a
     /// result doesn't search every thread again.
@@ -272,6 +277,7 @@ impl Sidebar {
             }),
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.search_index = 0;
+                this.recent_search_index = None;
                 this.search_scroll
                     .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                 cx.notify();
@@ -293,6 +299,7 @@ impl Sidebar {
             frozen_draft: None,
             search,
             search_index: 0,
+            recent_search_index: None,
             search_scroll: UniformListScrollHandle::new(),
             search_results_cache: std::cell::RefCell::new(None),
             threads_data_revision: 0,

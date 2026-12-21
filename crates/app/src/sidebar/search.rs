@@ -1,5 +1,6 @@
 //! The search box at the top of the sidebar and its results, which take the place of the
-//! thread list while there's a query (t3code's sidebar search).
+//! thread list while there's a query (t3code's sidebar search). Focused and empty, it shows
+//! the recent searches there instead (`recent_searches.rs`).
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -48,6 +49,10 @@ impl Sidebar {
     }
 
     fn move_search_highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.search_query(cx).is_empty() {
+            self.move_recent_highlight(forward, cx);
+            return;
+        }
         let count = self.search_results(cx).len();
         if count == 0 {
             return;
@@ -62,8 +67,9 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// Opening a result ends the search, as in t3code.
+    /// Opening a result ends the search, as in t3code, and remembers it.
     pub(super) fn open_search_result(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
+        self.remember_search(cx);
         self.search.update(cx, |search, cx| search.set_text("", cx));
         cx.emit(SidebarEvent::OpenThread(thread_id));
     }
@@ -128,6 +134,10 @@ impl Sidebar {
                 this.move_search_highlight(false, cx)
             }))
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
+                if this.search_query(cx).is_empty() {
+                    this.pick_highlighted_recent_search(cx);
+                    return;
+                }
                 let result =
                     this.search_results(cx)
                         .get(this.search_index)
@@ -135,8 +145,10 @@ impl Sidebar {
                             machine: *machine,
                             thread: thread.id,
                         });
-                if let Some(thread) = result {
-                    this.open_search_result(thread, cx);
+                match result {
+                    Some(thread) => this.open_search_result(thread, cx),
+                    // t3code keeps a search that found nothing once Enter is pressed on it.
+                    None => this.remember_search(cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| {
@@ -144,6 +156,7 @@ impl Sidebar {
                 if this.search_query(cx).is_empty() {
                     cx.emit(SidebarEvent::FocusMain);
                 } else {
+                    this.remember_search(cx);
                     this.search.update(cx, |search, cx| search.set_text("", cx));
                 }
             }))
@@ -162,6 +175,7 @@ impl Sidebar {
                         .icon_size(IconSize::Small)
                         .tooltip(Tooltip::text("Clear Search"))
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.remember_search(cx);
                             this.search.update(cx, |search, cx| search.set_text("", cx));
                         })),
                 )

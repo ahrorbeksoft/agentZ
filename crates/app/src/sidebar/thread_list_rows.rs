@@ -188,6 +188,11 @@ impl Sidebar {
             self.card_motion_scope = None;
             return self.render_search_results(window, cx);
         }
+        if self.shows_recent_searches(window, cx) {
+            self.card_motion_scope = None;
+            return self.render_recent_searches(cx);
+        }
+        self.recent_search_index = None;
         let rows = self.thread_list_rows(has_projects, cx);
         let row_keys: Vec<_> = rows.iter().map(ThreadListRow::key).collect();
         self.selection.retain(|key| {

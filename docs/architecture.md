@@ -948,6 +948,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the accent. A slim row's title is muted, full under the mouse or while open. The search
   field (`sidebar/search.rs`) takes the hovered row's fill and a 1px focus ring in the
   theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
+  Recent searches (`sidebar/recent_searches.rs`; `design/upstream-features` topic 4 A,
+  t3code 07d005265): focused and empty, the search shows "Recent searches" in the list's
+  place, newest first, each with ↖, and Clear search history under them; ↑ ↓ highlight one
+  (none until pressed, going round) and Enter or a click fills it in, the search keeping the
+  keys. Typing shows results as before, and leaving the search brings the list back. A query
+  is kept as t3code keeps one (`rememberSearchQuery`: trimmed, once, ten at most) when a
+  result opens, when the search is cleared with × or Escape, and on Enter with no results,
+  in the app's settings (`AppSettings::recent_searches`): this device's alone, as t3code
+  keeps them in the browser's storage.
   Automatic titles (the first prompt, the
   agent, a shell's folder, a terminal's agent CLI) keep updating under the user's own
   (`Thread::automatic_title`), which shows while set; clearing it shows the automatic one

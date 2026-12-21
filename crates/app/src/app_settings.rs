@@ -313,6 +313,10 @@ pub struct AppSettings {
     /// Machines (`design/upstream-features` topic 3 A).
     #[serde(default)]
     pub(crate) thread_machines: crate::sheet_header::MachineFilter,
+    /// The sidebar search's recent queries, newest first (topic 4 A): this device's, as
+    /// t3code keeps them in the browser's storage.
+    #[serde(default)]
+    pub recent_searches: Vec<String>,
     /// How checkouts of one repository are combined in the projects list.
     pub project_grouping: ProjectGroupingMode,
     /// Per project (by [`GroupKey::of_project`]), in place of `project_grouping`.
@@ -422,6 +426,7 @@ impl Default for AppSettings {
             machines: Vec::new(),
             scope: Scope::default(),
             thread_machines: Default::default(),
+            recent_searches: Vec::new(),
             project_grouping: ProjectGroupingMode::default(),
             project_grouping_overrides: Default::default(),
             last_combined_grouping: ProjectGroupingMode::default(),
