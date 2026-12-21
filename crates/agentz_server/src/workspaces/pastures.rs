@@ -83,6 +83,7 @@ pub(super) async fn finish_pasture(repo: &Path, path: &Path) -> Result<()> {
 /// when they fit the base; the ones to files the base changes are left out, as are untracked
 /// files where the base has files, so the switch goes through.
 pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bool) -> Result<()> {
+    let base = &super::qualify_branch(path, base).await;
     let create = if reset { "-B" } else { "-b" };
     let switch = ["checkout", "-q", "--no-track", create, branch, base];
     let Err(error) = git(path, &switch, &[]).await else {

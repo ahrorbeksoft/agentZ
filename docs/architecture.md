@@ -5150,7 +5150,8 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   folders, `cp --reflink` or a full copy on Linux, a block clone on a Dev Drive or a full copy
   without build folders on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json`
   `post_clone`, rollback on failure), then switched to its base, leaving out uncommitted
-  changes that don't fit it.
+  changes that don't fit it. A base a branch and a tag both name starts from the branch
+  (`refs/heads/<base>`; git would take the tag).
 - `workspaces.rs` makes and removes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).

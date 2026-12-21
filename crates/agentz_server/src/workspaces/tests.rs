@@ -131,6 +131,41 @@ async fn worktrees_are_made_and_removed() {
     );
 }
 
+/// git reads a name a branch and a tag share as the tag; a workspace starts from the branch.
+#[tokio::test]
+async fn workspaces_start_from_a_branch_a_tag_shares_its_name_with() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    run(&repo, &["checkout", "-q", "-b", "release"]).await;
+    run(
+        &repo,
+        &["commit", "-q", "--allow-empty", "-m", "release work"],
+    )
+    .await;
+    run(&repo, &["checkout", "-q", "main"]).await;
+    run(&repo, &["tag", "release", "main"]).await;
+    let release = run(&repo, &["rev-parse", "refs/heads/release"]).await;
+
+    let workspace = create(NewWorkspace {
+        kind: WorkspaceKind::Worktree,
+        repo: repo.clone(),
+        data_dir: root.path().join("data"),
+        base: Some("release".into()),
+        branch: Some("feature".into()),
+        submodules: false,
+    })
+    .await
+    .expect("creates");
+    assert_eq!(workspace.base.as_deref(), Some("release"));
+    assert_eq!(run(&workspace.path, &["rev-parse", "HEAD"]).await, release);
+
+    // A pasture's copy is put on its branch the same way.
+    switch_copy(&repo, "agentz/copy", "release", false)
+        .await
+        .expect("switches");
+    assert_eq!(run(&repo, &["rev-parse", "HEAD"]).await, release);
+}
+
 #[tokio::test]
 async fn removed_workspaces_are_made_again_on_their_branch() {
     let root = tempfile::tempdir().expect("temp dir");
