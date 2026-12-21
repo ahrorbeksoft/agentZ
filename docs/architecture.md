@@ -1693,7 +1693,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
     and passes requests and responses through verbatim (SSE included). It renews a token near
     its end, and once on a 401, single-flight per server. Other headers pass through.
-    `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route.
+    `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route,
+    with the session id and negotiated version, or the version a 2026-07-28 request names in
+    `_meta` (for that request alone), and `Mcp-Method` and, for `tools/call`, `prompts/get`
+    and `resources/read`, `Mcp-Name` (base64 between `=?base64?` and `?=` unless plain
+    ASCII), as that revision's transport asks (t3code's `588073aad`). A 2026-07-28 request is
+    cancelled by closing its HTTP request, not by passing `notifications/cancelled` on, so
+    the bridge reads stdin on while one runs.
   - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
     needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in;
     one still unanswered from an earlier turn moves down to the new turn rather than showing
