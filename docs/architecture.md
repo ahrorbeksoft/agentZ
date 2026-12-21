@@ -1989,6 +1989,9 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   The Mac app asks its own machine; the web app asks the thread's machine or the one picked in
   Settings. The words are dimmed meanwhile, with "Cleaning up…" and Skip over the mic. The
   answer is kept only if it's the same words corrected (Dictator's checks, `accept`), and
+  then only if it kept their decimal digits' groups as they were, in order (`corrected`, as
+  Dictator does; "15 boxes" as "50 boxes" keeps the words as heard, without a failure, and
+  so does 1000 as 1,000; numbers written out as words aren't checked). It
   replaces them as its own undo step, so ⌘Z brings back the words as heard. A failure keeps
   them, with Retry and Settings, and the CLI's own error as titles report it ("Claude failed:
   API Error: 400 …").
