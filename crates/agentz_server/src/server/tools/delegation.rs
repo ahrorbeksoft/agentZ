@@ -10,9 +10,9 @@ use projects::{QueuedStart, RemoteThread, Task, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
-    Arguments, Caller, Continuation, END_TURN_NOTE, Failure, Folder, LaunchSpec, MAX_BATCH_TASKS,
-    MAX_PROMPT_CHARS, MAX_TASK_WAIT, Outcome, RemoteDelegation, STILL_RUNNING_NOTE, Server, Step,
-    TASK_WAIT, failure, invalid,
+    Arguments, AskedWorkspace, Caller, Continuation, END_TURN_NOTE, Failure, Folder, LaunchSpec,
+    MAX_BATCH_TASKS, MAX_PROMPT_CHARS, MAX_TASK_WAIT, Outcome, RemoteDelegation,
+    STILL_RUNNING_NOTE, Server, Step, TASK_WAIT, asked_workspace, failure, invalid,
 };
 
 impl Server {
@@ -36,6 +36,7 @@ impl Server {
             }
         };
         let delegation = Delegation::new(arguments)?;
+        let asked = asked_workspace(arguments);
         let task = self.prepare_delegation(caller, parent, arguments, delegation, None)?;
         self.delegate(caller, parent, vec![task], move |server, mut tasks| {
             let task = tasks.pop().ok_or_else(|| invalid("task is required."))??;
@@ -50,6 +51,7 @@ impl Server {
                 });
             }
             let mut result = server.task_result(task, false);
+            server.note_made_workspace(&mut result, Some(task), asked.as_ref());
             result["note"] = json!(END_TURN_NOTE);
             Ok(Step::Done(result))
         })
@@ -104,6 +106,13 @@ impl Server {
         }
         let instructions = arguments.string("instructions", MAX_PROMPT_CHARS)?;
         let client_request_id = arguments.string("clientRequestId", 256)?;
+        let asked: Vec<Option<AskedWorkspace>> = requests
+            .iter()
+            .map(|request| match request {
+                Value::Object(request) => asked_workspace(&Arguments(request)),
+                _ => None,
+            })
+            .collect();
         // All are checked before any starts.
         let tasks = requests
             .iter()
@@ -120,11 +129,16 @@ impl Server {
                 self.prepare_delegation(caller, parent, &request, delegation, instructions)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.delegate(caller, parent, tasks, |server, tasks| {
+        self.delegate(caller, parent, tasks, move |server, tasks| {
             let tasks: Vec<Value> = tasks
                 .into_iter()
-                .map(|task| match task {
-                    Ok(task) => server.task_result(task, false),
+                .zip(asked)
+                .map(|(task, asked)| match task {
+                    Ok(task) => {
+                        let mut result = server.task_result(task, false);
+                        server.note_made_workspace(&mut result, Some(task), asked.as_ref());
+                        result
+                    }
                     Err(failure) => json!({
                         "error": {"code": failure.code, "message": failure.message},
                     }),

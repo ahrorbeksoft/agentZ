@@ -5176,6 +5176,18 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   own, keeping them (cow's `clean`, the same `BUILD_ARTIFACT_DIRS` a pasture's copy skips).
 - **Handoff** (`agentz_workspace_handoff`) moves a thread after its turn: the agent restarts in the
   new folder, with `session/load` when it can.
+- **A branch name that's taken** (`workspaces/free_branch.rs`; t3code's `freeBranchName`,
+  166f7d6fc; `design/upstream-features/`, topic 11 B): a name the user types is refused ("the
+  branch `fix-login` already exists; choose another name", and New Worktree says so as it's
+  typed), but an agent's (`workspaceStrategy.branch` in `agentz_thread_launch`,
+  `create_threads`, `delegate_task(s)` and `agentz_terminal_start`, and
+  `agentz_workspace_handoff`'s `branch`) gets the first free `-2`, `-3`, …: no local branch of
+  that name, none it nests under or that nests under it (one under a taken branch becomes a
+  sibling, `fix-login/tests` as `fix-login-tests`), case aside, and no workspace folder of it
+  (`TakenBranch::Suffix` in `Server::prepare_workspace_naming`, which the tools' `with_folders`
+  uses). The answer names the branch made: launched threads' and delegated tasks' `workspace`
+  (`type`, `path`, `branch`, and `requestedBranch` when it got a suffix,
+  `Server::note_made_workspace`), and the handoff's `branch` with `requestedBranch`.
 - **UI**: the new thread screen's checkout picker (`agent_view/checkout_pickers.rs`), card markers, thread menu (Sync,
   Bring Branch), a workspace row's New Worktree and Open Worktree… (`worktree_modal.rs`, below),
   Project Settings › Checkouts. Removing asks again when work
@@ -6178,7 +6190,11 @@ since a thread's workspace is its checkout.
   branch picked in its From list (New Thread's, `branch_picker.rs`, origin's branches and
   Fetch too); the dialog also says where it will be made (the server's data
   folder, `RepositoryCheckouts::data_dir`) (`Request::CreateWorkspace`, no thread in it; a
-  project's is recorded as its workspace). Open
+  project's is recorded as its workspace). A branch the repository has is refused as it's
+  typed ("fix-login is taken. Choose another name, or open it with Open Worktree…."), and
+  Enter makes nothing until the name is free (`WorktreeModal::taken_branch`,
+  `design/upstream-features/`, topic 11 B; agents' taken names get a suffix instead, in
+  Worktrees and pastures). Open
   Worktree… lists the repository's other checkouts (`Request::RepositoryCheckouts`: `git worktree
   list`, then a project's pastures). Either opens as a new workspace with a shell.
 - **Threads in panes**: a pane's New Thread… and a split button's New Thread… start a draft of a

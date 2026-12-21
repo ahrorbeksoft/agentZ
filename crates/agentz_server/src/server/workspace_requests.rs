@@ -38,6 +38,16 @@ pub(super) enum PreparedWorkspace {
     Create(BoxFuture<'static, Result<Workspace>>),
 }
 
+/// What a new workspace's branch is called when the name asked for is taken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TakenBranch {
+    /// Refused, so the user chooses another name.
+    Refuse,
+    /// The first free `-2`, `-3`, …, for agents, which can't see the branches as the user does
+    /// (`workspaces::free_branch`).
+    Suffix,
+}
+
 impl Server {
     pub(super) fn workspace_request(&mut self, client: ClientId, id: u64, request: Request) {
         match request {
@@ -307,6 +317,17 @@ impl Server {
         project_id: ProjectId,
         choice: WorkspaceChoice,
     ) -> Result<PreparedWorkspace> {
+        self.prepare_workspace_naming(project_id, choice, TakenBranch::Refuse)
+    }
+
+    /// [`Self::prepare_workspace`], naming a new workspace's branch as `taken` says when the
+    /// name asked for is taken.
+    pub(super) fn prepare_workspace_naming(
+        &self,
+        project_id: ProjectId,
+        choice: WorkspaceChoice,
+        taken: TakenBranch,
+    ) -> Result<PreparedWorkspace> {
         if project_id == ProjectId::WORKSPACES {
             let WorkspaceChoice::Existing(path) = choice else {
                 anyhow::bail!(
@@ -352,15 +373,25 @@ impl Server {
                 Ok(PreparedWorkspace::Ready(Some(path)))
             }
             WorkspaceChoice::New { kind, base, branch } => {
-                let new = NewWorkspace {
-                    kind,
-                    repo,
-                    data_dir: self.data_dir.clone(),
-                    base,
-                    branch,
-                    submodules: true,
+                let data_dir = self.data_dir.clone();
+                let made = async move {
+                    let branch = match (taken, branch) {
+                        (TakenBranch::Suffix, Some(branch)) => {
+                            Some(workspaces::free_branch(&repo, &data_dir, kind, &branch).await?)
+                        }
+                        (_, branch) => branch,
+                    };
+                    workspaces::create(NewWorkspace {
+                        kind,
+                        repo,
+                        data_dir,
+                        base,
+                        branch,
+                        submodules: true,
+                    })
+                    .await
                 };
-                Ok(PreparedWorkspace::Create(workspaces::create(new).boxed()))
+                Ok(PreparedWorkspace::Create(made.boxed()))
             }
         }
     }

@@ -68,7 +68,7 @@ use projects::{AccountId, ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Map, Value, json};
 
 use super::{ClientId, FollowUp, Input, Server};
-use workspaces::{Folder, Placement, workspace_strategy};
+use workspaces::{AskedWorkspace, Folder, Placement, asked_workspace, workspace_strategy};
 
 const MAX_BATCH_THREADS: usize = 20;
 /// Tasks `delegate_tasks` starts at once: a project done in one go takes hundreds, which a
@@ -579,9 +579,15 @@ impl Server {
             "agentz_thread_launch" => {
                 let mut spec = self.launch_spec(caller, &arguments, "prompt")?;
                 let placement = std::mem::take(&mut spec.placement);
+                let asked = asked_workspace(&arguments);
                 self.with_folders(caller, vec![placement], move |server, folders| {
                     let folder = folders.into_iter().next().unwrap_or(Folder::Default);
-                    Ok(Step::Done(server.launch(caller, spec, folder)))
+                    Ok(Step::Done(server.launch_noting_workspace(
+                        caller,
+                        spec,
+                        folder,
+                        asked.as_ref(),
+                    )))
                 })
             }
             "create_threads" => self.create_threads(caller, &arguments),

@@ -20,6 +20,7 @@ mod branches;
 mod checkout_workers;
 mod checkouts;
 mod commits;
+mod free_branch;
 mod pastures;
 pub(crate) mod project_skills;
 mod sync;
@@ -36,6 +37,7 @@ pub(crate) use commits::{
     changed_files, has_commit, has_own_commits, has_unpushed_commits, head_commit,
     pasture_unpushed_commits, unpushed_commits,
 };
+pub(crate) use free_branch::free_branch;
 pub(crate) use pastures::{clean_build_output, is_build_output};
 use pastures::{copy_project, create_pasture, finish_pasture, switch_copy};
 pub(crate) use sync::{bring_back, sync};

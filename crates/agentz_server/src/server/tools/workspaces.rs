@@ -17,7 +17,7 @@ use super::{
     Arguments, Caller, Continuation, Failure, MAX_PROMPT_CHARS, Outcome, Server, Step, failure,
     invalid,
 };
-use crate::server::workspace_requests::PreparedWorkspace;
+use crate::server::workspace_requests::{PreparedWorkspace, TakenBranch};
 use crate::workspaces;
 
 const MAX_BRANCH_CHARS: usize = 256;
@@ -49,6 +49,22 @@ enum Preparing {
 enum Made {
     Ready(Folder),
     Created(anyhow::Result<Workspace>),
+}
+
+/// The new worktree or pasture a `workspaceStrategy` asks for, for the answer to name the
+/// branch it got (`design/upstream-features/`, topic 11 B).
+#[derive(Clone, Debug)]
+pub(super) struct AskedWorkspace {
+    /// The branch asked for, which gets a free suffix when it's taken.
+    branch: Option<String>,
+}
+
+/// What `arguments`' `workspaceStrategy` asks of a new worktree or pasture, if it asks for one.
+pub(super) fn asked_workspace(arguments: &Arguments) -> Option<AskedWorkspace> {
+    match workspace_strategy(arguments).ok()? {
+        Placement::Choice(WorkspaceChoice::New { branch, .. }) => Some(AskedWorkspace { branch }),
+        _ => None,
+    }
 }
 
 pub(super) fn kind_name(kind: WorkspaceKind) -> &'static str {
@@ -114,8 +130,9 @@ impl Server {
         for placement in placements {
             preparing.push(match placement {
                 Placement::Default => Preparing::Ready(Folder::Default),
+                // Agents' branch names get a free suffix when taken (topic 11 B).
                 Placement::Choice(choice) => match self
-                    .prepare_workspace(caller.project()?, choice)
+                    .prepare_workspace_naming(caller.project()?, choice, TakenBranch::Suffix)
                     .map_err(|error| invalid(format!("{error:#}")))?
                 {
                     PreparedWorkspace::Ready(folder) => Preparing::Ready(Folder::Chosen(folder)),
@@ -170,6 +187,31 @@ impl Server {
             }
             .boxed(),
         ))
+    }
+
+    /// Adds the new worktree or pasture `asked` for to the answer about `thread_id`: its type,
+    /// folder and branch, with the branch asked for when it was taken and got a suffix.
+    pub(super) fn note_made_workspace(
+        &self,
+        answer: &mut Value,
+        thread_id: Option<ThreadId>,
+        asked: Option<&AskedWorkspace>,
+    ) {
+        let (Some(thread_id), Some(asked)) = (thread_id, asked) else {
+            return;
+        };
+        let Some(workspace) = self.projects.thread_workspace(thread_id) else {
+            return;
+        };
+        let mut made = json!({
+            "type": kind_name(workspace.kind),
+            "path": workspace.path,
+            "branch": workspace.branch,
+        });
+        if asked.branch.is_some() && asked.branch != workspace.branch {
+            made["requestedBranch"] = json!(asked.branch);
+        }
+        answer["workspace"] = made;
     }
 
     pub(super) fn workspace_status(&self, caller: Caller) -> Outcome {
@@ -341,6 +383,10 @@ impl Server {
         let continuation = arguments
             .string("continuationPrompt", MAX_PROMPT_CHARS)?
             .map(String::from);
+        let requested_branch = match &choice {
+            WorkspaceChoice::New { branch, .. } => branch.clone(),
+            _ => None,
+        };
         let project_id = caller.project()?;
         self.with_folders(caller, vec![Placement::Choice(choice)], move |server, folders| {
             let Some(Folder::Chosen(Some(path))) = folders.into_iter().next() else {
@@ -353,10 +399,14 @@ impl Server {
             let scheduled = continuation.is_some();
             server.moving_threads.insert(thread_id, continuation);
             let workspace = server.projects.workspace(project_id, &path);
-            Ok(Step::Done(json!({
+            let branch = workspace.and_then(|workspace| workspace.branch.clone());
+            // Named when the branch asked for was taken and got a suffix.
+            let requested_branch =
+                requested_branch.filter(|requested| Some(requested) != branch.as_ref());
+            let mut answer = json!({
                 "kind": kind_name(kind),
                 "workspacePath": path,
-                "branch": workspace.and_then(|workspace| workspace.branch.clone()),
+                "branch": branch,
                 "baseRef": workspace.and_then(|workspace| workspace.base.clone()),
                 "continuation": if scheduled { "scheduled" } else { "none" },
                 "note": if scheduled {
@@ -364,7 +414,11 @@ impl Server {
                 } else {
                     "The thread moves once this turn ends, and stays idle there until its next message. End this turn now."
                 },
-            })))
+            });
+            if let Some(requested_branch) = requested_branch {
+                answer["requestedBranch"] = json!(requested_branch);
+            }
+            Ok(Step::Done(answer))
         })
     }
 
