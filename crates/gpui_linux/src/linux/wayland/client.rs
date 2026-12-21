@@ -2601,7 +2601,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             {
                                 compose.reset();
                                 drop(state);
-                                window.handle_ime(ImeInput::InsertText(text));
+                                window.handle_ime(ImeInput::CommitOnPointerPress(text));
                                 state = client.borrow_mut();
                             }
                         }

@@ -779,6 +779,8 @@ enum FrameLoop {
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
 pub enum ImeInput {
     InsertText(String),
+    /// A composition committed because the pointer was pressed, which isn't typing.
+    CommitOnPointerPress(String),
     SetMarkedText(String, Option<Range<usize>>),
     UnmarkText,
     DeleteText,
@@ -1460,6 +1462,9 @@ impl WaylandWindowStatePtr {
             match ime {
                 ImeInput::InsertText(text) => {
                     input_handler.replace_text_in_range(None, &text);
+                }
+                ImeInput::CommitOnPointerPress(text) => {
+                    input_handler.commit_text_on_pointer_press(&text);
                 }
                 ImeInput::SetMarkedText(text, new_selected_range) => {
                     input_handler.replace_and_mark_text_in_range(None, &text, new_selected_range);
