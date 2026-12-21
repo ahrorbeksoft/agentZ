@@ -1,14 +1,16 @@
 //! Settings › Dictation (`design/dictation-2`, topic 5 A): one page after Permissions, with
 //! Languages first ([`languages`]), then Dictation (the shortcut and its mode, holding 🌐 on a
-//! Mac (`fn_key`), what finishing does, the tones and the microphone), Clean-up
-//! ([`cleanup`]), and the microphone's permission. What other apps need (a push-to-talk key, Accessibility) is Ovoz's.
+//! Mac (`fn_key`), what finishing does, the tones and the microphone), the Vocabulary
+//! ([`vocabulary`]), Clean-up ([`cleanup`]), and the microphone's permission. What other apps need (a push-to-talk key, Accessibility) is Ovoz's.
 
 pub(in crate::settings_page) mod cleanup;
 #[cfg(target_os = "macos")]
 mod fn_key;
 mod languages;
+pub(in crate::settings_page) mod vocabulary;
 
 pub(super) use cleanup::CleanupTry;
+pub(super) use vocabulary::TermRow;
 
 use gpui::{AnyElement, Context, Keystroke, Window, px};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
@@ -198,6 +200,7 @@ impl SettingsPage {
             self.render_microphone_row(&settings, &inventory, window, cx),
         ]);
         sections.push(render_section("Dictation", rows, cx));
+        sections.push(self.render_dictation_vocabulary(&settings.vocabulary, window, cx));
         sections.push(self.render_dictation_cleanup(&settings, window, cx));
         // Linux doesn't ask apps for the microphone, and Windows' switch has no answer to read.
         if !cfg!(any(target_os = "macos", target_family = "wasm")) {

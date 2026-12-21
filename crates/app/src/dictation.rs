@@ -4,7 +4,7 @@
 //! browser's microphone ([`web`]); each hands the session the same [`SourceEvent`]s. The app recognizes the audio with tinyasr
 //! ([`models`]: on its own threads natively, in a worker in the browser), the app-wide
 //! [`session`] puts the words in the composer ([`insertion`]), and [`cleanup`] has a CLI tidy
-//! them. The composer's side is `agent_view/dictation.rs`.
+//! them, both spelling the user's terms as [`vocabulary`] says. The composer's side is `agent_view/dictation.rs`.
 
 pub mod cleanup;
 #[cfg(target_os = "macos")]
@@ -18,6 +18,7 @@ pub mod models;
 pub mod session;
 #[cfg(test)]
 mod tests;
+pub mod vocabulary;
 #[cfg(target_family = "wasm")]
 mod web;
 

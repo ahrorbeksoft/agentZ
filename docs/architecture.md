@@ -12,7 +12,7 @@ source there first and keep agentZ's behavior and wording the same.
 | herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, the Workspaces view (spaces, tabs, split panes) |
 | cow (`references/cow`) | MIT | Pastures: copy-on-write project copies, their sync and bring-back |
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
-| Dictator (`references/dictator`, github.com/TelegramMessenger/Dictator) | MIT | Dictation's microphone handling |
+| Dictator (`references/dictator`, github.com/TelegramMessenger/Dictator) | MIT | Dictation's microphone handling, its vocabulary |
 | Telegram Android (github.com/DrKLO/Telegram 13.4.6, not cloned) | GPL-2.0 | How dictation uses tinyasr and tinylid (`DictationRecognizer`, `DictationModels`) |
 | tinyasr, tinylid (github.com/dkaraush, vendored in `crates/tinyasr`, `crates/tinylid`) | GPL-3.0-or-later | Speech recognition, language identification, and their models |
 
@@ -1995,6 +1995,27 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   replaces them as its own undo step, so ⌘Z brings back the words as heard. A failure keeps
   them, with Retry and Settings, and the CLI's own error as titles report it ("Claude failed:
   API Error: 400 …").
+- **Vocabulary** (`dictation/vocabulary.rs` with `vocabulary/matching.rs`,
+  `dictation/cleanup/glossary.rs`, `settings_page/dictation/vocabulary.rs`;
+  `design/upstream-features`, topic 9 B, Dictator's vocabulary from its commits cf87d1a,
+  a6608ef and 4a22102): words dictation should spell the user's way, kept as
+  `DictationSettings::vocabulary`. Settings › Dictation › Vocabulary, between Dictation and
+  Clean-up, has a row per term, Written and Sounds like (optional, several separated by
+  commas), with Add Term and × on each, saved as typed. tinyasr takes no word hints, so the
+  vocabulary works after recognition: the session builds it as a dictation starts and writes
+  each spelling heard as its term, as whole words with case ignored (a lower-case term that
+  starts a sentence gets a capital), in the words as they come (the words that could begin a
+  longer spelling move to the dimmed guess, Dictator's `holdBack`) and in the final ones.
+  Clean-up's instructions end with Dictator's "Spell these terms exactly like this when the
+  transcript has a word that sounds like one of them: …" (the written words, first 100, up to
+  2,000 characters), its answer is written the same way, and `accept_with_terms` lets a
+  one-word term stand in for a word heard that's gone, and end the answer. Dictator's checks
+  turn away a spelling that's repeated, written as another is heard, inside or overlapping
+  another term, or past its limits (300 spellings, 100 characters, 5 words), listed under the
+  rows ("Not applied: agent z – repeated"). Left out: Dictator's Import from Handy, its NFC
+  normalization of keys (no Unicode normalization crate here), and the Latin transliteration
+  in its check of an answer's last word (ICU's `Any-Latin`); that check compares the words as
+  they are.
 
 tinyasr is pinned to upstream main of December 11, 2026 (`f50c63d4`), not Telegram's
 `70dc7786`, which predates the library version that loads the Zapformer packs. Its 1.4 GB

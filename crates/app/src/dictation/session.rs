@@ -6,7 +6,9 @@
 //! The recorder's audio goes to the recognizer on a background task, never through the UI
 //! thread, and only the words heard come back here. Once they're final, clean-up
 //! (`design/dictation-2`, topics 12, 13 and 15) has a CLI tidy them: they stay dimmed in the
-//! composer meanwhile, and the cleaned words take their place as one undo step.
+//! composer meanwhile, and the cleaned words take their place as one undo step. The
+//! vocabulary as it was when the dictation started spells the user's terms in the words heard
+//! and in the cleaned ones.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +23,7 @@ use crate::app_settings::{AppSettingsStore, DictationFinish, DictationShortcutMo
 use crate::dictation::cleanup;
 use crate::dictation::insertion::{DraftChanged, Placement};
 use crate::dictation::models::{self, DictationModels, Recognition, Recognizer};
+use crate::dictation::vocabulary::Vocabulary;
 use crate::dictation::{self, ErrorCode, MicrophoneClaim, Recording, SourceEvent};
 use crate::machines::ThreadKey;
 use crate::sound::{self, Sound};
@@ -118,6 +121,7 @@ struct ActiveDictation {
     /// Hands the audio to the recognizer, which it keeps until it's dropped.
     _recognition: Task<()>,
     capture: Arc<Mutex<Capture>>,
+    vocabulary: Arc<Vocabulary>,
 }
 
 /// The final words, while a CLI cleans them up or after it failed to.
@@ -127,6 +131,7 @@ struct Cleanup {
     placement: Placement,
     heard: String,
     language: String,
+    vocabulary: Arc<Vocabulary>,
     /// Send once the words are in.
     send: bool,
     task: Option<Task<()>>,
@@ -386,6 +391,13 @@ impl DictationSession {
             }
         };
         let capture = Arc::new(Mutex::new(Capture::default()));
+        let vocabulary = Arc::new(Vocabulary::new(
+            &AppSettingsStore::global(cx)
+                .read(cx)
+                .settings()
+                .dictation
+                .vocabulary,
+        ));
         let (session_events, mut events) = futures::channel::mpsc::unbounded();
         let recognition = cx.background_spawn(recognize(
             recognizer,
@@ -420,6 +432,7 @@ impl DictationSession {
             _events: events,
             _recognition: recognition,
             capture,
+            vocabulary,
         });
         self.kept = None;
         self.clear_error = None;
@@ -462,9 +475,9 @@ impl DictationSession {
     }
 
     fn speech_update(&mut self, update: speech::Update, cx: &mut Context<Self>) {
-        if self.active.is_none() {
+        let Some(vocabulary) = self.active.as_ref().map(|active| active.vocabulary.clone()) else {
             return;
-        }
+        };
         match update {
             speech::Update::Text {
                 committed,
@@ -475,6 +488,7 @@ impl DictationSession {
                 if !language.is_empty() {
                     self.language = Some(language);
                 }
+                let (committed, tentative) = vocabulary.apply_parts(&committed, &tentative);
                 self.hear(&committed, &tentative, cx);
             }
             speech::Update::Done { text, .. } if text.trim().is_empty() => {
@@ -483,6 +497,7 @@ impl DictationSession {
             }
             speech::Update::Done { text, language } => {
                 self.language = Some(language.clone());
+                let text = vocabulary.apply(&text);
                 if self.hear(&text, "", cx) {
                     sound::play_dictation_cue(Sound::DictationStop, cx);
                     self.finished(text, language, cx);
@@ -519,7 +534,11 @@ impl DictationSession {
         let send = finish == DictationFinish::Send;
         let view = self.target_view();
         let composer = self.target_composer();
-        let Some(placement) = self.active.as_ref().map(|active| active.placement.clone()) else {
+        let Some((placement, vocabulary)) = self
+            .active
+            .as_ref()
+            .map(|active| (active.placement.clone(), active.vocabulary.clone()))
+        else {
             return;
         };
         self.end(DictationPhase::Idle, cx);
@@ -533,6 +552,7 @@ impl DictationSession {
                 placement,
                 heard: text,
                 language,
+                vocabulary,
                 send,
                 task: None,
             });
@@ -569,7 +589,13 @@ impl DictationSession {
             .cleanup
             .clone();
         let machine = cleanup::machine(&settings, thread_machine);
-        let request = cleanup::clean(cleanup.heard.clone(), &settings, machine, cx);
+        let request = cleanup::clean(
+            cleanup.heard.clone(),
+            &settings,
+            cleanup.vocabulary.hints.clone(),
+            machine,
+            cx,
+        );
         cleanup.task = Some(cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| this.cleaned(result, cx)).ok();
@@ -591,9 +617,10 @@ impl DictationSession {
             Ok(cleaned) => {
                 log::info!("cleaned up a dictation in {} ms", cleaned.took.as_millis());
                 let current = composer.read(cx).text().to_string();
+                let text = cleanup.vocabulary.apply(&cleaned.text);
                 match cleanup
                     .placement
-                    .show_parts(&current, &cleaned.text, "", &cleanup.language)
+                    .show_parts(&current, &text, "", &cleanup.language)
                 {
                     Ok(shown) => {
                         if let Some(edit) = shown.edit {

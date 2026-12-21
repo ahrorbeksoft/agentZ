@@ -331,3 +331,84 @@ fn the_fn_key_switch_and_its_macos_setting(cx: &mut TestAppContext) {
     // Off, macOS's setting no longer matters here.
     assert!(cx.debug_bounds("dictation-fn-key-usage").is_none());
 }
+
+fn click_selector(selector: &'static str, cx: &mut gpui::VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Vocabulary's rows (`design/upstream-features`, topic 9 B): Add Term makes a row whose
+/// Written field takes the keys, Sounds like takes several spellings, a spelling another term
+/// has already is listed as not applied, and × removes its term.
+#[gpui::test]
+fn vocabulary_rows_write_the_terms(cx: &mut TestAppContext) {
+    use crate::app_settings::DictationTerm;
+
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    assert!(cx.debug_bounds("dictation-term-0").is_none());
+
+    click_selector("dictation-vocabulary-add", cx);
+    assert!(cx.debug_bounds("dictation-term-0").is_some());
+    assert!(
+        dictation_settings(&page, cx).vocabulary.is_empty(),
+        "a row with no written word isn't a term yet"
+    );
+    cx.simulate_input("agentZ");
+    cx.run_until_parked();
+    assert_eq!(
+        dictation_settings(&page, cx).vocabulary,
+        [DictationTerm {
+            written: "agentZ".into(),
+            heard: Vec::new(),
+        }]
+    );
+    page.update_in(cx, |page, window, cx| {
+        let heard = page.vocabulary_rows[0].heard.focus_handle(cx);
+        window.focus(&heard, cx);
+    });
+    cx.simulate_input("agent z,  agent zed ,");
+    cx.run_until_parked();
+    assert_eq!(
+        dictation_settings(&page, cx).vocabulary[0].heard,
+        ["agent z", "agent zed"]
+    );
+    assert!(cx.debug_bounds("dictation-vocabulary-rejected").is_none());
+
+    click_selector("dictation-vocabulary-add", cx);
+    cx.simulate_input("Agent Z");
+    page.update_in(cx, |page, window, cx| {
+        let heard = page.vocabulary_rows[1].heard.focus_handle(cx);
+        window.focus(&heard, cx);
+    });
+    cx.simulate_input("Agent  z");
+    cx.run_until_parked();
+    assert_eq!(dictation_settings(&page, cx).vocabulary.len(), 2);
+    assert!(cx.debug_bounds("dictation-vocabulary-rejected").is_some());
+
+    click_selector("dictation-term-remove-1", cx);
+    assert_eq!(dictation_settings(&page, cx).vocabulary.len(), 1);
+    assert!(cx.debug_bounds("dictation-term-1").is_none());
+    assert!(cx.debug_bounds("dictation-vocabulary-rejected").is_none());
+}
+
+#[test]
+fn not_applied_names_the_first_three() {
+    use crate::dictation::vocabulary::Rejection;
+    let rejected = |count: usize| -> Vec<(String, Rejection)> {
+        (0..count)
+            .map(|index| (format!("t{index}"), Rejection::Duplicate))
+            .collect()
+    };
+    assert_eq!(
+        crate::settings_page::dictation::vocabulary::not_applied(&rejected(1)),
+        "Not applied: t0 – repeated"
+    );
+    assert_eq!(
+        crate::settings_page::dictation::vocabulary::not_applied(&rejected(5)),
+        "Not applied: t0 – repeated; t1 – repeated; t2 – repeated +2"
+    );
+}

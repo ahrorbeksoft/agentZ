@@ -12,6 +12,7 @@ use super::*;
 use crate::dictation::session::{DictationPhase, DictationSession};
 
 mod fn_key;
+mod vocabulary;
 
 /// A helper that records some audio, in which the fake recognizer hears "hello", and on `stop`
 /// the rest, after which it hears "Hello world."; with `fail`, its microphone fails instead.
