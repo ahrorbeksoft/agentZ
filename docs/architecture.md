@@ -1086,9 +1086,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the Threads view, Cmd-1–Cmd-9 (Ctrl on Linux, `sidebar::OpenCard`) open the first nine cards
   in the sidebar's order (the cards of the list, the Working group's while it's open; not
   drafts or shelf rows), and Cmd-Shift-[ / Cmd-Shift-] (`PreviousThread`, `NextThread`) the
-  card above or below the open one, none past either end, the first or last when the open
-  thread isn't a card. They're bound in `Shell` and registered only in the Threads view, so the
-  Workspaces view keeps the same keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
+  card above or below the open one, going round past either end (none with one card open),
+  the first or last when the open thread isn't a card. Ctrl-Tab and Ctrl-Shift-Tab do the same
+  as Cmd-Shift-] and Cmd-Shift-[ (`design/upstream-features` topic 2 A, t3code 14ff392f7, which
+  also made its brackets wrap), bound in `Shell && !Terminal` so a focused terminal keeps
+  Ctrl-Tab, and before the brackets so menus and the shortcut sheet name those. They're bound
+  in `Shell` and registered only in the Threads view, so the Workspaces view keeps the same
+  keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
   favorite model first when there's one with that number (`PickFavorite`), and pass the key on
   otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
   change of modifiers restarts it) shows each card's key at its bottom right, in place of its

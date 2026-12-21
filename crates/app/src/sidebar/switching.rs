@@ -1,7 +1,9 @@
 //! Switching threads from the keyboard, as t3code's `thread.jump` and `thread.previous`/`next`
-//! do: ⌘1–⌘9 open the first nine cards in the sidebar's order, ⌘⇧[ and ⌘⇧] the card above or
-//! below the open one, and holding ⌘ for a moment shows each card's key on it. The shell runs
-//! the keys in the Threads view; the Workspaces view keeps the same keys for its tabs.
+//! do: ⌘1–⌘9 open the first nine cards in the sidebar's order, ⌘⇧[ and ⌘⇧] (and ⌃⇧Tab and
+//! ⌃Tab, t3code 14ff392f7) the card above or below the open one, going round past either end,
+//! and holding ⌘ for a moment shows each card's key on it. The shell runs the keys in the
+//! Threads view; the Workspaces view keeps the same keys for its tabs, and a focused terminal
+//! keeps ⌃Tab.
 
 use std::time::Duration;
 
@@ -36,6 +38,10 @@ const JUMP_KEY_COUNT: usize = 9;
 pub(super) fn bind_keys(cx: &mut App) {
     let context = Some(crate::shell::KEY_CONTEXT);
     cx.bind_keys([
+        // t3code's desktop ctrl+tab and ctrl+shift+tab, which a terminal keeps as its own.
+        // Bound before the brackets, so menus and the shortcut sheet still name those.
+        KeyBinding::new("ctrl-shift-tab", PreviousThread, Some("Shell && !Terminal")),
+        KeyBinding::new("ctrl-tab", NextThread, Some("Shell && !Terminal")),
         // t3code's mod+shift+[ and mod+shift+], which GPUI reads as the braces.
         KeyBinding::new(secondary!("{"), PreviousThread, context),
         KeyBinding::new(secondary!("}"), NextThread, context),
@@ -51,27 +57,36 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Which way ⌘⇧[ and ⌘⇧] go along the cards.
+/// Which way ⌘⇧[ and ⌘⇧] (⌃⇧Tab and ⌃Tab) go along the cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Previous,
     Next,
 }
 
-/// t3code's `resolveAdjacentThreadId`: the card before or after `current`, none past either
-/// end. With no open card, the last card going up and the first going down.
+/// t3code's `resolveAdjacentThreadId`: the card before or after `current`, going round past
+/// either end, and none when it's the only card. With no open card, the last card going up
+/// and the first going down.
 fn adjacent(
     cards: &[ThreadKey],
     current: Option<ThreadKey>,
     direction: Direction,
 ) -> Option<ThreadKey> {
     let index = current.and_then(|current| cards.iter().position(|card| *card == current));
-    match (index, direction) {
-        (None, Direction::Previous) => cards.last().copied(),
-        (None, Direction::Next) => cards.first().copied(),
-        (Some(index), Direction::Previous) => index.checked_sub(1).map(|index| cards[index]),
-        (Some(index), Direction::Next) => cards.get(index + 1).copied(),
+    let Some(index) = index else {
+        return match direction {
+            Direction::Previous => cards.last().copied(),
+            Direction::Next => cards.first().copied(),
+        };
+    };
+    if cards.len() < 2 {
+        return None;
     }
+    let next = match direction {
+        Direction::Previous => index.checked_sub(1).unwrap_or(cards.len() - 1),
+        Direction::Next => (index + 1) % cards.len(),
+    };
+    cards.get(next).copied()
 }
 
 impl Sidebar {
@@ -182,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn the_adjacent_card_stops_at_the_ends_and_starts_at_one_without_an_open_card() {
+    fn the_adjacent_card_goes_round_and_starts_at_one_without_an_open_card() {
         let cards = [key(1), key(2), key(3)];
         assert_eq!(
             adjacent(&cards, Some(key(2)), Direction::Previous),
@@ -192,8 +207,18 @@ mod tests {
             adjacent(&cards, Some(key(2)), Direction::Next),
             Some(key(3))
         );
-        assert_eq!(adjacent(&cards, Some(key(1)), Direction::Previous), None);
-        assert_eq!(adjacent(&cards, Some(key(3)), Direction::Next), None);
+        // Past either end, round to the other.
+        assert_eq!(
+            adjacent(&cards, Some(key(1)), Direction::Previous),
+            Some(key(3))
+        );
+        assert_eq!(
+            adjacent(&cards, Some(key(3)), Direction::Next),
+            Some(key(1))
+        );
+        // The only card, open: nowhere to go.
+        assert_eq!(adjacent(&[key(1)], Some(key(1)), Direction::Next), None);
+        assert_eq!(adjacent(&[key(1)], None, Direction::Next), Some(key(1)));
         // A draft or a shell is open: from the ends.
         assert_eq!(
             adjacent(&cards, Some(key(9)), Direction::Next),
