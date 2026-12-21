@@ -4,7 +4,10 @@
 //! asks its own machine; the web app the machine Settings › Dictation names, else the
 //! thread's. Only the text is sent, never the audio. A dictation under three words isn't sent,
 //! and an answer that isn't the same text corrected ([`accept`], Dictator's checks as Ovoz
-//! has them) is thrown away: the words stay as heard.
+//! has them) is thrown away: the words stay as heard. The vocabulary's words go with the
+//! instructions ([`glossary`]).
+
+mod glossary;
 
 use std::time::Duration;
 
@@ -49,14 +52,15 @@ pub fn worth_cleaning(text: &str) -> bool {
     text.chars().count() <= MAXIMUM_CHARACTERS && words(text).len() >= MINIMUM_WORDS
 }
 
-/// The instructions the CLI is given.
-pub fn instructions(cleanup: &DictationCleanup) -> String {
-    match cleanup.instructions {
+/// The instructions the CLI is given, naming the vocabulary's words in `glossary`.
+pub fn instructions(cleanup: &DictationCleanup, glossary: &[String]) -> String {
+    let instructions = match cleanup.instructions {
         CleanupInstructions::Custom if !cleanup.custom_instructions.trim().is_empty() => {
             cleanup.custom_instructions.clone()
         }
         _ => BUILT_IN.to_string(),
-    }
+    };
+    glossary::with_terms(instructions, glossary)
 }
 
 /// The machine whose CLI cleans up a dictation in `thread_machine`'s thread: this one in the
@@ -78,10 +82,12 @@ pub struct Cleaned {
     pub took: Duration,
 }
 
-/// Has the CLI in `cleanup` clean `text` up on `machine`: the cleaned text, or why not.
+/// Has the CLI in `cleanup` clean `text` up on `machine`, spelling the words in `glossary`
+/// (the vocabulary's hints) as they're written: the cleaned text, or why not.
 pub fn clean(
     text: String,
     cleanup: &DictationCleanup,
+    glossary: Vec<String>,
     machine: MachineId,
     cx: &App,
 ) -> Task<anyhow::Result<Cleaned>> {
@@ -90,7 +96,7 @@ pub fn clean(
     };
     let request = Request::CleanUpDictation {
         text: text.clone(),
-        instructions: instructions(cleanup),
+        instructions: instructions(cleanup, &glossary),
         generation: TitleGeneration {
             enabled: true,
             provider: cleanup.provider.clone(),
@@ -109,7 +115,7 @@ pub fn clean(
         let Response::CleanedUp(answer) = answer else {
             bail!("The server answered {answer:?}");
         };
-        let text = accept(&text, &answer)
+        let text = accept_with_terms(&text, &answer, &glossary)
             .context("The answer wasn’t the words cleaned up, so they stay as heard.")?;
         Ok(Cleaned {
             text,
@@ -121,7 +127,13 @@ pub fn clean(
 /// The answer, if it's `original` corrected rather than something else: Dictator's checks that
 /// it's about as long, mostly the same words, starts and ends like it, and has no run of new
 /// words. Also, that it's in the same writing system, so Uzbek Cyrillic isn't turned Latin.
+#[cfg(test)]
 pub fn accept(original: &str, answer: &str) -> Option<String> {
+    accept_with_terms(original, answer, &[])
+}
+
+/// [`accept`], with the vocabulary's words in `glossary` allowed in place of words misheard.
+pub fn accept_with_terms(original: &str, answer: &str, glossary: &[String]) -> Option<String> {
     let mut value = answer
         .replace("<transcript>", "")
         .replace("</transcript>", "");
@@ -150,10 +162,8 @@ pub fn accept(original: &str, answer: &str) -> Option<String> {
     }
     let heard: std::collections::HashSet<String> = before.iter().map(|word| stem(word)).collect();
     let written: std::collections::HashSet<String> = after.iter().map(|word| stem(word)).collect();
-    let known: Vec<bool> = after
-        .iter()
-        .map(|word| heard.contains(&stem(word)))
-        .collect();
+    let terms = glossary::term_words(glossary);
+    let known = glossary::known_words(&before, &after, &heard, &written, &terms);
     let kept = known.iter().filter(|known| **known).count();
     let retained = before
         .iter()
@@ -171,6 +181,7 @@ pub fn accept(original: &str, answer: &str) -> Option<String> {
         .rev()
         .take(3)
         .any(|word| close(word, last_word))
+        && !glossary::ends_on_term(&before, &after, &written, &terms)
     {
         return None;
     }

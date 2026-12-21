@@ -15,6 +15,7 @@ use super::super::rows::{SettingsSelect as _, render_row, render_section_with_no
 use crate::app_settings::{CleanupInstructions, DictationCleanup, DictationSettings};
 use crate::controls::field_frame;
 use crate::dictation::cleanup;
+use crate::dictation::vocabulary::Vocabulary;
 use crate::machines::{MachineId, Machines};
 
 /// Try It's last run.
@@ -501,7 +502,16 @@ impl SettingsPage {
 
     fn try_cleanup(&mut self, settings: DictationCleanup, cx: &mut Context<Self>) {
         let machine = self.cleanup_machine(&settings, cx);
-        let request = cleanup::clean(cleanup::TRY_IT.to_string(), &settings, machine, cx);
+        // With the vocabulary's words, as a dictation is cleaned up.
+        let glossary =
+            Vocabulary::new(&self.app_settings.read(cx).settings().dictation.vocabulary).hints;
+        let request = cleanup::clean(
+            cleanup::TRY_IT.to_string(),
+            &settings,
+            glossary,
+            machine,
+            cx,
+        );
         self.cleanup_try = CleanupTry::Trying(cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| {

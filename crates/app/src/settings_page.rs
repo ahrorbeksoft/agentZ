@@ -267,6 +267,8 @@ pub struct SettingsPage {
     /// Clean-up's custom instructions (`settings_page/dictation/cleanup.rs`).
     cleanup_instructions_input: Entity<TextInput>,
     cleanup_try: dictation::CleanupTry,
+    /// Dictation's Vocabulary, a row per term (`settings_page/dictation/vocabulary.rs`).
+    vocabulary_rows: Vec<dictation::TermRow>,
     agent_search: Entity<TextInput>,
     /// Zed's "Search settings…" atop the sections list.
     search_input: Entity<TextInput>,
@@ -458,6 +460,7 @@ impl SettingsPage {
             dictation_key_capture: false,
             cleanup_instructions_input,
             cleanup_try: Default::default(),
+            vocabulary_rows: Vec::new(),
             agent_search,
             search_input,
             search: search::SearchState::default(),
@@ -487,6 +490,7 @@ impl SettingsPage {
             mobile_page_back: None,
             _subscriptions: subscriptions,
         };
+        page.vocabulary_rows = page.term_rows(cx);
         // It opens on General.
         page.read_keep_running(cx);
         page.read_terminal_shells(cx);

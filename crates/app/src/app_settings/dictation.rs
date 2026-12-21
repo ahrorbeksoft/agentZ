@@ -108,6 +108,17 @@ impl Default for DictationCleanup {
     }
 }
 
+/// A word dictation should spell the user's way (`design/upstream-features`, topic 9 B), as
+/// Dictator's `DictationTerm`: how it's written, and how it may be heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DictationTerm {
+    pub written: String,
+    /// The spellings recognition may give for it, replaced by `written`; none for a word only
+    /// clean-up is told to spell.
+    #[serde(default)]
+    pub heard: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DictationSettings {
@@ -133,6 +144,8 @@ pub struct DictationSettings {
     /// The input device's CoreAudio UID, or `None` for the automatic choice.
     pub microphone: Option<String>,
     pub cleanup: DictationCleanup,
+    /// Settings › Dictation › Vocabulary's terms, in order.
+    pub vocabulary: Vec<DictationTerm>,
 }
 
 impl Default for DictationSettings {
@@ -149,6 +162,7 @@ impl Default for DictationSettings {
             sounds: true,
             microphone: None,
             cleanup: DictationCleanup::default(),
+            vocabulary: Vec::new(),
         }
     }
 }
