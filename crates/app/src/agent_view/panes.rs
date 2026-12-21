@@ -376,6 +376,10 @@ impl AgentView {
     /// another machine opens in the editor Open in Editor opens, at its line; in a browser, a
     /// machine's file opens as `machine_files` opens it. Anything else goes to the OS.
     pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        // A secret's chip names its file, which it never opens: the value stays out of sight.
+        if agentz_protocol::parse_secret_uri(url).is_some() {
+            return;
+        }
         let store = self.store.read(cx);
         let machine = store.machine();
         let folder = store.thread_folder(self.thread_id);

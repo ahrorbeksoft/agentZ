@@ -324,3 +324,108 @@ fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut Te
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("forked-from").is_some());
 }
+
+/// The commands `/fo` lists.
+fn fork_commands(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("/fo", cx));
+        view.matching_commands(cx)
+            .into_iter()
+            .map(|command| command.name)
+            .collect()
+    })
+}
+
+/// `/fork` (`design/upstream-features`, topic 6 A): Enter forks from the last finished
+/// reply at once and opens the fork. It isn't offered while the agent works or waits on an
+/// approval, and an agent's own `/fork` wins.
+#[gpui::test]
+fn slash_fork_forks_from_the_last_reply(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let opened = opened_threads(&view, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::ForkThread { .. })
+                .then_some(Response::ThreadCreated(ThreadId(7)))
+        })
+    });
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+
+    thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
+    assert_eq!(fork_commands(&view, cx), Vec::<String>::new());
+    thread.update(cx, |thread, cx| thread.set_working_for_test(false, cx));
+    assert_eq!(fork_commands(&view, cx), ["fork"]);
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::ForkThread {
+            thread_id: ThreadId(2),
+            entry: 3,
+        }
+    )));
+    assert_eq!(*opened.borrow(), vec![ThreadId(7)]);
+    let typed = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(typed, "");
+
+    // The agent's own `/fork` is the one listed, and picking it types it as any command.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.available_commands =
+                    vec![acp::AvailableCommand::new("fork", "The agent's fork")]
+            },
+            cx,
+        )
+    });
+    assert_eq!(fork_commands(&view, cx), ["fork"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let typed = view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string());
+    assert_eq!(typed, "/fork ");
+    assert_eq!(*opened.borrow(), vec![ThreadId(7)]);
+}
+
+/// Whether `/fork` is offered in thread 11, a subthread of 2, or 12, a subchat beside it,
+/// once its conversation has finished replies.
+fn fork_offered_in(thread_id: u64, cx: &mut TestAppContext) -> bool {
+    let mut snapshot = subthreads_snapshot(&[]);
+    let mut subchat = thread(12, Some("subchat-session"));
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 0,
+    });
+    snapshot.threads.push(subchat);
+    let (view, cx) = open_in(snapshot, thread_id, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+    fork_commands(&view, cx).contains(&"fork".to_string())
+}
+
+/// A subthread offers no `/fork`, as its replies have no Fork.
+#[gpui::test]
+fn a_subthread_offers_no_slash_fork(cx: &mut TestAppContext) {
+    assert!(!fork_offered_in(11, cx));
+}
+
+/// A `/btw` subchat offers `/fork` (t3code's 9d4864c19).
+#[gpui::test]
+fn a_subchat_offers_slash_fork(cx: &mut TestAppContext) {
+    assert!(fork_offered_in(12, cx));
+}

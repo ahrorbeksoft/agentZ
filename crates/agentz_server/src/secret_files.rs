@@ -3,7 +3,8 @@
 //! after t3code's `SecretRequests`. A thread's agent reads its file only inside the command
 //! that needs it; nothing else of agentZ ever holds the value.
 //!
-//! `secrets/index.json` (no values) names each file's thread and request, so archiving or
+//! `secrets/index.json` (no values) names each file's thread and request (or
+//! [`MESSAGE_SECRETS`] for a secret the user added to a message), so archiving or
 //! deleting a thread deletes its files, and a sweep at the server's start and every hour deletes
 //! those whose time is up and any file it doesn't know.
 
@@ -21,6 +22,9 @@ use util::ResultExt as _;
 pub const SECRET_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often overdue files are looked for.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// The request the files of secrets the user added to messages are indexed under: no request
+/// asked for them, and a thread's requests count from 1.
+pub const MESSAGE_SECRETS: u64 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretFile {
@@ -106,8 +110,10 @@ impl SecretFiles {
                 field: field.clone(),
                 deleted_at,
             }));
+        // Only these files: a thread's message secrets share one request, and the ones
+        // added before stay named in messages.
         if let Err(error) = self.save() {
-            self.delete_where(|file| file.thread_id == thread_id && file.request == request);
+            self.delete_where(|file| written.iter().any(|(_, path)| *path == file.path));
             return Err(error);
         }
         Ok((written, deleted_at))

@@ -85,8 +85,8 @@ impl AgentView {
     }
 
     /// The composer's message and marks for the thread made in this one's place on `machine`:
-    /// its images as their `copied` ones there, and its files and threads, on another machine,
-    /// as their text.
+    /// its images as their `copied` ones there, its files and threads, on another machine,
+    /// as their text, and its secrets as their names.
     pub(super) fn carried_draft(
         &self,
         machine: MachineId,
@@ -118,6 +118,8 @@ impl AgentView {
                 Some(Mention::Path(_) | Mention::Thread(_)) if !same_machine => {
                     PromptPart::Text(chip.copy_text.to_string())
                 }
+                // Its file is this thread's, which goes once the new one takes its place.
+                Some(Mention::Secret { .. }) => PromptPart::Text(chip.copy_text.to_string()),
                 Some(mention) => mention.prompt_part(),
                 // Still uploading here, so there's nothing to carry yet.
                 None if self.uploads.contains_key(&chip.id) => continue,

@@ -503,6 +503,9 @@ impl AgentThread {
                 }
                 PromptPart::Image(id) => id.markdown_link(),
                 PromptPart::Conversation { uri, title, .. } => format!("[@{title}]({uri})"),
+                PromptPart::Secret { name, path } => {
+                    format!("[@{name}]({})", agentz_protocol::secret_uri(name, path))
+                }
             })
             .collect();
         agentz_protocol::thread::trim_message_text(&text).to_string()

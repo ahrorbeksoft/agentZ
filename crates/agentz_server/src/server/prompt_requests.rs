@@ -273,6 +273,16 @@ impl Server {
                 PromptPart::Conversation { uri, title, text } => {
                     UnreadPart::Read(MessagePart::Thread { uri, title, text })
                 }
+                // The name goes into the message's markdown and its link, so only a plain
+                // one does.
+                PromptPart::Secret { name, path } => UnreadPart::Read(MessagePart::Secret {
+                    name: if agentz_protocol::is_secret_name(&name) {
+                        name
+                    } else {
+                        "SECRET".to_string()
+                    },
+                    path,
+                }),
             })
             .collect();
         self.reading_prompts.push(connection);

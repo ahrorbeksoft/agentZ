@@ -222,6 +222,8 @@ pub enum SpacesViewEvent {
     Confirm(ConfirmRequest),
     /// A server's sign-in, in the shell's modal layer (design/mcp-auth).
     OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
+    /// A composer's Add a secret, in the shell's modal layer.
+    OpenAddSecret(Entity<crate::message_secret::AddSecretDialog>),
     /// Save Layout… for a tab: its tree, its panes, and its name if it was given one.
     SaveLayout {
         root: Node,

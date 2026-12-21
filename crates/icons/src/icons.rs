@@ -195,6 +195,7 @@ pub enum IconName {
     Inception,
     Info,
     Json,
+    Key,
     Keyboard,
     Laptop,
     Layers,

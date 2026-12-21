@@ -43,6 +43,7 @@ impl Shell {
         let had_account_dialog = self.account_dialog.take().is_some();
         let had_import_skills_dialog = self.import_skills_dialog.take().is_some();
         let had_mcp_sign_in = self.drop_mcp_sign_in(cx);
+        let had_add_secret = self.add_secret.take().is_some();
         let had_new_thread_modal = self.new_thread_modal.take().is_some();
         let had_add_project_modal = self.add_project_modal.take().is_some();
         let had_worktree_modal = self.worktree_modal.take().is_some();
@@ -63,6 +64,7 @@ impl Shell {
             || had_account_dialog
             || had_import_skills_dialog
             || had_mcp_sign_in
+            || had_add_secret
             || overlay.is_some()
         {
             self.focus_main(window, cx);
@@ -87,6 +89,7 @@ impl Shell {
             || self.account_dialog.is_some()
             || self.import_skills_dialog.is_some()
             || self.mcp_sign_in.is_some()
+            || self.add_secret.is_some()
         {
             return false;
         }
@@ -431,6 +434,23 @@ impl Shell {
                 this.dismiss_modal(window, cx);
             });
         self.mcp_sign_in = Some((dialog.clone(), subscription));
+        window.focus(&dialog.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// A composer's Add a secret, over its thread, focused on the value's field. Dismissing
+    /// it gives the focus back to the thread.
+    pub(super) fn open_add_secret(
+        &mut self,
+        dialog: Entity<crate::message_secret::AddSecretDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subscription =
+            cx.subscribe_in(&dialog, window, |this, _, _: &DismissEvent, window, cx| {
+                this.dismiss_modal(window, cx);
+            });
+        self.add_secret = Some((dialog.clone(), subscription));
         window.focus(&dialog.focus_handle(cx), cx);
         cx.notify();
     }
