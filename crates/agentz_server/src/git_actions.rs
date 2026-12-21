@@ -298,7 +298,7 @@ fn adds_conflict_markers(diff: &str, size: usize) -> bool {
 
 /// t3code's `pushCurrentBranch`: to the upstream, or to `origin` under the branch's name,
 /// which then becomes its upstream.
-async fn push_branch(cwd: &Path) -> Result<()> {
+pub(crate) async fn push_branch(cwd: &Path) -> Result<()> {
     anyhow::ensure!(
         checked_out_branch(cwd).await.is_some(),
         "Detached HEAD: check out a branch before pushing."

@@ -27,8 +27,8 @@ pub use entries::{
 };
 pub use file_diff::{DiffLineKind, FileDiff};
 pub use handoff::{
-    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, edit_handoff,
-    fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,
+    HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, compacted_handoff,
+    edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,
     subchat_handoff, switch_handoff, without_handoff,
 };
 pub use login::{

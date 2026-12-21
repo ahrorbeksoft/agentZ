@@ -9,9 +9,9 @@ use projects::{AccountId, ProjectId, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
-    Arguments, Caller, Failure, Folder, MAX_BATCH_THREADS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS,
-    Outcome, Placement, Server, Step, account_key, failure, fusion, invalid, model_choices,
-    select_choices, workspace_strategy,
+    Arguments, AskedWorkspace, Caller, Failure, Folder, MAX_BATCH_THREADS, MAX_PROMPT_CHARS,
+    MAX_TITLE_CHARS, Outcome, Placement, Server, Step, account_key, asked_workspace, failure,
+    fusion, invalid, model_choices, select_choices, workspace_strategy,
 };
 
 impl Server {
@@ -24,6 +24,13 @@ impl Server {
                 "threads must have 1 to {MAX_BATCH_THREADS} entries."
             )));
         }
+        let asked: Vec<Option<AskedWorkspace>> = requests
+            .iter()
+            .map(|request| match request {
+                Value::Object(request) => asked_workspace(&Arguments(request)),
+                _ => None,
+            })
+            .collect();
         // All are checked before any is created.
         let mut specs = requests
             .iter()
@@ -40,7 +47,10 @@ impl Server {
             let threads: Vec<Value> = specs
                 .into_iter()
                 .zip(folders)
-                .map(|(spec, folder)| server.launch(caller, spec, folder))
+                .zip(asked)
+                .map(|((spec, folder), asked)| {
+                    server.launch_noting_workspace(caller, spec, folder, asked.as_ref())
+                })
                 .collect();
             Ok(Step::Done(json!({ "threads": threads })))
         })
@@ -262,6 +272,20 @@ impl Server {
                     ),
                 )
             })
+    }
+
+    /// [`Self::launch`], its answer naming the new worktree or pasture `asked` for.
+    pub(super) fn launch_noting_workspace(
+        &mut self,
+        caller: Caller,
+        spec: LaunchSpec,
+        folder: Folder,
+        asked: Option<&AskedWorkspace>,
+    ) -> Value {
+        let mut summary = self.launch(caller, spec, folder);
+        let thread_id = summary["threadId"].as_u64().map(ThreadId);
+        self.note_made_workspace(&mut summary, thread_id, asked);
+        summary
     }
 
     pub(super) fn launch(&mut self, caller: Caller, spec: LaunchSpec, folder: Folder) -> Value {

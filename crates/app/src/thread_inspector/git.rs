@@ -163,26 +163,27 @@ impl ThreadInspector {
         if self.busy.is_some() || message.trim().is_empty() {
             return;
         }
+        // The push goes on its own, after the commit, so it can be stopped (`push`).
         let request = self.client.read(cx).request(Request::GitCommit {
             thread_id: self.thread_id,
             message: message.trim().to_string(),
-            push,
+            push: false,
         });
         self.busy = Some(cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| {
                 this.busy = None;
                 let outcome = match result {
-                    Ok(Response::GitCommitted { sha, pushed }) => {
+                    Ok(Response::GitCommitted { sha, .. }) => {
                         this.commit_input
                             .update(cx, |input, cx| input.set_text("", cx));
                         this.reload_base_changes(cx);
+                        if push {
+                            this.push(sha, cx);
+                            return;
+                        }
                         let short: String = sha.chars().take(7).collect();
-                        GitOutcome::Done(if pushed {
-                            format!("Committed and pushed {short}").into()
-                        } else {
-                            format!("Committed {short}").into()
-                        })
+                        GitOutcome::Done(format!("Committed {short}").into())
                     }
                     Ok(response) => {
                         GitOutcome::Failed(format!("Unexpected answer: {response:?}").into())
@@ -353,29 +354,40 @@ impl ThreadInspector {
                     .text_ui_sm(cx)
                     .child(self.commit_input.clone()),
             )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_1()
-                    .child(
-                        Button::new("inspector-commit-push", "Commit & Push")
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .disabled(is_busy || is_empty)
-                            .on_click(cx.listener(|this, _, _, cx| this.commit(true, cx))),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "inspector-commit-confirm".into())
-                            .child(
-                                Button::new("inspector-commit-confirm", "Commit")
-                                    .style(ButtonStyle::Filled)
-                                    .label_size(LabelSize::Small)
-                                    .disabled(is_busy || is_empty)
-                                    .on_click(cx.listener(|this, _, _, cx| this.commit(false, cx))),
-                            ),
-                    ),
-            )
+            .children(self.render_pushing(cx))
+            .when(self.pushing.is_none(), |menu| {
+                menu.child(
+                    h_flex()
+                        .justify_end()
+                        .gap_1()
+                        .child(
+                            div()
+                                .debug_selector(|| "inspector-commit-push".into())
+                                .child(
+                                    Button::new("inspector-commit-push", "Commit & Push")
+                                        .style(ButtonStyle::Subtle)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(is_busy || is_empty)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.commit(true, cx)),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "inspector-commit-confirm".into())
+                                .child(
+                                    Button::new("inspector-commit-confirm", "Commit")
+                                        .style(ButtonStyle::Filled)
+                                        .label_size(LabelSize::Small)
+                                        .disabled(is_busy || is_empty)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.commit(false, cx)),
+                                        ),
+                                ),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -453,7 +465,9 @@ impl ThreadInspector {
                         }))
                         .child(rows::row_icon(IconName::GitCommit))
                         .child(div().flex_1().child(rows::row_label("Commit", cx)))
-                        .when(is_busy && open, |row| row.child(spinner()))
+                        .when(is_busy && open && self.pushing.is_none(), |row| {
+                            row.child(spinner())
+                        })
                         .child(chevron(open)),
                 )
                 .when(open, |block| block.child(self.render_commit_menu(cx)))

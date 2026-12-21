@@ -119,34 +119,47 @@ impl ProjectStore {
 
     /// The thread goes on with `agent_id` on `account`. The session it had keeps, with the
     /// `seen` entries it has seen, to go back to; the one the new agent and account had, if
-    /// they were in the thread before, is the thread's again. Returns that one.
+    /// they were in the thread before, is the thread's again. Returns that one. A finished
+    /// compaction at entry `compacted_at` retires the sessions that hadn't seen it: they're
+    /// never gone back to (t3code 2d59394e6; `design/upstream-features/`, topic 13 B).
     pub fn switch_thread_agent(
         &mut self,
         id: ThreadId,
         agent_id: String,
         account: Option<AccountId>,
         seen: usize,
+        compacted_at: Option<usize>,
     ) -> Option<AgentSession> {
         let thread = self.threads.iter_mut().find(|thread| thread.id == id)?;
         if let (Some(current), Some(session_id)) =
             (thread.agent_id.clone(), thread.session_id.take())
         {
             let account = thread.account;
-            thread
-                .other_sessions
-                .retain(|session| !(session.agent_id == current && session.account == account));
+            thread.other_sessions.retain(|session| {
+                session.retired || !(session.agent_id == current && session.account == account)
+            });
             thread.other_sessions.push(AgentSession {
                 agent_id: current,
                 account,
                 session_id,
                 session_login: thread.session_login.take(),
                 seen,
+                retired: false,
             });
+        }
+        if let Some(compacted_at) = compacted_at {
+            for session in &mut thread.other_sessions {
+                if session.seen <= compacted_at {
+                    session.retired = true;
+                }
+            }
         }
         let returning = thread
             .other_sessions
             .iter()
-            .position(|session| session.agent_id == agent_id && session.account == account)
+            .position(|session| {
+                !session.retired && session.agent_id == agent_id && session.account == account
+            })
             .map(|index| thread.other_sessions.remove(index));
         thread.session_id = returning.as_ref().map(|session| session.session_id.clone());
         thread.session_login = returning
@@ -159,6 +172,21 @@ impl ProjectStore {
         thread.model = None;
         self.changed();
         returning
+    }
+
+    /// Whether `agent_id` on `account` had a session in the thread that a compaction retired
+    /// ([`AgentSession::retired`]).
+    pub fn has_retired_session(
+        &self,
+        id: ThreadId,
+        agent_id: &str,
+        account: Option<AccountId>,
+    ) -> bool {
+        self.thread(id).is_some_and(|thread| {
+            thread.other_sessions.iter().any(|session| {
+                session.retired && session.agent_id == agent_id && session.account == account
+            })
+        })
     }
 
     /// Sets or drops the agent and account the thread goes on with once its turn ends.

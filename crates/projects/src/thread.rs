@@ -218,6 +218,12 @@ pub struct AgentSession {
     pub session_login: Option<LoginIdentity>,
     /// How many of the thread's entries the session has seen: the ones after are new to it.
     pub seen: usize,
+    /// Another agent compacted the conversation after it, so going back to it would bring
+    /// back what that compaction dropped: the agent starts a new session instead
+    /// (`design/upstream-features/`, topic 13 B). Kept for the thread's sessions to delete
+    /// and count.
+    #[serde(default)]
+    pub retired: bool,
 }
 
 /// What tells one of an agent's logins from another, from what the agent reports of it: the

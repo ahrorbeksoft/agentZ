@@ -465,3 +465,70 @@ fn escape_closes_the_floating_panel_before_it_stops_the_turn(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(stops(cx), 1, "then Escape stops it");
 }
+
+/// Commit & Push commits, then pushes on its own: while it pushes, the buttons give way to
+/// "Pushing… 6s" and Stop (`design/upstream-features/`, topic 8 A).
+#[gpui::test]
+fn a_push_can_be_stopped(cx: &mut TestAppContext) {
+    let (view, cx) = open_on_main(cx);
+    has_worked(&view, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let requests: Rc<std::cell::RefCell<Vec<Request>>> = Rc::default();
+    let push_answer: Rc<std::cell::RefCell<Option<Response>>> = Rc::default();
+    client.update(cx, |client, _| {
+        client.hold_unanswered_for_test();
+        let requests = requests.clone();
+        let push_answer = push_answer.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            match request {
+                Request::GitCommit { .. } => Some(Response::GitCommitted {
+                    sha: "abcdef1234".into(),
+                    pushed: false,
+                }),
+                Request::GitPush { .. } => push_answer.borrow().clone(),
+                Request::StopGitPush { .. } => Some(Response::Ok),
+                _ => None,
+            }
+        });
+    });
+
+    click_on("inspector-commit", cx);
+    cx.simulate_input("Fix the login");
+    click_on("inspector-commit-push", cx);
+    // The commit goes alone, then the push.
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::GitCommit { message, push: false, .. } if message == "Fix the login"
+    )));
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::GitPush { .. }))
+    );
+    assert!(cx.debug_bounds("inspector-pushing").is_some());
+    assert!(cx.debug_bounds("inspector-commit-confirm").is_none());
+    click_on("inspector-push-stop", cx);
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::StopGitPush { .. }))
+    );
+
+    // The push's answer says it stopped; the commit stays.
+    let inspector = view
+        .read_with(cx, |view, _| view.inspector.clone())
+        .expect("the panel");
+    push_answer.replace(Some(Response::GitPushed { stopped: true }));
+    inspector.update(cx, |inspector, cx| {
+        inspector.push_for_test("abcdef1234".into(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-pushing").is_none());
+    assert_eq!(
+        inspector.read_with(cx, |inspector, _| inspector.commit_outcome_for_test()),
+        Some("Committed abcdef1; push stopped".to_string())
+    );
+}

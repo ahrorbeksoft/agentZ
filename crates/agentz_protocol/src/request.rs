@@ -332,6 +332,17 @@ pub enum Request {
         message: String,
         push: bool,
     },
+    /// Pushes the thread's checkout's branch, publishing it to `origin` when it has no
+    /// upstream yet: [`Response::GitPushed`]. The Commit block's Commit & Push sends it after
+    /// its commit, so the push can be stopped ([`Request::StopGitPush`]).
+    GitPush {
+        thread_id: ThreadId,
+    },
+    /// Stops the thread's [`Request::GitPush`] that's running: git's push is ended, which
+    /// answers it as stopped. A push the remote already took isn't undone.
+    StopGitPush {
+        thread_id: ThreadId,
+    },
 
     /// Sends a message, or queues it while the agent works. `message_id` is the client's own
     /// id for it, so a message sent again after its answer was lost goes once

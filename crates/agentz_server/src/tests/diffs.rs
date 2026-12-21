@@ -352,3 +352,75 @@ async fn a_branch_switch_refuses_while_another_thread_works_in_the_checkout() {
         "other"
     );
 }
+
+/// The Commit block's push can be stopped while git waits on the remote: the push answers as
+/// stopped and the commit stays (`design/upstream-features/`, topic 8 A).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_can_be_stopped() {
+    if child_process::output(tokio::process::Command::new("git").arg("--version"))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let repository = server.project_dir.path();
+    git(repository, &["init", "-q", "-b", "main"]).await;
+    git(repository, &["config", "user.name", "Test"]).await;
+    git(repository, &["config", "user.email", "test@example.com"]).await;
+    git(repository, &["config", "commit.gpgsign", "false"]).await;
+    // A remote that never answers, as one that's down or waits for a login does.
+    git(repository, &["config", "core.sshCommand", "sleep 60 #"]).await;
+    git(
+        repository,
+        &["remote", "add", "origin", "ssh://example.invalid/repo.git"],
+    )
+    .await;
+    std::fs::write(repository.join("README.md"), "one\n").expect("a file");
+
+    let mut client = server.connect().await;
+    let mut stopper = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(repository).await;
+    let thread = client.create_thread_in(project_id).await;
+    let Response::GitCommitted { sha, pushed } = client
+        .ok(Request::GitCommit {
+            thread_id: thread,
+            message: "First".into(),
+            push: false,
+        })
+        .await
+    else {
+        panic!("expected a commit");
+    };
+    assert!(!pushed);
+
+    let started = Instant::now();
+    let (pushed, stopped) = tokio::join!(
+        client.request(Request::GitPush { thread_id: thread }),
+        async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            stopper
+                .request(Request::StopGitPush { thread_id: thread })
+                .await
+        }
+    );
+    assert_eq!(stopped.expect("Stop is answered"), Response::Ok);
+    assert_eq!(
+        pushed.expect("the push is answered"),
+        Response::GitPushed { stopped: true }
+    );
+    assert!(started.elapsed() < Duration::from_secs(30), "git was ended");
+    assert_eq!(git(repository, &["rev-parse", "HEAD"]).await.trim(), sha);
+
+    // A Stop with no push running does nothing.
+    assert_eq!(
+        client.ok(Request::StopGitPush { thread_id: thread }).await,
+        Response::Ok
+    );
+}

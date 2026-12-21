@@ -2378,7 +2378,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`DismissedSuggestions`). The switch is "Suggest next prompt" in Settings › General ›
   Experimental (topic 3 A).
 - **Thread panel** (`thread_inspector.rs` with `thread_inspector/git.rs`,
-  `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
+  `thread_inspector/push.rs`, `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`,
   `thread_inspector/servers.rs` and `thread_inspector/rows.rs`, `subthread_rows.rs`,
   `agent_view/thread_panel.rs`'s `AgentView::render_thread_panel` with `thread_panel/blocks.rs`,
   `thread_panel/arrange.rs` and `thread_panel/arrange/menu.rs`; t3code's
@@ -2451,7 +2451,11 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
   menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
   makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
-  commits and pushes (`Request::GitCommit`), saying how it went under the row; "Changes vs
+  commits and pushes (`Request::GitCommit`, then `Request::GitPush`), saying how it went under
+  the row. While it pushes, the buttons give way to "Pushing… 6s" and Stop
+  (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
+  Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already
+  took isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs
   origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
   turn ends), which opens the diff panel at that scope
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
@@ -3445,7 +3449,14 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   there before (`Thread::other_sessions`, each with how many entries it saw), or in a new one.
   Nothing more shows until the next message, which brings what that session hasn't seen of
   the thread (`HandoffSource::Agent`): all of it for one new to the thread, what happened
-  since it left for one coming back, nothing when that's nothing. The message gets t3code's
+  since it left for one coming back, nothing when that's nothing. A finished compaction
+  retires the sessions that hadn't seen it (`AgentSession::retired`, `switch_thread_agent`'s
+  `compacted_at`; t3code 2d59394e6, `design/upstream-features/`, topic 13 B): going back to
+  an agent whose session is from before another agent's compaction starts a new session,
+  told the thread as it stands after the compaction, its summary and what came after
+  (`agentz_protocol::thread::compacted_handoff`, a `<summary>` item first), not the history the
+  compaction dropped. Without a compaction in between it resumes as before. Retired sessions
+  stay in `other_sessions` for deleting and Stats, and are never gone back to. The message gets t3code's
   "Context handoff" divider over it, from → to with their icons (by account when it's the
   same agent), from `ThreadState::handoffs`. Each finished turn records who answered it, with
   which model and effort, and how it ended (`TurnTime`), so the handoff names them. A
@@ -5276,6 +5287,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   Its "Worktree is clean" check reads the index with `-c diff.relative=false` and
   `--ignore-submodules=none`, so a staged submodule update or a change outside a subfolder
   commits whatever the user's diff config hides.
+  The Commit block commits with `push: false`, then pushes with `GitPush`, which
+  `StopGitPush` stops (`Server::git_pushes`, a stop per thread whose push runs): the push's
+  future is dropped, which kills git (`git::command` kills on drop), and it answers
+  `GitPushed { stopped: true }`.
 
 ### Worktrees and pastures
 
@@ -5291,6 +5306,12 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 - `workspaces.rs` makes and removes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).
+- **Faster checkouts** (`workspaces/checkout_workers.rs`; t3code e2088b0b0, design round
+  `design/upstream-features/`, topic 12 A): a worktree, new or made again, is checked out with
+  `git -c checkout.workers=N worktree add …`, N the number of cores capped at 6 on macOS (APFS
+  serializes metadata writes, so more only contend) and 0 (one per core) elsewhere. A
+  `checkout.workers` in the user's own git config wins: then no `-c` is given. Pastures copy
+  the folder, so they don't change.
 - **A new thread's** (the new-workspace round, t3code's branch toolbar and thread setup): the
   draft records the plan (`Thread::planned_workspace`: kind, base) and the strip's "From main"
   (`AgentView::render_base_picker`) opens the branch list (`branch_picker.rs`): a search, the
@@ -5313,6 +5334,18 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   own, keeping them (cow's `clean`, the same `BUILD_ARTIFACT_DIRS` a pasture's copy skips).
 - **Handoff** (`agentz_workspace_handoff`) moves a thread after its turn: the agent restarts in the
   new folder, with `session/load` when it can.
+- **A branch name that's taken** (`workspaces/free_branch.rs`; t3code's `freeBranchName`,
+  166f7d6fc; `design/upstream-features/`, topic 11 B): a name the user types is refused ("the
+  branch `fix-login` already exists; choose another name", and New Worktree says so as it's
+  typed), but an agent's (`workspaceStrategy.branch` in `agentz_thread_launch`,
+  `create_threads`, `delegate_task(s)` and `agentz_terminal_start`, and
+  `agentz_workspace_handoff`'s `branch`) gets the first free `-2`, `-3`, …: no local branch of
+  that name, none it nests under or that nests under it (one under a taken branch becomes a
+  sibling, `fix-login/tests` as `fix-login-tests`), case aside, and no workspace folder of it
+  (`TakenBranch::Suffix` in `Server::prepare_workspace_naming`, which the tools' `with_folders`
+  uses). The answer names the branch made: launched threads' and delegated tasks' `workspace`
+  (`type`, `path`, `branch`, and `requestedBranch` when it got a suffix,
+  `Server::note_made_workspace`), and the handoff's `branch` with `requestedBranch`.
 - **UI**: the new thread screen's checkout picker (`agent_view/checkout_pickers.rs`), card markers, thread menu (Sync,
   Bring Branch), a workspace row's New Worktree and Open Worktree… (`worktree_modal.rs`, below),
   Project Settings › Checkouts. Removing asks again when work
@@ -6315,7 +6348,11 @@ since a thread's workspace is its checkout.
   branch picked in its From list (New Thread's, `branch_picker.rs`, origin's branches and
   Fetch too); the dialog also says where it will be made (the server's data
   folder, `RepositoryCheckouts::data_dir`) (`Request::CreateWorkspace`, no thread in it; a
-  project's is recorded as its workspace). Open
+  project's is recorded as its workspace). A branch the repository has is refused as it's
+  typed ("fix-login is taken. Choose another name, or open it with Open Worktree…."), and
+  Enter makes nothing until the name is free (`WorktreeModal::taken_branch`,
+  `design/upstream-features/`, topic 11 B; agents' taken names get a suffix instead, in
+  Worktrees and pastures). Open
   Worktree… lists the repository's other checkouts (`Request::RepositoryCheckouts`: `git worktree
   list`, then a project's pastures). Either opens as a new workspace with a shell.
 - **Threads in panes**: a pane's New Thread… and a split button's New Thread… start a draft of a

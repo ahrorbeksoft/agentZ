@@ -310,6 +310,8 @@ pub(crate) struct Server {
     /// Threads handed off to a new workspace, with their continuation prompts, whose agents
     /// restart there once their turn ends.
     moving_threads: HashMap<ThreadId, Option<String>>,
+    /// The Commit block's pushes that run, each with what stops it (`git_requests`).
+    git_pushes: HashMap<ThreadId, tokio::sync::oneshot::Sender<()>>,
     /// Models and efforts picked for sessions that haven't started yet: a draft's first, or
     /// the one an agent switch starts.
     pending_session_choices: HashMap<ThreadId, projects::ConfigValueChoices>,

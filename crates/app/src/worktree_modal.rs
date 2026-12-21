@@ -253,8 +253,26 @@ impl WorktreeModal {
         }
     }
 
+    /// The branch the input names when the repository has it already: New Worktree refuses a
+    /// taken name as it's typed, so the user chooses another (`design/upstream-features/`,
+    /// topic 11 B; agents' names get a free suffix on the server instead).
+    fn taken_branch(&self, cx: &App) -> Option<String> {
+        if self.mode != WorktreeModalMode::New {
+            return None;
+        }
+        let branch = self.input.read(cx).text().trim().to_string();
+        let taken =
+            self.checkouts()?.git.branches.iter().any(|existing| {
+                !existing.is_remote && !branch.is_empty() && existing.name == branch
+            });
+        taken.then_some(branch)
+    }
+
     fn create(&mut self, kind: WorkspaceKind, cx: &mut Context<Self>) {
-        if self.creating.is_some() || self.checkouts().is_none() || self.unavailable(kind).is_some()
+        if self.creating.is_some()
+            || self.checkouts().is_none()
+            || self.unavailable(kind).is_some()
+            || self.taken_branch(cx).is_some()
         {
             return;
         }
@@ -482,8 +500,13 @@ impl WorktreeModal {
             WorktreeModalMode::New => "Enter makes it and opens a terminal there",
             WorktreeModalMode::Open => "Enter opens a terminal there",
         };
+        let color = if self.taken_branch(cx).is_some() {
+            Color::Disabled
+        } else {
+            Color::Muted
+        };
         footer
-            .child(Label::new(hint).size(LabelSize::Small).color(Color::Muted))
+            .child(Label::new(hint).size(LabelSize::Small).color(color))
             .into_any_element()
     }
 }
@@ -673,12 +696,26 @@ impl Render for WorktreeModal {
             }
             _ => None,
         };
-        let error = self.error.clone().map(|error| {
-            div()
-                .px_3()
-                .pb_2()
-                .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
-        });
+        let taken = self.taken_branch(cx);
+        let error = self
+            .error
+            .clone()
+            .or_else(|| {
+                let branch = taken.as_ref()?;
+                Some(
+                    format!(
+                        "{branch} is taken. Choose another name, or open it with Open Worktree…."
+                    )
+                    .into(),
+                )
+            })
+            .map(|error| {
+                div()
+                    .debug_selector(|| "worktree-modal-error".into())
+                    .px_3()
+                    .pb_2()
+                    .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
+            });
 
         let rows_list = div()
             .id("worktree-modal-rows-scroll")
@@ -741,7 +778,7 @@ impl Render for WorktreeModal {
                 let action = is_new.then(|| {
                     sheet_header_action(
                         "Create",
-                        self.creating.is_some(),
+                        self.creating.is_some() || taken.is_some(),
                         cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                     )
                 });
@@ -950,6 +987,72 @@ mod tests {
             modal.read_with(cx, |modal, _| modal.base_branch()),
             "origin/release"
         );
+    }
+
+    /// A branch the repository has is refused as it's typed, so the user chooses another.
+    #[gpui::test]
+    fn new_worktree_refuses_a_taken_branch_as_it_is_typed(cx: &mut TestAppContext) {
+        use agentz_protocol::workspace::GitBranch;
+
+        init_machine(cx);
+        let (modal, cx) = cx.add_window_view(|window, cx| {
+            WorktreeModal::new(
+                MACHINE,
+                PathBuf::from("/repo/main"),
+                "main".into(),
+                WorktreeModalMode::New,
+                window,
+                cx,
+            )
+        });
+        let branch = |name: &str, is_remote: bool| GitBranch {
+            name: name.into(),
+            is_remote,
+            is_checked_out: name == "main",
+        };
+        modal.update(cx, |modal, cx| {
+            modal.set_repository(
+                Ok(RepositoryCheckouts {
+                    git: ProjectGit {
+                        is_repository: true,
+                        branch: Some("main".into()),
+                        branches: vec![
+                            branch("main", false),
+                            branch("fix-login", false),
+                            branch("origin/release", true),
+                        ],
+                        ..Default::default()
+                    },
+                    checkouts: vec![checkout("/repo/main", "main", None)],
+                    data_dir: "~/.agentz".to_string(),
+                }),
+                cx,
+            )
+        });
+        let set_text = |text: &str, cx: &mut gpui::VisualTestContext| {
+            modal.update(cx, |modal, cx| {
+                modal.input.update(cx, |input, cx| input.set_text(text, cx))
+            });
+            cx.run_until_parked();
+        };
+        set_text("fix-login", cx);
+        assert!(cx.debug_bounds("worktree-modal-error").is_some());
+        assert_eq!(
+            modal.read_with(cx, |modal, cx| modal.taken_branch(cx)),
+            Some("fix-login".to_string())
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            modal.read_with(cx, |modal, _| modal.creating.is_none()),
+            "a taken name isn't made"
+        );
+
+        // A free name, or one only origin has, is fine.
+        set_text("fix-login-2", cx);
+        assert!(cx.debug_bounds("worktree-modal-error").is_none());
+        set_text("release", cx);
+        assert!(cx.debug_bounds("worktree-modal-error").is_none());
     }
 
     #[test]

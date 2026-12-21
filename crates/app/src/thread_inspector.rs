@@ -7,6 +7,7 @@
 mod git;
 mod lineage;
 mod lineage_tree;
+mod push;
 pub(crate) mod rows;
 mod servers;
 
@@ -151,6 +152,8 @@ pub struct ThreadInspector {
     outcome: Option<(InspectorMenu, GitOutcome)>,
     /// A branch switch, a commit or a new subchat on its way.
     busy: Option<Task<()>>,
+    /// Commit & Push's push, after its commit, until it's done or stopped.
+    pushing: Option<push::Pushing>,
     creating_subchat: Option<Task<()>>,
     subchat_error: Option<SharedString>,
     /// The servers whose Stop is on its way, by process.
@@ -196,6 +199,7 @@ impl ThreadInspector {
             base_changes_asked_for: None,
             outcome: None,
             busy: None,
+            pushing: None,
             creating_subchat: None,
             subchat_error: None,
             stopping_servers: HashSet::default(),

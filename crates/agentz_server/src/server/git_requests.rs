@@ -86,6 +86,14 @@ impl Server {
                     },
                 );
             }
+            Request::GitPush { thread_id } => self.push(client, id, thread_id),
+            Request::StopGitPush { thread_id } => {
+                // Dropping the push ends git's (`git::command` kills it on drop).
+                if let Some(stop) = self.git_pushes.remove(&thread_id) {
+                    stop.send(()).ok();
+                }
+                self.respond(client, id, Ok(Response::Ok))
+            }
             request => self.respond(client, id, Err(anyhow!("not a git request: {request:?}"))),
         }
     }
@@ -105,6 +113,35 @@ impl Server {
                 Some((title, self.git_folder(*other).ok()?))
             })
             .collect()
+    }
+
+    /// Pushes the thread's branch until it's done or [`Request::StopGitPush`] ends it (t3code
+    /// 2becd9857; `design/upstream-features/`, topic 8 A).
+    fn push(&mut self, client: ClientId, id: u64, thread_id: ThreadId) {
+        let folder = match self.git_folder(thread_id) {
+            Ok(folder) => folder,
+            Err(error) => return self.respond(client, id, Err(error)),
+        };
+        if self.git_pushes.contains_key(&thread_id) {
+            let error = anyhow!("The branch is being pushed already.");
+            return self.respond(client, id, Err(error));
+        }
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        self.git_pushes.insert(thread_id, stop);
+        self.spawn_then(
+            async move {
+                tokio::select! {
+                    pushed = git_actions::push_branch(&folder) => pushed.map(|()| false),
+                    // Only a stop sends; a dropped sender is the server going away.
+                    Ok(()) = stopped => Ok(true),
+                }
+            },
+            move |server, pushed| {
+                server.git_pushes.remove(&thread_id);
+                let response = pushed.map(|stopped| Response::GitPushed { stopped });
+                server.respond(client, id, response)
+            },
+        );
     }
 
     /// Where the thread works, as for its checkpoints: a terminal thread's shell's folder.
