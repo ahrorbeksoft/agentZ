@@ -729,6 +729,8 @@ pub struct AgentView {
     panel_usage: thread_panel::usage::PanelUsage,
     /// The limit notice was closed, until the next turn.
     limit_notice_dismissed: bool,
+    /// Details unfolded under the background work line, and whether the line fits.
+    background_work_details: background_tasks_section::BackgroundWorkDetails,
     /// The made-skill notices' Add to agentZ requests on their way, by the skill's path.
     adopting_skills: HashSet<PathBuf>,
     /// Error callouts the user closed, by their text, until the view itself is gone.
@@ -1045,6 +1047,7 @@ impl AgentView {
             using_limit_reset: None,
             panel_usage: Default::default(),
             limit_notice_dismissed: false,
+            background_work_details: Default::default(),
             adopting_skills: HashSet::default(),
             dismissed_errors: HashSet::default(),
             expanded_error: None,

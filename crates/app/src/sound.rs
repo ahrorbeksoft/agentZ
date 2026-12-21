@@ -46,7 +46,8 @@ impl Sound {
 }
 
 /// Plays the status's sound if the settings ask for it, as Zed's
-/// `PlaySoundWhenAgentDone::should_play` decides: `is_visible` is whether the user can see the
+/// `PlaySoundWhenAgentDone::should_play` decides, and never a finished one while Only when a
+/// thread needs you is on: `is_visible` is whether the user can see the
 /// agent, and `is_window_active` whether agentZ is in front.
 pub fn play_for_status(
     status: ThreadStatus,
@@ -59,6 +60,12 @@ pub fn play_for_status(
     let when = match status {
         ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => {
             settings.play_sound_when_input_needed
+        }
+        // Only when a thread needs you: a finished turn, and its soft tap, stay quiet.
+        ThreadStatus::Waiting | ThreadStatus::Working | ThreadStatus::Completed
+            if settings.notify_only_when_needed =>
+        {
+            return;
         }
         ThreadStatus::Waiting | ThreadStatus::Working | ThreadStatus::Completed => {
             settings.play_sound_when_finished

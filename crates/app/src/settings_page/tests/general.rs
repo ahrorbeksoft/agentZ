@@ -67,6 +67,59 @@ fn picking_when_a_sound_plays_plays_it(cx: &mut TestAppContext) {
     );
 }
 
+/// Only when a thread needs you is off by default; on, it's saved and the finished sound's row
+/// dims, its dropdown off.
+#[gpui::test]
+fn only_when_a_thread_needs_you_dims_the_finished_sound(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(
+            MachineId::Local,
+            "This Mac".into(),
+            SpacesSnapshot::default(),
+            cx,
+        );
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Notifications, window, cx)
+    });
+    cx.run_until_parked();
+    let only_when_needed = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.app_settings
+                .read(cx)
+                .settings()
+                .notify_only_when_needed
+        })
+    };
+    assert!(!only_when_needed(cx));
+
+    let switch = cx
+        .debug_bounds("notify-only-when-needed")
+        .expect("System notifications has the switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(only_when_needed(cx));
+
+    // The finished sound can't be picked while it's on.
+    let dropdown = cx
+        .debug_bounds("sound-when-finished")
+        .expect("the finished sound keeps its row");
+    cx.simulate_click(dropdown.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("MENU_ITEM-Always").is_none());
+
+    // The finished row's shorter words move the switch up.
+    let switch = cx
+        .debug_bounds("notify-only-when-needed")
+        .expect("the switch");
+    cx.simulate_click(switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!only_when_needed(cx));
+}
+
 /// Thread titles are off until they're turned on; then the CLI, its model and the model's
 /// reasoning effort can be picked, and each pick goes to the machine's server.
 #[gpui::test]

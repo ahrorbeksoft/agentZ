@@ -209,6 +209,47 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
     assert_eq!(set(Idle, Idle, cx), [Sound::Finished, Sound::Finished]);
     assert_eq!(shown(cx).len(), 3);
 
+    // Only when a thread needs you: finished turns make no sound and no notification, and
+    // approvals and questions still do both.
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.notify_when_unfocused = true;
+                    settings.notify_only_when_needed = true;
+                },
+                cx,
+            )
+        })
+    });
+    assert_eq!(set(Working, Working, cx), []);
+    assert_eq!(set(Idle, Blocked, cx), [Sound::NeedsInput]);
+    for status in [
+        ThreadStatus::Completed,
+        ThreadStatus::Waiting,
+        ThreadStatus::PendingApproval,
+    ] {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.notify_attention(thread, status, window, cx)
+        });
+    }
+    assert_eq!(
+        cx.update(|_, cx| sound::take_played_for_test(cx)),
+        [Sound::NeedsInput]
+    );
+    let shown_now = shown(cx);
+    assert_eq!(
+        shown_now[3..],
+        [
+            notification("pane-local-7", "Claude", "demo › Tab 2 · Needs attention"),
+            notification(
+                "thread-local-5",
+                "Fix the login",
+                "demo · Waiting for tool confirmation"
+            ),
+        ]
+    );
+
     // Clicking a pane's notification shows the pane.
     shell.update_in(cx, |shell, window, cx| {
         shell.set_view(MainView::Agents, window, cx)

@@ -365,6 +365,10 @@ pub struct AppSettings {
     pub sound_volume: f32,
     /// System notifications show only while another app is in front, as t3code's do.
     pub notify_when_unfocused: bool,
+    /// Only a thread that needs the user (an approval, a question) raises a system notification
+    /// or plays a sound; finished turns stay quiet, as t3code's "Only when a thread needs you"
+    /// (`design/upstream-features`, topic 1 A).
+    pub notify_only_when_needed: bool,
     /// Zed's `reduce_motion`: spinners, pulsing labels and sliding rows hold still.
     pub reduce_motion: bool,
     /// Blurs email addresses behind a segmented soft blur (click to reveal/hide each one) and
@@ -439,6 +443,7 @@ impl Default for AppSettings {
             play_sound_when_input_needed: PlaySound::Always,
             sound_volume: 1.,
             notify_when_unfocused: true,
+            notify_only_when_needed: false,
             reduce_motion: false,
             privacy_mode: false,
             last_editor: None,

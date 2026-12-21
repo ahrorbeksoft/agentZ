@@ -3171,9 +3171,16 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   the conversation (`backgroundWorkNowItem`, `render_background_work_line`), during the turn
   and after it: a terminal icon, "Waiting · ./watch.sh" while anything holds or "Running · npm
   run dev" (several: "Waiting on 2 commands", their names after it, dimmed), then one task's
-  time, Details once there's more than one (a popover with a row each, its time, "Waiting" for
-  those that hold, and Stop), and Stop for all of them (`tool_call/cancel` or
-  `terminal/cancel`), off while the turn runs, whose Stop is the composer's. Subagents show on
+  time, Details, and Stop for all of them (`tool_call/cancel` or `terminal/cancel`), off while
+  the turn runs, whose Stop is the composer's. Details (t3code 3f787bcd1's
+  `BackgroundWorkDetailsPanel`, without its output; `design/upstream-features`, topic 7 A)
+  shows once there's more than one, or for one task whose name is cut off (written over
+  several lines, or wider than the line, which a canvas measures as it's laid out, as t3code
+  measures its line); it unfolds the rows under the line, in the conversation, and becomes
+  Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
+  commands), each a spinner, the name, "Shell · Waiting · 1m 12s" under it ("Waiting" for
+  those that hold) and its own Stop (`render_background_task_rows`). The next work after the
+  line goes starts folded. Subagents show on
   their cards instead. Anything listed
   keeps the agent from being stopped as idle.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
@@ -4564,12 +4571,19 @@ Designed in `design/sounds/` and `design/notifications/`.
   sound once, as macOS's Sound settings do. A Volume row heads the section, as macOS's Alert
   volume: a slider (`slider.rs`, which `ui` lacks) from silent to full, applied to both sounds
   on top of the system's volume (`sound_volume`, full by default), and letting go of it saves
-  the level and plays the finished sound at it. Subthreads make no sound and no
+  the level and plays the finished sound at it. Only when a thread needs you, a switch under
+  System notifications (`notify_only_when_needed`, off by default; t3code 13df8580d's
+  switch, which quiets its sounds too; `design/upstream-features`, topic 1 A), keeps finished
+  turns quiet: no finished sound, no soft tap for background work and no Finished
+  notification, while approvals and questions still sound and notify (`sound::play_for_status`,
+  `attention::should_notify`, threads and Workspaces panes alike). While it's on, the Sound
+  when finished row dims and its dropdown is off. Subthreads make no sound and no
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
 - **Notifications** (`Shell::notify_attention`): "Waiting for tool confirmation", "Waiting for
   your input" or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
-  Notifications › System notifications turns them off). macOS only shows them for an app bundle
+  Notifications › System notifications turns them off, or Finished alone with Only when a
+  thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
 - **Agents in Workspaces panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
   herdr's pane notifications): an agent CLI going idle after working plays the finished sound,

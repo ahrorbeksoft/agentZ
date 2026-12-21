@@ -231,6 +231,27 @@ pub(super) fn wrap_section(
     }
 }
 
+/// A row inside `wrap`'s element (dimmed, say), which the search still finds as the row.
+pub(super) fn wrap_row(
+    mut row: AnyElement,
+    wrap: impl FnOnce(AnyElement) -> AnyElement,
+) -> AnyElement {
+    match row.downcast_mut::<SearchHit>() {
+        Some(SearchHit {
+            hit: Hit::Row(matched),
+            element,
+        }) => match element.take() {
+            Some(inner) => SearchHit {
+                hit: Hit::Row(*matched),
+                element: Some(wrap(inner)),
+            }
+            .into_any_element(),
+            None => row,
+        },
+        _ => wrap(row),
+    }
+}
+
 /// Whether the page keeps one of its elements: under a search whose words its title doesn't
 /// all match, only the sections that matched.
 pub(super) fn is_kept(element: &mut AnyElement, cx: &App) -> bool {

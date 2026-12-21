@@ -69,6 +69,7 @@ setting_keys! {
     "play_sound_when_finished" => play_sound_when_finished,
     "play_sound_when_input_needed" => play_sound_when_input_needed,
     "notify_when_unfocused" => notify_when_unfocused,
+    "notify_only_when_needed" => notify_only_when_needed,
     "download_updates" => download_updates,
     "project_grouping" => project_grouping,
     "last_combined_grouping" => last_combined_grouping,

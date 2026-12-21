@@ -1,16 +1,31 @@
 //! What the thread's agent left running ([`crate::background_tasks`]), as t3code shows it
 //! (`ThreadActivityBanners.tsx`, `backgroundWorkNowItem`): one line at the end of the
 //! conversation, "Waiting · ./watch.sh" for work the agent goes on with once it ends, or
-//! "Running · npm run dev" for work it left running, with its time, Details (each task, with
-//! Stop) once there's more than one, and Stop for all of them.
+//! "Running · npm run dev" for work it left running, with its time, Details and Stop for all
+//! of them. Details, once there's more than one or the line is cut off, unfolds a row for
+//! each under the line and becomes Hide, as t3code's `BackgroundWorkDetailsPanel` does
+//! (`design/upstream-features`, topic 7 A).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind};
-use gpui::{AnyElement, Context};
-use ui::{PopoverMenu, Tooltip, prelude::*};
+use gpui::{AnyElement, Context, SharedString, TextRun, canvas};
+use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
 use super::work_groups::format_work_duration;
-use crate::background_tasks::{BackgroundTasksPopover, listed_background_tasks, one_line};
+use crate::background_tasks::{
+    background_tasks_label, listed_background_tasks, one_line, render_background_task_rows,
+};
+
+/// Whether Details has unfolded the rows, and whether the line fits.
+#[derive(Default)]
+pub(super) struct BackgroundWorkDetails {
+    open: bool,
+    /// The line's words didn't fit at its last layout, so Details shows for one task too.
+    line_cut_off: Rc<Cell<bool>>,
+}
 
 /// The line's words, as t3code's `presentPendingBackgroundWork` puts them.
 #[derive(Debug, PartialEq)]
@@ -80,11 +95,19 @@ fn kind_noun(kind: BackgroundTaskKind) -> &'static str {
 }
 
 impl AgentView {
-    /// The line at the end of the conversation while the agent's background work runs.
-    pub(super) fn render_background_work_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The line at the end of the conversation while the agent's background work runs, with
+    /// the rows Details unfolds under it.
+    pub(super) fn render_background_work_line(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
         let tasks = listed_background_tasks(&thread.state.background_tasks);
-        let line = BackgroundWorkLine::new(&tasks)?;
+        let Some(line) = BackgroundWorkLine::new(&tasks) else {
+            // The next work starts folded, as t3code's line does when it comes back.
+            self.background_work_details.open = false;
+            return None;
+        };
         let colors = cx.theme().colors();
         let elapsed = match tasks.as_slice() {
             [only] => Some(format_work_duration(crate::clock::elapsed(only.started_at))),
@@ -98,7 +121,14 @@ impl AgentView {
         let stopping = tasks.iter().all(|task| task.stopping);
         // The turn's own Stop, in the composer, comes first; this one is for what it left.
         let can_stop = !thread.is_working() && !stoppable.is_empty();
-        let shows_details = tasks.len() > 1;
+        let is_open = self.background_work_details.open;
+        let line_cut_off = self.background_work_details.line_cut_off.clone();
+        // One task's rows only repeat the line, unless its name is cut off there.
+        let name_cut_off = match tasks.as_slice() {
+            [only] => one_line(&only.name) != only.name.trim() || line_cut_off.get(),
+            _ => true,
+        };
+        let shows_details = is_open || name_cut_off;
         let icon = if tasks
             .iter()
             .all(|task| task.kind == BackgroundTaskKind::Shell)
@@ -108,10 +138,45 @@ impl AgentView {
             IconName::LoadCircle
         };
 
+        let title = SharedString::from(line.title);
+        let measured_title = title.clone();
+        let view = cx.entity_id();
+        // Only layout knows whether the words fit, as t3code measures its line.
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let style = window.text_style();
+                let font_size = style.font_size.to_pixels(window.rem_size());
+                let shaped = window.text_system().shape_line(
+                    measured_title.clone(),
+                    font_size,
+                    &[TextRun {
+                        len: measured_title.len(),
+                        font: style.font(),
+                        color: style.color,
+                        ..TextRun::default()
+                    }],
+                    None,
+                );
+                let cut_off = shaped.width > bounds.size.width + px(0.5);
+                if line_cut_off.replace(cut_off) != cut_off {
+                    cx.notify(view);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let text = h_flex()
             .min_w_0()
             .gap_1p5()
-            .child(div().min_w_0().truncate().child(line.title))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .truncate()
+                    .child(title)
+                    .child(measure),
+            )
             .when_some(line.description, |this, description| {
                 this.child(
                     div()
@@ -123,24 +188,25 @@ impl AgentView {
                 )
             });
         let details = shows_details.then(|| {
-            let thread = self.thread.clone();
             div()
                 .debug_selector(|| "background-work-details".into())
                 .child(
-                    PopoverMenu::new("background-work-details")
-                        .trigger(
-                            Button::new("background-work-details-button", "Details")
-                                .style(ButtonStyle::Transparent)
-                                .size(ButtonSize::None)
-                                .label_size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .menu(move |_, cx| {
-                            let thread = thread.clone();
-                            Some(cx.new(|cx| BackgroundTasksPopover::new(thread, cx)))
-                        })
-                        .anchor(gpui::Anchor::BottomRight)
-                        .offset(gpui::point(px(0.), px(-4.))),
+                    Button::new(
+                        "background-work-details-button",
+                        if is_open { "Hide" } else { "Details" },
+                    )
+                    .style(ButtonStyle::Transparent)
+                    .size(ButtonSize::None)
+                    .label_size(LabelSize::Small)
+                    .color(if is_open {
+                        Color::Default
+                    } else {
+                        Color::Muted
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.background_work_details.open = !this.background_work_details.open;
+                        cx.notify();
+                    })),
                 )
         });
         let thread = self.thread.clone();
@@ -168,28 +234,44 @@ impl AgentView {
                 }),
             );
 
+        let line = h_flex()
+            .debug_selector(|| "background-work-line".into())
+            .px_1()
+            .gap_1p5()
+            .min_h(px(24.))
+            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+            .child(text)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .ml_1p5()
+                    .gap_2p5()
+                    .children(elapsed)
+                    .children(details)
+                    .child(stop),
+            );
+        let rows = is_open.then(|| {
+            v_flex()
+                .debug_selector(|| "background-work-rows".into())
+                .pb_1p5()
+                .child(
+                    div().pl(px(30.)).py_0p5().child(
+                        Label::new(background_tasks_label(&tasks))
+                            .size(LabelSize::XSmall)
+                            .color(Color::Placeholder),
+                    ),
+                )
+                .children(render_background_task_rows(&self.thread, &tasks, cx))
+        });
         Some(
-            h_flex()
-                .debug_selector(|| "background-work-line".into())
+            v_flex()
                 .mx_5()
                 .mt_1()
                 .mb_2()
-                .px_1()
-                .gap_1p5()
-                .min_h(px(24.))
                 .text_size(rems_from_px(12_f32))
                 .text_color(colors.text_muted)
-                .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-                .child(text)
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .ml_1p5()
-                        .gap_2p5()
-                        .children(elapsed)
-                        .children(details)
-                        .child(stop),
-                )
+                .child(line)
+                .children(rows)
                 .into_any_element(),
         )
     }
