@@ -273,6 +273,7 @@ impl AgentThread {
             },
             MessageKind::ConfigOptionSet {
                 change,
+                model_change,
                 previous,
                 previous_synthetic_yolo,
                 result,
@@ -284,7 +285,17 @@ impl AgentThread {
                     }
                 }
                 Ok(response) => {
+                    // An agent can decline the user's model and keep its own, answering
+                    // with it (t3code's c0caa190c): the turn's divider shows what it kept.
+                    // Not while settings are applied, which don't make the turn's dividers.
+                    let before = self.current_model_choice();
                     self.view.state.config_options = response.config_options;
+                    if model_change
+                        && self.choices_run.is_none()
+                        && before.model != self.view.model_name()
+                    {
+                        self.note_turn_model_change(before);
+                    }
                     self.model_reported();
                     self.mode_option_reported();
                     self.choice_answered();

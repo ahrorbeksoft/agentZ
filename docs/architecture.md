@@ -3426,7 +3426,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   t3code's `modelSwitchSince`; `design/composer-subthreads`, topic 5 A): every turn records
   the model and effort it started on (`TurnTime::started_on`) and the user's changes while it
   ran (`TurnModelChange`, merged at one place and dropped when they come back). Whether the
-  running turn uses a change is still up to the agent. A turn's working row names what it
+  running turn uses a change is still up to the agent. One that declines a model change and
+  answers with the model it kept (t3code's c0caa190c) shows that model, and the change is
+  undone in the turn's record as a refused one is; the thread's settings go to the agent
+  only as a session opens, never with each turn, so a declined model isn't asked for again. A turn's working row names what it
   started on; a finished reply's footer does too, or both sides ("Sonnet 5.5 → Opus 5.5",
   effort included where it changed), and the tooltip says "Started on … · switched to …". A
   mid-turn change draws t3code's small divider in the turn where it was made

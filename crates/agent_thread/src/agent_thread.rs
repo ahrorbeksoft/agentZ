@@ -248,6 +248,8 @@ enum MessageKind {
     ConfigOptionSet {
         /// Which change this answers ([`AgentThread::config_changes`]).
         change: u64,
+        /// Whether it changes the model.
+        model_change: bool,
         previous: Vec<acp::SessionConfigOption>,
         previous_synthetic_yolo: bool,
         result:

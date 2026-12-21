@@ -38,6 +38,10 @@ impl AgentThread {
             return;
         }
         let previous = self.view.state.config_options.clone();
+        let model_change = previous.iter().any(|option| {
+            option.id == config_id
+                && option.category == Some(acp::SessionConfigOptionCategory::Model)
+        });
         let previous_synthetic_yolo = self.synthetic_yolo;
         let mut sent_value = value.clone();
         if self.synthesizes_yolo
@@ -91,6 +95,7 @@ impl AgentThread {
         self.spawn(async move {
             MessageKind::ConfigOptionSet {
                 change,
+                model_change,
                 previous,
                 previous_synthetic_yolo,
                 result: response.await,
