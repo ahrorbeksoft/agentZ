@@ -444,35 +444,23 @@ fn background_color(prepared: PreparedBackground, background: Background, bounds
         case 1u: {
             // -90 degrees to match the CSS gradient angle.
             let radians = (background.gradient_angle_or_pattern_height % 360.0 - 90.0)
-                * M_PI_F / 180.0;
-            var direction = vec2<f32>(cos(radians), sin(radians));
-
-            // Expand the short side to be the same as the long side
-            if (bounds.size.x > bounds.size.y) {
-                direction.y *= bounds.size.y / bounds.size.x;
-            } else {
-                direction.x *= bounds.size.x / bounds.size.y;
-            }
-
-            let extent = select(bounds.size.y, bounds.size.x, abs(direction.x) > abs(direction.y));
-            let direction_length = length(direction);
-            let span = background.colors[1].percentage - background.colors[0].percentage;
-            // The half-extent term is exactly half of `extent`, so the
-            // position-independent part reduces to this.
-            let offset = 0.5 - background.colors[0].percentage;
-
-            // t = dot(position - center, gradient.xy) + gradient.z
-            var gradient = vec3<f32>(0.0);
-            if (direction_length != 0.0 && extent != 0.0) {
-                if (span == 0.0) {
-                    const STEP: f32 = 1e30;
-                    gradient = vec3<f32>(direction / (direction_length * extent) * STEP, offset * STEP);
+                * (M_PI_F / 180.0);
+            // CSS keeps the angle whatever the box's shape, and the gradient line spans the
+            // box's projection onto it. Stops at or before the first one switch colors there.
+            let direction = vec2<f32>(cos(radians), sin(radians));
+            let extent = dot(abs(direction), bounds.size);
+            var t = 0.0;
+            if (extent > 0.0) {
+                let center = bounds.origin + bounds.size * 0.5;
+                let progress = 0.5 + dot(position - center, direction) / extent;
+                let start = background.colors[0].percentage;
+                let end = background.colors[1].percentage;
+                if (end > start) {
+                    t = saturate((progress - start) / (end - start));
                 } else {
-                    gradient = vec3<f32>(direction / (direction_length * extent * span), offset / span);
+                    t = step(start, progress);
                 }
             }
-            let center = bounds.origin + bounds.size * 0.5;
-            let t = saturate(dot(position - center, gradient.xy) + gradient.z);
             color = mix(prepared.color0, prepared.color1, t);
             if (background.color_space == 1u) {
                 color = oklab_to_linear_srgb(color);

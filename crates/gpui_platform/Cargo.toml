@@ -26,6 +26,10 @@ runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
 wayland = ["gpui_linux/wayland"]
 x11 = ["gpui_linux/x11"]
 
+[[test]]
+name = "gradients"
+required-features = ["test-support"]
+
 [[bench]]
 name = "atlas_upload"
 harness = false
@@ -69,6 +73,7 @@ gpui.workspace = true
 [dev-dependencies]
 bench_metrics.workspace = true
 criterion.workspace = true
+image.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_macos.workspace = true
