@@ -5134,7 +5134,10 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
   before the answer), and `GitCommit` (`git add -A`, commit, and with `push` a `git push`, or
   `--set-upstream origin HEAD` for a branch not published yet), in the thread's checkout.
-  `GitCommit`'s "Worktree is clean" check reads the index with `-c diff.relative=false` and
+  `GitCommit` refuses while an unmerged file still has conflict markers,
+  which `git add -A` would mark resolved: lines added to "ours" (`git diff --ours --text`, so
+  `-diff` hides none) with a `<` and a `>` run of the file's `conflict-marker-size` (t3code).
+  Its "Worktree is clean" check reads the index with `-c diff.relative=false` and
   `--ignore-submodules=none`, so a staged submodule update or a change outside a subfolder
   commits whatever the user's diff config hides.
 

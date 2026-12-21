@@ -9,6 +9,8 @@ use crate::git::{base_ref, checked_out_branch, git, is_repository, ref_exists, u
 
 /// A push must fail rather than wait for a password nobody can type.
 const NO_PROMPT: [(&str, &str); 1] = [("GIT_TERMINAL_PROMPT", "0")];
+/// Paths given to one git command at a time, well within the system's argument limit.
+const PATHS_PER_COMMAND: usize = 200;
 
 /// [`agentz_protocol::Response::Branches`].
 #[derive(Debug, PartialEq)]
@@ -92,6 +94,7 @@ pub(crate) async fn commit(cwd: &Path, message: &str, push: bool) -> Result<Comm
     ensure_repository(cwd).await?;
     let message = message.trim();
     anyhow::ensure!(!message.is_empty(), "Write a commit message.");
+    refuse_conflict_markers(cwd).await?;
     git(cwd, &["add", "-A"], &[]).await?;
     // git commits the whole index: a submodule's update and paths outside `cwd` too, whatever
     // the user's `diff.ignoreSubmodules`, `submodule.*.ignore` or `diff.relative` hide.
@@ -123,6 +126,125 @@ pub(crate) async fn commit(cwd: &Path, message: &str, push: bool) -> Result<Comm
         })?;
     }
     Ok(Committed { sha, pushed: push })
+}
+
+/// `git add -A` marks an unmerged file resolved, conflict markers and all, so a commit refuses
+/// while one still has them (t3code's guard).
+async fn refuse_conflict_markers(cwd: &Path) -> Result<()> {
+    let unmerged = git(
+        cwd,
+        &[
+            "-c",
+            "diff.relative=false",
+            "diff",
+            "--name-only",
+            "--diff-filter=U",
+            "-z",
+        ],
+        &[],
+    )
+    .await?;
+    let unmerged: Vec<&str> = unmerged
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .collect();
+    if unmerged.is_empty() {
+        return Ok(());
+    }
+    // check-attr reads paths from its own folder; unmerged paths start at the top.
+    let top = git(cwd, &["rev-parse", "--show-toplevel"], &[]).await?;
+    let top = Path::new(top.trim_end_matches('\n'));
+    let mut conflicted = Vec::new();
+    for files in unmerged.chunks(PATHS_PER_COMMAND) {
+        let mut args = vec!["check-attr", "-z", "conflict-marker-size", "--"];
+        args.extend(files);
+        let attributes = git(top, &args, &[]).await?;
+        // Each answer is path, attribute and value, each ended by a NUL.
+        let sizes: Vec<&str> = attributes.split('\0').skip(2).step_by(3).collect();
+        for (index, file) in files.iter().enumerate() {
+            // Git merges text under `-diff`, which `diff --check` skips as binary, so read the
+            // lines added to "ours" as text, after working-tree-encoding and clean filters.
+            // Marker lines "ours" already had are content.
+            let pathspec = format!(":(top,literal){file}");
+            let added = git(
+                cwd,
+                &[
+                    "-c",
+                    "diff.relative=false",
+                    "diff",
+                    "--ours",
+                    "--text",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--submodule=short",
+                    "--unified=0",
+                    "--output-indicator-new=~",
+                    "--",
+                    &pathspec,
+                ],
+                &[],
+            )
+            .await
+            .with_context(|| format!("Couldn't check {file} for conflict markers"))?;
+            let size = conflict_marker_size(sizes.get(index).copied());
+            if adds_conflict_markers(&added, size) {
+                conflicted.push(*file);
+            }
+        }
+    }
+    anyhow::ensure!(
+        conflicted.is_empty(),
+        "Can't commit with unresolved merge conflicts in {}. Resolve them, then commit.",
+        conflicted.join(", ")
+    );
+    Ok(())
+}
+
+/// The `conflict-marker-size` attribute as git reads it: `atoi`'s number, and 7 unless that's
+/// positive.
+fn conflict_marker_size(attribute: Option<&str>) -> usize {
+    let attribute = attribute.unwrap_or_default();
+    let sign = usize::from(attribute.starts_with(['+', '-']));
+    let digits = attribute[sign..]
+        .find(|character: char| !character.is_ascii_digit())
+        .map_or(attribute.len(), |end| end + sign);
+    // A long cut to an int, as git does.
+    match attribute[..digits].parse::<i64>() {
+        Ok(size) if size as i32 > 0 => size as i32 as usize,
+        _ => 7,
+    }
+}
+
+/// Whether the added lines (`~` with `--output-indicator-new=~`) open and close a conflict:
+/// a run of `size` `<` and one of `>`, each ended by whitespace. A lone `=======` is valid
+/// content, such as a heading's underline.
+fn adds_conflict_markers(diff: &str, size: usize) -> bool {
+    let (mut opens, mut closes) = (false, false);
+    // Lines end at LF alone: a CR is content, and git takes one after the run as the
+    // whitespace that ends it.
+    for line in diff.split_inclusive('\n') {
+        let Some(line) = line.strip_prefix('~') else {
+            continue;
+        };
+        let Some(marker) = line
+            .chars()
+            .next()
+            .filter(|first| matches!(first, '<' | '>'))
+        else {
+            continue;
+        };
+        let run = line.len() - line.trim_start_matches(marker).len();
+        let ended = line[run..].starts_with([' ', '\t', '\r', '\n']);
+        if ended && run == size {
+            if marker == '<' {
+                opens = true;
+            } else {
+                closes = true;
+            }
+        }
+    }
+    opens && closes
 }
 
 /// t3code's `pushCurrentBranch`: to the upstream, or to `origin` under the branch's name,
@@ -299,6 +421,65 @@ mod tests {
             committed.sha
         );
         assert_eq!(upstream(&checkout).await.as_deref(), Some("origin/feature"));
+    }
+
+    /// `git add -A` would mark a conflicted file resolved; the commit refuses instead, also
+    /// for a file `-diff` hides from `git diff --check`, and goes through once it's resolved.
+    #[tokio::test]
+    async fn a_commit_refuses_unresolved_conflict_markers() {
+        let (_root, checkout) = cloned_repository().await;
+        std::fs::write(checkout.join(".git/info/attributes"), "file.txt -diff\n")
+            .expect("attributes");
+        run(&checkout, &["checkout", "--quiet", "-b", "other"]).await;
+        std::fs::write(checkout.join("file.txt"), "one\nother\n").expect("a change");
+        run(&checkout, &["commit", "--quiet", "-am", "other"]).await;
+        run(&checkout, &["checkout", "--quiet", "main"]).await;
+        std::fs::write(checkout.join("file.txt"), "one\nmain\n").expect("a change");
+        run(&checkout, &["commit", "--quiet", "-am", "main"]).await;
+        let merged = git(&checkout, &["merge", "--quiet", "other"], &[]).await;
+        assert!(merged.is_err(), "the merge conflicts");
+        let head = run(&checkout, &["rev-parse", "HEAD"]).await;
+
+        let error = commit(&checkout, "Merge", false)
+            .await
+            .expect_err("conflict markers remain");
+        assert_eq!(
+            error.to_string(),
+            "Can't commit with unresolved merge conflicts in file.txt. Resolve them, then commit."
+        );
+        assert_eq!(run(&checkout, &["rev-parse", "HEAD"]).await, head);
+        assert!(
+            !run(&checkout, &["diff", "--name-only", "--diff-filter=U"])
+                .await
+                .is_empty(),
+            "the file is still unmerged"
+        );
+
+        // A heading's underline is no conflict.
+        std::fs::write(checkout.join("file.txt"), "Title\n=======\nmain\n").expect("resolved");
+        commit(&checkout, "Merge", false)
+            .await
+            .expect("a resolved merge commits");
+        assert!(run(&checkout, &["status", "--porcelain"]).await.is_empty());
+    }
+
+    #[test]
+    fn conflict_markers_are_read_as_git_writes_them() {
+        let markers = "~<<<<<<< HEAD\n~main\n~=======\n~other\n~>>>>>>> other\n";
+        assert!(adds_conflict_markers(markers, 7));
+        assert!(!adds_conflict_markers(markers, 10));
+        // A bare CR ends the run too, label and all.
+        assert!(adds_conflict_markers("~<<<<<<<\n~x\n~>>>>>>>\rlabel\n", 7));
+        // Lines "ours" had already aren't added, and a longer run isn't a marker.
+        assert!(!adds_conflict_markers("-<<<<<<<\n~>>>>>>>\n", 7));
+        assert!(!adds_conflict_markers("~<<<<<<<<\n~>>>>>>>\n", 7));
+        assert!(!adds_conflict_markers("~<<<<<<<x\n~>>>>>>>\n", 7));
+        assert_eq!(conflict_marker_size(Some("unspecified")), 7);
+        assert_eq!(conflict_marker_size(Some("10")), 10);
+        assert_eq!(conflict_marker_size(Some("+12x")), 12);
+        assert_eq!(conflict_marker_size(Some("-3")), 7);
+        assert_eq!(conflict_marker_size(Some("4294967296")), 7);
+        assert_eq!(conflict_marker_size(None), 7);
     }
 
     /// A staged submodule update commits, though the user's config hides it from a plain
