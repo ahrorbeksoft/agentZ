@@ -4816,8 +4816,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   edited message, a lost conversation, a fork), when they change (the setting), or after the
   prompt that brought them failed; what each session has is kept with the transcript and a
   handed-over agent (`DeliveredInstructions`), so a session loaded after a restart isn't told
-  again. A prompt starting with `/` goes as typed, since an agent runs a slash command only at
-  the start, and the next prompt brings them. Only the agent sees them: the conversation,
+  again. A prompt starting with a slash command (`/` and a name without a second slash, then
+  a space or the end: t3code's `SLASH_COMMAND_PATTERN`) goes as typed, since an agent runs a
+  slash command only at the start, and the next prompt brings them; one starting with an
+  absolute path (`/Users/me/foo.rs fix this`) isn't a command and brings them. Only the agent sees them: the conversation,
   titles, message history and handoffs are built from the message as typed, and what an
   agent replays of them is dropped (`without_instructions`). In the user's words, a
   "subthread", a delegation, a hand-off to a child, or work in the background or for a long
