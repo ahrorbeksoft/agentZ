@@ -10,8 +10,8 @@
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    Overflow, Pixels, Point, ScrollDelta, ScrollEvent, ScrollReach, Size, Style, StyleRefinement,
-    Styled, Window, point, px, size,
+    Overflow, Pixels, Point, ScrollEvent, ScrollReach, Size, Style, StyleRefinement, Styled,
+    Window, point, px, size,
 };
 use refineable::Refineable as _;
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
@@ -940,35 +940,36 @@ impl StateInner {
         })
     }
 
+    /// Scrolls by one event's `delta` from `scroll_top`, the position the previous event left
+    /// (clamped), and moves `scroll_top` there, so every event between two paints counts.
     fn scroll(
         &mut self,
-        scroll_top: &ListOffset,
+        scroll_top: &mut ListOffset,
         height: Pixels,
-        delta: Point<Pixels>,
+        delta: Pixels,
         current_view: EntityId,
         window: &mut Window,
         cx: &mut App,
     ) {
         // Drop scroll events after a reset, since we can't calculate
         // the new logical scroll top without the item heights
-        if self.reset || delta.y == px(0.) {
+        if self.reset || delta == px(0.) {
             return;
         }
 
         let padding = self.last_padding.unwrap_or_default();
         let scroll_max =
             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
+        let new_scroll_top = (self.scroll_top(scroll_top) - delta).clamp(px(0.), scroll_max);
+        *scroll_top = self.list_offset_at_y(new_scroll_top);
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None);
         } else {
-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
+            self.set_scroll_anchor(Some(*scroll_top));
         }
 
-        if delta.y > px(0.) {
+        if delta > px(0.) {
             self.follow_state.stop_following();
         }
 
@@ -1719,9 +1720,11 @@ impl Element for List {
         // div-based scroll containers.
         let list_state = self.state.clone();
         let height = bounds.size.height;
-        let scroll_top = prepaint.layout.scroll_top;
+        // Each scroll moves on from where the one before it left the list, as `Div` does, so
+        // every scroll between two paints counts, one that reverses or moves nothing (a
+        // release before momentum) included.
+        let mut scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
-        let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if !hitbox_id.should_handle_scroll(window) {
                 return;
@@ -1740,12 +1743,10 @@ impl Element for List {
             }
             // Only the area the gesture went to scrolls (see `Window::takes_scroll`).
             if window.takes_scroll(&list_state.0) {
-                accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
-                let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
-                    &scroll_top,
+                    &mut scroll_top,
                     height,
-                    pixel_delta,
+                    event.delta.pixel_delta(px(20.)).y,
                     current_view,
                     window,
                     cx,
@@ -2118,6 +2119,59 @@ mod test {
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 0);
         assert_eq!(offset.offset_in_item, px(0.));
+    }
+
+    #[gpui::test]
+    fn test_list_applies_scroll_events_in_order_between_paints(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(10, crate::ListAlignment::Top, px(200.));
+        let pixels = |dy| ScrollDelta::Pixels(point(px(0.), px(dy)));
+
+        for frame in [
+            [
+                (pixels(-30.), 30.),
+                (pixels(-20.), 50.),
+                (pixels(0.), 50.),
+                (pixels(-10.), 60.),
+            ],
+            [
+                (pixels(-10.), 70.),
+                (ScrollDelta::Lines(point(0., -1.)), 90.),
+                (pixels(10.), 80.),
+                (pixels(20.), 60.),
+            ],
+        ] {
+            draw_list(&state, 100., |_| div().h(px(20.)).into_any(), cx);
+            for (delta, expected_top) in frame {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(1.), px(1.)),
+                    delta,
+                    ..Default::default()
+                });
+                assert_eq!(-state.scroll_px_offset_for_scrollbar().y, px(expected_top));
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn test_reversing_at_bottom_before_paint_stops_following(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(10, crate::ListAlignment::Bottom, px(200.));
+        state.set_follow_mode(FollowMode::Tail);
+        draw_list(&state, 100., |_| div().h(px(20.)).into_any(), cx);
+        assert!(state.is_following_tail());
+
+        for dy in [-30., 10.] {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(1.), px(1.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+        }
+        assert!(!state.is_following_tail());
+        let offset = state.logical_scroll_top();
+        assert_eq!(offset.item_ix, 4);
+        assert_eq!(offset.offset_in_item, px(10.));
     }
 
     #[gpui::test]
