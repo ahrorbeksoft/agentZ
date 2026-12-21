@@ -1,7 +1,7 @@
 //! The thread inspector's git actions, after t3code's branch selector and Commit menu: listing
 //! and switching branches, and committing and pushing, in a thread's checkout.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 
@@ -86,6 +86,55 @@ pub(crate) async fn switch_branch(cwd: &Path, branch: &str, create: bool) -> Res
         git(cwd, &["checkout", branch, "--"], &[]).await?;
     }
     Ok(())
+}
+
+/// Refuses while one of `working`, the other threads' titles and folders, works in `cwd`'s
+/// checkout: a switch would swap the files under its turn (t3code's `assertCheckoutIdle`).
+/// Folders are compared by their checkout's top folder, resolved, so a thread in a subfolder
+/// or through a link counts, and one in a nested repository or another worktree doesn't.
+pub(crate) async fn refuse_switch_while_working(
+    cwd: &Path,
+    working: Vec<(String, PathBuf)>,
+) -> Result<()> {
+    let Some(checkout) = checkout_top(cwd).await else {
+        return Ok(());
+    };
+    let mut titles = Vec::new();
+    for (title, folder) in working {
+        if checkout_top(&folder).await.as_ref() == Some(&checkout) && !titles.contains(&title) {
+            titles.push(title);
+        }
+    }
+    if titles.is_empty() {
+        return Ok(());
+    }
+    let quoted: Vec<String> = titles.iter().map(|title| format!("\"{title}\"")).collect();
+    let names = match quoted.as_slice() {
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
+        [] => String::new(),
+    };
+    let (verb, pronoun) = if quoted.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    anyhow::bail!(
+        "{names} {verb} still working in this checkout. Wait for {pronoun} to finish, or use a \
+         worktree for a separate branch."
+    )
+}
+
+/// The top folder of the checkout `folder` is in, resolved.
+async fn checkout_top(folder: &Path) -> Option<PathBuf> {
+    let top = git(folder, &["rev-parse", "--show-toplevel"], &[])
+        .await
+        .ok()?;
+    let top = tokio::fs::canonicalize(top.trim_end_matches('\n'))
+        .await
+        .ok()?;
+    Some(dunce::simplified(&top).to_path_buf())
 }
 
 /// Stages everything, untracked files included, commits it, and with `push` pushes the

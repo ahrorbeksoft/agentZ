@@ -270,3 +270,85 @@ async fn turns_are_checkpointed_for_diffs() {
     .await
     .expect("the checkpoints are removed");
 }
+
+/// A branch switch refuses while another thread works in the same checkout, in its folder or
+/// in a subfolder reached through a link, since it would swap the files under that turn. The
+/// thread switched itself doesn't count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_switch_refuses_while_another_thread_works_in_the_checkout() {
+    if child_process::output(tokio::process::Command::new("git").arg("--version"))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let repository = server.project_dir.path();
+    git(repository, &["init", "-q", "-b", "main"]).await;
+    git(repository, &["config", "user.name", "Test"]).await;
+    git(repository, &["config", "user.email", "test@example.com"]).await;
+    git(repository, &["config", "commit.gpgsign", "false"]).await;
+    std::fs::create_dir(repository.join("app")).expect("a subfolder");
+    std::fs::write(repository.join("app/main.rs"), "fn main() {}\n").expect("a file");
+    git(repository, &["add", "."]).await;
+    git(repository, &["commit", "-q", "-m", "first"]).await;
+    git(repository, &["branch", "other"]).await;
+    let links = tempfile::tempdir().expect("temp dir");
+    let link = links.path().join("app");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(repository.join("app"), &link).expect("a link");
+    #[cfg(not(unix))]
+    let link = repository.join("app");
+
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(repository).await;
+    let switched = client.create_thread_in(project_id).await;
+    let working = client.create_thread_in(project_id).await;
+    let linked_project = client.add_project(&link).await;
+    let linked = client.create_thread_in(linked_project).await;
+    let switch = || Request::SwitchBranch {
+        thread_id: switched,
+        branch: "other".into(),
+        create: false,
+    };
+    let refusal = |client: &TestClient, thread_id| {
+        let title = client
+            .project_thread(thread_id)
+            .map(|thread| thread.title.clone())
+            .unwrap_or_default();
+        format!(
+            "\"{title}\" is still working in this checkout. Wait for it to finish, or use a \
+             worktree for a separate branch."
+        )
+    };
+
+    for thread_id in [working, linked] {
+        client.wait_until_ready(thread_id).await;
+        client.start_waiting_turn(thread_id).await;
+        let error = client
+            .request(switch())
+            .await
+            .expect_err("another thread works in the checkout");
+        assert_eq!(error.message, refusal(&client, thread_id));
+        assert_eq!(
+            git(repository, &["branch", "--show-current"]).await.trim(),
+            "main"
+        );
+        client.answer_permission(thread_id).await;
+        let connection = ConnectionId::Thread(thread_id);
+        client
+            .wait_until(|client| !client.thread(connection).is_working())
+            .await;
+    }
+
+    client.wait_until_ready(switched).await;
+    client.start_waiting_turn(switched).await;
+    client.ok(switch()).await;
+    assert_eq!(
+        git(repository, &["branch", "--show-current"]).await.trim(),
+        "other"
+    );
+}
