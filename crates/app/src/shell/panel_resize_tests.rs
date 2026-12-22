@@ -1,0 +1,92 @@
+//! Tests of panels resized where room is short (`design/panels`, topics 3 to 5): an edge moves
+//! only its own panel.
+
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use projects::ThreadId;
+
+use super::panel_tests::{drag, open, open_shell, width};
+use super::*;
+use crate::ToggleDiff;
+use crate::app_settings::PanelWidths;
+use crate::panel_layouts::ThreadPanel;
+use crate::tabbed_panel::PanelTab;
+
+fn resize(width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(width), px(800.)));
+    cx.run_until_parked();
+}
+
+fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"))
+}
+
+fn key(thread: u64) -> ThreadKey {
+    ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(thread),
+    }
+}
+
+fn open_tab(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(thread)), window, cx)
+    });
+    cx.run_until_parked();
+}
+
+/// With Changes narrowed for want of room, the thread panel narrows by as far as its edge is
+/// dragged, though Changes takes the room and moves it; dragged back, it's as it was.
+#[gpui::test]
+fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    resize(1600., cx);
+    assert_eq!(width("thread-inspector", cx), Some(px(280.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(470.)));
+
+    // On the panel's very edge, so its width follows to the pixel.
+    let edge = point(
+        bounds("thread-inspector", cx).left(),
+        bounds("thread-panel-resize-edge", cx).center().y,
+    );
+    let none = Modifiers::none();
+    cx.simulate_mouse_down(edge, MouseButton::Left, none);
+    for by in [4., 10., 16., 20., 20., 20.] {
+        cx.simulate_mouse_move(edge + point(px(by), px(0.)), MouseButton::Left, none);
+    }
+    cx.run_until_parked();
+    assert_eq!(width("thread-inspector", cx), Some(px(260.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(490.)));
+
+    for by in [10., 0., 0.] {
+        cx.simulate_mouse_move(edge + point(px(by), px(0.)), MouseButton::Left, none);
+    }
+    cx.simulate_mouse_up(edge, MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(width("thread-inspector", cx), Some(px(280.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(470.)));
+}
+
+/// A thread in a tab beside the one whose panel is dragged doesn't take the drag as its own,
+/// which would keep a width for it, or, with one width for every thread, undo the drag.
+#[gpui::test]
+fn dragging_a_thread_panel_leaves_the_thread_in_a_tab_alone(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    open_tab(&shell, 6, cx);
+    drag("thread-panel-resize-edge", -60., cx);
+    assert_eq!(width("thread-inspector", cx), Some(px(340.)));
+    let other = cx.update(|_, cx| PanelLayouts::width(key(6), ThreadPanel::Agent, cx));
+    assert_eq!(other, None);
+
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.panel_widths = PanelWidths::Shared, cx)
+        })
+    });
+    cx.run_until_parked();
+    drag("thread-panel-resize-edge", -60., cx);
+    assert_eq!(width("thread-inspector", cx), Some(px(340.)));
+}

@@ -73,6 +73,8 @@ mod modals;
 mod model_menu_tests;
 #[cfg(test)]
 mod narrow_tests;
+#[cfg(test)]
+mod panel_resize_tests;
 mod navigation;
 mod panel_sizes;
 #[cfg(test)]
