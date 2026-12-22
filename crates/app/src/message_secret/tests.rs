@@ -156,6 +156,30 @@ fn a_name_is_the_users_and_must_be_free(cx: &mut TestAppContext) {
     assert_eq!(*opened.saved.borrow(), vec!["other-value".to_string()]);
 }
 
+/// Spaces around a pasted name aren't part of it (t3code's 474b1d775), and a name of only
+/// spaces is none.
+#[gpui::test]
+fn spaces_around_a_name_are_dropped(cx: &mut TestAppContext) {
+    let mut opened = open(&["GITHUB_TOKEN"], Ok(PathBuf::from(FILE)), cx);
+    set(|dialog| dialog.value.clone(), &mut opened, "hunter2");
+    set(|dialog| dialog.name.clone(), &mut opened, "  ");
+    assert!(opened.cx.debug_bounds("add-secret-name-problem").is_none());
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.saved.borrow().is_empty());
+
+    set(|dialog| dialog.name.clone(), &mut opened, " GITHUB_TOKEN ");
+    assert!(opened.cx.debug_bounds("add-secret-name-problem").is_some());
+    set(|dialog| dialog.name.clone(), &mut opened, " DEPLOY_TOKEN ");
+    assert!(opened.cx.debug_bounds("add-secret-name-problem").is_none());
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        *opened.added.borrow(),
+        vec![("DEPLOY_TOKEN".to_string(), PathBuf::from(FILE))]
+    );
+}
+
 /// A save that fails says the server's known words and keeps the dialog, its value gone.
 #[gpui::test]
 fn a_failed_save_says_so(cx: &mut TestAppContext) {

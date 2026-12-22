@@ -127,7 +127,7 @@ impl AddSecretDialog {
     }
 
     fn name_problem(&self, cx: &App) -> Option<NameProblem> {
-        let name = self.name.read(cx).text();
+        let name = self.name.read(cx).text().trim();
         if name.is_empty() {
             return None;
         }
@@ -137,7 +137,7 @@ impl AddSecretDialog {
     fn can_add(&self, cx: &App) -> bool {
         !self.saving
             && !self.value.read(cx).text().trim().is_empty()
-            && !self.name.read(cx).text().is_empty()
+            && !self.name.read(cx).text().trim().is_empty()
             && self.name_problem(cx).is_none()
     }
 
@@ -150,7 +150,7 @@ impl AddSecretDialog {
         // A pasted `NAME=value` line saves only the key.
         let value = detect_key(&typed).map_or(typed.trim(), |key| key.value);
         let value = SecretValue::new(value.to_string());
-        let name = self.name.read(cx).text().to_string();
+        let name = self.name.read(cx).text().trim().to_string();
         // A new field in place of the typed one, whose undo would bring the value back.
         let was_focused = self.value.focus_handle(cx).is_focused(window);
         self.value = Self::new_value_input(cx);
