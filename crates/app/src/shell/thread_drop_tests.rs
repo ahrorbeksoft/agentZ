@@ -215,6 +215,47 @@ fn a_thread_let_go_over_the_conversation_is_not_archived(cx: &mut TestAppContext
     assert!(cx.debug_bounds("side-drop").is_none());
 }
 
+/// Escape puts a held thread back, in the list and over a place that takes it, and the button
+/// still down neither picks it up again nor drops it.
+#[gpui::test]
+fn escape_cancels_a_held_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let card = cx.debug_bounds("thread-card-6").expect("6's card");
+    let start = center("thread-card-6", cx);
+    hold_card("thread-card-6", start, cx);
+    let archived = center("archived-shelf-toggle", cx);
+    let composer = center("composer", cx);
+    cx.simulate_keystrokes("escape");
+    let_go(start, cx);
+    for at in [archived, composer] {
+        hold_card("thread-card-6", at, cx);
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| cx.has_active_drag()));
+        cx.simulate_mouse_move(
+            at + point(px(12.), px(0.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        assert!(!cx.update(|_, cx| cx.has_active_drag()));
+        let_go(at, cx);
+        assert_eq!(cx.debug_bounds("thread-card-6"), Some(card));
+    }
+    assert_eq!(moves(cx), []);
+    assert!(
+        !prompt(&shell, 5, cx)
+            .iter()
+            .any(|part| matches!(part, PromptPart::Thread(_)))
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active_thread),
+        Some(key(5)),
+        "letting go isn't a click"
+    );
+}
+
 /// A panel filling the thread's area starts at the sidebar's edge, within the slack: there the
 /// panel alone has the thread.
 #[gpui::test]

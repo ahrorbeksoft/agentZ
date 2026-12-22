@@ -188,6 +188,27 @@ fn a_tab_dragged_to_an_edge_makes_a_group_there(cx: &mut TestAppContext) {
     );
 }
 
+/// Escape leaves a dragged tab where it was.
+#[gpui::test]
+fn escape_cancels_a_dragged_tab(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
+    let group = cx.debug_bounds("panel-group-1").expect("the group");
+    let tab = cx.debug_bounds("panel-tab-changes").expect("Changes");
+    let bottom = point(group.center().x, group.bottom() - px(20.));
+    drag_to(tab.center(), bottom, false, cx);
+    assert!(cx.debug_bounds("panel-tab-target").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-tab-target").is_none());
+    cx.simulate_mouse_up(bottom, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-group-2").is_none());
+    assert_eq!(cx.debug_bounds("panel-tab-changes"), Some(tab));
+}
+
 /// A thread's card held at the window's right, with the panel closed, opens there as a tab
 /// when let go, and isn't moved in the sidebar.
 #[gpui::test]

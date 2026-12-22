@@ -6,6 +6,7 @@
 use agentz_protocol::agents::AgentId;
 use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
 use ui::prelude::*;
+use util::ResultExt as _;
 
 use super::attention::notification_tag;
 use super::{MainView, OpenThread, OverlayKind, Shell, ThreadView};
@@ -611,12 +612,20 @@ impl Shell {
         });
     }
 
-    /// Escape clears the cards' selection first, wherever the keys are, so it doesn't also
-    /// stop a turn or close a panel. A menu open over the selection closes first.
-    pub(super) fn clear_card_selection_on_escape(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Subscription {
+    /// Puts back what's held: a thread slides to where it was in the list, or its label fades
+    /// out of it, and tabs, panes and workspaces are where they were at once.
+    fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.cancel_drag(cx));
+        self.panel_tab_drag = None;
+        cx.stop_active_drag(window);
+        cx.notify();
+    }
+
+    /// Escape first cancels a drag, as Zed's workspace does, then clears the cards' selection,
+    /// wherever the keys are, so it doesn't also stop a turn or close a panel. A menu open over
+    /// the selection closes first.
+    pub(super) fn take_escape_first(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         let shell = cx.entity().downgrade();
         let window_id = window.window_handle().window_id();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -624,10 +633,20 @@ impl Shell {
             if window.window_handle().window_id() != window_id
                 || keystroke.key != "escape"
                 || keystroke.modifiers.number_of_modifiers() > 0
-                || window
-                    .context_stack()
-                    .iter()
-                    .any(|context| context.contains("menu"))
+            {
+                return;
+            }
+            if cx.has_active_drag() {
+                shell
+                    .update(cx, |shell, cx| shell.cancel_drag(window, cx))
+                    .log_err();
+                cx.stop_propagation();
+                return;
+            }
+            if window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains("menu"))
             {
                 return;
             }

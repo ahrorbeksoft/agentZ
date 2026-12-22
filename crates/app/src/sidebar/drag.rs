@@ -758,6 +758,13 @@ impl Sidebar {
         })
     }
 
+    /// Escape while a thread is held: nothing happens to it.
+    pub(crate) fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        if self.end_drag(cx).is_some() {
+            cx.notify();
+        }
+    }
+
     /// Letting go pins, unpins, archives or unarchives the thread, and leaves it where it was
     /// let go: one new order key between its neighbors', as t3code's `planSidebarThreadDrop`
     /// does. Out of the sidebar its label fades there, and the shell does what the place under

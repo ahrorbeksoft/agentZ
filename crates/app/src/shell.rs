@@ -557,7 +557,7 @@ impl Shell {
                 .log_err();
             cx.activate(true);
         });
-        subscriptions.push(Self::clear_card_selection_on_escape(window, cx));
+        subscriptions.push(Self::take_escape_first(window, cx));
         let update_button = cx.new(crate::updates::UpdateButton::new);
         subscriptions.extend(Self::follow_updates(&update_button, window, cx));
         // Machines give it to each server as it connects, and the observers above as it
