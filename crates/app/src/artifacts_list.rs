@@ -150,7 +150,7 @@ impl ArtifactsList {
         let machines = Machines::global(cx);
         let placeholder = match machines.read(cx).scope(cx) {
             Scope::Group(key) => match machines.read(cx).group(&key, cx) {
-                Some(group) => format!("Search {}’s artifacts…", group.name()),
+                Some(group) => format!("Search {}'s artifacts…", group.name()),
                 None => "Search artifacts…".to_string(),
             },
             Scope::All | Scope::Chats => "Search artifacts…".to_string(),

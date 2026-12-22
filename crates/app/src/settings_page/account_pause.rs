@@ -37,8 +37,8 @@ impl SettingsPage {
                     .child(Label::new("Enabled").size(LabelSize::Small))
                     .child(
                         Label::new(
-                            "Off: its login and settings are kept, its usage isn’t read, and new \
-                             threads don’t use it.",
+                            "Off: its login and settings are kept, its usage isn't read, and new \
+                             threads don't use it.",
                         )
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
@@ -103,7 +103,7 @@ pub(super) fn render_paused_limits(selector: &str) -> AnyElement {
         .pr_4()
         .pb(px(14.))
         .child(
-            Label::new("Its usage isn’t read while it’s paused.")
+            Label::new("Its usage isn't read while it's paused.")
                 .size(LabelSize::Small)
                 .color(Color::Placeholder),
         )

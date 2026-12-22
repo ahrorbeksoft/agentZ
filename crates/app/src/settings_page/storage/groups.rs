@@ -392,7 +392,7 @@ impl SettingsPage {
                 "storage-registry-cache",
                 IconName::AcpRegistry,
                 "Registry cache",
-                "The ACP Registry’s list and icons, fetched again when needed",
+                "The ACP Registry's list and icons, fetched again when needed",
             ),
             StorageCache::ServerLog => (
                 "storage-server-log",
@@ -414,13 +414,13 @@ impl SettingsPage {
                     StorageCache::RegistryCache => ConfirmRequest::clear_storage(
                         "Clear the registry cache?",
                         format!(
-                            "It takes {size}: the ACP Registry’s list and icons, fetched again \
+                            "It takes {size}: the ACP Registry's list and icons, fetched again \
                              at once."
                         ),
                         |_, _| {},
                     ),
                     _ => ConfirmRequest::clear_storage(
-                        "Clear the server’s log?",
+                        "Clear the server's log?",
                         format!("It takes {size}. What the server logged so far is gone."),
                         |_, _| {},
                     ),
@@ -486,7 +486,7 @@ impl SettingsPage {
             };
             let what = match cache {
                 StorageCache::Node => "Couldn't delete Node.js",
-                StorageCache::ServerLog => "Couldn't clear the server’s log",
+                StorageCache::ServerLog => "Couldn't clear the server's log",
                 StorageCache::RegistryCache => "Couldn't clear the registry cache",
             };
             this.update(cx, |this, cx| {
@@ -523,17 +523,17 @@ impl SettingsPage {
             .unwrap_or_default();
         let size = format_size(bytes);
         let message = if thread.is_chat() {
-            format!("It takes {size}: its conversation, images and folder. This can’t be undone.")
+            format!("It takes {size}: its conversation, images and folder. This can't be undone.")
         } else if let Some(kind) = store.read(cx).workspace_removed_on_delete(thread_id, cx) {
             format!(
                 "It takes {size}: its conversation, images and subthreads. Its {} goes too, \
-                 unless it has changes or another thread uses it. This can’t be undone.",
+                 unless it has changes or another thread uses it. This can't be undone.",
                 kind.label().to_lowercase()
             )
         } else {
             format!(
                 "It takes {size}: its conversation, images and subthreads. Its worktree or \
-                 pasture stays. This can’t be undone."
+                 pasture stays. This can't be undone."
             )
         };
         let request = ConfirmRequest::delete_storage(
@@ -559,14 +559,14 @@ impl SettingsPage {
                 format!("Delete the {name} worktree?"),
                 format!(
                     "It takes {size}. Its folder is deleted from disk, and its branch stays. \
-                     This can’t be undone."
+                     This can't be undone."
                 ),
             ),
             WorkspaceKind::Pasture => (
                 format!("Delete the {name} pasture?"),
                 format!(
                     "It takes {size}. Its folder, a copy of the project, is deleted from disk. \
-                     This can’t be undone."
+                     This can't be undone."
                 ),
             ),
         };

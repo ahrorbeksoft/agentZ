@@ -127,7 +127,7 @@ impl SettingsPage {
                     .child(
                         Label::new(
                             "No machines yet. Sync an account to one, or pick this one as an \
-                             account’s Network exit.",
+                             account's Network exit.",
                         )
                         .size(LabelSize::Small)
                         .color(Color::Muted),

@@ -164,7 +164,7 @@ pub struct NetworkExit {
 
 /// What a turn fails with, and the card says, while the exit can't be reached (topic 11 A).
 pub fn unreachable_message(machine_name: &str) -> String {
-    format!("{machine_name}’s exit isn’t reachable")
+    format!("{machine_name}'s exit isn't reachable")
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ impl SettingsPage {
         let label = self.machines.read(cx).label(self.agents_machine, cx);
         let can_listen = settings.this_network || settings.tailscale;
         let description = format!(
-            "Let my other machines’ agents reach Claude, Codex, Devin and Antigravity through \
+            "Let my other machines' agents reach Claude, Codex, Devin and Antigravity through \
              {label}."
         );
         let line = if !can_listen {

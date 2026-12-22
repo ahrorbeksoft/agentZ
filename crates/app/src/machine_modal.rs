@@ -220,7 +220,7 @@ impl MachineModal {
                         .child(Label::new("Keep running at boot").size(LabelSize::Small))
                         .child(
                             Label::new(format!(
-                                "Starts {name}’s server at boot and again if it stops, with or \
+                                "Starts {name}'s server at boot and again if it stops, with or \
                                  without agentZ."
                             ))
                             .size(LabelSize::Small)

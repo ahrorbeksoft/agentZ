@@ -241,7 +241,7 @@ impl ConfirmRequest {
             icon: IconName::Public,
             title: format!("Turn on Agent HTTPS exit on {machine_name}?").into(),
             message: format!(
-                "Your machines’ agents can then reach Claude, Codex, Devin and Antigravity \
+                "Your machines' agents can then reach Claude, Codex, Devin and Antigravity \
                  through {machine_name}, over Tailscale and this network. Only machines you \
                  pick can use it."
             )

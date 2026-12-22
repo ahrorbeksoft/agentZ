@@ -38,7 +38,7 @@ impl PanelWidths {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::EachThread => "Each thread’s own",
+            Self::EachThread => "Each thread's own",
             Self::Shared => "The same for every thread",
         }
     }

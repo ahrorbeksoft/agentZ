@@ -367,7 +367,7 @@ impl DictationModels {
                 log::error!("couldn't download {}: {error:#}", file.name);
                 self.failures.insert(
                     file.name,
-                    format!("Couldn’t download: {}", error.root_cause()).into(),
+                    format!("Couldn't download: {}", error.root_cause()).into(),
                 );
             }
         }

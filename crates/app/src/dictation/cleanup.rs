@@ -117,7 +117,7 @@ pub fn clean(
             bail!("The server answered {answer:?}");
         };
         let text = corrected(&text, &answer, &glossary)
-            .context("The answer wasn’t the words cleaned up, so they stay as heard.")?;
+            .context("The answer wasn't the words cleaned up, so they stay as heard.")?;
         Ok(Cleaned {
             text,
             took: started.elapsed(),

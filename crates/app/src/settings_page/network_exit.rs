@@ -140,7 +140,7 @@ impl SettingsPage {
             IconName::Public
         };
         let description = format!(
-            "Where {agent_name}’s requests leave from. git, npm and the rest always go direct."
+            "Where {agent_name}'s requests leave from. git, npm and the rest always go direct."
         );
         h_flex()
             .pl(px(16.) + AVATAR_SIZE + px(12.))

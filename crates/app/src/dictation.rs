@@ -122,7 +122,7 @@ impl ErrorCode {
             Self::NoSpeech => "No speech heard",
             Self::Failed => "Transcription failed",
             Self::AlreadyRecording => "Already recording",
-            Self::StartFailed => "Couldn’t start",
+            Self::StartFailed => "Couldn't start",
             Self::DraftChanged => "Draft changed",
         }
     }

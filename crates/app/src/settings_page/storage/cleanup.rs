@@ -393,7 +393,7 @@ impl SettingsPage {
 
         vec![
             render_row_with_note(
-                "Remove archived threads’ workspaces",
+                "Remove archived threads' workspaces",
                 self.cleanup_set_on(CleanupRule::Archived, &rules, on_shared, cx),
                 "Removes the worktree or pasture of a thread archived this long ago. Its branch \
                  and conversation stay.",
@@ -407,7 +407,7 @@ impl SettingsPage {
                 cx,
             ),
             render_row_with_note(
-                "Remove deleted threads’ workspaces",
+                "Remove deleted threads' workspaces",
                 self.cleanup_set_on(CleanupRule::Deleted, &rules, on_shared, cx),
                 "Removes the worktree or pasture of a thread you delete, once no other thread \
                  uses it.",
@@ -422,7 +422,7 @@ impl SettingsPage {
                 cx,
             ),
             render_row_with_note(
-                "Remove inactive threads’ workspaces",
+                "Remove inactive threads' workspaces",
                 self.cleanup_set_on(CleanupRule::Inactive, &rules, on_shared, cx),
                 "Removes the worktree or pasture of a thread inactive this long, archived or \
                  not. Its branch and conversation stay.",
@@ -432,7 +432,7 @@ impl SettingsPage {
             render_row_with_note(
                 "Remove merged worktrees and pastures",
                 self.cleanup_set_on(CleanupRule::Merged, &rules, on_shared, cx),
-                "Removes worktrees and pastures whose branch is merged into the project’s \
+                "Removes worktrees and pastures whose branch is merged into the project's \
                  default branch.",
                 switch(
                     "cleanup-merged",

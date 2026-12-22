@@ -90,7 +90,7 @@ pub(crate) fn turn_on_exit(exit: &Entity<ServerClient>, cx: &App) -> Task<Result
             !status.exit.listening.is_empty(),
             "{}",
             status.exit.error.unwrap_or_else(|| format!(
-                "Turn on This network or Tailscale in {name}’s Sharing first."
+                "Turn on This network or Tailscale in {name}'s Sharing first."
             ))
         );
         Ok(())

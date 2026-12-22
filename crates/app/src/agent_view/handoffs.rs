@@ -264,7 +264,7 @@ impl AgentView {
                     .map_or_else(|| title.clone(), |fork| fork.title.clone())
                     .into(),
                 format!("merge-chip-{}", fork.0),
-                "Don’t Merge It Back",
+                "Don't Merge It Back",
             ),
             HandoffSource::Fork { source } => (
                 IconName::GitFork,
@@ -277,7 +277,7 @@ impl AgentView {
                     )
                     .into(),
                 format!("fork-chip-{}", source.0),
-                "Don’t Carry It Over",
+                "Don't Carry It Over",
             ),
             _ => return div().into_any_element(),
         };

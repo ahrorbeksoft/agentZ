@@ -915,7 +915,7 @@ fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
                         .bg(current.opacity(0.36))
                         .border_1()
                         .border_color(current.opacity(0.7)),
-                    "current window, filled with what’s left",
+                    "current window, filled with what's left",
                 ))
                 .child(swatch(
                     div()
