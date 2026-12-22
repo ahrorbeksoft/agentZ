@@ -6000,7 +6000,9 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   long download on a slow link isn't taken for a dead server; a drop is tried again at once, over
   the routes that answered the last check first (5 A), and for five seconds the thread shows
   nothing: its composer stays, and Send waits for the connection (`is_switching`,
-  `AgentView::send_when_connected`, 6 A). Under the list: Check Now (every route now, SSH
+  `AgentView::send_when_connected`, 6 A). A new thread's screen, the machine's thread cards and
+  its artifacts stay as they are for that long too (`ServerClient::shows_offline`). Under the
+  list: Check Now (every route now, SSH
   below the one in use included; Check All in the page's header), Reconnect (also the row's
   retry button while connected: closes the connection and starts from the top of the
   order), Route Changes (the last 20, kept while the app runs; 10 A, E, D), and Pair on a

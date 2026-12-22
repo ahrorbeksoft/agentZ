@@ -151,3 +151,23 @@ fn a_working_thread_opens_at_work(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("send-message").is_none(), "{id}");
     }
 }
+
+/// A machine that drops and is back within five seconds changes nothing in a thread
+/// (`design/connections` 6 A), a new one's screen included: it gave way to an empty
+/// conversation for that long.
+#[gpui::test]
+fn a_new_thread_stays_as_it_is_through_a_quick_drop(cx: &mut TestAppContext) {
+    let (view, cx) = open(3, false, cx);
+    let headline = cx.debug_bounds("new-thread-headline").expect("a new one");
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, cx| {
+        client.set_transport_for_test(crate::server_client::Transport::Network);
+        client.drop_for_test(cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("new-thread-headline"), Some(headline));
+
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("new-thread-headline"), Some(headline));
+}

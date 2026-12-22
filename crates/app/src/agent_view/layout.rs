@@ -362,7 +362,7 @@ impl AgentView {
             && !self.is_subthread(cx)
             && !self.is_archived
             && !self.needs_login(cx)
-            && self.client.read(cx).is_online()
+            && !self.client.read(cx).shows_offline()
     }
 }
 
@@ -440,8 +440,8 @@ impl Render for AgentView {
             && !needs_login
             && !is_subthread
             && !self.is_archived
-            && self.client.read(cx).is_online();
-        if is_new_thread {
+            && !self.client.read(cx).shows_offline();
+        if is_new_thread && self.client.read(cx).is_online() {
             self.load_new_thread_git(cx);
         }
         let shows_new_thread_screen = is_new_thread || self.is_fresh_fork(cx);

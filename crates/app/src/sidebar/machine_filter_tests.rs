@@ -2,6 +2,8 @@
 //! shown machines' threads, everywhere the list and search look, and when it hides every
 //! thread, a line saying so with Show All Machines.
 
+use std::time::Duration;
+
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
@@ -9,7 +11,7 @@ use super::Sidebar;
 use super::view_tests::{settle, show, thread};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ProjectStore;
-use crate::server_client::ServerClient;
+use crate::server_client::{ServerClient, Transport};
 
 /// This Mac with thread 1 and Devbox with thread 2, each in a project of its own.
 fn two_machines(
@@ -119,4 +121,49 @@ fn the_line_is_for_an_empty_list_with_the_filter_on(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("machines-hidden").is_none());
     set_shown(MachineId::Remote(1), false, cx);
     assert!(cx.debug_bounds("machines-hidden").is_some());
+}
+
+/// A machine that drops and is back within five seconds (`design/connections` 6 A) leaves its
+/// cards as they are: they dimmed for that long, and the title bar's artifacts left it out.
+#[gpui::test]
+fn a_quick_drop_leaves_the_machines_cards_as_they_are(cx: &mut TestAppContext) {
+    let (_, _, cx) = two_machines(cx);
+    let client = cx
+        .update(|_, cx| {
+            Machines::global(cx)
+                .read(cx)
+                .client(MachineId::Remote(1), cx)
+        })
+        .expect("Devbox");
+    client.update(cx, |client, cx| {
+        let artifacts = serde_json::from_value(serde_json::json!({
+            "artifacts": [{
+                "id": "report",
+                "title": "Report",
+                "kind": "document",
+                "versions": [{"published_at": 1, "bytes": 1, "files": []}],
+                "thread_id": null,
+                "frame_key": "key",
+            }],
+            "pages": null,
+        }));
+        client.set_artifacts_for_test(artifacts.expect("artifacts"), cx)
+    });
+    let artifacts =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| Machines::global(cx).read(cx).artifacts(cx));
+    assert_eq!(artifacts(cx).len(), 1);
+
+    client.update(cx, |client, cx| {
+        client.set_transport_for_test(Transport::Network);
+        client.drop_for_test(cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-card-2").is_some());
+    assert!(cx.debug_bounds("thread-card-offline-2").is_none());
+    assert_eq!(artifacts(cx).len(), 1);
+
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("thread-card-offline-2").is_some());
+    assert!(artifacts(cx).is_empty());
 }

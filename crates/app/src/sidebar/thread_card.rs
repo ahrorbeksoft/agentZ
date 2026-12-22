@@ -154,7 +154,7 @@ impl Sidebar {
         // With one project or Chats selected, every card would repeat it, so the project line
         // goes and the status moves next to the title.
         let shows_all_projects = machines.scope(cx) == Scope::All;
-        let is_offline = !machines.is_online(machine, cx);
+        let is_offline = machines.shows_offline(machine, cx);
         // Which machine it runs on, leading the line under the title as t3code's environment
         // does: the only place a card names it.
         let machine_icon = Icon::new(if is_offline {
@@ -542,6 +542,11 @@ impl Sidebar {
                             .gap_1()
                             .child(
                                 div()
+                                    .when(is_offline, |this| {
+                                        this.debug_selector(|| {
+                                            format!("thread-card-offline-{}", thread_id.thread.0)
+                                        })
+                                    })
                                     .flex_none()
                                     .opacity(0.7)
                                     .child(machine_icon.size(IconSize::XSmall).color(Color::Muted)),
@@ -680,7 +685,7 @@ impl Sidebar {
         let is_active = self.active_thread == Some(thread_id);
         let project = store.read(cx).project(thread.project_id).cloned();
         let machines = self.machines.read(cx);
-        let is_offline = !machines.is_online(machine, cx);
+        let is_offline = machines.shows_offline(machine, cx);
         let machine_label = (machine != MachineId::Local).then(|| {
             (
                 machines.machine_icon(machine, cx),

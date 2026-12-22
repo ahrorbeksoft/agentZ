@@ -105,7 +105,7 @@ impl Sidebar {
         let is_renaming = raised.is_none() && self.renaming_thread == Some(thread_id);
         let is_dragging = self.thread_drag.is_some();
         let drop_verb = raised.flatten();
-        let is_offline = !self.machines.read(cx).is_online(machine, cx);
+        let is_offline = self.machines.read(cx).shows_offline(machine, cx);
         let project = self.row_project(machine, &thread, cx);
         // Where a shell is now, once its server has said.
         let folder = is_shell

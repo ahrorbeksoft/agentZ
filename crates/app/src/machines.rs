@@ -475,6 +475,13 @@ impl Machines {
             .is_some_and(|client| client.read(cx).is_online())
     }
 
+    /// Whether the machine shows as offline ([`ServerClient::shows_offline`]): one that drops
+    /// and is back within a few seconds on another route shows nothing meanwhile.
+    pub fn shows_offline(&self, machine: MachineId, cx: &App) -> bool {
+        self.client(machine, cx)
+            .is_none_or(|client| client.read(cx).shows_offline())
+    }
+
     /// This desktop machine's own server `machine_id`, once its local server has connected.
     pub fn local_machine_id(&self, cx: &App) -> Option<String> {
         #[cfg(target_family = "wasm")]

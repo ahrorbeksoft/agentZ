@@ -89,7 +89,7 @@ impl Machines {
         let mut artifacts: Vec<(MachineId, Artifact)> = self
             .clients
             .iter()
-            .filter(|client| client.read(cx).is_online())
+            .filter(|client| !client.read(cx).shows_offline())
             .flat_map(|client| {
                 let machine = client.read(cx).machine();
                 client
@@ -111,7 +111,7 @@ impl Machines {
         let mut total = 0;
         for client in &self.clients {
             let client = client.read(cx);
-            if client.is_online() {
+            if !client.shows_offline() {
                 total += client.artifacts().artifacts.len();
             }
         }
@@ -130,7 +130,7 @@ impl Machines {
         let mut count = 0;
         for client in &self.clients {
             let client = client.read(cx);
-            if !client.is_online() {
+            if client.shows_offline() {
                 continue;
             }
             let machine = client.machine();
