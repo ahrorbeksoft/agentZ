@@ -1,7 +1,8 @@
 //! Tests of panels resized where room is short (`design/panels`, topics 3 to 5): an edge moves
-//! only its own panel and keeps only what shows, and full screen can be left again.
+//! only its own panel and keeps only what shows, full screen can be left again, and the
+//! window's own frame counts.
 
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
+use gpui::{Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTestContext, point};
 use projects::ThreadId;
 
 use super::panel_tests::{drag, open, open_shell, width};
@@ -146,4 +147,30 @@ fn full_screen_can_be_left_in_a_small_window(cx: &mut TestAppContext) {
     );
     click("panel-full-screen-1", cx);
     assert_eq!(width("tabbed-panel", cx), beside);
+}
+
+/// On Linux the window's size counts the shadow and border agentZ draws around it, which the
+/// panels don't have: taken for room, the thread panel hid while the others still gave way for
+/// it.
+#[gpui::test]
+fn the_windows_own_frame_is_no_room_for_panels(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    let window = cx.window_handle();
+    cx.simulate_window_decorations_change(
+        window,
+        Decorations::Client {
+            tiling: Tiling::default(),
+        },
+    );
+    resize(1420., cx);
+    // 11 px at each side leaves 1398.
+    let panel = bounds("thread-inspector", cx);
+    assert_eq!(width("thread-inspector", cx), Some(px(240.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
+    assert!(panel.right() <= bounds("tabbed-panel", cx).left() + px(1.));
+    let title_bar = bounds("title-bar", cx);
+    assert_eq!(bounds("tabbed-panel", cx).right(), title_bar.right());
+    assert_eq!(title_bar.size.width, px(1398.));
 }

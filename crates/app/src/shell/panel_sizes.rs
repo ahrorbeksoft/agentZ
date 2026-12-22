@@ -15,6 +15,7 @@ use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{
     DEFAULT_SIDEBAR_WIDTH, MIN_AGENT_PANEL_WIDTH, MIN_SIDEBAR_WIDTH, PanelLayouts,
 };
+use crate::window_decorations;
 
 /// The narrowest a conversation gets beside the docked thread panel, as the thread's view
 /// keeps it.
@@ -105,7 +106,7 @@ impl Shell {
             .map(|open_thread| &open_thread.view);
         let panel = self.shown_panel(cx);
         SetWidths {
-            window: window.viewport_size().width,
+            window: window_decorations::content_width(window),
             sidebar: if self.shows_inline_sidebar(window, cx) {
                 PanelLayouts::sidebar_width(cx)
             } else {
