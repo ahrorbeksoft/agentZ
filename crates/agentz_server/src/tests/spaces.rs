@@ -65,17 +65,21 @@ async fn spaces_are_saved_restored_and_streamed() {
 
     // Split right with a shell, and down with the thread.
     let second = client
-        .space_pane(SpaceRequest::SplitPane {
-            pane: first.pane,
-            direction: Direction::Horizontal,
+        .space_pane(SpaceRequest::OpenPane {
             content: shell_in(&folder),
+            at: PanePlace::Beside {
+                target: first.pane,
+                edge: NavDirection::Right,
+            },
         })
         .await;
     let third = client
-        .space_pane(SpaceRequest::SplitPane {
-            pane: second.pane,
-            direction: Direction::Vertical,
+        .space_pane(SpaceRequest::OpenPane {
             content: PaneContent::Thread(thread_id),
+            at: PanePlace::Beside {
+                target: second.pane,
+                edge: NavDirection::Down,
+            },
         })
         .await;
     assert_eq!((second.tab, third.tab), (first.tab, first.tab));
@@ -93,9 +97,12 @@ async fn spaces_are_saved_restored_and_streamed() {
         }))
         .await;
     let tab = client
-        .space_pane(SpaceRequest::CreateTab {
-            space: first.space,
+        .space_pane(SpaceRequest::OpenPane {
             content: shell_in(&folder),
+            at: PanePlace::Tab {
+                space: first.space,
+                index: None,
+            },
         })
         .await;
     client
@@ -319,9 +326,12 @@ async fn a_space_follows_the_folder_most_tabs_are_in() {
     // Two more tabs in the original folder outvote it.
     for _ in 0..2 {
         client
-            .space_pane(SpaceRequest::CreateTab {
-                space: first.space,
+            .space_pane(SpaceRequest::OpenPane {
                 content: shell_in(&folder),
+                at: PanePlace::Tab {
+                    space: first.space,
+                    index: None,
+                },
             })
             .await;
     }
@@ -467,7 +477,7 @@ async fn committed_repository(folder: &std::path::Path) {
     .await;
 }
 
-/// The Workspaces view's and terminal threads' folders are read in git every 5 seconds: only
+/// Workspace mode's and terminal threads' folders are read in git every 5 seconds: only
 /// while an app shows them, one read at a time, and each folder once however many workspaces
 /// are in it. A terminal thread's header takes two git commands, a workspace's seven.
 #[tokio::test(flavor = "multi_thread")]

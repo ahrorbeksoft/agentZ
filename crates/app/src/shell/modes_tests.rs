@@ -77,26 +77,6 @@ fn the_keys_go_to_each_mode(cx: &mut TestAppContext) {
     assert!(mode(&shell, cx) == LayoutMode::FullScreen);
 }
 
-/// What opens a thread from Workspaces goes back to the last of Full Screen and Side, and what
-/// goes to Workspaces is in its mode.
-#[gpui::test]
-fn a_thread_comes_back_in_the_last_mode_for_threads(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx);
-    for last in [LayoutMode::FullScreen, LayoutMode::Side] {
-        open(&shell, 5, cx);
-        let go = |view: MainView, cx: &mut VisualTestContext| {
-            shell.update_in(cx, |shell, window, cx| shell.set_view(view, window, cx));
-            cx.run_until_parked();
-        };
-        shell.update_in(cx, |shell, window, cx| shell.set_mode(last, window, cx));
-        go(MainView::Workspaces, cx);
-        assert!(mode(&shell, cx) == LayoutMode::Workspace);
-        open(&shell, 6, cx);
-        assert!(mode(&shell, cx) == last, "back in {last:?}");
-        assert!(cx.debug_bounds("agent-conversation").is_some());
-    }
-}
-
 /// A phone has no room for modes: Full Screen kept from a wider window is Side there, and its
 /// switch still has the two views. Wide again, it's Full Screen.
 #[gpui::test]

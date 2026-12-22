@@ -94,6 +94,17 @@ impl AgentView {
         cx: &App,
     ) -> ComposerDraft {
         let same_machine = machine == self.client.read(cx).machine();
+        self.draft_for(same_machine, Some(copied), cx)
+    }
+
+    /// The composer's message and marks for another thread, whose images are the `copied`
+    /// ones, or for this one, as it is.
+    fn draft_for(
+        &self,
+        same_machine: bool,
+        copied: Option<&HashMap<AttachmentId, AttachmentId>>,
+        cx: &App,
+    ) -> ComposerDraft {
         let composer = self.composer.read(cx);
         let text = composer.text();
         let mut draft = ComposerDraft::default();
@@ -107,7 +118,11 @@ impl AgentView {
             index = chip.range.end;
             let part = match self.mentions.get(&chip.id) {
                 Some(Mention::Image(id)) => {
-                    let Some(copy) = copied.get(id) else {
+                    let copy = match copied {
+                        Some(copied) => copied.get(id),
+                        None => Some(id),
+                    };
+                    let Some(copy) = copy else {
                         continue;
                     };
                     if let Some(marked) = self.marked_chips.get(&chip.id) {
@@ -119,7 +134,9 @@ impl AgentView {
                     PromptPart::Text(chip.copy_text.to_string())
                 }
                 // Its file is this thread's, which goes once the new one takes its place.
-                Some(Mention::Secret { .. }) => PromptPart::Text(chip.copy_text.to_string()),
+                Some(Mention::Secret { .. }) if copied.is_some() => {
+                    PromptPart::Text(chip.copy_text.to_string())
+                }
                 Some(mention) => mention.prompt_part(),
                 // Still uploading here, so there's nothing to carry yet.
                 None if self.uploads.contains_key(&chip.id) => continue,
@@ -133,6 +150,35 @@ impl AgentView {
                 .push(PromptPart::Text(text[index..].to_string()));
         }
         draft
+    }
+
+    /// The composer's message for another view of the thread, once typed in here.
+    pub(crate) fn composer_draft(&self, cx: &App) -> Option<ComposerDraft> {
+        let draft = self.draft_for(true, None, cx);
+        (!draft.prompt.is_empty()).then_some(draft)
+    }
+
+    /// Whether the composer changed since another view of the thread last had the same.
+    fn is_draft_changed(&self, cx: &App) -> bool {
+        self.composer_prompt(cx) != self.shared_prompt
+    }
+
+    /// Gives `other`, a view of the same thread, what was typed here since the two last had
+    /// the same, as the user goes from this one to it. Where both changed, as when a dictation
+    /// ended in the one out of sight, each keeps its own.
+    pub(crate) fn share_draft(&mut self, other: &Entity<Self>, cx: &mut Context<Self>) {
+        if !self.is_draft_changed(cx) || other.read(cx).is_draft_changed(cx) {
+            return;
+        }
+        let draft = self.draft_for(true, None, cx);
+        self.shared_prompt = self.composer_prompt(cx);
+        other.update(cx, |other, cx| other.take_draft(draft, cx));
+    }
+
+    /// Takes what another view of the thread held.
+    pub(crate) fn take_draft(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
+        self.set_composer_draft(draft, cx);
+        self.shared_prompt = self.composer_prompt(cx);
     }
 
     /// What the composer would send now, mentions included.
@@ -233,7 +279,7 @@ impl AgentView {
         });
     }
 
-    pub(super) fn save_unsent_text_now(&mut self, cx: &mut App) {
+    pub(crate) fn save_unsent_text_now(&mut self, cx: &mut App) {
         self._save_unsent_text = Task::ready(());
         let draft = self.typed_draft(cx);
         if draft == self.saved_unsent {

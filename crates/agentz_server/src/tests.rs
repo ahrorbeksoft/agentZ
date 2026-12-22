@@ -15,12 +15,12 @@ use agentz_protocol::accounts::{
 };
 use agentz_protocol::agents::{AgentId, AgentSessions, CustomAgentChange};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange, RestoreAvailability, ThreadDiff};
-use agentz_protocol::layout::{Direction, Node};
+use agentz_protocol::layout::{Direction, NavDirection, Node};
 use agentz_protocol::models::ModelPreferences;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use agentz_protocol::spaces::{LayoutNode, PaneAgentState};
 use agentz_protocol::spaces::{
-    PaneContent, PaneLocation, PaneTerminal, SpaceRequest, SpacesSnapshot,
+    PaneContent, PaneLocation, PanePlace, PaneTerminal, SpaceRequest, SpacesSnapshot,
 };
 use agentz_protocol::terminal::{
     TerminalCommand, TerminalFrame, TerminalInput, TerminalKey, TerminalPoint,
@@ -34,7 +34,7 @@ use agentz_protocol::thread::{
 use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{
     AgentSettingsChange, ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse,
-    Event, MachineKind, PROTOCOL_VERSION, PeerCheckout, PeerCheckouts, PeerMachine, Peers,
+    Event, FilesOf, MachineKind, PROTOCOL_VERSION, PeerCheckout, PeerCheckouts, PeerMachine, Peers,
     PromptPart, Request, Response, ServerMessage, ServerWelcome, ToolCaller, ToolResult,
     read_message, write_message,
 };

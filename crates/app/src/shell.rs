@@ -43,10 +43,11 @@ mod changes_panel;
 mod dialog_fit_tests;
 mod dictation;
 #[cfg(test)]
-mod draft_tests;
+pub(crate) mod draft_tests;
 mod drafts;
 #[cfg(test)]
 mod file_tabs_tests;
+mod files_face;
 mod full_place;
 #[cfg(test)]
 mod go_to_tests;
@@ -92,6 +93,7 @@ mod sheets;
 mod sheets_tests;
 #[cfg(test)]
 mod side_layout_tests;
+mod status_line;
 #[cfg(test)]
 mod switching_tests;
 mod tabbed_panel;
@@ -104,6 +106,9 @@ mod thread_drop_tests;
 mod thread_places;
 mod title_bar;
 mod updates;
+mod workspace;
+#[cfg(test)]
+mod workspace_tests;
 
 use attention::thread_from_notification_tag;
 use modes::MainView;
@@ -215,7 +220,7 @@ pub struct Shell {
     spaces_view: Entity<SpacesView>,
     update_button: Entity<crate::updates::UpdateButton>,
     /// A draft New Thread is making, so another press doesn't make a second, and whether it
-    /// belongs to a Workspaces pane (so opening a thread in Threads view cancels only Threads drafts).
+    /// belongs to a workspace pane (so opening a thread in Threads view cancels only Threads drafts).
     _starting_draft: Option<(bool, Task<()>)>,
     switcher_handle: PopoverMenuHandle<ProjectSwitcher>,
     artifacts_handle: PopoverMenuHandle<ArtifactsList>,
@@ -252,6 +257,10 @@ pub struct Shell {
     /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
+    /// The sidebar as files, in Workspace mode (`files_face.rs`).
+    files_face: files_face::FilesFace,
+    /// Whether the agent panel shows over Workspace mode's status line.
+    is_agent_card_open: bool,
     /// What has the active thread's place in Full Screen (`full_place.rs`).
     full_place: full_place::FullPlace,
     /// The active thread's changes while its Changes tab is open.
@@ -309,12 +318,14 @@ impl Shell {
                 &spaces_view,
                 window,
                 |this, _, event, window, cx| match event {
-                    SpacesViewEvent::OpenThread(thread) => this.open_thread(*thread, window, cx),
+                    SpacesViewEvent::ShowInThreadsMode(thread) => {
+                        this.show_in_threads_mode(*thread, window, cx)
+                    }
                     SpacesViewEvent::NewThreadInPane { pane, folder } => {
                         this.start_pane_draft(*pane, folder.clone(), window, cx)
                     }
                     SpacesViewEvent::NewThread { project, folder } => {
-                        this.start_draft(*project, Some(folder.clone()), window, cx)
+                        this.start_draft(*project, folder.clone(), window, cx)
                     }
                     SpacesViewEvent::Worktree {
                         machine,
@@ -359,9 +370,11 @@ impl Shell {
                     // others kept past their number.
                     if !session.is_active()
                         && let Some(target) = session.target_key()
-                        && this.active_thread != Some(target)
                     {
-                        this.trim_kept_threads(cx);
+                        this.show_dictated_text(target, cx);
+                        if this.active_thread != Some(target) {
+                            this.trim_kept_threads(cx);
+                        }
                     }
                     cx.notify();
                 },
@@ -601,6 +614,8 @@ impl Shell {
             active_thread: None,
             active_project: None,
             pending_draft: Some(DraftLanding::Latest),
+            files_face: Default::default(),
+            is_agent_card_open: false,
             full_place: full_place::FullPlace::default(),
             diff_panel: None,
             _diff_panel_events: None,
@@ -758,6 +773,9 @@ impl Render for Shell {
         let show_inline_sidebar = self.shows_inline_sidebar(window, cx);
         self.prepare_panel(window, cx);
         self.prepare_full_place(window, cx);
+        self.prepare_files_face(window, cx);
+        self.prepare_sidebar(cx);
+        self.prepare_agent_panel(cx);
         let panel = self.side_panel(cx);
         let active_view = self
             .active_thread
@@ -818,15 +836,22 @@ impl Render for Shell {
                     .on_action(cx.listener(Self::show_side))
                     .on_action(cx.listener(Self::show_workspace))
             })
-            // The Threads view's title bar and thread, which Workspaces doesn't show, so the
-            // command palette leaves them out there.
+            .when(self.in_workspace(cx), |shell| {
+                shell
+                    .on_action(cx.listener(Self::browse_files))
+                    .on_action(cx.listener(Self::toggle_agent_card))
+            })
+            .when(!shows_workspaces || !is_phone_shell, |shell| {
+                shell.on_action(cx.listener(Self::toggle_project_switcher))
+            })
+            // The open thread's, which the panes have their own of, so the command palette
+            // leaves them out there.
             .when(self.view(cx) == MainView::Agents, |shell| {
                 shell
-                    .on_action(cx.listener(Self::toggle_project_switcher))
                     .on_action(cx.listener(Self::toggle_diff))
                     .on_action(cx.listener(Self::toggle_terminal_drawer))
                     .on_action(cx.listener(Self::open_in_editor))
-                    // The sidebar's cards; in Workspaces the same keys go to its tabs.
+                    // The sidebar's cards; in Workspace the same keys go to its tabs.
                     .on_action(cx.listener(Self::open_card))
                     .on_action(cx.listener(Self::open_previous_card))
                     .on_action(cx.listener(Self::open_next_card))
@@ -834,7 +859,8 @@ impl Render for Shell {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             // While the sidebar's undo notice shows, where it can be seen.
             .when(
-                self.view(cx) == MainView::Agents
+                (self.view(cx) == MainView::Agents || self.in_workspace(cx))
+                    && !self.shows_files_face(cx)
                     && self.settings_page.is_none()
                     && !is_sidebar_hidden(cx)
                     && self.sidebar.read(cx).has_undo_notice(),
@@ -938,7 +964,8 @@ impl Render for Shell {
                             .child(div().flex_1().min_h_0().child(self.spaces_view.clone())),
                     )
                 } else {
-                    shell.child(div().flex_1().min_h_0().child(self.spaces_view.clone()))
+                    let width = show_inline_sidebar.then_some(sidebar_width);
+                    shell.child(self.render_workspace(width, window, cx))
                 }
             })
             .when(!shows_workspaces, |shell| {
@@ -962,18 +989,7 @@ impl Render for Shell {
                         .min_h_0()
                         .child(self.measure_thread_area())
                         .when(show_inline_sidebar, |row| {
-                            row.child(
-                                div()
-                                    .debug_selector(|| "sidebar".into())
-                                    .relative()
-                                    .flex_none()
-                                    .h_full()
-                                    .w(sidebar_width)
-                                    .child(self.sidebar.clone())
-                                    .when(!is_touch, |this| {
-                                        this.child(self.render_sidebar_edge(cx))
-                                    }),
-                            )
+                            row.child(self.render_inline_sidebar(sidebar_width, window, cx))
                         })
                         .when(!is_panel_full_screen, |row| {
                             row.child(
@@ -1005,16 +1021,7 @@ impl Render for Shell {
                                 cx,
                             ))
                         })
-                        .when(show_sidebar_drawer, |row| {
-                            row.child(crate::sidebar_drawer::render_sidebar_drawer(
-                                "sidebar-drawer",
-                                self.sidebar.clone().into_any_element(),
-                                cx.listener(|this, _, _, cx| {
-                                    this.tablet_drawer_open = false;
-                                    cx.notify();
-                                }),
-                            ))
-                        }),
+                        .when(show_sidebar_drawer, |row| row.child(self.render_drawer(cx))),
                 )
             })
             .children(self.render_dictation_pill(cx))

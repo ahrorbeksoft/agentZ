@@ -1,4 +1,4 @@
-//! The few git reads a folder shown in the Workspaces view or a terminal thread's header
+//! The few git reads a folder shown in Workspace mode or a terminal thread's header
 //! needs, in as few git commands as they take: they're read again every few seconds.
 
 use std::path::{Path, PathBuf};

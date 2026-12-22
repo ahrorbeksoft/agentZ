@@ -16,6 +16,7 @@ use ui::prelude::*;
 use super::drag::{DragSection, DropVerb, ThreadDrag};
 use super::parts::thread_agent_icon;
 use super::{Shelf, Sidebar};
+use crate::controls::AgentIcon;
 use crate::machines::ThreadKey;
 use crate::slide_drag::eased_progress;
 
@@ -158,10 +159,10 @@ impl Sidebar {
         self.carried_place = does;
     }
 
-    pub(super) fn fade_label(&mut self, drag: &ThreadDrag, now: Instant) {
+    pub(super) fn fade_label(&mut self, thread: ThreadKey, pointer: Point<Pixels>, now: Instant) {
         self.fading_label = Some(FadingLabel {
-            thread: drag.thread,
-            pointer: drag.pointer,
+            thread,
+            pointer,
             does: self.carried_place.take(),
             started: now,
         });
@@ -196,37 +197,8 @@ impl Sidebar {
             .filter(|_| !thread.has_custom_title)
             .map(SharedString::from)
             .unwrap_or_else(|| thread.title.clone().into());
-        let text_size = LabelSize::Custom(rems_from_px(13_f32));
         let icon = thread_agent_icon(key.machine, thread, Color::Default, cx);
-        Some(
-            h_flex()
-                .debug_selector(|| "held-thread-label".into())
-                .opacity(opacity)
-                .h(LABEL_HEIGHT)
-                .flex_none()
-                .pl(px(10.))
-                .pr(px(12.))
-                .gap_2()
-                .whitespace_nowrap()
-                .child(div().flex_none().child(icon.size(IconSize::Small)))
-                .child(
-                    div()
-                        .max_w(LABEL_TITLE_WIDTH)
-                        .child(Label::new(title).size(text_size).truncate()),
-                )
-                .when_some(does, |label, does| {
-                    label.child(
-                        div()
-                            .debug_selector(move || format!("held-thread-does-{does}"))
-                            .flex_none()
-                            .pl_2()
-                            .border_l_1()
-                            .border_color(cx.theme().colors().border)
-                            .child(Label::new(does).size(text_size).color(Color::Accent)),
-                    )
-                })
-                .into_any_element(),
-        )
+        Some(render_held_label(icon, title, does, opacity, cx))
     }
 
     /// The card or row held in the list, saying what letting go does there, and its bounds.
@@ -281,12 +253,17 @@ impl Sidebar {
             let faded = eased_progress(label.started, now);
             if faded >= 1. || cx.reduce_motion() {
                 self.fading_label = None;
-            } else if self.thread_drag.is_none() {
+            } else if self.thread_drag.is_none() && self.held_sub_row.is_none() {
                 window.request_animation_frame();
                 let (pointer, opacity) = (label.pointer, 1. - faded);
                 let content = self.render_held_label(label.thread, label.does, opacity, cx)?;
                 return Some(render_held(None, Some(content), pointer, 1., opacity, cx));
             }
+        }
+        if let Some(held) = &self.held_sub_row {
+            let does = self.carried_place.filter(|_| held.is_outside);
+            let content = self.render_held_label(held.dragged.thread, does, 1., cx)?;
+            return Some(render_held(None, Some(content), held.pointer, 1., 1., cx));
         }
         let drag = self.thread_drag.as_ref()?;
         let pointer = drag.pointer;
@@ -324,6 +301,54 @@ impl Sidebar {
             cx,
         ))
     }
+}
+
+/// What's held, named, and what letting go of it would do.
+pub(crate) fn render_held_label(
+    icon: AgentIcon,
+    title: SharedString,
+    does: Option<&'static str>,
+    opacity: f32,
+    cx: &App,
+) -> AnyElement {
+    let text_size = LabelSize::Custom(rems_from_px(13_f32));
+    h_flex()
+        .debug_selector(|| "held-thread-label".into())
+        .opacity(opacity)
+        .h(LABEL_HEIGHT)
+        .flex_none()
+        .pl(px(10.))
+        .pr(px(12.))
+        .gap_2()
+        .whitespace_nowrap()
+        .child(div().flex_none().child(icon.size(IconSize::Small)))
+        .child(
+            div()
+                .max_w(LABEL_TITLE_WIDTH)
+                .child(Label::new(title).size(text_size).truncate()),
+        )
+        .when_some(does, |label, does| {
+            label.child(
+                div()
+                    .debug_selector(move || format!("held-thread-does-{does}"))
+                    .flex_none()
+                    .pl_2()
+                    .border_l_1()
+                    .border_color(cx.theme().colors().border)
+                    .child(Label::new(does).size(text_size).color(Color::Accent)),
+            )
+        })
+        .into_any_element()
+}
+
+/// A held thing's label beside the pointer, over everything: a workspace's panes and tabs are
+/// held as a thread is.
+pub(crate) fn render_carried_label(
+    label: AnyElement,
+    pointer: Point<Pixels>,
+    cx: &App,
+) -> AnyElement {
+    render_held(None, Some(label), pointer, 1., 1., cx)
 }
 
 /// Draws the card at its bounds, the label beside the pointer, or, `progress` of the way from

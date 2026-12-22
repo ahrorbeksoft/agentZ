@@ -1,7 +1,7 @@
 //! The machine's projects. `agentz_project_list` lists them, and the thread tools in
 //! [`PROJECT_TOOLS`] take `project` (an id, name or path) to list and start another project's
 //! threads; a thread id alone already reaches its thread in any project. Chats and threads
-//! started in Workspaces panes belong to no project, and stay out of reach.
+//! started in workspaces' panes belong to no project, and stay out of reach.
 //!
 //! Adding a project, as the app's Add Project does: with `machine`, an agent that cloned a
 //! repository on another machine adds the clone there, and once the app combines it with the

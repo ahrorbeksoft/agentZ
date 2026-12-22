@@ -1,6 +1,6 @@
 //! The branches a new worktree or pasture can start from (t3code's branch picker): a search,
 //! the local branches and then origin's, each with its mark, and a Fetch for origin's. New
-//! Thread's "From main" and the Workspaces view's New Worktree open it.
+//! Thread's "From main" and Workspace mode's New Worktree open it.
 
 use std::rc::Rc;
 

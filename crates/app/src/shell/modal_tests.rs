@@ -275,7 +275,7 @@ pub(super) fn init_places(cx: &mut TestAppContext) {
         crate::init_for_test(cx);
         let tab = |tab: u64, pane: u64| Tab {
             id: TabId(tab),
-            name: None,
+            name: (tab == 6).then(|| "servers".to_string()),
             root: Node::Pane(PaneId(pane)),
             panes: vec![Pane::new(
                 PaneId(pane),
@@ -347,7 +347,7 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
         })
     };
 
-    // The Threads view's actions, and not the Workspaces view's.
+    // The Threads view's actions, and not Workspace mode's.
     cx.simulate_keystrokes("secondary-shift-p");
     assert!(is_open(cx));
     assert!(cx.debug_bounds("command-agentz: toggle diff").is_some());
@@ -472,7 +472,12 @@ fn save_layout_names_the_tab_then_gives_focus_back_to_it(cx: &mut TestAppContext
 
 #[gpui::test]
 fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
+    use agentz_protocol::spaces::{PaneContent, PanePlace, SpaceRequest};
+
     init_places(cx);
+    cx.update(|cx| {
+        Machines::local(cx).update(cx, |client, cx| client.set_online_for_test(cx));
+    });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     shell.update_in(cx, |shell, window, cx| {
         window.focus(&shell.focus_handle, cx)
@@ -490,7 +495,7 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
     assert!(thread.top() < workspace.top());
 
     // A tab, by its name.
-    cx.simulate_input("tab 2");
+    cx.simulate_input("servers");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     shell.read_with(cx, |shell, cx| {
@@ -500,7 +505,7 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
         assert_eq!(pane.map(|pane| pane.pane.0), Some(7));
     });
 
-    // In Workspaces, the workspaces come first; a thread opens in Threads.
+    // In Workspace mode, the workspaces come first; a thread opens in a pane there.
     cx.simulate_keystrokes("secondary-p");
     let thread = cx
         .debug_bounds("go-to-Fix the login")
@@ -512,10 +517,18 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
     cx.simulate_input("login");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    shell.read_with(cx, |shell, cx| {
-        assert!(shell.view(cx) == MainView::Agents);
-        assert_eq!(shell.active_thread.map(|thread| thread.thread.0), Some(5));
-    });
+    assert!(shell.read_with(cx, |shell, cx| shell.view(cx) == MainView::Workspaces));
+    let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
+    assert!(
+        sent.iter().any(|request| matches!(
+            request,
+            agentz_protocol::Request::Spaces(SpaceRequest::OpenPane {
+                content: PaneContent::Thread(ThreadId(5)),
+                at: PanePlace::Tab { .. },
+            })
+        )),
+        "{sent:?}"
+    );
 }
 
 #[gpui::test]

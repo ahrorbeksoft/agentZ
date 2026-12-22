@@ -1,9 +1,9 @@
 //! The terminal tools, after herdr's `pane` and `agent` commands: an agent starts terminal
-//! threads and the Workspaces view's workspaces, tabs and panes, types text and keys into them
+//! threads and Workspace mode's workspaces, tabs and panes, types text and keys into them
 //! and into agent threads' terminal drawers, reads their screens, and waits for output, as a
 //! user at the terminal would.
 //!
-//! The Workspaces view belongs to no project, so its panes are reached on any machine, the
+//! Workspace mode belongs to no project, so its panes are reached on any machine, the
 //! project there or not: that's how an agent clones a repository on another machine before
 //! adding it as a project with `agentz_project_add`.
 
@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::Response;
-use agentz_protocol::layout::{Direction, PaneId};
+use agentz_protocol::layout::{NavDirection, PaneId};
 use agentz_protocol::spaces::{
-    PaneAgentState, PaneContent, PaneLocation, PaneTerminal, SpaceId, SpaceRequest,
+    PaneAgentState, PaneContent, PaneLocation, PanePlace, PaneTerminal, SpaceId, SpaceRequest, Tab,
 };
 use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use agentz_protocol::terminal_keys::{Keystroke, key_bytes};
@@ -41,14 +41,14 @@ enum Source {
     Recent(usize),
 }
 
-/// Where `agentz_terminal_start` opens a pane of the Workspaces view.
-enum PanePlace {
+/// Where `agentz_terminal_start` opens a workspace's pane.
+enum StartPlace {
     /// A new workspace at a folder.
     Workspace(PathBuf),
     /// A new tab in a workspace.
     Tab(SpaceId),
     /// Beside a pane, splitting it.
-    Split(PaneId, Direction),
+    Split(PaneId, NavDirection),
 }
 
 impl Server {
@@ -99,7 +99,7 @@ impl Server {
         if let Some(place) = pane_place(arguments)? {
             if !matches!(placement, Placement::Default) {
                 return Err(invalid(
-                    "workspaceStrategy is for terminal threads; a Workspaces pane works in the \
+                    "workspaceStrategy is for terminal threads; a workspace pane works in the \
                      folder it's given.",
                 ));
             }
@@ -138,25 +138,27 @@ impl Server {
         })
     }
 
-    /// Opens the pane as the user would from the Workspaces view, which shows it without
+    /// Opens the pane as the user would from Workspace mode, which shows it without
     /// switching to it.
-    fn start_pane_terminal(&mut self, place: PanePlace, command: Option<String>) -> Outcome {
+    fn start_pane_terminal(&mut self, place: StartPlace, command: Option<String>) -> Outcome {
         let content = PaneContent::Terminal(PaneTerminal {
             // The workspace's folder.
             folder: PathBuf::new(),
             command,
         });
         let request = match place {
-            PanePlace::Workspace(folder) => SpaceRequest::CreateSpace {
+            StartPlace::Workspace(folder) => SpaceRequest::CreateSpace {
                 folder,
                 project_id: None,
                 content,
             },
-            PanePlace::Tab(space) => SpaceRequest::CreateTab { space, content },
-            PanePlace::Split(pane, direction) => SpaceRequest::SplitPane {
-                pane,
-                direction,
+            StartPlace::Tab(space) => SpaceRequest::OpenPane {
                 content,
+                at: PanePlace::Tab { space, index: None },
+            },
+            StartPlace::Split(target, edge) => SpaceRequest::OpenPane {
+                content,
+                at: PanePlace::Beside { target, edge },
             },
         };
         let location = match self.space_request(request) {
@@ -291,7 +293,7 @@ impl Server {
         Ok(Step::Done(result))
     }
 
-    /// The terminal the call names, started if it isn't running: a Workspaces pane's, a
+    /// The terminal the call names, started if it isn't running: a workspace pane's, a
     /// terminal thread's own, or an agent thread's drawer. Without `threadId` or `paneId`, the
     /// caller's.
     fn terminal_target(
@@ -306,10 +308,11 @@ impl Server {
             let pane = PaneId(pane);
             return match self.spaces.pane(pane).map(|pane| &pane.content) {
                 Some(PaneContent::Terminal(_)) => Ok(TerminalKey::Pane(pane)),
-                Some(_) => Err(invalid(format!(
+                Some(PaneContent::Thread(_)) => Err(invalid(format!(
                     "Pane {} shows a thread; pass its threadId instead.",
                     pane.0
                 ))),
+                Some(_) => Err(invalid(format!("Pane {} has no terminal.", pane.0))),
                 // herdr closes a pane once its process ends.
                 None => Err(failure(
                     "terminal_exited",
@@ -391,8 +394,41 @@ impl Server {
         })
     }
 
-    /// A Workspaces pane's terminal, with where it is: its workspace and tab, by the names
-    /// the Workspaces view shows.
+    /// The user's name for a workspace's tab, or what's in its first pane, as the app names it.
+    fn tab_name(&self, tab: &Tab) -> String {
+        let first = tab.pane(tab.root.first_pane());
+        let name = tab
+            .name
+            .clone()
+            .or_else(|| first.and_then(|pane| pane.name.clone()));
+        if let Some(name) = name {
+            return name;
+        }
+        let Some(pane) = first else {
+            return "New Tab".into();
+        };
+        match &pane.content {
+            PaneContent::Terminal(terminal) => pane
+                .program
+                .clone()
+                .or_else(|| terminal.command.clone())
+                .unwrap_or_else(|| "Terminal".into()),
+            PaneContent::Thread(thread_id) => self
+                .projects
+                .thread(*thread_id)
+                .map_or_else(|| "Thread".into(), |thread| thread.title.clone()),
+            PaneContent::File(file) => file.path.file_name().map_or_else(
+                || file.path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            PaneContent::Changes(_) => "Changes".into(),
+            PaneContent::RemoteThread(_) => "Thread".into(),
+            PaneContent::Empty | PaneContent::Unknown(_) => "New Tab".into(),
+        }
+    }
+
+    /// A workspace pane's terminal, with where it is: its workspace and tab, by the names the
+    /// app shows.
     fn pane_summary(&self, pane_id: PaneId) -> Value {
         let key = TerminalKey::Pane(pane_id);
         let running = self.terminals.running.get(&key);
@@ -403,13 +439,9 @@ impl Server {
             (Some(_), Some(_)) => "exited",
         };
         let place = self.spaces.spaces().iter().find_map(|space| {
-            space.tabs.iter().enumerate().find_map(|(index, tab)| {
+            space.tabs.iter().find_map(|tab| {
                 let pane = tab.pane(pane_id)?;
-                let tab_name = tab
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("Tab {}", index + 1));
-                Some((space, tab_name, pane))
+                Some((space, self.tab_name(tab), pane))
             })
         });
         let Some((space, tab_name, pane)) = place else {
@@ -450,14 +482,14 @@ impl Server {
     }
 }
 
-/// Where the call asks for a Workspaces pane, if it does.
-fn pane_place(arguments: &Arguments) -> Result<Option<PanePlace>, Failure> {
+/// Where the call asks for a workspace pane, if it does.
+fn pane_place(arguments: &Arguments) -> Result<Option<StartPlace>, Failure> {
     let folder = arguments.string("folder", MAX_FOLDER_CHARS)?;
     let space = arguments.number("workspaceId")?;
     let pane = arguments.number("paneId")?;
     let direction = match arguments.string("direction", 8)? {
-        None | Some("right") => Direction::Horizontal,
-        Some("down") => Direction::Vertical,
+        None | Some("right") => NavDirection::Right,
+        Some("down") => NavDirection::Down,
         Some(direction) => {
             return Err(invalid(format!(
                 "Unknown direction {direction}. Directions: right, down."
@@ -469,9 +501,9 @@ fn pane_place(arguments: &Arguments) -> Result<Option<PanePlace>, Failure> {
     }
     Ok(match (folder, space, pane) {
         (None, None, None) => None,
-        (Some(folder), None, None) => Some(PanePlace::Workspace(Path::new(folder).to_path_buf())),
-        (None, Some(space), None) => Some(PanePlace::Tab(SpaceId(space))),
-        (None, None, Some(pane)) => Some(PanePlace::Split(PaneId(pane), direction)),
+        (Some(folder), None, None) => Some(StartPlace::Workspace(Path::new(folder).to_path_buf())),
+        (None, Some(space), None) => Some(StartPlace::Tab(SpaceId(space))),
+        (None, None, Some(pane)) => Some(StartPlace::Split(PaneId(pane), direction)),
         _ => {
             return Err(invalid(
                 "Pass at most one of folder, workspaceId and paneId.",
@@ -515,20 +547,20 @@ pub(super) fn definitions() -> Vec<Value> {
     let lines = json!({"type": "integer", "minimum": 1, "maximum": MAX_LINES, "description": "How many lines recent returns. Defaults to 100."});
     let pane_id = json!({
         "type": "integer",
-        "description": "A Workspaces pane from agentz_terminal_list or agentz_terminal_start, in place of threadId.",
+        "description": "A workspace pane from agentz_terminal_list or agentz_terminal_start, in place of threadId.",
     });
     vec![
         json!({
             "name": "agentz_terminal_list",
             "title": "List agentZ terminals",
-            "description": "List the terminals in the calling thread's project: terminal threads, which run a shell or a command such as an agent CLI, and the terminal drawers of agent threads that have one running. Then the terminal panes of the machine's Workspaces view (kind pane, with paneId, workspaceId, the workspace's and tab's names, and the agent CLI detected in it), which belong to no project, so they're listed on a machine without this project too. status is not_started, running or exited, with the exit code or signal once exited.",
+            "description": "List the terminals in the calling thread's project: terminal threads, which run a shell or a command such as an agent CLI, and the terminal drawers of agent threads that have one running. Then the terminal panes of the machine's workspaces (kind pane, with paneId, workspaceId, the workspace's and tab's names, and the agent CLI detected in it), which belong to no project, so they're listed on a machine without this project too. status is not_started, running or exited, with the exit code or signal once exited.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
         }),
         json!({
             "name": "agentz_terminal_start",
             "title": "Start an agentZ terminal",
-            "description": "Start a terminal thread in this project that the user can see and type into, for long-running work such as dev servers, watchers or another agent's CLI. command runs in the user's login shell and the terminal ends with it; without it the terminal runs an interactive shell. It works in this thread's folder unless workspaceStrategy says otherwise. With folder, workspaceId or paneId it opens a pane of the Workspaces view instead, which needs no project: a new workspace at folder, a new tab in a workspace, or a split beside a pane. Use that for work outside this project, such as cloning a repository on another machine before adding it with agentz_project_add. A pane closes when its process ends, so run one-off commands in its shell rather than as command. Use agentz_terminal_send to type into it and agentz_terminal_read or agentz_terminal_wait to see its output. For a one-off command whose output you need, use your own command tool on this machine and agentz_command_run on another.",
+            "description": "Start a terminal thread in this project that the user can see and type into, for long-running work such as dev servers, watchers or another agent's CLI. command runs in the user's login shell and the terminal ends with it; without it the terminal runs an interactive shell. It works in this thread's folder unless workspaceStrategy says otherwise. With folder, workspaceId or paneId it opens a pane of Workspace mode instead, which needs no project: a new workspace at folder, a new tab in a workspace, or a split beside a pane. Use that for work outside this project, such as cloning a repository on another machine before adding it with agentz_project_add. A pane closes when its process ends, so run one-off commands in its shell rather than as command. Use agentz_terminal_send to type into it and agentz_terminal_read or agentz_terminal_wait to see its output. For a one-off command whose output you need, use your own command tool on this machine and agentz_command_run on another.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -545,9 +577,9 @@ pub(super) fn definitions() -> Vec<Value> {
                         "required": ["type"],
                         "additionalProperties": false,
                     },
-                    "folder": {"type": "string", "maxLength": MAX_FOLDER_CHARS, "description": "Open a new workspace in the Workspaces view at this folder, an absolute path or one starting with ~ on the machine."},
+                    "folder": {"type": "string", "maxLength": MAX_FOLDER_CHARS, "description": "Open a new workspace in Workspace mode at this folder, an absolute path or one starting with ~ on the machine."},
                     "workspaceId": {"type": "integer", "description": "Open a new tab in this workspace, from agentz_terminal_list."},
-                    "paneId": {"type": "integer", "description": "Split this Workspaces pane, from agentz_terminal_list, and open beside it."},
+                    "paneId": {"type": "integer", "description": "Split this workspace pane, from agentz_terminal_list, and open beside it."},
                     "direction": {"type": "string", "enum": ["right", "down"], "description": "Where the split opens, with paneId. Defaults to right."},
                     "clientRequestId": {"type": "string", "maxLength": 256, "description": "Stable idempotency key to reuse when retrying this mutation."},
                 },

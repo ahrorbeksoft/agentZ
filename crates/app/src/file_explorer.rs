@@ -10,14 +10,14 @@ mod tests;
 mod tree;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use agentz_protocol::{FileListing, GitFileStatus, Request, Response};
+use agentz_protocol::{FileListing, FilesOf, GitFileStatus, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    Subscription, Task, UniformListScrollHandle,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyBinding, Subscription, Task, UniformListScrollHandle,
 };
-use projects::ThreadId;
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -37,7 +37,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum FileExplorerEvent {
-    /// A file picked, by its whole path on the thread's machine.
+    /// A file picked, by its whole path on its machine.
     Open(PathBuf),
     /// Escape with nothing typed: what it took the place of comes back.
     Back,
@@ -66,9 +66,11 @@ impl Row {
     }
 }
 
+type SidebarRow = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
 pub struct FileExplorer {
     client: Entity<ServerClient>,
-    thread_id: ThreadId,
+    files: FilesOf,
     query: Entity<TextInput>,
     root: Option<PathBuf>,
     tree: FileTree,
@@ -86,6 +88,8 @@ pub struct FileExplorer {
     /// The open file is still to be scrolled to, once it has a row.
     is_scrolling_to_file: bool,
     scroll: UniformListScrollHandle,
+    /// What the sidebar shows between the field and the tree, in Workspace mode.
+    sidebar_row: Option<SidebarRow>,
     _load: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -99,7 +103,7 @@ impl Focusable for FileExplorer {
 }
 
 impl FileExplorer {
-    pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Entity<ServerClient>, files: FilesOf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| TextInput::new("Find a file…", cx));
         let subscriptions = vec![cx.subscribe(&query, |this, _, _: &TextInputEvent, cx| {
             this.selected = None;
@@ -107,7 +111,7 @@ impl FileExplorer {
         })];
         let mut this = Self {
             client,
-            thread_id,
+            files,
             query,
             root: None,
             tree: FileTree::default(),
@@ -121,6 +125,7 @@ impl FileExplorer {
             revealing: None,
             is_scrolling_to_file: false,
             scroll: UniformListScrollHandle::new(),
+            sidebar_row: None,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
         };
@@ -128,11 +133,19 @@ impl FileExplorer {
         this
     }
 
+    /// Drawn as the sidebar: its field in the toolbar, then `row`, then the tree.
+    pub fn in_sidebar(mut self, row: SidebarRow, cx: &mut Context<Self>) -> Self {
+        self.sidebar_row = Some(row);
+        self.query
+            .update(cx, |query, cx| query.set_placeholder("Search files", cx));
+        self
+    }
+
     /// Lists the folder again, with what git says changed.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let client = self.client.read(cx);
-        let files = client.request(Request::ListFiles(self.thread_id));
-        let statuses = client.request(Request::FileStatuses(self.thread_id));
+        let files = client.request(Request::ListFiles(self.files.clone()));
+        let statuses = client.request(Request::FileStatuses(self.files.clone()));
         self.is_loading = true;
         self._load = cx.spawn(async move |this, cx| {
             let files = files.await;
@@ -208,6 +221,18 @@ impl FileExplorer {
         self.is_scrolling_to_file = false;
         self.revealing = Some(file.to_path_buf());
         self.refresh_rows(cx);
+    }
+
+    /// Marks the file in focus, opening the tree to it, or none.
+    pub fn set_open_file(&mut self, file: Option<PathBuf>, cx: &mut Context<Self>) {
+        match file {
+            Some(file) => self.reveal(&file, cx),
+            None => {
+                self.open_file = None;
+                self.revealing = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Opens the folders around the file being revealed, once the thread's folder is known.

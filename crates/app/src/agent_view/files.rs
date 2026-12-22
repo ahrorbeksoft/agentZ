@@ -6,6 +6,7 @@
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use agentz_protocol::FilesOf;
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
 use text_input::ChipPreview;
 use ui::prelude::*;
@@ -69,7 +70,7 @@ impl AgentView {
         }
         let client = self.client.clone();
         let thread_id = self.thread_id;
-        let explorer = cx.new(|cx| FileExplorer::new(client, thread_id, cx));
+        let explorer = cx.new(|cx| FileExplorer::new(client, FilesOf::Thread(thread_id), cx));
         self.file_explorer._events = Some(cx.subscribe_in(
             &explorer,
             window,

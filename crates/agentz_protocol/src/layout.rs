@@ -99,6 +99,24 @@ impl Node {
             Node::Split { first, .. } => first.first_pane(),
         }
     }
+
+    /// Every pane, from the top left.
+    pub fn pane_ids(&self) -> Vec<PaneId> {
+        let mut ids = Vec::new();
+        collect_ids(self, &mut ids);
+        ids
+    }
+
+    /// Names every pane anew, keeping the splits.
+    pub fn rename_panes(&mut self, name: &impl Fn(PaneId) -> PaneId) {
+        match self {
+            Node::Pane(id) => *id = name(*id),
+            Node::Split { first, second, .. } => {
+                first.rename_panes(name);
+                second.rename_panes(name);
+            }
+        }
+    }
 }
 
 /// A tree of splits and the focused pane.

@@ -260,7 +260,7 @@ impl Shell {
         thread_local! {
             static SHOWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
         }
-        let (count, _) = self.waiting_threads(cx);
+        let count = self.waiting_thread_count(cx);
         if SHOWN.with(|shown| shown.replace(Some(count))) == Some(count) {
             return;
         }

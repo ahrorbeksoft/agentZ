@@ -104,7 +104,7 @@ fn holding_cmd_shows_the_keys_after_a_moment(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(hints(cx).is_empty());
 
-    // In a terminal, or the Workspaces view, the shell says they can't show.
+    // In a terminal, or Workspace mode, the shell says they can't show.
     sidebar.update(cx, |sidebar, cx| {
         sidebar.modifiers_changed(secondary, false, cx)
     });

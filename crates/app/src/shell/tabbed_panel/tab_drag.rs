@@ -1,5 +1,5 @@
 //! Dragging a tab of the tabbed panel (`design/panels`, topics 8 A and 11 A): over its own bar
-//! it slides among the others, as a Workspaces tab does; over another group's bar it goes in
+//! it slides among the others, as a workspace tab does; over another group's bar it goes in
 //! among its tabs, and over a group's area to the edge it's nearest, as a new group there.
 
 use gpui::{Bounds, Context, DragMoveEvent, Point, Window};

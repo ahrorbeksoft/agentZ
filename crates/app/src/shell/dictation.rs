@@ -7,7 +7,7 @@ use super::{MainView, Shell};
 use crate::dictation::session::{DictationSession, LEVEL_HISTORY};
 
 impl Shell {
-    /// t3code's GlobalVoiceInputIndicator: while another thread or Workspaces is showing, a
+    /// t3code's GlobalVoiceInputIndicator: while its thread isn't in view, a
     /// centered pill names the thread still listening. Its title goes back; × cancels and ✓
     /// finishes in place.
     pub(super) fn render_dictation_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -17,9 +17,11 @@ impl Shell {
             return None;
         }
         let target = session.target_key()?;
-        let away = self.active_thread != Some(target)
-            || self.view(cx) != MainView::Agents
-            || self.has_sheet();
+        let is_in_view = match self.view(cx) {
+            MainView::Agents => self.active_thread == Some(target),
+            MainView::Workspaces => self.spaces_view.read(cx).shows_thread(target, cx),
+        };
+        let away = !is_in_view || self.has_sheet();
         if !away {
             return None;
         }

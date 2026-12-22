@@ -1,4 +1,4 @@
-//! The Workspaces view's spaces: their requests, their pane terminals, and their folders' git
+//! Workspace mode's spaces: their requests, their pane terminals, and their folders' git
 //! status.
 
 use std::collections::BTreeMap;
@@ -8,8 +8,8 @@ use std::time::Duration;
 use agentz_protocol::Response;
 use agentz_protocol::layout::PaneId;
 use agentz_protocol::spaces::{
-    Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, SpaceFolder, SpaceGit, SpaceId,
-    SpaceRequest,
+    Pane, PaneAgent, PaneAgentState, PaneContent, PanePlace, PaneTerminal, SpaceFolder, SpaceGit,
+    SpaceId, SpaceRequest,
 };
 use agentz_protocol::terminal::TerminalKey;
 use anyhow::{Context as _, Result, anyhow};
@@ -31,13 +31,15 @@ impl Server {
         // Which folder most tabs are in changes with the tabs and their first panes.
         let moves_tabs = matches!(
             request,
-            SpaceRequest::CreateTab { .. }
+            SpaceRequest::OpenPane { .. }
                 | SpaceRequest::CreateTabFromLayout { .. }
                 | SpaceRequest::CloseTab(_)
                 | SpaceRequest::MoveTab { .. }
                 | SpaceRequest::ClosePane(_)
                 | SpaceRequest::SwapPanes(..)
                 | SpaceRequest::MovePane { .. }
+                | SpaceRequest::GatherTabs { .. }
+                | SpaceRequest::SpreadTabs { .. }
                 | SpaceRequest::SetPaneContent { .. }
         );
         let response = self.handle_space_request(request)?;
@@ -86,10 +88,16 @@ impl Server {
                 self.spaces.move_space(space, index)?;
                 Ok(Response::Ok)
             }
-            SpaceRequest::CreateTab { space, content } => {
-                let folder = self.space_folder(space)?;
+            SpaceRequest::OpenPane { content, at } => {
+                let folder = match at {
+                    PanePlace::Tab { space, .. } => self.space_folder(space)?,
+                    PanePlace::Beside { target, .. }
+                    | PanePlace::InPlaceOf(target)
+                    | PanePlace::With { target, .. } => self.pane_space_folder(target)?,
+                };
                 let content = self.checked_content(content, &folder)?;
-                let location = self.spaces.create_tab(space, content)?;
+                let (location, closed) = self.spaces.open_pane(content, at)?;
+                self.end_panes(closed);
                 self.start_pane(location.pane);
                 Ok(Response::SpacePane(location))
             }
@@ -121,28 +129,30 @@ impl Server {
                 self.spaces.move_tab(tab, index)?;
                 Ok(Response::Ok)
             }
-            SpaceRequest::SplitPane {
-                pane,
-                direction,
-                content,
-            } => {
-                let folder = self.pane_space_folder(pane)?;
-                let content = self.checked_content(content, &folder)?;
-                let location = self.spaces.split_pane(pane, direction, content)?;
-                self.start_pane(location.pane);
-                Ok(Response::SpacePane(location))
-            }
             SpaceRequest::ClosePane(pane) => {
                 let pane = self.spaces.close_pane(pane)?;
-                self.end_panes(vec![pane]);
+                self.end_panes([pane]);
+                Ok(Response::Ok)
+            }
+            SpaceRequest::RenamePane { pane, name } => {
+                self.spaces.rename_pane(pane, name)?;
                 Ok(Response::Ok)
             }
             SpaceRequest::SwapPanes(first, second) => {
                 self.spaces.swap_panes(first, second)?;
                 Ok(Response::Ok)
             }
-            SpaceRequest::MovePane { pane, target, edge } => {
-                self.spaces.move_pane(pane, target, edge)?;
+            SpaceRequest::MovePane { pane, to } => {
+                let (location, closed) = self.spaces.move_pane(pane, to)?;
+                self.end_panes(closed);
+                Ok(Response::SpacePane(location))
+            }
+            SpaceRequest::GatherTabs { space, into } => {
+                self.spaces.gather_tabs(space, into)?;
+                Ok(Response::Ok)
+            }
+            SpaceRequest::SpreadTabs { space, shown } => {
+                self.spaces.spread_tabs(space, &shown)?;
                 Ok(Response::Ok)
             }
             SpaceRequest::SetSplitRatio { tab, path, ratio } => {
@@ -181,6 +191,19 @@ impl Server {
                 self.projects.thread(thread_id).context("no such thread")?;
                 Ok(content)
             }
+            PaneContent::Changes(changes) => {
+                if changes.machine.is_none() {
+                    self.projects
+                        .thread(changes.thread)
+                        .context("no such thread")?;
+                }
+                Ok(PaneContent::Changes(changes))
+            }
+            PaneContent::File(file) => {
+                anyhow::ensure!(file.path.is_absolute(), "a file is named by its whole path");
+                Ok(PaneContent::File(file))
+            }
+            PaneContent::RemoteThread(_) | PaneContent::Empty => Ok(content),
             PaneContent::Unknown(content) => Err(anyhow!("unsupported pane content: {content}")),
         }
     }
@@ -202,7 +225,7 @@ impl Server {
             .context("no such pane")
     }
 
-    /// Starts a terminal pane's terminal. Thread panes show their thread's.
+    /// Starts a terminal pane's terminal. The others have none.
     fn start_pane(&mut self, pane: PaneId) {
         let key = TerminalKey::Pane(pane);
         let Ok(spawn) = self.pane_terminal_spawn(pane) else {
@@ -221,7 +244,7 @@ impl Server {
             .find(|(_, candidate)| candidate.id == pane)
             .context("no such pane")?;
         let PaneContent::Terminal(terminal) = &pane.content else {
-            return Err(anyhow!("this pane shows a thread"));
+            return Err(anyhow!("this pane has no terminal"));
         };
         let cwd = [terminal.folder.clone(), space.folder.clone()]
             .into_iter()
@@ -237,7 +260,7 @@ impl Server {
     }
 
     /// Ends the terminals of closed panes.
-    fn end_panes(&mut self, panes: Vec<Pane>) {
+    fn end_panes(&mut self, panes: impl IntoIterator<Item = Pane>) {
         for pane in panes {
             self.close_terminal(&TerminalKey::Pane(pane.id));
         }
@@ -246,7 +269,7 @@ impl Server {
     /// Closes a pane whose terminal ended, as herdr does.
     pub(super) fn close_space_pane(&mut self, pane: PaneId) {
         if let Some(pane) = self.spaces.close_pane(pane).log_err() {
-            self.end_panes(vec![pane]);
+            self.end_panes([pane]);
         }
     }
 
@@ -451,7 +474,12 @@ impl Server {
                     .clone()
                     .or_else(|| Some(self.projects.project(thread.project_id)?.path.clone()))
             }
-            PaneContent::Unknown(_) => None,
+            // Something open beside the work, which says nothing about where it is.
+            PaneContent::RemoteThread(_)
+            | PaneContent::File(_)
+            | PaneContent::Changes(_)
+            | PaneContent::Empty
+            | PaneContent::Unknown(_) => None,
         }
     }
 

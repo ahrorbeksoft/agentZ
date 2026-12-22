@@ -1,5 +1,5 @@
 //! The sidebar's keys as the shell runs them: ⌘1–⌘9, ⌘⇧[ / ⌘⇧] and ⌃⇧Tab / ⌃Tab open cards in
-//! the Agents view and leave the Workspaces view's tabs alone (and ⌃Tab a terminal's), holding
+//! the Agents view and leave Workspace mode's tabs alone (and ⌃Tab a terminal's), holding
 //! ⌘ shows the cards' keys, and Escape clears selected cards before anything else takes it.
 
 use std::time::Duration;

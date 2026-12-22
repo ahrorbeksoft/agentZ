@@ -194,7 +194,7 @@ impl ProjectGroup {
 pub enum MachinesEvent {
     /// A thread finished a turn or started waiting for a permission answer.
     NeedsAttention(ThreadKey, ThreadStatus),
-    /// A Workspaces pane's agent CLI finished working or got blocked.
+    /// A workspace pane's agent CLI finished working or got blocked.
     PaneNeedsAttention(PaneKey, ThreadStatus),
     /// The user archived the thread from this app.
     Archiving(ThreadKey),
@@ -425,6 +425,15 @@ impl Machines {
             .iter()
             .map(|client| client.read(cx))
             .find(|client| client.label().as_ref() == name)
+            .map(|client| client.machine())
+    }
+
+    /// The machine by its server's id, which every app knows it by.
+    pub fn machine_with_id(&self, id: &str, cx: &App) -> Option<MachineId> {
+        self.clients
+            .iter()
+            .map(|client| client.read(cx))
+            .find(|client| client.machine_id().as_deref() == Some(id))
             .map(|client| client.machine())
     }
 

@@ -1,9 +1,14 @@
-//! The Workspaces view's workspaces, herdr's model: a folder on the server's machine, with
-//! tabs, each a tree of split panes holding terminals and threads. They're called spaces here,
-//! since a thread's workspace is the checkout it works in (see [`crate::workspace`]).
+//! Workspace mode's workspaces, herdr's model: a folder on the server's machine, with tabs,
+//! each a tree of split panes holding terminals, threads, files and changes. They're called
+//! spaces here, since a thread's workspace is the checkout it works in (see
+//! [`crate::workspace`]).
 //!
 //! Spaces are shared session state (herdr's runtime/client rule): the server keeps, saves and
 //! restores them. Which tab is shown, which pane is focused, and zoom belong to each client.
+//!
+//! With tabs in panes (`design/small-and-wide`, topic 23 B) several panes share one place in
+//! the tree. The tree names one of them, and the others name that one ([`Pane::shares`]), so
+//! every pane keeps its own id, and its terminal, wherever it goes.
 
 use std::path::{Path, PathBuf};
 
@@ -127,7 +132,7 @@ pub struct Tab {
     #[serde(default)]
     pub name: Option<String>,
     pub root: Node,
-    /// Every pane in `root`, in no particular order.
+    /// Every pane in the tab. Those sharing a place in `root` are in their tabs' order.
     pub panes: Vec<Pane>,
 }
 
@@ -135,12 +140,30 @@ impl Tab {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
         self.panes.iter().find(|pane| pane.id == id)
     }
+
+    /// The pane `root` names where `id` is: itself, or the one whose place it shares.
+    pub fn place(&self, id: PaneId) -> Option<PaneId> {
+        self.pane(id).map(Pane::place)
+    }
+
+    /// The panes sharing `place` in `root`, in their tabs' order.
+    pub fn sharing(&self, place: PaneId) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().filter(move |pane| pane.place() == place)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pane {
     pub id: PaneId,
     pub content: PaneContent,
+    /// The pane whose place in the tree it shares, as one of the tabs there. `None` for the one
+    /// the tree names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shares: Option<PaneId>,
+    /// The user's name for it as a tab in a pane: a tab at the top gives it its own, and takes
+    /// it back, as the tabs move between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The agent CLI detected in a terminal pane, and its state. Not saved.
     #[serde(default)]
     pub agent: Option<PaneAgent>,
@@ -160,11 +183,18 @@ impl Pane {
         Self {
             id,
             content,
+            shares: None,
+            name: None,
             agent: None,
             folder: None,
             program: None,
             command_line: None,
         }
+    }
+
+    /// The pane the tree names where this one is.
+    pub fn place(&self) -> PaneId {
+        self.shares.unwrap_or(self.id)
     }
 
     /// Forgets what's looked up while it runs, which isn't saved.
@@ -219,11 +249,47 @@ pub enum PaneContent {
     /// it starts again in its folder.
     Terminal(PaneTerminal),
     /// A thread: an agent's conversation, or a terminal thread's terminal. The same thread
-    /// the Threads view shows.
+    /// the other modes show.
     Thread(ThreadId),
+    /// A thread of another machine, shown by the clients that have that machine too.
+    RemoteThread(RemotePaneThread),
+    /// A file, read-only.
+    File(PaneFile),
+    /// A thread's changes.
+    Changes(PaneChanges),
+    /// Nothing yet: links to what it could show.
+    Empty,
     /// From a newer version.
     #[serde(untagged)]
     Unknown(serde_json::Value),
+}
+
+/// A thread on another machine than the workspace's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemotePaneThread {
+    /// That machine's id ([`crate::ServerMachine::id`]): each client names machines its own way.
+    pub machine: String,
+    pub thread: ThreadId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneFile {
+    /// The id of the machine it's on, `None` for the workspace's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The thread it was opened from, whose turns it's read again after and whose message its
+    /// lines go to. On the same machine as the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneChanges {
+    /// The id of the thread's machine, `None` for the workspace's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    pub thread: ThreadId,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -316,6 +382,27 @@ pub struct PaneLocation {
     pub pane: PaneId,
 }
 
+/// Where a pane goes ([`SpaceRequest::OpenPane`], [`SpaceRequest::MovePane`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PanePlace {
+    /// A tab of its own at the top, at `index` or after the workspace's others.
+    Tab {
+        space: SpaceId,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    /// Beside `target`, splitting its place in half on `edge`'s side.
+    Beside { target: PaneId, edge: NavDirection },
+    /// In place of `target`, which closes.
+    InPlaceOf(PaneId),
+    /// Where `target` is, as one more tab there, at `index` or after the others.
+    With {
+        target: PaneId,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+}
+
 /// The spaces' requests, [`crate::Request::Spaces`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SpaceRequest {
@@ -337,10 +424,10 @@ pub enum SpaceRequest {
         space: SpaceId,
         index: usize,
     },
-    /// A tab after the space's others: [`crate::Response::SpacePane`].
-    CreateTab {
-        space: SpaceId,
+    /// A new pane holding `content`: [`crate::Response::SpacePane`].
+    OpenPane {
         content: PaneContent,
+        at: PanePlace,
     },
     /// A tab after the space's others, split as `layout` is, its panes in the space's folder:
     /// [`crate::Response::SpacePane`] with the top-left pane.
@@ -352,29 +439,37 @@ pub enum SpaceRequest {
         tab: TabId,
         name: Option<String>,
     },
-    /// Closing a space's last tab closes the space.
+    /// A space's last tab leaves an empty one, and that one closes the space.
     CloseTab(TabId),
     MoveTab {
         tab: TabId,
         index: usize,
     },
-    /// Splits `pane`, putting `content` to its right or below it:
-    /// [`crate::Response::SpacePane`].
-    SplitPane {
-        pane: PaneId,
-        direction: Direction,
-        content: PaneContent,
-    },
     /// Closing a tab's last pane closes the tab.
     ClosePane(PaneId),
-    /// Swaps two panes of one tab.
+    /// `None` names it after what's in it again.
+    RenamePane {
+        pane: PaneId,
+        name: Option<String>,
+    },
+    /// Swaps the places of two panes of one tab.
     SwapPanes(PaneId, PaneId),
-    /// Moves `pane` beside `target`, another pane of its tab, splitting `target` in half on
-    /// `edge`'s side.
+    /// Moves `pane`, with its terminal, anywhere on this server: [`crate::Response::SpacePane`].
     MovePane {
         pane: PaneId,
-        target: PaneId,
-        edge: NavDirection,
+        to: PanePlace,
+    },
+    /// Every pane of the space's other tabs becomes a tab where `into` is, and `into`'s tab the
+    /// only one at the top. Empty panes close.
+    GatherTabs {
+        space: SpaceId,
+        into: PaneId,
+    },
+    /// The other way: where panes share a place, the one of `shown` there stays, and each other
+    /// gets a tab of its own at the top.
+    SpreadTabs {
+        space: SpaceId,
+        shown: Vec<PaneId>,
     },
     /// Sets the first child's share of the split at `path` (see
     /// [`crate::layout::SplitBorder::path`]).

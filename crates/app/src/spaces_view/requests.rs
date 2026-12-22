@@ -3,15 +3,14 @@
 
 use std::path::PathBuf;
 
-use agentz_protocol::layout::Direction;
-use agentz_protocol::spaces::{Pane, PaneContent, Space, SpaceRequest};
+use agentz_protocol::layout::NavDirection;
+use agentz_protocol::spaces::{Pane, PaneContent, PanePlace, Space, SpaceId, SpaceRequest};
 use agentz_protocol::{Request, Response};
 use gpui::{App, Context, PromptLevel, Window};
-use projects::ThreadId;
 
-use super::panes::new_shell;
-use super::sidebar::GroupRole;
-use super::{PaneKey, SpaceKey, SpacesView, SpacesViewEvent, TabKey};
+use super::groups::GroupRole;
+use super::items::PaneItem;
+use super::{PaneKey, SpaceKey, SpacesView, TabKey};
 use crate::machines::{MachineId, project_at};
 use crate::new_space_picker::SpaceChoice;
 
@@ -51,7 +50,8 @@ impl SpacesView {
         }
     }
 
-    /// Opens a workspace with a shell in the chosen folder, beside any open there.
+    /// Opens a workspace in the chosen folder, beside any open there, with the links to what
+    /// its first pane could show.
     pub(super) fn create_space(
         &mut self,
         choice: SpaceChoice,
@@ -63,14 +63,14 @@ impl SpacesView {
             SpaceRequest::CreateSpace {
                 folder: choice.folder,
                 project_id: choice.project_id,
-                content: new_shell(),
+                content: PaneContent::Empty,
             },
             window,
             cx,
         );
     }
 
-    /// A new workspace with a shell in the folder.
+    /// A new workspace in the folder.
     pub fn open_space_at(
         &mut self,
         machine: MachineId,
@@ -85,104 +85,140 @@ impl SpacesView {
             .and_then(|store| {
                 project_at(store.read(cx).projects(), &folder).map(|project| project.id)
             });
-        self.request(
-            machine,
-            SpaceRequest::CreateSpace {
+        self.create_space(
+            SpaceChoice {
+                machine,
                 folder,
                 project_id,
-                content: new_shell(),
             },
             window,
             cx,
         );
     }
 
+    /// An empty tab after the one on screen, or with tabs in panes, in the pane in focus.
     pub(super) fn new_tab_in(
         &mut self,
         key: SpaceKey,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request(
-            key.machine,
-            SpaceRequest::CreateTab {
+        let focused = self
+            .focused_pane(cx)
+            .filter(|_| self.tabs_in_panes(cx) && self.active_space == Some(key));
+        let at = match focused {
+            Some(pane) => self.place_after(pane.machine, pane.pane, cx),
+            None => PanePlace::Tab {
                 space: key.space,
-                content: new_shell(),
+                index: self.space(key, cx).and_then(|space| {
+                    let tab = self.active_tab_of(key, &space)?;
+                    let index = space.tabs.iter().position(|other| other.id == tab)?;
+                    Some(index + 1)
+                }),
             },
-            window,
-            cx,
-        );
+        };
+        self.open_at(key.machine, &PaneItem::Empty, at, window, cx);
     }
 
+    /// Splits a pane, with an empty one at `edge` of it.
     pub(super) fn split(
         &mut self,
         pane: PaneKey,
-        direction: Direction,
+        edge: NavDirection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request(
-            pane.machine,
-            SpaceRequest::SplitPane {
-                pane: pane.pane,
-                direction,
-                content: new_shell(),
+        let at = PanePlace::Beside {
+            target: pane.pane,
+            edge,
+        };
+        self.open_at(pane.machine, &PaneItem::Empty, at, window, cx);
+    }
+
+    /// With tabs in panes, a workspace shown with several tabs at the top gets them all in the
+    /// pane in focus (`design/small-and-wide`, topic 23 B), as another device or an agent may
+    /// have made them. A phone has no room for it and shows them as they are.
+    pub(super) fn gather_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some((key, space, _)) = self.visible_tab(cx) else {
+            return;
+        };
+        if space.tabs.len() < 2 {
+            self.gathering = None;
+            return;
+        }
+        if !self.is_visible
+            || !self.tabs_in_panes(cx)
+            || self.gathering == Some(key)
+            || !self.machines.read(cx).is_online(key.machine, cx)
+        {
+            return;
+        }
+        let Some(pane) = self.focused_pane(cx) else {
+            return;
+        };
+        self.gathering = Some(key);
+        self.send(
+            key.machine,
+            SpaceRequest::GatherTabs {
+                space: key.space,
+                into: pane.pane,
             },
-            window,
             cx,
         );
     }
 
-    /// Splits with a shell, then starts a thread in the new pane, as New Thread… does, working
-    /// where the split pane is.
-    pub(super) fn split_with_thread(
-        &mut self,
-        pane: PaneKey,
-        direction: Direction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(client) = self.machines.read(cx).client(pane.machine, cx) else {
+    /// Tabs go into the panes as the setting turns on, and out to the top as it turns off, in
+    /// every workspace on the machines that are there.
+    pub(super) fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let has_tabs_in_panes = Self::has_tabs_in_panes(cx);
+        if has_tabs_in_panes == self.had_tabs_in_panes {
             return;
-        };
-        let Some(folder) = self.pane_folder(pane, cx) else {
+        }
+        self.had_tabs_in_panes = has_tabs_in_panes;
+        self.gathering = None;
+        if has_tabs_in_panes {
+            self.gather_tabs(cx);
             return;
-        };
-        let response = client
-            .read(cx)
-            .request(Request::Spaces(SpaceRequest::SplitPane {
-                pane: pane.pane,
-                direction,
-                content: new_shell(),
-            }));
-        cx.spawn_in(window, async move |this, cx| match response.await {
-            Ok(Response::SpacePane(location)) => {
-                this.update(cx, |_, cx| {
-                    cx.emit(SpacesViewEvent::NewThreadInPane {
-                        pane: PaneKey {
-                            machine: pane.machine,
-                            pane: location.pane,
-                        },
-                        folder,
+        }
+        let spread: Vec<(MachineId, SpaceId, Vec<_>)> = self
+            .all_spaces(cx)
+            .into_iter()
+            .filter(|(machine, space)| {
+                self.machines.read(cx).is_online(*machine, cx)
+                    && space
+                        .tabs
+                        .iter()
+                        .any(|tab| tab.panes.iter().any(|pane| pane.shares.is_some()))
+            })
+            .map(|(machine, space)| {
+                let shown = space
+                    .tabs
+                    .iter()
+                    .flat_map(|tab| {
+                        tab.root
+                            .pane_ids()
+                            .into_iter()
+                            .map(|place| self.shown_in(machine, tab, place))
                     })
-                })
-                .ok();
-            }
-            Ok(_) => {}
-            Err(error) => log::error!("splitting for a thread failed: {error:#}"),
-        })
-        .detach();
+                    .collect();
+                (machine, space.id, shown)
+            })
+            .collect();
+        for (machine, space, shown) in spread {
+            self.send(machine, SpaceRequest::SpreadTabs { space, shown }, cx);
+        }
     }
 
     pub(super) fn close_pane(&mut self, key: PaneKey, window: &mut Window, cx: &mut Context<Self>) {
         let running = self
             .find_pane(key, cx)
             .and_then(|(_, _, pane)| running_program(&pane));
-        let close = move |this: &mut Self, cx: &mut Context<Self>| {
+        let close = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.send(key.machine, SpaceRequest::ClosePane(key.pane), cx)
         };
         match running {
-            None => close(self, cx),
+            None => close(self, window, cx),
             Some(program) => self.confirm_close(
                 format!("Close “{program}”?"),
                 "It's still running, and closing the pane ends it.".to_string(),
@@ -203,11 +239,11 @@ impl SpacesView {
                 Some(running_programs(&tab.panes))
             })
             .unwrap_or_default();
-        let close = move |this: &mut Self, cx: &mut Context<Self>| {
+        let close = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.send(key.machine, SpaceRequest::CloseTab(key.tab), cx)
         };
         if running.is_empty() {
-            close(self, cx);
+            close(self, window, cx);
             return;
         }
         self.confirm_close(
@@ -220,11 +256,11 @@ impl SpacesView {
     }
 
     /// Asks before ending what still runs, as terminals such as Ghostty do.
-    fn confirm_close(
+    pub(super) fn confirm_close(
         &mut self,
         title: String,
         detail: String,
-        close: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        close: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -235,9 +271,10 @@ impl SpacesView {
             &["Close", "Cancel"],
             cx,
         );
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if answer.await == Ok(0) {
-                this.update(cx, |this, cx| close(this, cx)).ok();
+                this.update_in(cx, |this, window, cx| close(this, window, cx))
+                    .ok();
             }
         })
         .detach();
@@ -249,9 +286,10 @@ impl SpacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, tab, _)) = self.find_pane(pane, cx) else {
+        let Some((_, tab, state)) = self.find_pane(pane, cx) else {
             return;
         };
+        let place = state.place();
         let tab = TabKey {
             machine: pane.machine,
             tab,
@@ -260,7 +298,7 @@ impl SpacesView {
             && self
                 .layouts
                 .get(&tab)
-                .is_some_and(|layout| layout.focused() == pane.pane);
+                .is_some_and(|layout| layout.focused() == place);
         self.focus_pane(pane, window, cx);
         if is_zoomed {
             self.zoomed.remove(&tab);
@@ -272,18 +310,6 @@ impl SpacesView {
             self.zoomed.insert(tab);
         }
         cx.notify();
-    }
-
-    /// Shows a thread in a pane, in place of what it showed.
-    pub fn show_thread_in_pane(&mut self, pane: PaneKey, thread: ThreadId, cx: &mut Context<Self>) {
-        self.send(
-            pane.machine,
-            SpaceRequest::SetPaneContent {
-                pane: pane.pane,
-                content: PaneContent::Thread(thread),
-            },
-            cx,
-        );
     }
 
     /// Closes a workspace. A group's only parent takes its worktrees' workspaces with it, as
@@ -305,13 +331,13 @@ impl SpacesView {
         let running = running_programs(&panes);
         let mut closing = vec![key.space];
         closing.extend(worktrees.iter().map(|space| space.id));
-        let close = move |this: &mut Self, cx: &mut Context<Self>| {
+        let close = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             for space in &closing {
                 this.send(key.machine, SpaceRequest::CloseSpace(*space), cx);
             }
         };
         if running.is_empty() {
-            close(self, cx);
+            close(self, window, cx);
             return;
         }
         let (title, detail) = match worktrees.len() {
@@ -362,7 +388,7 @@ impl SpacesView {
 /// What a terminal pane runs in front of its shell, named as its header names it: a server,
 /// say, or an agent CLI, even one waiting at its prompt. An idle shell has nothing to lose,
 /// and a thread's pane leaves the thread in Threads.
-fn running_program(pane: &Pane) -> Option<String> {
+pub(super) fn running_program(pane: &Pane) -> Option<String> {
     let PaneContent::Terminal(terminal) = &pane.content else {
         return None;
     };

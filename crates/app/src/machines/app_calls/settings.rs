@@ -84,6 +84,7 @@ setting_keys! {
     "usage_window" => usage_window,
     "saved_layouts" => saved_layouts,
     "is_sidebar_hidden" => is_sidebar_hidden,
+    "tabs_in_panes" => tabs_in_panes,
     "last_editor" => last_editor,
     "favorite_models" => favorite_models,
     "usage_filters" => usage_filters,

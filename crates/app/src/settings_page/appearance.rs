@@ -298,6 +298,7 @@ impl SettingsPage {
                 vec![
                     self.render_thread_panel_style_row(window, cx),
                     self.render_panel_widths_row(window, cx),
+                    self.render_tabs_in_panes_row(cx),
                     self.render_reset_layout_row(cx),
                 ],
                 cx,
@@ -331,6 +332,27 @@ impl SettingsPage {
             text_size_description(cx.platform_info().is_mac()),
             stepper,
             reset_app_setting!(self, cx, text_size),
+            cx,
+        )
+    }
+
+    /// `design/small-and-wide`, topic 23 B.
+    fn render_tabs_in_panes_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().tabs_in_panes;
+        let app_settings = self.app_settings.clone();
+        render_row_with_reset(
+            "Tabs in panes",
+            "In Workspace mode, each pane has tabs of its own instead of the workspace's at the \
+             top.",
+            Switch::new("tabs-in-panes", enabled.into())
+                .on_click(move |state, _, cx| {
+                    let enabled = *state == ToggleState::Selected;
+                    app_settings.update(cx, |store, cx| {
+                        store.update(|settings| settings.tabs_in_panes = enabled, cx)
+                    })
+                })
+                .into_any_element(),
+            reset_app_setting!(self, cx, tabs_in_panes),
             cx,
         )
     }

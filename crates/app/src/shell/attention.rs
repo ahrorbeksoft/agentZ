@@ -10,14 +10,15 @@ use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::sidebar::AWAITING_INPUT_COLOR;
+use crate::sound;
 use crate::spaces_view::PaneKey;
-use crate::{sound, spaces_view};
 
 impl Shell {
-    /// The Threads view's threads waiting on the user, and the most urgent of their states.
-    pub(super) fn waiting_threads(&self, cx: &App) -> (usize, Option<ThreadStatus>) {
+    /// The threads waiting on the user, which the browser tab's icon counts.
+    #[cfg(target_family = "wasm")]
+    pub(super) fn waiting_thread_count(&self, cx: &App) -> usize {
         let machines = self.machines.read(cx);
-        let statuses: Vec<ThreadStatus> = machines
+        machines
             .active_threads(cx)
             .into_iter()
             .filter_map(|(machine, thread)| {
@@ -32,13 +33,7 @@ impl Shell {
                     ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
                 )
             })
-            .collect();
-        let most_urgent = if statuses.contains(&ThreadStatus::PendingApproval) {
-            Some(ThreadStatus::PendingApproval)
-        } else {
-            statuses.first().copied()
-        };
-        (statuses.len(), most_urgent)
+            .count()
     }
 
     /// The thread's sound, as the settings say, and a system notification while agentZ isn't
@@ -97,7 +92,7 @@ impl Shell {
         window.request_attention();
     }
 
-    /// A Workspaces pane's agent CLI finished or got blocked: herdr's sound and toast, as a
+    /// A workspace pane's agent CLI finished or got blocked: herdr's sound and toast, as a
     /// thread's.
     pub(super) fn notify_pane_attention(
         &self,
@@ -125,11 +120,6 @@ impl Shell {
         let Some(agent) = &pane.agent else {
             return;
         };
-        let tab_index = space
-            .tabs
-            .iter()
-            .position(|candidate| candidate.id == tab.id)
-            .unwrap_or_default();
         let caption = match status {
             ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => "Needs attention",
             ThreadStatus::Failed(failure) => failure.words(),
@@ -138,7 +128,7 @@ impl Shell {
         let mut body = format!(
             "{} › {} · {caption}",
             space.label(),
-            spaces_view::tab_label(tab, tab_index)
+            self.spaces_view.read(cx).tab_title(key.machine, tab, cx)
         );
         if key.machine != MachineId::Local {
             body = format!("{} · {body}", machines.label(key.machine, cx));

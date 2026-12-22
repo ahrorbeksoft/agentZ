@@ -11,9 +11,11 @@ use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
 use super::held_thread::{DraggedThread, render_drop_badge};
 use super::parts::{
-    folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
-    running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
+    folder_name, format_relative_time, lineage_label, render_chat_icon, render_folder_icon,
+    render_status_pill, running_subagents_label, subchat_count, subthread_counts, subthreads_label,
+    thread_agent_icon,
 };
+use super::sub_rows::render_pane_mark;
 use super::switching::render_jump_hint;
 use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
@@ -179,7 +181,15 @@ impl Sidebar {
             .filter(|_| !thread.has_custom_title)
             .map(SharedString::from)
             .unwrap_or_else(|| title.clone());
-        let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
+        // In Workspace mode it's how many lines it has, chats too, which a click unfolds.
+        let unfolds_in_place = self.threads_in_panes.is_some();
+        let (listed, running_subthreads) = subthread_counts(store.read(cx), thread.id);
+        let chats = if unfolds_in_place {
+            subchat_count(store.read(cx), thread.id)
+        } else {
+            0
+        };
+        let subthread_count = listed + chats;
         let started_by = thread
             .created_by
             .map(|creator| format!("Started by {}", store.read(cx).describe_creator(creator)));
@@ -571,13 +581,23 @@ impl Sidebar {
                     // way into its lineage in the inspector.
                     .when(
                         jump_hint.is_none()
-                            && (running_subthreads > 0 || (is_active && subthread_count > 0)),
+                            && if unfolds_in_place {
+                                subthread_count > 0
+                            } else {
+                                running_subthreads > 0 || (is_active && subthread_count > 0)
+                            },
                         |this| {
                             let is_subthreads_menu_open = self
                                 .subthreads_menu
                                 .as_ref()
                                 .is_some_and(|menu| menu.thread == thread_id);
-                            let (count, tooltip) = if running_subthreads > 0 {
+                            let (count, tooltip) = if unfolds_in_place {
+                                (
+                                    subthread_count,
+                                    lineage_label(listed, running_subthreads, chats)
+                                        .unwrap_or_default(),
+                                )
+                            } else if running_subthreads > 0 {
                                 (
                                     running_subthreads,
                                     running_subagents_label(running_subthreads),
@@ -603,6 +623,10 @@ impl Sidebar {
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
+                                            if unfolds_in_place {
+                                                this.toggle_sub_rows(thread_id, cx);
+                                                return;
+                                            }
                                             this.deploy_subthreads_menu(
                                                 thread_id,
                                                 event.position(),
@@ -659,11 +683,16 @@ impl Sidebar {
             render_details_popover(details, cx)
         });
         let menu = self.card_menu(thread_id, thread.terminal.is_some(), cx);
+        // At the sidebar's edge, past the list's padding.
+        let pane_mark = self
+            .has_pane(thread_id)
+            .then(|| render_pane_mark(px(-4.), px(22.), cx));
         right_click_menu(thread_element_id("thread-menu", thread_id))
             .trigger(move |is_menu_open, _, _| {
                 div()
                     .relative()
                     .child(div().py_0p5().child(card))
+                    .children(pane_mark)
                     .when(!is_menu_open, |this| this.children(details_popover))
             })
             .menu(menu)

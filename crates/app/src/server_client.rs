@@ -219,7 +219,7 @@ pub struct ServerClient {
     instructions_warnings: Vec<AgentAccount>,
     /// agentZ's MCP servers on this machine.
     mcp_servers: Vec<McpServer>,
-    /// The Workspaces view's spaces on this machine.
+    /// Workspace mode's spaces on this machine.
     spaces: SpacesSnapshot,
     /// Pane agents that finished working since this window last showed them (herdr's unseen
     /// idle), as `viewed.json` does for threads.

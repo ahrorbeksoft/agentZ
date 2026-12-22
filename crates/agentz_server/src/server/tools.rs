@@ -161,7 +161,7 @@ impl ToolResults {
 #[derive(Clone, Copy, Debug)]
 struct Caller {
     /// `None` for a call relayed from another machine whose project isn't here, which reaches
-    /// only what needs no project: the Workspaces view's terminals, and adding a project.
+    /// only what needs no project: Workspace mode's terminals, and adding a project.
     project_id: Option<ProjectId>,
     thread_id: Option<ThreadId>,
     /// Relayed from another machine ([`ToolCaller::Relayed`]), so it isn't relayed again.
@@ -754,7 +754,7 @@ impl Server {
         let project_id = caller.project()?;
         let thread_id = thread_id.ok_or_else(|| invalid("threadId is required."))?;
         // Threads out of reach are reported as missing, so they can't be probed for. Chats and
-        // threads started in Workspaces panes belong to no project, and stay out of reach.
+        // threads started in workspaces' panes belong to no project, and stay out of reach.
         match self.projects.thread(thread_id) {
             Some(thread) if thread.project_id == project_id => Ok(thread_id),
             Some(thread) if any_project && self.projects.project(thread.project_id).is_some() => {

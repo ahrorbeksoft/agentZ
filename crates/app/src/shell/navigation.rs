@@ -17,6 +17,7 @@ use crate::machines::{MachineId, ProjectKey, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
+use crate::spaces_view::AfterOpen;
 use crate::tabbed_panel::PanelTab;
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::terminal_view;
@@ -144,14 +145,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view(cx) == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
+        if crate::responsive::sidebar_is_drawer(window) {
             self.tablet_drawer_open = !self.tablet_drawer_open;
             cx.notify();
-            return;
-        }
-        if self.view(cx) == MainView::Workspaces && crate::responsive::is_narrow_desktop(window) {
-            self.spaces_view
-                .update(cx, |view, cx| view.toggle_sidebar_drawer(cx));
             return;
         }
         AppSettingsStore::global(cx).update(cx, |store, cx| {
@@ -277,6 +273,10 @@ impl Shell {
     ) {
         // A task delegated to another machine opens there.
         let thread_id = self.machines.read(cx).working_thread(thread_id, cx);
+        if self.in_workspace(cx) {
+            self.open_in_workspace(thread_id, None, window, cx);
+            return;
+        }
         self.settings_page = None;
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
@@ -499,6 +499,11 @@ impl Shell {
         {
             // Where the thread opens: a task delegated to another machine opens there.
             let thread = self.machines.read(cx).working_thread(thread, cx);
+            if self.in_workspace(cx) {
+                let find = AfterOpen::Find { entry, query };
+                self.open_in_workspace(thread, Some(find), window, cx);
+                return;
+            }
             self.open_thread(thread, window, cx);
             if self.active_thread == Some(thread)
                 && let Some(OpenThread {
@@ -619,6 +624,7 @@ impl Shell {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.cancel_drag(cx));
         self.panel_tab_drag = None;
+        self.spaces_view.update(cx, |view, cx| view.cancel_drag(cx));
         cx.stop_active_drag(window);
         cx.notify();
     }

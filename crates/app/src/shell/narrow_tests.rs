@@ -191,7 +191,7 @@ fn narrow_desktop_settings_sit_under_the_title_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn narrow_desktop_workspaces_sidebar_is_a_drawer(cx: &mut TestAppContext) {
+fn narrow_desktop_workspace_mode_has_the_sidebar_as_a_drawer(cx: &mut TestAppContext) {
     let _desktop = crate::responsive::desktop_chrome_for_test();
     let _key = init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
@@ -201,17 +201,17 @@ fn narrow_desktop_workspaces_sidebar_is_a_drawer(cx: &mut TestAppContext) {
         shell.set_view(MainView::Workspaces, window, cx);
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("workspaces-sidebar-drawer").is_none());
+    assert!(cx.debug_bounds("sidebar-drawer").is_none());
 
     let toggle = cx
         .debug_bounds("toggle-sidebar")
         .expect("the title bar's sidebar toggle");
     cx.simulate_click(toggle.center(), Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("workspaces-sidebar-drawer").is_some());
+    assert!(cx.debug_bounds("sidebar-drawer").is_some());
     cx.simulate_click(gpui::point(px(470.), px(120.)), Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("workspaces-sidebar-drawer").is_none());
+    assert!(cx.debug_bounds("sidebar-drawer").is_none());
 }
 
 #[gpui::test]

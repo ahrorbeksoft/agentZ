@@ -3,7 +3,7 @@
 //! machine and, at its end, only what sets it apart from the first copy, in the warning color
 //! ("↓2 · 3 files"), or the agent the thread would take there. Hovering a row shows Zed's
 //! documentation aside: the folder, how its branch stands against what it tracks, its
-//! uncommitted files and lines and its stashes, as the Workspaces view's git popover writes
+//! uncommitted files and lines and its stashes, as Workspace mode's git popover writes
 //! them, and when its machine last fetched. Each machine's server reads its own copy
 //! ([`projects::CopyStatus`]) without fetching.
 

@@ -152,7 +152,7 @@ fn an_ended_subthread_opens_at_its_result(cx: &mut TestAppContext) {
     }
 }
 
-/// Changes opens everything the subthread changed.
+/// Changes opens everything the subthread changed, from a workspace pane too.
 #[gpui::test]
 fn a_results_changes_open(cx: &mut TestAppContext) {
     let (view, cx) = open_in(done_snapshot(), 10, false, cx);
@@ -167,6 +167,10 @@ fn a_results_changes_open(cx: &mut TestAppContext) {
         })
         .detach();
     });
+    click_on("subthread-result-changes", cx);
+    assert!(opened.take());
+    view.update(cx, |view, cx| view.show_in_pane(cx));
+    cx.run_until_parked();
     click_on("subthread-result-changes", cx);
     assert!(opened.get());
 }
@@ -244,7 +248,7 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
     set_work(&view, 2, cx);
     view.update(cx, |view, cx| view.show_in_panel_tab(cx));
     let requests = record_requests(&view, cx);
-    for width in [460., 900.] {
+    for width in [375., 460., 900.] {
         let view = view.clone();
         cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width }));
         cx.run_until_parked();

@@ -100,7 +100,7 @@ impl AgentView {
                             .child(self.render_message_editor(ComposerStyle::NewThread, window, cx))
                             // Where a thread has its panel, the strip's pickers are there
                             // (`design/thread-panel`, topic 4 A).
-                            .when(self.inspector.is_none(), |this| {
+                            .when(!self.has_own_panel(), |this| {
                                 this.child(self.render_composer_strip(ComposerStyle::NewThread, cx))
                             }),
                     ),

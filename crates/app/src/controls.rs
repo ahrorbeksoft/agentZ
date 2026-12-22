@@ -284,6 +284,11 @@ impl AgentIcon {
         self
     }
 
+    /// The agent's icon alone, where there's no room for its account's color.
+    pub(crate) fn into_icon(self) -> Icon {
+        self.icon
+    }
+
     /// The icon's color off the account's; on it, the icon is white.
     pub(crate) fn color(mut self, color: Color) -> Self {
         self.icon = self.icon.color(color);

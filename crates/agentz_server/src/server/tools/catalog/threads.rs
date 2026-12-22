@@ -1,6 +1,6 @@
 //! The catalog's threads and spaces: the thread menu's actions through `Request::*` —
 //! snooze, order, titles, forks, edits, agent and branch switches, checkpoints, retries —
-//! and the Workspaces view's `SpaceRequest`s. Deleting threads, stopping them and answering
+//! and Workspace mode's `SpaceRequest`s. Deleting threads, stopping them and answering
 //! their permissions stay the user's own, by the policy.
 
 use collections::HashMap;
@@ -14,7 +14,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::layout::{NavDirection, PaneId};
 use agentz_protocol::setup::{AppCall, ThreadCall};
-use agentz_protocol::spaces::{SpaceId, SpaceRequest, TabId};
+use agentz_protocol::spaces::{PanePlace, SpaceId, SpaceRequest, TabId};
 use agentz_protocol::{ConnectionId, Request, Response};
 use projects::{ThreadId, ThreadSection, order_key};
 
@@ -783,7 +783,10 @@ fn space_move_pane(
     Ok(space_action(
         format!("Move the pane to the target's {edge:?}"),
         format!("agentz_space_move_pane:{pane:?}"),
-        SpaceRequest::MovePane { pane, target, edge },
+        SpaceRequest::MovePane {
+            pane,
+            to: PanePlace::Beside { target, edge },
+        },
     ))
 }
 

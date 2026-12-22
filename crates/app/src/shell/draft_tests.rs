@@ -34,7 +34,7 @@ pub(super) fn demo_thread(
 
 /// demo (1) and api (2), with api's thread 6 the latest; demo has 5, then 7. The drafts
 /// a new thread is answered with: 8 in demo, 9 in api.
-pub(super) fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
+pub(crate) fn demo_snapshot(without: &[u64], archived: &[u64]) -> ProjectsSnapshot {
     let threads = [(5, 1, 100), (6, 2, 200), (7, 1, 50)]
         .into_iter()
         .filter(|(id, _, _)| !without.contains(id))

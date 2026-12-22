@@ -12,6 +12,7 @@ use super::card_motion::LeavingCard;
 use super::drag::{DRAG_LABEL_HEIGHT, DragItem, DragSection, ThreadDrag};
 use super::held_thread::GHOST_OPACITY;
 use super::shelves::HeaderTone;
+use super::sub_rows::sub_rows_height;
 use super::thread_list_rows::ThreadListRowKey;
 use super::{Shelf, Sidebar};
 use crate::machines::{Scope, ThreadKey};
@@ -48,7 +49,7 @@ impl Sidebar {
         let drag = self.thread_drag.take()?;
         let now = cx.background_executor().now();
         if drag.is_outside {
-            self.fade_label(&drag, now);
+            self.fade_label(drag.thread, drag.pointer, now);
         }
         let mut tops = HashMap::default();
         for (index, row) in self.thread_list_row_keys.iter().enumerate() {
@@ -87,6 +88,7 @@ impl Sidebar {
     pub(super) fn sync_dragged_list(
         &mut self,
         rows: &[ThreadListRowKey],
+        old_sub_rows: &HashMap<ThreadKey, usize>,
         spacing: Pixels,
         window: &Window,
         cx: &App,
@@ -103,9 +105,11 @@ impl Sidebar {
                 measured.insert(*row, height);
                 old_tops.insert(*row, bounds.top() + self.shelf_offset(row, cx));
                 match row {
-                    ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => {
-                        // The cards out of view are as tall, in one scope.
-                        card_height.get_or_insert(height);
+                    ThreadListRowKey::Card(key) | ThreadListRowKey::DragCard(key) => {
+                        // The cards out of view are as tall, in one scope, but for the lines
+                        // under them.
+                        let lines = old_sub_rows.get(key).copied().unwrap_or_default();
+                        card_height.get_or_insert(height - sub_rows_height(lines, rem));
                     }
                     _ => {}
                 }
@@ -118,9 +122,11 @@ impl Sidebar {
             .map(|row| match row {
                 ThreadListRowKey::ShelfSpacing => px(0.),
                 ThreadListRowKey::DragThreadPlaceholder(_) => estimated(*row),
-                ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => {
-                    card_height.unwrap_or_else(|| estimated(*row))
-                }
+                ThreadListRowKey::Card(key) | ThreadListRowKey::DragCard(key) => card_height
+                    .map_or_else(
+                        || estimated(*row),
+                        |height| height + self.sub_rows_height_of(*key, rem),
+                    ),
                 _ => measured
                     .get(row)
                     .copied()
@@ -290,8 +296,12 @@ impl Sidebar {
                     .debug_selector(|| "dragged-thread-place".into())
                     .flex_none()
                     .h(height)
+                    .relative()
                     .when(height > px(0.), |place| {
-                        place.children(self.render_ghost(drag, window, cx))
+                        place
+                            .children(self.render_ghost(drag, window, cx))
+                            // Its lines wait where it would land.
+                            .child(div().absolute().left_0().right_0().bottom_0().child(row))
                     })
                     .into_any_element()
             }

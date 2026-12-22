@@ -245,14 +245,14 @@ impl TerminalDrawer {
             .map(|(_, command)| command.to_string())
     }
 
-    /// What a shell is called: what runs in it, as a Workspaces pane names it.
+    /// What a shell is called: what runs in it, as a workspace pane names it.
     fn name(&self, number: u32, cx: &App) -> SharedString {
         self.running_program(number, cx)
             .map_or_else(|| "Shell".into(), SharedString::from)
     }
 
     /// A tab's × ends an idle shell at once, and asks first while a program runs in it, as
-    /// closing a Workspaces pane does.
+    /// closing a workspace pane does.
     fn request_close(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(program) = self.running_program(number, cx) else {
             self.close_terminal(number, cx);
@@ -322,7 +322,7 @@ impl TerminalDrawer {
         }
     }
 
-    /// A shell's tab: the terminal icon, what runs in it (as a Workspaces pane names it), and
+    /// A shell's tab: the terminal icon, what runs in it (as a workspace pane names it), and
     /// its ×, which shows on the tab in front and under the mouse, as Zed's do.
     fn render_tab(&self, number: u32, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();

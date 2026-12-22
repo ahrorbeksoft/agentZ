@@ -1,4 +1,4 @@
-//! Where a thread carried out of the sidebar can go (`design/small-and-wide`, topics 28, 29
+//! Where a thread carried out of the sidebar can go (`design/small-and-wide`, topics 21, 28, 29
 //! and 31): the places that take it ([`Shell::thread_places`], the one list of them), how they
 //! show, the room that opens beside the thread while it's held at the right, and what letting
 //! it go in one does.
@@ -13,12 +13,13 @@ use gpui::{
 use ui::prelude::*;
 
 use super::panel_sizes::{Fitted, SetWidths};
-use super::{Shell, ThreadView};
+use super::{MainView, Shell, ThreadView};
 use crate::agent_view::AgentView;
 use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
 use crate::sidebar::{CarriedThread, DraggedThread, thread_agent_icon};
 use crate::slide_drag::eased_progress;
+use crate::spaces_view::PaneTarget;
 use crate::tabbed_panel::PanelTab;
 use crate::thread_place::{PlaceLook, render_place};
 
@@ -35,6 +36,11 @@ pub(super) enum ThreadPlace {
     MessageBox(ThreadKey),
     /// The right side, which opens it beside the thread.
     Side,
+    /// In Workspace, a pane, one of its edges or the tab bar (`spaces_view/places.rs`).
+    Pane {
+        target: PaneTarget,
+        does: &'static str,
+    },
 }
 
 impl ThreadPlace {
@@ -43,6 +49,7 @@ impl ThreadPlace {
         match self {
             Self::MessageBox(_) => "Mention",
             Self::Side => "Open in Side",
+            Self::Pane { does, .. } => does,
         }
     }
 }
@@ -105,10 +112,32 @@ impl Shell {
     ) -> Vec<(ThreadPlace, Bounds<Pixels>)> {
         let mut places = Vec::new();
         // The sidebar as a drawer dims and covers what's under it.
-        if !self.shows_agents(cx)
+        if self.has_sheet()
             || self.tablet_drawer_open
             || crate::responsive::has_phone_chrome(window)
         {
+            return places;
+        }
+        if self.view(cx) == MainView::Workspaces {
+            let spaces_view = self.spaces_view.read(cx);
+            places.extend(
+                spaces_view
+                    .drawn_threads(cx)
+                    .into_iter()
+                    .filter_map(|key| self.message_box(key, held, cx)),
+            );
+            places.extend(
+                spaces_view
+                    .places_for_thread(held, cx)
+                    .into_iter()
+                    .map(|offer| {
+                        let place = ThreadPlace::Pane {
+                            target: offer.target,
+                            does: offer.does,
+                        };
+                        (place, offer.bounds)
+                    }),
+            );
             return places;
         }
         let side = self
@@ -138,15 +167,22 @@ impl Shell {
             .filter(|_| !is_covered)
             .into_iter()
             .chain(tabs.iter().filter_map(PanelTab::thread_key));
-        for key in boxes {
-            if let Some(view) = self.drawn_agent_view(key)
-                && let Some(bounds) = view.read(cx).composer_bounds()
-                && view.read(cx).takes_dropped_thread(held, cx)
-            {
-                places.push((ThreadPlace::MessageBox(key), bounds));
-            }
-        }
+        places.extend(boxes.filter_map(|key| self.message_box(key, held, cx)));
         places
+    }
+
+    /// The message box of `key`'s view, if it takes `held`.
+    fn message_box(
+        &self,
+        key: ThreadKey,
+        held: ThreadKey,
+        cx: &App,
+    ) -> Option<(ThreadPlace, Bounds<Pixels>)> {
+        let view = self.drawn_agent_view(key, cx)?;
+        let view = view.read(cx);
+        let bounds = view.composer_bounds()?;
+        view.takes_dropped_thread(held, cx)
+            .then_some((ThreadPlace::MessageBox(key), bounds))
     }
 
     /// How wide the right side takes `held`: as wide as the panel open there, the room open
@@ -201,14 +237,17 @@ impl Shell {
                 .is_some_and(|widths| widths.is_agent_panel_undocked)
     }
 
-    fn drawn_agent_view(&self, key: ThreadKey) -> Option<&Entity<AgentView>> {
+    fn drawn_agent_view(&self, key: ThreadKey, cx: &App) -> Option<Entity<AgentView>> {
+        if self.view(cx) == MainView::Workspaces {
+            return self.pane_view(key, cx);
+        }
         let open = if self.active_thread == Some(key) {
             self.open_threads.get(&key)
         } else {
             self.panel_views.get(&key)
         };
         match &open?.view {
-            ThreadView::Agent(view) => Some(view),
+            ThreadView::Agent(view) => Some(view.clone()),
             ThreadView::Terminal(_) => None,
         }
     }
@@ -255,7 +294,7 @@ impl Shell {
             .sidebar
             .read(cx)
             .carried_thread(cx)
-            .filter(|_| shows_sidebar && self.shows_agents(cx));
+            .filter(|_| shows_sidebar && !self.has_sheet());
         let places = carried
             .map(|carried| self.thread_places(carried.thread, window, cx))
             .unwrap_or_default();
@@ -270,6 +309,16 @@ impl Shell {
             .then(|| self.with_side_room(window, cx))
             .flatten();
         let opens_room = over == Some(ThreadPlace::Side) && with_room.is_some();
+
+        let target = |place: Option<ThreadPlace>| match place {
+            Some(ThreadPlace::Pane { target, .. }) => Some(target),
+            _ => None,
+        };
+        let was_over_panes = target(self.thread_places.over).is_some();
+        if was_over_panes || target(over).is_some() {
+            self.spaces_view
+                .update(cx, |view, cx| view.set_target(target(over), cx));
+        }
 
         let state = &mut self.thread_places;
         state.over = over;
@@ -316,6 +365,16 @@ impl Shell {
                 let look = self.place_look(ThreadPlace::MessageBox(*key), cx);
                 view.update(cx, |view, _| view.set_thread_place(look));
             }
+        }
+        let in_panes: Vec<_> = self
+            .spaces_view
+            .read(cx)
+            .agent_views()
+            .map(|(_, key, view)| (key, view.clone()))
+            .collect();
+        for (key, view) in in_panes {
+            let look = self.place_look(ThreadPlace::MessageBox(key), cx);
+            view.update(cx, |view, _| view.set_thread_place(look));
         }
 
         let fitted = widths.fit();
@@ -485,7 +544,7 @@ impl Shell {
         cx.notify();
         match self.place_at(carried.thread, carried.pointer, window, cx) {
             Some(ThreadPlace::MessageBox(key)) => {
-                if let Some(view) = self.drawn_agent_view(key).cloned() {
+                if let Some(view) = self.drawn_agent_view(key, cx) {
                     view.update(cx, |view, cx| {
                         view.take_dropped_thread(carried.thread, window, cx)
                     });
@@ -494,6 +553,9 @@ impl Shell {
             Some(ThreadPlace::Side) => {
                 self.open_in_panel(PanelTab::thread(carried.thread), window, cx)
             }
+            Some(ThreadPlace::Pane { target, .. }) => self.spaces_view.update(cx, |view, cx| {
+                view.drop_thread(carried.thread, target, window, cx)
+            }),
             None => {}
         }
     }

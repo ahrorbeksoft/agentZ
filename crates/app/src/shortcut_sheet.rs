@@ -31,7 +31,7 @@ use crate::terminal_view::{
     ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
-    GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
+    BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
     ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidebar, ToggleTerminalDrawer,
     shell, sidebar, text_size,
 };
@@ -202,9 +202,6 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             ],
         ));
     }
-    if has(spaces_view::SEARCH_KEY_CONTEXT) {
-        groups.push(("Sidebar Search", vec![entry("Clear Search", &menu::Cancel)]));
-    }
     let in_workspaces = has(spaces_view::KEY_CONTEXT);
     if in_workspaces {
         groups.push((
@@ -226,6 +223,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Focus Pane Right", &ActivatePaneRight),
                 entry("Focus Pane Up", &ActivatePaneUp),
                 entry("Focus Pane Down", &ActivatePaneDown),
+                entry("Browse Files", &BrowseFiles),
             ],
         ));
     }
@@ -233,16 +231,15 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
         let mut general = vec![
             entry("New Thread…", &NewThread),
             entry("Open Folder…", &OpenFolder),
+            entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
             entry("Full Screen", &layout_mode::FullScreen),
             entry("Side", &layout_mode::Side),
             entry("Workspace", &layout_mode::Workspace),
             entry("Reset Layout", &crate::ResetLayout),
         ];
-        // The project switcher and the open thread's panels, which the Workspaces view
-        // doesn't show.
+        // The open thread's panels and the cards' keys, which are its tabs' in Workspace mode.
         if !in_workspaces {
-            general.push(entry("Switch Project…", &ToggleProjectSwitcher));
             general.push(entry("Toggle Changes", &ToggleDiff));
             general.push(entry("Toggle Terminal", &ToggleTerminalDrawer));
             general.push(entry("Open in Editor", &OpenInEditor));

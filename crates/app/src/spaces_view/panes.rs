@@ -1,38 +1,27 @@
-//! A tab's panes: the split tree with its draggable borders, each pane's header, menu and
-//! content (a terminal or a thread, whose view is made when the pane first shows), and what a
-//! pane's title and state say.
+//! A tab's panes: the split tree with its draggable borders, and each pane's header, menu and
+//! content (`design/small-and-wide`, topic 3 A). What a pane shows is in `pane_views.rs`, and
+//! its own tabs in `pane_tabs.rs`.
 
-use std::path::PathBuf;
-
-use agentz_protocol::agents::AgentId;
-use agentz_protocol::layout::{Direction, Node, PaneId};
-use agentz_protocol::spaces::{
-    Pane, PaneContent, PaneTerminal, Space, SpaceFolder, SpaceRequest, Tab,
-};
-use agentz_protocol::terminal::TerminalKey;
-use collections::HashSet;
+use agentz_protocol::layout::{Direction, NavDirection, Node, PaneId};
+use agentz_protocol::spaces::{Pane, PaneContent, SpaceRequest, Tab};
 use gpui::{
-    Action, AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, Task, Window,
-    relative,
+    AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, Task, Window, relative,
 };
 use projects::ThreadId;
-use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*, right_click_menu};
+use ui::{ContextMenu, Tooltip, prelude::*, right_click_menu};
 
-use super::pane_drag::{DRAGGED_PANE_OPACITY, DraggedPane, PaneDrop, pane_drop_edge};
+use super::items::PaneItem;
+use super::pane_views::PaneView;
+use super::places::DraggedPane;
 use super::{
-    ClosePane, DROPPED_TIMEOUT, OpenPane, PaneKey, PaneView, SpacesView, SpacesViewEvent,
-    SplitDown, SplitRight, TabKey, ToggleZoom,
+    ClosePane, DROPPED_TIMEOUT, PaneKey, SpacesView, SpacesViewEvent, SplitDown, SplitRight,
+    TabKey, ToggleZoom,
 };
-use crate::agent_icons::agent_logo_or;
-use crate::agent_view::{AgentView, AgentViewEvent, TOOLBAR_HEIGHT};
-use crate::controls::AgentIcon;
-use crate::machines::{MachineId, Machines, ThreadKey};
-use crate::project_store::ThreadStatus;
-use crate::sidebar::{render_status_dot, thread_agent_icon};
-use crate::terminal_element::TerminalMode;
-use crate::terminal_entity::Terminal;
-use crate::terminal_view::TerminalView;
-use crate::thread_entity::AgentThread;
+use crate::agent_view::TOOLBAR_HEIGHT;
+use crate::machines::{Machines, ThreadKey};
+use crate::panel_layouts::PanelLayouts;
+use crate::sidebar::render_status_dot;
+use crate::subthread_state::SubthreadMark;
 
 /// The grab area of a split's border. The line drawn in its middle is a pixel wide.
 const DIVIDER_SIZE: Pixels = px(5.);
@@ -43,7 +32,7 @@ pub(super) struct SplitOverride {
     path: Vec<bool>,
     ratio: f32,
     /// Once let go: gives up waiting for the server.
-    dropped: Option<Task<()>>,
+    pub(super) dropped: Option<Task<()>>,
 }
 
 #[derive(Clone)]
@@ -60,242 +49,6 @@ impl Render for DraggedSplit {
 }
 
 impl SpacesView {
-    /// Hides the terminal panes not on screen, in other tabs and workspaces or all of them
-    /// behind the Threads view, so their terminals stop streaming frames until shown again.
-    pub(super) fn sync_hidden_terminals(&mut self, cx: &mut Context<Self>) {
-        let shown: HashSet<PaneKey> = match self.visible_tab(cx).filter(|_| self.is_visible) {
-            Some((_, space, tab_key)) => space
-                .tabs
-                .iter()
-                .filter(|tab| tab.id == tab_key.tab)
-                .flat_map(|tab| &tab.panes)
-                .map(|pane| PaneKey {
-                    machine: tab_key.machine,
-                    pane: pane.id,
-                })
-                .collect(),
-            None => HashSet::default(),
-        };
-        for (key, open) in &self.panes {
-            if let PaneView::Terminal(view) = &open.view {
-                let hidden = !shown.contains(key);
-                view.update(cx, |view, cx| view.set_hidden(hidden, cx));
-            }
-        }
-    }
-
-    /// The view for a pane's content, made the first time it's needed.
-    pub(super) fn ensure_view(
-        &mut self,
-        key: PaneKey,
-        content: &PaneContent,
-        cx: &mut Context<Self>,
-    ) -> Option<PaneView> {
-        if let Some(open) = self.panes.get(&key)
-            && open.content == *content
-        {
-            return Some(open.view.clone());
-        }
-        let client = self.machines.read(cx).client(key.machine, cx)?;
-        let (view, subscriptions) = match content {
-            PaneContent::Terminal(_) => {
-                // The view draws the terminal's frames; this view draws nothing of it, so
-                // it doesn't observe it, or every frame of any pane's terminal, in a tab not
-                // shown too, would redraw the window.
-                let terminal = Terminal::shared(&client, TerminalKey::Pane(key.pane), cx);
-                let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
-                (PaneView::Terminal(view), Vec::new())
-            }
-            PaneContent::Thread(thread_id) => {
-                let thread_id = *thread_id;
-                let store = client.read(cx).projects().clone();
-                let thread = store.read(cx).thread(thread_id)?.clone();
-                if thread.terminal.is_some() {
-                    let terminal = Terminal::shared(&client, TerminalKey::Thread(thread_id), cx);
-                    let view =
-                        cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
-                    (PaneView::Terminal(view), Vec::new())
-                } else {
-                    let agent_id = thread.agent_id.clone().map(AgentId::new);
-                    let agent_thread = AgentThread::shared(&client, thread_id, cx);
-                    let is_archived = thread.archived_at.is_some();
-                    let machine = key.machine;
-                    let composer_draft = self.replaced_composer_drafts.remove(&ThreadKey {
-                        machine,
-                        thread: thread_id,
-                    });
-                    let view = cx.new(|cx| {
-                        let mut view = AgentView::new(
-                            thread_id,
-                            agent_thread,
-                            thread.title.clone().into(),
-                            agent_id,
-                            cx,
-                        );
-                        view.set_archived(is_archived, cx);
-                        view.show_in_pane(cx);
-                        if let Some(draft) = composer_draft {
-                            view.set_composer_draft(draft, cx);
-                        }
-                        view
-                    });
-                    let subscription = cx.subscribe(&view, move |this, _, event, cx| match event {
-                        AgentViewEvent::Unarchive => {
-                            store.update(cx, |store, cx| store.unarchive_thread(thread_id, cx))
-                        }
-                        AgentViewEvent::OpenThread(other) => {
-                            cx.emit(SpacesViewEvent::OpenThread(ThreadKey {
-                                machine,
-                                thread: *other,
-                            }))
-                        }
-                        // A pane has no tabbed panel: its threads open in the Threads view.
-                        AgentViewEvent::OpenThreadOn(other)
-                        | AgentViewEvent::OpenInPanel(other) => {
-                            cx.emit(SpacesViewEvent::OpenThread(*other))
-                        }
-                        AgentViewEvent::Confirm(request) => {
-                            cx.emit(SpacesViewEvent::Confirm(request.clone()))
-                        }
-                        AgentViewEvent::OpenMcpSignIn(dialog) => {
-                            cx.emit(SpacesViewEvent::OpenMcpSignIn(dialog.clone()))
-                        }
-                        AgentViewEvent::OpenAddSecret(dialog) => {
-                            cx.emit(SpacesViewEvent::OpenAddSecret(dialog.clone()))
-                        }
-                        // A pane shows its own header, without the thread's project.
-                        AgentViewEvent::NewThreadInProject(_) => {}
-                        // A pane has no details card, no drawer to put in a panel, and no
-                        // panel for files: its links open them as before.
-                        AgentViewEvent::OpenChangesAgainstBase
-                        | AgentViewEvent::OpenChanges
-                        | AgentViewEvent::OpenFile { .. }
-                        | AgentViewEvent::ToggleTerminalTab
-                        | AgentViewEvent::TogglePanel
-                        | AgentViewEvent::TerminalTabFullScreen
-                        | AgentViewEvent::TerminalTabClosed => {}
-                        // A pane holds threads of its own machine only.
-                        AgentViewEvent::Replaced { thread, draft } if thread.machine == machine => {
-                            this.replaced_composer_drafts.insert(*thread, draft.clone());
-                            this.show_thread_in_pane(key, thread.thread, cx);
-                        }
-                        AgentViewEvent::Replaced { thread, .. } => {
-                            cx.emit(SpacesViewEvent::OpenThread(*thread))
-                        }
-                        AgentViewEvent::OpenAgentModels { agent_id } => {
-                            cx.emit(SpacesViewEvent::OpenAgentModels {
-                                machine,
-                                agent_id: agent_id.clone(),
-                            })
-                        }
-                        AgentViewEvent::OpenSettingsPlace(place) => {
-                            cx.emit(SpacesViewEvent::OpenSettingsPlace {
-                                machine,
-                                place: place.clone(),
-                            })
-                        }
-                        // Only from beside a file, in Full Screen.
-                        AgentViewEvent::BackToThread => {}
-                    });
-                    (PaneView::Agent(view), vec![subscription])
-                }
-            }
-            PaneContent::Unknown(_) => return None,
-        };
-        self.panes.insert(
-            key,
-            OpenPane {
-                content: content.clone(),
-                view: view.clone(),
-                _subscriptions: subscriptions,
-            },
-        );
-        Some(view)
-    }
-
-    /// A pane's state: its thread's, or its terminal agent's.
-    pub(super) fn pane_status(
-        &self,
-        machine: MachineId,
-        pane: &Pane,
-        cx: &App,
-    ) -> Option<ThreadStatus> {
-        match &pane.content {
-            PaneContent::Thread(thread_id) => self
-                .machines
-                .read(cx)
-                .projects(machine, cx)?
-                .read(cx)
-                .thread_status(*thread_id),
-            PaneContent::Terminal(_) | PaneContent::Unknown(_) => self
-                .machines
-                .read(cx)
-                .client(machine, cx)?
-                .read(cx)
-                .pane_agent_status(pane),
-        }
-    }
-
-    /// A pane's icon in `color` (a thread's maybe on its account's), title, and a detail: where
-    /// a terminal is, or a thread's agent.
-    pub(super) fn pane_title(
-        &self,
-        key: PaneKey,
-        pane: &Pane,
-        color: Color,
-        cx: &App,
-    ) -> (AgentIcon, SharedString, Option<SharedString>) {
-        match &pane.content {
-            PaneContent::Terminal(terminal) => {
-                // What runs there: its agent, the command it was opened with, or what's in
-                // front of the shell.
-                let title = pane
-                    .agent
-                    .as_ref()
-                    .map(|agent| agent.name.clone())
-                    .or_else(|| terminal.command.clone())
-                    .or_else(|| pane.program.clone())
-                    .unwrap_or_else(|| "Shell".to_string());
-                let folder = pane.folder.as_ref().and_then(|folder| {
-                    let (space, _, _) = self.find_pane(key, cx)?;
-                    Some(pane_folder_label(&space, folder).into())
-                });
-                (
-                    pane_agent_icon(pane, color, cx).into(),
-                    title.into(),
-                    folder,
-                )
-            }
-            PaneContent::Thread(thread_id) => {
-                let machines = self.machines.read(cx);
-                let thread = machines
-                    .projects(key.machine, cx)
-                    .and_then(|store| store.read(cx).thread(*thread_id).cloned());
-                match thread {
-                    // Like the thread's toolbar in the Threads view: its title, then its agent.
-                    Some(thread) => (
-                        thread_agent_icon(key.machine, &thread, color, cx),
-                        thread.title.clone().into(),
-                        self.panes.get(&key).and_then(|open| match &open.view {
-                            PaneView::Agent(view) => Some(view.read(cx).agent_name(cx)),
-                            PaneView::Terminal(_) => None,
-                        }),
-                    ),
-                    None => (
-                        Icon::new(IconName::Chat).color(color).into(),
-                        "Thread".into(),
-                        None,
-                    ),
-                }
-            }
-            PaneContent::Unknown(_) => (
-                Icon::new(IconName::Screen).color(color).into(),
-                "Unknown".into(),
-                None,
-            ),
-        }
-    }
-
     /// Letting go of a split's border leaves it where it is, wherever the pointer is.
     pub(super) fn drop_split(&mut self, cx: &mut Context<Self>) {
         let Some(split) = self
@@ -348,22 +101,12 @@ impl SpacesView {
         path: Vec<bool>,
         tab_key: TabKey,
         tab: &Tab,
-        focused: Option<PaneId>,
+        focused: PaneId,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (direction, ratio, first, second) = match node {
-            Node::Pane(id) => {
-                return match tab.pane(*id) {
-                    Some(pane) => self.render_pane(
-                        tab_key,
-                        pane,
-                        focused == Some(*id),
-                        tab.panes.len() > 1,
-                        false,
-                        cx,
-                    ),
-                    None => div().into_any_element(),
-                };
+            Node::Pane(place) => {
+                return self.render_place(tab_key, tab, *place, focused == *place, false, cx);
             }
             Node::Split {
                 direction,
@@ -458,239 +201,48 @@ impl SpacesView {
             .into_any_element()
     }
 
-    pub(super) fn render_pane(
+    /// A place in the tree with the pane shown there.
+    pub(super) fn render_place(
         &self,
         tab_key: TabKey,
-        pane: &Pane,
+        tab: &Tab,
+        place: PaneId,
         is_focused: bool,
-        shows_focus: bool,
         is_zoomed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let shown = self.shown_in(tab_key.machine, tab, place);
+        let Some(pane) = tab.pane(shown) else {
+            return div().into_any_element();
+        };
         let key = PaneKey {
             machine: tab_key.machine,
             pane: pane.id,
         };
         let colors = cx.theme().colors().clone();
-        let icon_color = if is_focused {
-            Color::Default
-        } else {
-            Color::Muted
-        };
-        let (icon, title, detail) = self.pane_title(key, pane, icon_color, cx);
-        let status = self.pane_status(key.machine, pane, cx);
-        let is_dragged = self
-            .pane_drag
-            .as_ref()
-            .is_some_and(|drag| drag.tab == tab_key && drag.pane == pane.id);
+        let has_others = tab.root.pane_ids().len() > 1;
+        let shows_focus = has_others && !is_zoomed && !self.is_phone;
         let view = self
             .panes
             .get(&key)
             .filter(|open| open.content == pane.content)
             .map(|open| open.view.clone());
-        // A button for each way to split, each a menu of what the new pane holds: a shell or
-        // a thread. Their icons shade the half the new pane takes.
-        let split_menu = |direction: Direction, cx: &mut Context<Self>| {
-            let this = cx.entity().downgrade();
-            let (id, icon, title, action): (_, _, _, Box<dyn Action>) = match direction {
-                Direction::Horizontal => (
-                    "pane-split-right",
-                    IconName::Split,
-                    "Split Right",
-                    Box::new(SplitRight),
-                ),
-                Direction::Vertical => (
-                    "pane-split-down",
-                    IconName::SplitDown,
-                    "Split Down",
-                    Box::new(SplitDown),
-                ),
-            };
-            div()
-                .debug_selector(|| format!("{id}-{}", key.pane.0))
-                .child(
-                    PopoverMenu::new(key.element_id(id))
-                        .trigger_with_tooltip(
-                            IconButton::new(key.element_id(&format!("{id}-button")), icon)
-                                .icon_size(IconSize::Small),
-                            Tooltip::text(title),
-                        )
-                        .anchor(gpui::Anchor::TopRight)
-                        .menu(move |window, cx| {
-                            let shell = this.clone();
-                            let thread = this.clone();
-                            let action = action.boxed_clone();
-                            Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                                menu.entry("Shell", Some(action), move |window, cx| {
-                                    shell
-                                        .update(cx, |this, cx| {
-                                            this.split(key, direction, window, cx)
-                                        })
-                                        .ok();
-                                })
-                                .entry(
-                                    "New Thread…",
-                                    None,
-                                    move |window, cx| {
-                                        thread
-                                            .update(cx, |this, cx| {
-                                                this.split_with_thread(key, direction, window, cx)
-                                            })
-                                            .ok();
-                                    },
-                                )
-                            }))
-                        }),
-                )
+        // A pane several share shows its tabs wherever it's drawn, a phone too.
+        let has_tabs = self.has_own_tabs(tab, place, cx);
+        let (header, tabs) = if has_tabs {
+            let (header, tabs) =
+                self.render_pane_tabs(tab_key, tab, place, key, &view, is_zoomed, cx);
+            (header, Some(tabs))
+        } else {
+            let header =
+                self.render_pane_header(key, pane, &view, is_focused, has_others, is_zoomed, cx);
+            (header, None)
         };
-        let split_right = split_menu(Direction::Horizontal, cx);
-        let split_down = split_menu(Direction::Vertical, cx);
-        let agent_options = match &view {
-            Some(PaneView::Agent(view)) => Some(view.update(cx, |view, cx| {
-                view.render_agent_options(cx).into_any_element()
-            })),
-            _ => None,
-        };
-        let header_group =
-            SharedString::from(format!("pane-header-{}-{}", key.machine.slug(), key.pane.0));
-        let header = h_flex()
-            .id(key.element_id("pane-header"))
-            .debug_selector(|| format!("pane-header-{}", key.pane.0))
-            .group(header_group.clone())
-            .h(TOOLBAR_HEIGHT)
-            .flex_none()
-            .px_2()
-            .gap_1p5()
-            .border_b_1()
-            .border_color(colors.border)
-            .bg(if is_focused {
-                colors.tab_active_background
-            } else {
-                colors.tab_inactive_background
-            })
-            .child(icon.size(IconSize::Small))
-            // The title fits first; the detail gives way. In a pane too narrow even for the
-            // title and the buttons, the title gives while they show, or their × is cut off.
-            .child(
-                div()
-                    .debug_selector(|| format!("pane-title-{}", key.pane.0))
-                    .max_w(relative(0.6))
-                    .map(|title| {
-                        if is_focused {
-                            title.min_w_0()
-                        } else {
-                            title.flex_none()
-                        }
-                    })
-                    .child(
-                        Label::new(title)
-                            .size(LabelSize::Small)
-                            .color(if is_focused {
-                                Color::Default
-                            } else {
-                                Color::Muted
-                            })
-                            .truncate(),
-                    ),
-            )
-            .children(detail.map(|detail| {
-                div().min_w_0().flex_shrink(1000.).child(
-                    Label::new(detail)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .truncate(),
-                )
-            }))
-            .children(status.map(|status| render_status_dot(status, cx)))
-            .child(div().flex_1())
-            .child(
-                // An unfocused pane's buttons wait for the pointer.
-                h_flex()
-                    .flex_none()
-                    .gap_1p5()
-                    .when(!is_focused, |buttons| {
-                        buttons.visible_on_hover(header_group.clone())
-                    })
-                    .children(agent_options)
-                    .child(split_right)
-                    .child(split_down)
-                    .when(shows_focus || is_zoomed, |buttons| {
-                        buttons.child(
-                            IconButton::new(key.element_id("pane-zoom"), IconName::Maximize)
-                                .icon_size(IconSize::Small)
-                                .toggle_state(is_zoomed)
-                                .selected_icon(IconName::Minimize)
-                                .tooltip(move |_, cx| {
-                                    Tooltip::for_action(
-                                        if is_zoomed { "Zoom Out" } else { "Zoom In" },
-                                        &ToggleZoom,
-                                        cx,
-                                    )
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.toggle_zoom_of(key, window, cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .debug_selector(|| format!("pane-close-{}", key.pane.0))
-                            .child(
-                                IconButton::new(key.element_id("pane-close"), IconName::Close)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(|_, cx| {
-                                        Tooltip::for_action("Close Pane", &ClosePane, cx)
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.close_pane(key, window, cx)
-                                    })),
-                            ),
-                    ),
-            )
-            // Alone in its tab, or zoomed, it has nowhere to go.
-            .when(shows_focus && !is_zoomed, |header| {
-                let this = cx.entity().downgrade();
-                let dragged = DraggedPane {
-                    tab: tab_key,
-                    pane: pane.id,
-                };
-                header.on_drag(dragged, move |dragged, _, _, cx| {
-                    this.update(cx, |this, cx| this.start_pane_drag(*dragged, cx))
-                        .ok();
-                    cx.new(|_| *dragged)
-                })
-            });
-        let menu = self.pane_menu(key, pane, is_zoomed, cx);
-        let header = right_click_menu(key.element_id("pane-menu"))
-            .trigger(move |_, _, _| header)
-            .menu(menu);
-
-        let content = match view {
-            Some(PaneView::Terminal(view)) => div()
-                .size_full()
-                .pt_1()
-                .bg(colors.terminal_background)
-                .child(view)
-                .into_any_element(),
-            Some(PaneView::Agent(view)) => view.into_any_element(),
-            None => v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(match pane.content {
-                    PaneContent::Unknown(_) => Label::new("This pane needs a newer agentZ")
-                        .color(Color::Muted)
-                        .into_any_element(),
-                    PaneContent::Terminal(_) | PaneContent::Thread(_) => {
-                        crate::quick_loading::shown_once_slow(
-                            key.element_id("pane-loading"),
-                            "pane-loading",
-                            Label::new("Loading…").color(Color::Muted),
-                        )
-                    }
-                })
-                .into_any_element(),
-        };
+        if let Some(PaneView::File(view)) = &view {
+            // Its buttons are in the header, or on a line of its own under the pane's tabs.
+            view.update(cx, |view, cx| view.set_in_place(!has_tabs, cx));
+        }
+        let content = self.render_pane_content(key, pane, view, cx);
 
         v_flex()
             .id(key.element_id("pane"))
@@ -708,34 +260,271 @@ impl SpacesView {
             .capture_any_mouse_down(
                 cx.listener(move |this, _, window, cx| this.focus_pane(key, window, cx)),
             )
-            .when(is_dragged, |pane| pane.opacity(DRAGGED_PANE_OPACITY))
-            // Every pane hears every move, so each one only answers while the pointer is
-            // over it. Over the dragged pane, in its new place, nothing changes.
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<DraggedPane>, _, cx| {
-                    let dragged = *event.drag(cx);
-                    let position = event.event.position;
-                    if dragged.tab != tab_key || !event.bounds.contains(&position) {
-                        return;
-                    }
-                    if dragged.pane == key.pane {
-                        this.move_over_dragged_pane();
-                        return;
-                    }
-                    let hovered = PaneDrop {
-                        target: key.pane,
-                        edge: pane_drop_edge(event.bounds, position),
-                    };
-                    this.hover_pane_drop(hovered);
-                }),
-            )
+            .child(self.measure_pane(place, pane.id, tabs))
             .child(header)
             .child(div().flex_1().min_h_0().child(content))
+            .children(self.render_target(pane.id, cx))
+            .into_any_element()
+    }
+
+    fn render_pane_content(
+        &self,
+        key: PaneKey,
+        pane: &Pane,
+        view: Option<PaneView>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        match view {
+            Some(PaneView::Terminal(view)) => div()
+                .size_full()
+                .pt_1()
+                .bg(colors.terminal_background)
+                .child(view)
+                .into_any_element(),
+            Some(PaneView::Agent(view)) => view.into_any_element(),
+            Some(PaneView::File(view)) => view.into_any_element(),
+            Some(PaneView::Changes(view)) => view.into_any_element(),
+            Some(PaneView::Empty(focus_handle)) => self.render_empty_pane(key, focus_handle, cx),
+            None => self.render_missing(key, pane, cx),
+        }
+    }
+
+    /// A pane whose thread, file or changes this window can't show.
+    fn render_missing(&self, key: PaneKey, pane: &Pane, cx: &mut Context<Self>) -> AnyElement {
+        let machines = self.machines.read(cx);
+        let item = machines.pane_item(key.machine, &pane.content, cx);
+        let message = match (&pane.content, &item) {
+            (PaneContent::Unknown(_), _) => "This pane needs a newer agentZ",
+            (_, None) => "This is on a machine that isn't here",
+            (_, Some(item)) => {
+                let is_gone = item.thread().is_some_and(|thread| {
+                    machines
+                        .projects(thread.machine, cx)
+                        .is_some_and(|store| store.read(cx).has_snapshot())
+                });
+                if !is_gone {
+                    return v_flex()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::quick_loading::shown_once_slow(
+                            key.element_id("pane-loading"),
+                            "pane-loading",
+                            Label::new("Loading…").color(Color::Muted),
+                        ))
+                        .into_any_element();
+                }
+                "This thread was deleted"
+            }
+        };
+        v_flex()
+            .debug_selector(|| format!("pane-missing-{}", key.pane.0))
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(Label::new(message).color(Color::Muted))
+            .child(
+                Button::new(key.element_id("pane-missing-close"), "Close Pane")
+                    .style(ButtonStyle::Outlined)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.close_pane(key, window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A pane's line: what's in it, and its buttons, in the pane in focus and on hover in the
+    /// others.
+    #[allow(clippy::too_many_arguments)]
+    fn render_pane_header(
+        &self,
+        key: PaneKey,
+        pane: &Pane,
+        view: &Option<PaneView>,
+        is_focused: bool,
+        has_others: bool,
+        is_zoomed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors().clone();
+        let color = if is_focused {
+            Color::Default
+        } else {
+            Color::Muted
+        };
+        let title = self.pane_title(key, pane, color, cx);
+        // A subthread's mark says its state, in the icon's place.
+        let status = self
+            .pane_status(key.machine, pane, cx)
+            .filter(|_| title.subthread.is_none());
+        let background = if is_focused {
+            colors.tab_active_background
+        } else {
+            colors.tab_inactive_background
+        };
+        let tools = self.render_pane_tools(view, true, cx);
+        let split = |edge: NavDirection, cx: &mut Context<Self>| {
+            let (id, icon, label) = match edge {
+                NavDirection::Down => ("pane-split-down", IconName::SplitDown, "Split Down"),
+                _ => ("pane-split-right", IconName::Split, "Split Right"),
+            };
+            div()
+                .debug_selector(|| format!("{id}-{}", key.pane.0))
+                .child(
+                    IconButton::new(key.element_id(id), icon)
+                        .icon_size(IconSize::Small)
+                        .tooltip(move |_, cx| match edge {
+                            NavDirection::Down => Tooltip::for_action(label, &SplitDown, cx),
+                            _ => Tooltip::for_action(label, &SplitRight, cx),
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.split(key, edge, window, cx)
+                        })),
+                )
+        };
+        let split_right = split(NavDirection::Right, cx);
+        let split_down = split(NavDirection::Down, cx);
+        let group =
+            SharedString::from(format!("pane-header-{}-{}", key.machine.slug(), key.pane.0));
+        let header = h_flex()
+            .id(key.element_id("pane-header"))
+            .debug_selector(|| format!("pane-header-{}", key.pane.0))
+            .group(group.clone())
+            .h(TOOLBAR_HEIGHT)
+            .flex_none()
+            .px_2()
+            .gap_1p5()
+            .border_b_1()
+            .border_color(colors.border)
+            .bg(background)
+            .child(match title.subthread {
+                Some(state) => {
+                    SubthreadMark::new(state, title.icon.into_icon(), background).into_any_element()
+                }
+                None => title.icon.size(IconSize::Small).into_any_element(),
+            })
+            // The title fits first; the detail gives way. In a pane too narrow even for the
+            // title and the buttons, the title gives while they show, or their × is cut off.
+            .child(
+                div()
+                    .debug_selector(|| format!("pane-title-{}", key.pane.0))
+                    .max_w(relative(0.6))
+                    .map(|title| {
+                        if is_focused {
+                            title.min_w_0()
+                        } else {
+                            title.flex_none()
+                        }
+                    })
+                    .child(
+                        Label::new(title.title)
+                            .size(LabelSize::Small)
+                            .color(color)
+                            .truncate(),
+                    ),
+            )
+            .children(title.detail.map(|detail| {
+                div().min_w_0().flex_shrink(1000.).child(
+                    Label::new(detail)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                )
+            }))
+            .children(status.map(|status| render_status_dot(status, cx)))
+            .child(div().flex_1())
+            .child(
+                // An unfocused pane's buttons wait for the pointer.
+                h_flex()
+                    .flex_none()
+                    .gap_1p5()
+                    .when(!is_focused, |buttons| {
+                        buttons.visible_on_hover(group.clone())
+                    })
+                    .children(tools)
+                    .child(split_right)
+                    .child(split_down)
+                    .when(has_others, |buttons| {
+                        buttons.child(self.render_zoom_button(key, is_zoomed, cx))
+                    })
+                    .child(
+                        div()
+                            .debug_selector(|| format!("pane-close-{}", key.pane.0))
+                            .child(
+                                IconButton::new(key.element_id("pane-close"), IconName::Close)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(|_, cx| {
+                                        Tooltip::for_action("Close Pane", &ClosePane, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.close_pane(key, window, cx)
+                                    })),
+                            ),
+                    ),
+            )
+            // Alone in its tab, or zoomed, it has nowhere to go.
+            .when(has_others && !is_zoomed, |header| {
+                header.on_drag(DraggedPane(key), |dragged, _, _, cx| cx.new(|_| *dragged))
+            });
+        let menu = self.pane_menu(key, pane, is_zoomed, cx);
+        right_click_menu(key.element_id("pane-menu"))
+            .trigger(move |_, _, _| header)
+            .menu(menu)
+            .into_any_element()
+    }
+
+    /// A thread's options, or with `with_file` a file's buttons, which a file under its pane's
+    /// tabs has on its own line.
+    pub(super) fn render_pane_tools(
+        &self,
+        view: &Option<PaneView>,
+        with_file: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match view {
+            Some(PaneView::Agent(view)) => {
+                Some(view.update(cx, |view, cx| view.render_agent_options(cx)))
+            }
+            Some(PaneView::File(view)) if with_file => {
+                Some(view.update(cx, |view, cx| view.render_tools(false, cx)))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn render_zoom_button(
+        &self,
+        key: PaneKey,
+        is_zoomed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .debug_selector(|| format!("pane-zoom-{}", key.pane.0))
+            .child(
+                IconButton::new(key.element_id("pane-zoom"), IconName::Maximize)
+                    .icon_size(IconSize::Small)
+                    .toggle_state(is_zoomed)
+                    .selected_icon(IconName::Minimize)
+                    .tooltip(move |_, cx| {
+                        Tooltip::for_action(
+                            if is_zoomed { "Zoom Out" } else { "Zoom In" },
+                            &ToggleZoom,
+                            cx,
+                        )
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.toggle_zoom_of(key, window, cx)
+                        }),
+                    ),
+            )
             .into_any_element()
     }
 
     /// The pane's right-click menu. Its actions are for this pane, not the focused one.
-    fn pane_menu(
+    pub(super) fn pane_menu(
         &self,
         key: PaneKey,
         pane: &Pane,
@@ -745,10 +534,18 @@ impl SpacesView {
         let this = cx.entity().downgrade();
         let is_shell =
             matches!(&pane.content, PaneContent::Terminal(terminal) if terminal.command.is_none());
-        let shown_thread = match &pane.content {
-            PaneContent::Thread(thread) => Some(*thread),
-            PaneContent::Terminal(_) | PaneContent::Unknown(_) => None,
+        let shown_thread = match self.item_of(key.machine, pane, cx) {
+            Some(PaneItem::Thread(thread)) => Some(thread),
+            _ => None,
         };
+        let is_tab = self
+            .find_pane(key, cx)
+            .and_then(|(space, tab, _)| {
+                let tab = space.tabs.iter().find(|other| other.id == tab)?;
+                Some(self.has_own_tabs(tab, pane.place(), cx))
+            })
+            .unwrap_or_default();
+        let threads_mode = PanelLayouts::threads_mode(cx);
         move |window, cx| {
             let this = this.clone();
             let machines = Machines::global(cx).read(cx);
@@ -782,12 +579,12 @@ impl SpacesView {
                 menu.entry(
                     "Split Right",
                     Some(Box::new(SplitRight)),
-                    on(|this, key, window, cx| this.split(key, Direction::Horizontal, window, cx)),
+                    on(|this, key, window, cx| this.split(key, NavDirection::Right, window, cx)),
                 )
                 .entry(
                     "Split Down",
                     Some(Box::new(SplitDown)),
-                    on(|this, key, window, cx| this.split(key, Direction::Vertical, window, cx)),
+                    on(|this, key, window, cx| this.split(key, NavDirection::Down, window, cx)),
                 )
                 .entry(
                     if is_zoomed { "Zoom Out" } else { "Zoom In" },
@@ -799,15 +596,8 @@ impl SpacesView {
                     menu.entry(
                         "Show a Shell",
                         None,
-                        on(|this, key, _, cx| {
-                            this.send(
-                                key.machine,
-                                SpaceRequest::SetPaneContent {
-                                    pane: key.pane,
-                                    content: new_shell(),
-                                },
-                                cx,
-                            )
+                        on(|this, key, window, cx| {
+                            this.show_item_in_pane(key, &PaneItem::Terminal, window, cx)
                         }),
                     )
                 })
@@ -823,12 +613,20 @@ impl SpacesView {
                             let this = thread_this.clone();
                             menu = menu.toggleable_entry(
                                 title.clone(),
-                                shown_thread == Some(thread_id),
+                                shown_thread
+                                    == Some(ThreadKey {
+                                        machine: key.machine,
+                                        thread: thread_id,
+                                    }),
                                 IconPosition::Start,
                                 None,
-                                move |_, cx| {
+                                move |window, cx| {
+                                    let thread = PaneItem::Thread(ThreadKey {
+                                        machine: key.machine,
+                                        thread: thread_id,
+                                    });
                                     this.update(cx, |this, cx| {
-                                        this.show_thread_in_pane(key, thread_id, cx)
+                                        this.show_item_in_pane(key, &thread, window, cx)
                                     })
                                     .ok();
                                 },
@@ -839,19 +637,28 @@ impl SpacesView {
                 })
                 .when_some(shown_thread, |menu, thread| {
                     let this = this.clone();
-                    menu.entry("Open in Threads", None, move |_, cx| {
-                        this.update(cx, |_, cx| {
-                            cx.emit(SpacesViewEvent::OpenThread(ThreadKey {
-                                machine: key.machine,
-                                thread,
-                            }))
-                        })
-                        .ok();
+                    menu.entry(
+                        format!("Open in {}", threads_mode.label()),
+                        None,
+                        move |_, cx| {
+                            this.update(cx, |_, cx| {
+                                cx.emit(SpacesViewEvent::ShowInThreadsMode(thread))
+                            })
+                            .ok();
+                        },
+                    )
+                })
+                // A tab in a pane is renamed here, as one at the top is in its own menu.
+                .when(is_tab, |menu| {
+                    let this = this.clone();
+                    menu.entry("Rename", None, move |window, cx| {
+                        this.update(cx, |this, cx| this.rename_pane(key, window, cx))
+                            .ok();
                     })
                 })
                 .separator()
                 .entry(
-                    "Close Pane",
+                    if is_tab { "Close Tab" } else { "Close Pane" },
                     Some(Box::new(ClosePane)),
                     on(|this, key, window, cx| this.close_pane(key, window, cx)),
                 )
@@ -864,31 +671,6 @@ impl SpacesView {
         if let Some(folder) = self.pane_folder(pane, cx) {
             cx.emit(SpacesViewEvent::NewThreadInPane { pane, folder });
         }
-    }
-
-    /// Where the pane is: its shell's current folder, or its thread's, or else the workspace's.
-    pub(super) fn pane_folder(&self, pane: PaneKey, cx: &App) -> Option<PathBuf> {
-        let (space, _, pane_state) = self.find_pane(pane, cx)?;
-        let content_folder = || match &pane_state.content {
-            PaneContent::Terminal(terminal) => {
-                Some(terminal.folder.clone()).filter(|folder| !folder.as_os_str().is_empty())
-            }
-            PaneContent::Thread(thread) => self
-                .machines
-                .read(cx)
-                .projects(pane.machine, cx)?
-                .read(cx)
-                .thread_folder(*thread),
-            PaneContent::Unknown(_) => None,
-        };
-        Some(
-            pane_state
-                .folder
-                .as_ref()
-                .map(|folder| folder.path.clone())
-                .or_else(content_folder)
-                .unwrap_or_else(|| space.current_folder().to_path_buf()),
-        )
     }
 }
 
@@ -934,43 +716,4 @@ fn render_divider(drag: DraggedSplit, cx: &App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
         .into_any_element()
-}
-
-/// A terminal pane's icon: its agent CLI's logo ([`agent_logo_or`]) in its own color or else
-/// `color`, or a terminal.
-pub(super) fn pane_agent_icon(pane: &Pane, color: Color, cx: &App) -> Icon {
-    match pane
-        .agent
-        .as_ref()
-        .and_then(|agent| agent.registry_agent.clone())
-    {
-        Some(agent) => agent_logo_or(&AgentId::new(agent), IconName::Terminal, color, cx),
-        None => Icon::new(IconName::Terminal).color(color),
-    }
-}
-
-/// Where a pane is: within its workspace's folder as "storefront/src", elsewhere as its
-/// path.
-pub(super) fn pane_folder_label(space: &Space, folder: &SpaceFolder) -> String {
-    let root = space.current_folder();
-    let is_home = space
-        .current
-        .as_ref()
-        .is_some_and(|current| current.display_path == "~");
-    if !is_home && let (Ok(rest), Some(name)) = (folder.path.strip_prefix(root), root.file_name()) {
-        let name = name.to_string_lossy();
-        if rest.as_os_str().is_empty() {
-            return name.into_owned();
-        }
-        return format!("{name}/{}", rest.display());
-    }
-    folder.display_path.clone()
-}
-
-/// A shell in the workspace's folder, which the server fills in.
-pub(super) fn new_shell() -> PaneContent {
-    PaneContent::Terminal(PaneTerminal {
-        folder: PathBuf::new(),
-        command: None,
-    })
 }

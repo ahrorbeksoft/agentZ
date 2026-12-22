@@ -1,0 +1,129 @@
+{
+  "next_id": 12,
+  "spaces": [
+    {
+      "id": 1,
+      "name": "Work",
+      "folder": "/Users/me/work",
+      "project_id": 3,
+      "tabs": [
+        {
+          "id": 2,
+          "name": "Servers",
+          "root": {
+            "Split": {
+              "direction": "Horizontal",
+              "ratio": 0.62,
+              "first": {
+                "Pane": 3
+              },
+              "second": {
+                "Split": {
+                  "direction": "Vertical",
+                  "ratio": 0.5,
+                  "first": {
+                    "Pane": 4
+                  },
+                  "second": {
+                    "Pane": 5
+                  }
+                }
+              }
+            }
+          },
+          "panes": [
+            {
+              "id": 3,
+              "content": {
+                "Terminal": {
+                  "folder": "/Users/me/work",
+                  "command": "npm run dev"
+                }
+              },
+              "agent": null,
+              "folder": null,
+              "program": null,
+              "command_line": null
+            },
+            {
+              "id": 5,
+              "content": {
+                "Thread": 12
+              },
+              "agent": null,
+              "folder": null,
+              "program": null,
+              "command_line": null
+            },
+            {
+              "id": 4,
+              "content": {
+                "Terminal": {
+                  "folder": "/Users/me/work/api",
+                  "command": null
+                }
+              },
+              "agent": null,
+              "folder": null,
+              "program": null,
+              "command_line": null
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "name": null,
+          "root": {
+            "Pane": 7
+          },
+          "panes": [
+            {
+              "id": 7,
+              "content": {
+                "Thread": 15
+              },
+              "agent": null,
+              "folder": null,
+              "program": null,
+              "command_line": null
+            }
+          ]
+        }
+      ],
+      "git": null,
+      "current": null
+    },
+    {
+      "id": 8,
+      "name": null,
+      "folder": "/Users/me",
+      "project_id": null,
+      "tabs": [
+        {
+          "id": 9,
+          "name": null,
+          "root": {
+            "Pane": 10
+          },
+          "panes": [
+            {
+              "id": 10,
+              "content": {
+                "Terminal": {
+                  "folder": "/Users/me",
+                  "command": null
+                }
+              },
+              "agent": null,
+              "folder": null,
+              "program": null,
+              "command_line": null
+            }
+          ]
+        }
+      ],
+      "git": null,
+      "current": null
+    }
+  ]
+}

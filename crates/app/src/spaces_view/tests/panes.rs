@@ -3,7 +3,7 @@
 use agentz_protocol::spaces::SpaceFolder;
 
 use super::*;
-use crate::spaces_view::panes::{new_shell, pane_folder_label};
+use crate::spaces_view::pane_views::pane_folder_label;
 use crate::spaces_view::requests::still_running;
 
 #[gpui::test]
@@ -32,12 +32,17 @@ fn panes_are_laid_out_as_their_tree_says(cx: &mut TestAppContext) {
     assert_eq!(left.top(), top.top());
     assert_eq!(left.bottom(), bottom.bottom());
 
-    assert!(bounds(cx, "welcome-New Workspace…").is_none());
-    assert!(bounds(cx, "no-workspaces").is_none());
-    // The agent in the bottom pane is listed, and clicking it focuses its pane.
-    let row = bounds(cx, "agent-row-0").expect("the agent is listed");
-    assert!(bounds(cx, "agent-row-1").is_none());
-    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    assert!(bounds(cx, "no-workspace").is_none());
+    // The agent in the bottom pane is listed for the status line, which goes to its pane.
+    let agents = view.read_with(cx, |view, cx| view.pane_agents(cx));
+    let [agent] = agents.as_slice() else {
+        panic!("one agent is listed");
+    };
+    assert_eq!(agent.pane, pane_key(5));
+    view.update_in(cx, |view, window, cx| {
+        view.focus_pane(agent.pane, window, cx)
+    });
+    cx.run_until_parked();
     let focused = view.read_with(cx, |view, cx| view.focused_pane(cx));
     assert_eq!(
         focused,
@@ -70,63 +75,33 @@ fn panes_are_laid_out_as_their_tree_says(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn each_split_button_splits_its_own_way(cx: &mut TestAppContext) {
-    let requests = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
-        crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(), cx);
-        let requests = requests.clone();
-        client.update(cx, |client, _| {
-            client.answer_for_test(move |request| {
-                requests.borrow_mut().push(request.clone());
-                None
-            })
-        });
-        crate::machines::init_for_test(vec![client], cx);
-    });
-    let (view, cx) = cx.add_window_view(|window, cx| SpacesView::new(window, cx));
-    view.update_in(cx, |view, window, cx| view.set_visible(true, window, cx));
-    cx.run_until_parked();
-    let focused = view.read_with(cx, |view, cx| view.focused_pane(cx));
-    assert_eq!(focused.map(|pane| pane.pane), Some(PaneId(3)));
+fn splits_open_an_empty_pane_on_their_side(cx: &mut TestAppContext) {
+    let (view, client, cx) = workspace_with(spaces(), cx);
     // A focused pane's buttons show without the pointer over it.
     view.update_in(cx, |view, window, cx| view.focus_active(window, cx));
     cx.run_until_parked();
-    let spaces_requests = || {
-        requests
-            .borrow_mut()
-            .drain(..)
-            .filter(|request| matches!(request, Request::Spaces(_)))
-            .collect::<Vec<_>>()
+    let beside = |edge| {
+        Request::Spaces(SpaceRequest::OpenPane {
+            content: PaneContent::Empty,
+            at: PanePlace::Beside {
+                target: PaneId(3),
+                edge,
+            },
+        })
     };
-
-    for (button, direction) in [
-        ("pane-split-right-3", Direction::Horizontal),
-        ("pane-split-down-3", Direction::Vertical),
-    ] {
-        let bounds = cx
-            .debug_bounds(button)
-            .expect("the focused pane has the button");
-        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        // A popover menu takes focus two frames after it opens.
-        for _ in 0..2 {
-            cx.update(|window, cx| window.simulate_next_frame(cx));
-            cx.run_until_parked();
-        }
-        // The menu's first entry is Shell.
-        cx.dispatch_action(menu::SelectFirst);
-        cx.dispatch_action(menu::Confirm);
-        cx.run_until_parked();
-        assert_eq!(
-            spaces_requests(),
-            [Request::Spaces(SpaceRequest::SplitPane {
-                pane: PaneId(3),
-                direction,
-                content: new_shell(),
-            })]
-        );
-    }
+    let button = bounds(cx, "pane-split-right-3");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        sent_space_requests(&client, cx),
+        [beside(NavDirection::Right)]
+    );
+    cx.dispatch_action(SplitDown);
+    cx.run_until_parked();
+    assert_eq!(
+        sent_space_requests(&client, cx),
+        [beside(NavDirection::Right), beside(NavDirection::Down)]
+    );
 }
 
 #[gpui::test]
@@ -299,7 +274,7 @@ fn closing_the_focused_pane_focuses_the_next(cx: &mut TestAppContext) {
     for pane in &mut state.spaces[0].tabs[0].panes {
         pane.content = new_shell();
     }
-    let (view, client, cx) = sidebar_with(state.clone(), cx);
+    let (view, client, cx) = workspace_with(state.clone(), cx);
     let key = |id: u64| PaneKey {
         machine: MachineId::Local,
         pane: PaneId(id),
@@ -430,7 +405,7 @@ fn a_narrow_panes_close_button_stays_in_it(cx: &mut TestAppContext) {
     });
     let (view, cx) = cx.add_window_view(|window, cx| SpacesView::new(window, cx));
     view.update_in(cx, |view, window, cx| view.set_visible(true, window, cx));
-    cx.simulate_resize(gpui::size(px(930.), px(700.)));
+    cx.simulate_resize(gpui::size(px(660.), px(700.)));
     cx.run_until_parked();
     let pane = cx.debug_bounds("pane-3").expect("the left pane");
     assert!(pane.size.width < px(170.), "{pane:?}");

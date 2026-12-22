@@ -10,6 +10,7 @@ mod render;
 
 use std::time::Duration;
 
+use agentz_protocol::FilesOf;
 use gpui::{App, Context, Entity, Subscription, Window};
 use ui::prelude::*;
 use web_time::Instant;
@@ -358,7 +359,7 @@ impl Shell {
             }));
         }
         let client = self.machines.read(cx).client(host.machine, cx)?;
-        let explorer = cx.new(|cx| FileExplorer::new(client, host.thread, cx));
+        let explorer = cx.new(|cx| FileExplorer::new(client, FilesOf::Thread(host.thread), cx));
         let events = cx.subscribe_in(
             &explorer,
             window,

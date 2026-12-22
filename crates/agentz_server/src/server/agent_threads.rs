@@ -1,5 +1,5 @@
 //! Threads' agents: started when a thread is first used, changed through their connection,
-//! moved between the Workspaces view and the Threads list, and deleted with what they kept.
+//! moved between Workspace mode and the Threads list, and deleted with what they kept.
 
 use std::path::PathBuf;
 use std::sync::Arc;

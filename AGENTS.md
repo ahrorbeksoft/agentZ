@@ -24,7 +24,7 @@ This file is for any agent continuing the work. Read it before changing anything
   thread cards, details popover, settings layout and search. Archiving replaces t3code's
   "settle".
 - **herdr** (`references/herdr`, a read-only clone, gitignored, Apache-2.0) is the model for
-  background servers, attention states, terminal panes, SSH machines and the Workspaces view.
+  background servers, attention states, terminal panes, SSH machines and Workspace mode.
 - **Ovoz** (`~/projects/dictation`, the user's standalone dictation app, read-only from here)
   is where dictation's speech crates and recording helper come from; agentZ's dictation is its
   own, in the composer only (`design/dictation-2`). **Dictator** (`references/dictator`, a

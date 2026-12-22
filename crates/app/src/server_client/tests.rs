@@ -26,7 +26,6 @@ fn spaces(state: Option<PaneAgentState>) -> SpacesSnapshot {
                 name: None,
                 root: Node::Pane(PaneId(3)),
                 panes: vec![Pane {
-                    id: PaneId(3),
                     content: PaneContent::Terminal(PaneTerminal {
                         folder: PathBuf::from("/tmp/demo"),
                         command: None,
@@ -36,9 +35,7 @@ fn spaces(state: Option<PaneAgentState>) -> SpacesSnapshot {
                         name: "Codex".to_string(),
                         state,
                     }),
-                    folder: None,
-                    program: None,
-                    command_line: None,
+                    ..Pane::new(PaneId(3), PaneContent::Empty)
                 }],
             }],
             git: None,

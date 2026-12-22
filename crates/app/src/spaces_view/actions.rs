@@ -1,15 +1,13 @@
-//! The Workspaces actions that keys and the command palette run, renaming a tab or workspace
+//! The workspaces' actions that keys and the command palette run, renaming a tab or workspace
 //! in place, saved layouts, and the places Go To lists.
 
-use agentz_protocol::layout::{Direction, NavDirection, Rect, TileLayout, find_in_direction};
-use agentz_protocol::spaces::{LayoutNode, SpaceRequest};
-use collections::HashSet;
+use agentz_protocol::layout::{NavDirection, Rect, find_in_direction};
+use agentz_protocol::spaces::{LayoutNode, PaneContent, SpaceRequest};
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use ui::prelude::*;
 
+use super::groups::{row_label, worktree_source};
 use super::requests::pane_command;
-use super::sidebar::{SpaceEntry, row_label, space_entries, worktree_source};
-use super::tabs::tab_label;
 use super::{
     ActivateTab, ClosePane, CloseTab, CloseWorkspace, NewTab, NewWorkspace, NextTab, PaneKey,
     PreviousTab, RENAME_KEY_CONTEXT, RenameTab, RenameTarget, RenameWorkspace, SaveLayout,
@@ -68,6 +66,13 @@ impl SpacesView {
                 RenameTarget::Tab(key) => {
                     (key.machine, SpaceRequest::RenameTab { tab: key.tab, name })
                 }
+                RenameTarget::Pane(key) => (
+                    key.machine,
+                    SpaceRequest::RenamePane {
+                        pane: key.pane,
+                        name,
+                    },
+                ),
             };
             self.send(machine, request, cx);
         }
@@ -109,31 +114,55 @@ impl SpacesView {
         }
     }
 
-    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((space_key, space, tab)) = self.visible_tab(cx) else {
-            return;
+    /// The tabs the tab keys go through, each by the pane it's gone to by: the workspace's at
+    /// the top, or with tabs in panes, those of the pane in focus. And which one shows.
+    fn cycled_tabs(&self, cx: &App) -> (Vec<PaneKey>, usize) {
+        let Some((_, space, tab_key)) = self.visible_tab(cx) else {
+            return (Vec::new(), 0);
         };
-        let Some(index) = space
+        let machine = tab_key.machine;
+        let shown = space.tabs.iter().find(|tab| tab.id == tab_key.tab);
+        if self.tabs_in_panes(cx)
+            && let Some(tab) = shown
+            && let Some(focused) = self.focused_in(machine, tab)
+            && let Some(place) = tab.place(focused)
+        {
+            let panes: Vec<PaneKey> = tab
+                .sharing(place)
+                .map(|pane| PaneKey {
+                    machine,
+                    pane: pane.id,
+                })
+                .collect();
+            let index = panes.iter().position(|pane| pane.pane == focused);
+            return (panes, index.unwrap_or_default());
+        }
+        let panes = space
             .tabs
             .iter()
-            .position(|candidate| candidate.id == tab.tab)
-        else {
+            .filter_map(|tab| {
+                Some(PaneKey {
+                    machine,
+                    pane: self.focused_in(machine, tab)?,
+                })
+            })
+            .collect();
+        let index = space.tabs.iter().position(|tab| tab.id == tab_key.tab);
+        (panes, index.unwrap_or_default())
+    }
+
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (tabs, index) = self.cycled_tabs(cx);
+        let count = tabs.len();
+        if count == 0 {
             return;
-        };
-        let count = space.tabs.len();
+        }
         let next = if forward {
             (index + 1) % count
         } else {
             (index + count - 1) % count
         };
-        self.activate_tab(
-            TabKey {
-                machine: space_key.machine,
-                tab: space.tabs[next].id,
-            },
-            window,
-            cx,
-        );
+        self.focus_pane(tabs[next], window, cx);
     }
 
     pub(super) fn activate_tab_at(
@@ -142,21 +171,11 @@ impl SpacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((space_key, space, _)) = self.visible_tab(cx) else {
-            return;
-        };
-        let Some(tab) = action
-            .0
-            .checked_sub(1)
-            .and_then(|index| space.tabs.get(index))
-        else {
-            return;
-        };
-        let tab = TabKey {
-            machine: space_key.machine,
-            tab: tab.id,
-        };
-        self.activate_tab(tab, window, cx);
+        let (tabs, _) = self.cycled_tabs(cx);
+        let tab = action.0.checked_sub(1).and_then(|index| tabs.get(index));
+        if let Some(tab) = tab {
+            self.focus_pane(*tab, window, cx);
+        }
     }
 
     pub(super) fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,7 +198,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.focused_pane(cx) {
-            self.split(pane, Direction::Horizontal, window, cx);
+            self.split(pane, NavDirection::Right, window, cx);
         }
     }
 
@@ -190,7 +209,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.focused_pane(cx) {
-            self.split(pane, Direction::Vertical, window, cx);
+            self.split(pane, NavDirection::Down, window, cx);
         }
     }
 
@@ -222,12 +241,39 @@ impl SpacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, space, tab)) = self.visible_tab(cx) else {
-            return;
-        };
-        if let Some(index) = space.tabs.iter().position(|other| other.id == tab.tab) {
-            let name = tab_label(&space.tabs[index], index).into();
-            self.start_renaming(RenameTarget::Tab(tab), name, window, cx);
+        if self.tabs_in_panes(cx) {
+            if let Some(pane) = self.focused_pane(cx) {
+                self.rename_pane(pane, window, cx);
+            }
+        } else if let Some((_, _, tab)) = self.visible_tab(cx) {
+            self.rename_tab(tab, window, cx);
+        }
+    }
+
+    pub(super) fn rename_tab(&mut self, key: TabKey, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self
+            .machines
+            .read(cx)
+            .client(key.machine, cx)
+            .and_then(|client| {
+                let (_, tab) = client.read(cx).spaces().tab(key.tab)?;
+                Some(self.tab_title(key.machine, tab, cx))
+            });
+        if let Some(title) = title {
+            self.start_renaming(RenameTarget::Tab(key), title, window, cx);
+        }
+    }
+
+    /// Renames a tab in a pane.
+    pub(super) fn rename_pane(
+        &mut self,
+        key: PaneKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, _, pane)) = self.find_pane(key, cx) {
+            let title = self.pane_tab_title(key, &pane, cx);
+            self.start_renaming(RenameTarget::Pane(key), title, window, cx);
         }
     }
 
@@ -237,7 +283,11 @@ impl SpacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((_, _, tab)) = self.visible_tab(cx) {
+        if self.tabs_in_panes(cx) {
+            if let Some(pane) = self.focused_pane(cx) {
+                self.close_pane(pane, window, cx);
+            }
+        } else if let Some((_, _, tab)) = self.visible_tab(cx) {
             self.close_tab(tab, window, cx);
         }
     }
@@ -266,15 +316,17 @@ impl SpacesView {
         else {
             return;
         };
-        let panes = TileLayout::from_saved(tab.root.clone(), tab.root.first_pane())
+        // Of tabs in one pane, the one shown: a layout is splits.
+        let panes = tab
+            .root
             .pane_ids()
             .into_iter()
             .filter_map(|id| {
-                let pane = tab.pane(id)?;
-                let (icon, title, _) = self.pane_title(
+                let pane = tab.pane(self.shown_in(key.machine, &tab, id))?;
+                let title = self.pane_title(
                     PaneKey {
                         machine: key.machine,
-                        pane: id,
+                        pane: pane.id,
                     },
                     pane,
                     Color::Muted,
@@ -282,8 +334,8 @@ impl SpacesView {
                 );
                 Some(LayoutPane {
                     id,
-                    icon,
-                    title,
+                    icon: title.icon,
+                    title: title.title,
                     command: pane_command(pane),
                 })
             })
@@ -332,13 +384,9 @@ impl SpacesView {
         let Some(key) = self.active_space else {
             return;
         };
-        // Named as its row is, in a worktree group or not.
-        let entry = self
-            .listed_spaces(cx)
-            .into_iter()
-            .find(|entry| entry.machine == key.machine && entry.space.id == key.space);
-        if let Some(entry) = entry {
-            let name = row_label(&entry).into();
+        if let Some(space) = self.space(key, cx) {
+            // Named as the menu lists it, in a worktree group or not.
+            let name = self.space_name(key, &space, cx);
             self.start_renaming(RenameTarget::Space(key), name, window, cx);
         }
     }
@@ -368,41 +416,16 @@ impl SpacesView {
         }
     }
 
-    /// Every workspace, with its worktrees under their group's parent and none folded, as the
-    /// sidebar lists them.
-    fn listed_spaces(&self, cx: &App) -> Vec<SpaceEntry> {
-        space_entries(
-            self.all_spaces(cx),
-            |machine, space| self.group_membership(machine, space, cx),
-            &HashSet::default(),
-            None,
-        )
-    }
-
     /// The workspaces, their tabs and their panes, for Go To.
     pub(crate) fn places(&self, cx: &App) -> Vec<PlaceEntry> {
         let machines = self.machines.read(cx);
-        let has_remotes = machines.has_remotes();
         let mut spaces = Vec::new();
         let mut tabs = Vec::new();
         let mut panes = Vec::new();
         for entry in self.listed_spaces(cx) {
             let (machine, space) = (entry.machine, &entry.space);
             let name = row_label(&entry);
-            let mut detail = space
-                .git
-                .as_ref()
-                .and_then(|git| git.branch.clone())
-                .or_else(|| {
-                    space
-                        .current
-                        .as_ref()
-                        .map(|current| current.display_path.clone())
-                })
-                .unwrap_or_else(|| space.folder.to_string_lossy().into_owned());
-            if has_remotes {
-                detail = format!("{} · {detail}", machines.label(machine, cx));
-            }
+            let detail = self.space_detail(&entry, cx);
             let project = machines.projects(machine, cx).and_then(|store| {
                 project_at(store.read(cx).projects(), space.current_folder())
                     .map(|project| project.id)
@@ -420,15 +443,15 @@ impl SpacesView {
                 detail: detail.into(),
                 section: "Workspaces".into(),
             });
-            for (index, tab) in space.tabs.iter().enumerate() {
-                let tab_name = tab_label(tab, index);
+            for tab in &space.tabs {
+                let tab_name = self.tab_title(machine, tab, cx);
                 tabs.push(PlaceEntry {
                     place: Place::Tab(TabKey {
                         machine,
                         tab: tab.id,
                     }),
                     icon: PlaceIcon::Icon(Icon::new(IconName::Tab).color(Color::Muted).into()),
-                    label: tab_name.clone().into(),
+                    label: tab_name.clone(),
                     detail: name.clone().into(),
                     section: "Tabs".into(),
                 });
@@ -437,11 +460,14 @@ impl SpacesView {
                         machine,
                         pane: pane.id,
                     };
-                    let (icon, title, _) = self.pane_title(key, pane, Color::Muted, cx);
+                    if pane.content == PaneContent::Empty {
+                        continue;
+                    }
+                    let title = self.pane_title(key, pane, Color::Muted, cx);
                     panes.push(PlaceEntry {
                         place: Place::Pane(key),
-                        icon: PlaceIcon::Icon(icon),
-                        label: title,
+                        icon: PlaceIcon::Icon(title.icon),
+                        label: title.title,
                         detail: format!("{name} › {tab_name}").into(),
                         section: "Panes".into(),
                     });
@@ -459,7 +485,7 @@ impl SpacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, _, tab)) = self.visible_tab(cx) else {
+        let Some((_, space, tab)) = self.visible_tab(cx) else {
             return;
         };
         if self.zoomed.contains(&tab) {
@@ -473,15 +499,15 @@ impl SpacesView {
             .iter()
             .find(|pane| pane.is_focused)
             .and_then(|focused| find_in_direction(focused, nav, &panes));
-        if let Some(pane) = target {
-            self.focus_pane(
-                PaneKey {
-                    machine: tab.machine,
-                    pane,
-                },
-                window,
-                cx,
-            );
+        let pane = target.and_then(|place| {
+            let shown = space.tabs.iter().find(|other| other.id == tab.tab)?;
+            Some(PaneKey {
+                machine: tab.machine,
+                pane: self.shown_in(tab.machine, shown, place),
+            })
+        });
+        if let Some(pane) = pane {
+            self.focus_pane(pane, window, cx);
         }
     }
 }

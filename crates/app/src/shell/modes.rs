@@ -1,7 +1,7 @@
 //! The title bar's switch between the layout modes (`layout_mode`; `design/small-and-wide`,
-//! topic 12 A), and going from one to another. Full Screen and Side show the Threads view, and
-//! Workspace the Workspaces view: what goes to one of the views goes to its mode, back in the
-//! last of Full Screen and Side for a thread.
+//! topic 12 A), and going from one to another. Full Screen and Side show a thread, and
+//! Workspace its panes (`workspace.rs`), the thread open in one being the one in focus in the
+//! next.
 
 use gpui::{App, Context, IntoElement, Window};
 use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonWithIcon, Tooltip, prelude::*};
@@ -10,7 +10,7 @@ use super::Shell;
 use crate::layout_mode::{self, LayoutMode};
 use crate::panel_layouts::PanelLayouts;
 
-/// What the main area shows: threads, or herdr's workspaces of panes. The layout mode says.
+/// What the main area shows: a thread, or the workspaces' panes. The layout mode says.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MainView {
     Agents,
@@ -74,7 +74,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_mode(LayoutMode::FullScreen, window, cx);
+        self.switch_mode(LayoutMode::FullScreen, window, cx);
     }
 
     pub(super) fn show_side(
@@ -83,7 +83,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_mode(LayoutMode::Side, window, cx);
+        self.switch_mode(LayoutMode::Side, window, cx);
     }
 
     pub(super) fn show_workspace(
@@ -92,7 +92,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_mode(LayoutMode::Workspace, window, cx);
+        self.switch_mode(LayoutMode::Workspace, window, cx);
     }
 
     /// Goes to `mode`, for the caller to focus and sync what it shows.
@@ -110,6 +110,7 @@ impl Shell {
         }
         let view = self.view(cx);
         if view != before {
+            self.carry_drafts(view, cx);
             self.spaces_view.update(cx, |spaces_view, cx| {
                 spaces_view.set_visible(view == MainView::Workspaces, window, cx)
             });
@@ -130,7 +131,7 @@ impl Shell {
             let shell = shell.clone();
             let on_click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 shell
-                    .update(cx, |shell, cx| shell.set_mode(mode, window, cx))
+                    .update(cx, |shell, cx| shell.switch_mode(mode, window, cx))
                     .ok();
             };
             let segment = if icons_only {

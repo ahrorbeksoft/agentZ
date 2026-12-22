@@ -736,6 +736,11 @@ pub(super) fn panes(spaces: &SpacesSnapshot) -> impl Iterator<Item = &Pane> {
 fn pane_agent_state(pane: &Pane) -> Option<PaneAgentState> {
     match &pane.content {
         PaneContent::Terminal(_) => Some(pane.agent.as_ref()?.state),
-        PaneContent::Thread(_) | PaneContent::Unknown(_) => None,
+        PaneContent::Thread(_)
+        | PaneContent::RemoteThread(_)
+        | PaneContent::File(_)
+        | PaneContent::Changes(_)
+        | PaneContent::Empty
+        | PaneContent::Unknown(_) => None,
     }
 }

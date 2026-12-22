@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::PromptPart;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::workspace::ProjectGit;
 use collections::{HashMap, HashSet};
@@ -78,6 +79,7 @@ mod secret_requests;
 mod send_button;
 mod sending;
 mod setup_cards;
+mod status_line;
 mod subthread_card;
 mod subthread_head;
 pub(crate) mod subthreads;
@@ -318,10 +320,11 @@ pub struct AgentView {
     /// Archived threads stay readable but take no new messages until they're unarchived.
     is_archived: bool,
     /// In a workspace pane, the pane's header shows the title and the agent options, so the
-    /// thread doesn't stack a second header under it. There it has no terminal drawer, as
-    /// the workspace has shells beside it, and no changes, which the shell shows only beside
-    /// the Threads view's thread.
+    /// thread doesn't stack a second header under it. There it has no terminal drawer and no
+    /// panel for its changes: both open in panes beside it.
     is_in_pane: bool,
+    /// Whether it last drew the new thread screen, whose panel has pickers.
+    is_on_new_thread_screen: bool,
     /// A tab of the shell's tabbed panel: shown as in a pane, but beside a thread.
     is_panel_tab: bool,
     in_mobile_shell: bool,
@@ -636,6 +639,9 @@ pub struct AgentView {
     _replacing: Task<()>,
     /// What the server was last told is typed in the composer (t3code's composer draft).
     saved_unsent: UnsentDraft,
+    /// What the composer held as another view of the thread last had the same: only a change
+    /// from it is carried there (`drafts.rs`).
+    shared_prompt: Vec<PromptPart>,
     /// The server's copy as last seen, to notice when it's discarded elsewhere.
     observed_unsent_text: Option<String>,
     _save_unsent_text: Task<()>,
@@ -803,6 +809,7 @@ impl AgentView {
             title,
             is_archived: false,
             is_in_pane: false,
+            is_on_new_thread_screen: false,
             is_panel_tab: false,
             in_mobile_shell: false,
             composer_bounds: Rc::default(),
@@ -960,6 +967,7 @@ impl AgentView {
             replace_error: None,
             _replacing: Task::ready(()),
             saved_unsent: UnsentDraft::default(),
+            shared_prompt: Vec::new(),
             observed_unsent_text: None,
             _save_unsent_text: Task::ready(()),
             _subscriptions: subscriptions,
@@ -993,6 +1001,7 @@ impl AgentView {
         }
         this.observed_unsent_text = unsent.text.clone();
         this.saved_unsent = unsent;
+        this.shared_prompt = this.composer_prompt(cx);
         crate::updates::register_composer(cx.weak_entity(), cx);
         this.sync_entries(cx);
         let thread = this.thread.clone();

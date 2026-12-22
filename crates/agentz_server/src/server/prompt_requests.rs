@@ -10,7 +10,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{ConnectionStatus, mentioned_thread};
 use agentz_protocol::{
-    ConnectionId, FileEntry, FileListing, FileStatus, GitFileStatus, PromptPart, Response,
+    ConnectionId, FileEntry, FileListing, FileStatus, FilesOf, GitFileStatus, PromptPart, Response,
 };
 use anyhow::{Context as _, Result, anyhow};
 use projects::ThreadId;
@@ -346,17 +346,34 @@ impl Server {
         }
     }
 
-    /// The files and folders @ can mention, in the folder the thread works in.
-    pub(super) fn list_files(&mut self, client: ClientId, id: u64, thread_id: ThreadId) {
-        let Some(root) = self.projects.thread_folder(thread_id) else {
-            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+    fn files_root(&self, of: &FilesOf) -> Result<PathBuf> {
+        match of {
+            FilesOf::Thread(thread_id) => self
+                .projects
+                .thread_folder(*thread_id)
+                .context("no such thread"),
+            FilesOf::Folder(folder) => {
+                anyhow::ensure!(folder.is_dir(), "{} isn't a folder here", folder.display());
+                Ok(folder.clone())
+            }
+        }
+    }
+
+    /// The files and folders @ can mention, in the folder the thread works in, or a folder's.
+    pub(super) fn list_files(&mut self, client: ClientId, id: u64, of: FilesOf) {
+        let root = match self.files_root(&of) {
+            Ok(root) => root,
+            Err(error) => return self.respond(client, id, Err(error)),
         };
         // Until its first message, a chat has no folder of its own: the one it would list holds
         // every chat's.
-        let is_chat_without_folder = self
-            .projects
-            .thread(thread_id)
-            .is_some_and(|thread| thread.is_chat() && thread.workspace.is_none());
+        let is_chat_without_folder = match of {
+            FilesOf::Thread(thread_id) => self
+                .projects
+                .thread(thread_id)
+                .is_some_and(|thread| thread.is_chat() && thread.workspace.is_none()),
+            FilesOf::Folder(_) => false,
+        };
         if is_chat_without_folder {
             return self.respond(client, id, Ok(Response::Files(FileListing::default())));
         }
@@ -372,11 +389,12 @@ impl Server {
 }
 
 impl Server {
-    /// What git says changed in the thread's folder (`git status`), for its file explorer.
-    /// Outside git, nothing.
-    pub(super) fn file_statuses(&mut self, client: ClientId, id: u64, thread_id: ThreadId) {
-        let Some(root) = self.projects.thread_folder(thread_id) else {
-            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+    /// What git says changed in the thread's folder or another (`git status`), for its file
+    /// explorer. Outside git, nothing.
+    pub(super) fn file_statuses(&mut self, client: ClientId, id: u64, of: FilesOf) {
+        let root = match self.files_root(&of) {
+            Ok(root) => root,
+            Err(error) => return self.respond(client, id, Err(error)),
         };
         self.spawn_then(
             async move {

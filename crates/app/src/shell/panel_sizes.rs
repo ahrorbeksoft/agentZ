@@ -139,9 +139,7 @@ impl SetWidths {
 impl Shell {
     /// Whether the sidebar sits beside the thread, rather than hidden or a drawer over it.
     pub(super) fn shows_inline_sidebar(&self, window: &Window, cx: &App) -> bool {
-        self.view(cx) == MainView::Agents
-            && !is_sidebar_hidden(cx)
-            && !crate::responsive::sidebar_is_drawer(window)
+        !self.is_phone && !is_sidebar_hidden(cx) && !crate::responsive::sidebar_is_drawer(window)
     }
 
     pub(super) fn set_widths(&self, window: &Window, cx: &App) -> SetWidths {
@@ -155,8 +153,10 @@ impl Shell {
     /// The widths with the tabbed panel open beside the thread or not, as opening or closing it
     /// would leave them.
     pub(super) fn set_widths_with(&self, has_panel: bool, window: &Window, cx: &App) -> SetWidths {
+        // Workspace's panes give the sidebar what it's set to, as the thread alone does.
         let active_view = self
             .active_thread
+            .filter(|_| self.view(cx) == MainView::Agents)
             .and_then(|thread| self.open_threads.get(&thread))
             .and_then(|open_thread| match &open_thread.view {
                 ThreadView::Agent(view) => Some(view.read(cx)),

@@ -343,8 +343,8 @@ fn a_tabs_composer_does_not_take_its_own_thread(cx: &mut TestAppContext) {
     assert_eq!((own, other), (false, true));
 }
 
-/// The sidebar hidden, or Workspaces shown, while a thread is held: the thread let go of
-/// meanwhile is held nowhere, and the sidebar comes back with no drag.
+/// The sidebar hidden while a thread is held: the thread let go of meanwhile is held nowhere,
+/// and the sidebar comes back with no drag.
 #[gpui::test]
 fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContext) {
     let (_, cx) = open_five(cx);
@@ -359,42 +359,22 @@ fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContex
         });
         cx.run_until_parked();
     };
-    let set_view = |view: MainView, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let mode = match view {
-                MainView::Agents => crate::layout_mode::LayoutMode::Side,
-                MainView::Workspaces => crate::layout_mode::LayoutMode::Workspace,
-            };
-            crate::panel_layouts::PanelLayouts::set_mode(mode, cx)
-        });
-        cx.run_until_parked();
-    };
-    for away in ["hidden", "workspaces"] {
-        let start = center("thread-card-6", cx);
-        hold_card("thread-card-6", start, cx);
-        let at = center("archived-shelf-toggle", cx);
-        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-        // Still in the sidebar: nothing outside is offered.
-        assert!(cx.debug_bounds("side-drop").is_none());
-        if away == "hidden" {
-            hide_sidebar(cx);
-        } else {
-            set_view(MainView::Workspaces, cx);
-        }
-        assert!(cx.debug_bounds("sidebar").is_none());
-        let_go(at, cx);
-        assert!(cx.debug_bounds("side-drop").is_none(), "{away}");
-        if away == "hidden" {
-            hide_sidebar(cx);
-        } else {
-            set_view(MainView::Agents, cx);
-        }
-        assert!(cx.debug_bounds("sidebar").is_some());
-        assert!(cx.debug_bounds("side-drop").is_none(), "{away}");
-        assert!(cx.debug_bounds("drag-label-Pinned").is_none(), "{away}");
-        assert!(cx.debug_bounds("held-thread").is_none(), "{away}");
-        assert_eq!(moves(cx), [], "{away}");
-    }
+    let start = center("thread-card-6", cx);
+    hold_card("thread-card-6", start, cx);
+    let at = center("archived-shelf-toggle", cx);
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    // Still in the sidebar: nothing outside is offered.
+    assert!(cx.debug_bounds("side-drop").is_none());
+    hide_sidebar(cx);
+    assert!(cx.debug_bounds("sidebar").is_none());
+    let_go(at, cx);
+    assert!(cx.debug_bounds("side-drop").is_none());
+    hide_sidebar(cx);
+    assert!(cx.debug_bounds("sidebar").is_some());
+    assert!(cx.debug_bounds("side-drop").is_none());
+    assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+    assert!(cx.debug_bounds("held-thread").is_none());
+    assert_eq!(moves(cx), []);
 }
 
 /// The slides and fades over, as a frame drawn after them shows it.

@@ -3,7 +3,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::artifacts::ArtifactId;
-use agentz_protocol::{PromptPart, Request, Response};
+use agentz_protocol::{FilesOf, PromptPart, Request, Response};
 use collections::HashSet;
 use gpui::{Anchor, AnyElement, App, Bounds, Context, Focusable, Window};
 use projects::{ProjectId, Thread, ThreadId};
@@ -177,7 +177,7 @@ impl AgentView {
         let request = self
             .client
             .read(cx)
-            .request(Request::ListFiles(self.thread_id));
+            .request(Request::ListFiles(FilesOf::Thread(self.thread_id)));
         self._files_load = cx.spawn(async move |this, cx| {
             let listing = match request.await {
                 Ok(Response::Files(listing)) => Some(listing),

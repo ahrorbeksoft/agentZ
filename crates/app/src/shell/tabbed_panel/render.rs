@@ -1,4 +1,4 @@
-//! Drawing the tabbed panel: its groups split as a Workspaces tab's panes are, each with
+//! Drawing the tabbed panel: its groups split as a workspace tab's panes are, each with
 //! its line of tabs (`crate::tab_line`) and its buttons, the dividers between them, its left
 //! edge, and what a dragged tab would do.
 

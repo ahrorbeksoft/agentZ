@@ -120,7 +120,7 @@ pub enum UsageAccount {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UsagePlace {
     /// A project's thread or folder, its worktrees and pastures included, or a chat
-    /// ([`ProjectId::CHATS`]) or a Workspaces view thread ([`ProjectId::WORKSPACES`]).
+    /// ([`ProjectId::CHATS`]) or a Workspace mode thread ([`ProjectId::WORKSPACES`]).
     Project(ProjectId),
     ThreadTitles,
     NotInProject,

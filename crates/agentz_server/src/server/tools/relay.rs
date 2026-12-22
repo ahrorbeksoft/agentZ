@@ -10,7 +10,7 @@
 //! server asks there how it's going while the app is open ([`Server::poll_remote_tasks`]), so
 //! the parent waits for it, hears of its end and cancels it as any task's.
 //!
-//! The Workspaces view's terminals, commands and adding a project need no project, so they
+//! Workspace mode's terminals, commands and adding a project need no project, so they
 //! reach every machine the app does: an agent can clone a repository there and add it, and
 //! once the app combines it with the caller's project, the rest of the tools work there too.
 
@@ -62,7 +62,7 @@ pub(super) const RELAYED_TOOLS: [&str; 22] = [
 ];
 
 /// The relayed tools that also work on a machine without the caller's project: the
-/// Workspaces view's terminals, commands, adding a project, reading an artifact, and the
+/// workspaces' terminals, commands, adding a project, reading an artifact, and the
 /// accounts' usage. The project's checkout goes along when there is one, for its terminals and
 /// as commands' folder.
 pub(super) const MACHINE_TOOLS: [&str; 9] = [

@@ -33,9 +33,12 @@ impl Shell {
             ArtifactAutoOpen::Never => false,
             ArtifactAutoOpen::FirstPublish => artifact.latest() == 1,
             ArtifactAutoOpen::WhenInThread => {
+                let open_thread = match self.view(cx) {
+                    MainView::Agents => self.active_thread,
+                    MainView::Workspaces => self.spaces_view.read(cx).focused_thread(cx),
+                };
                 window.is_window_active()
-                    && self.view(cx) == MainView::Agents
-                    && self.active_thread.is_some_and(|key| {
+                    && open_thread.is_some_and(|key| {
                         key.machine == machine && artifact.thread_id == Some(key.thread)
                     })
             }

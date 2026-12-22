@@ -5,15 +5,14 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
+use gpui::{AnyElement, App, Context, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
 use super::details::render_details_popover;
 use super::parts::format_relative_time;
+use super::search_field::{render_new_thread_button, render_search_field, search_toolbar};
 use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
-use crate::NewThread;
-use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::machines::{MachineId, ThreadKey};
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -80,49 +79,8 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let has_query = !self.search_query(cx).is_empty();
-        let is_focused = self.search.focus_handle(cx).is_focused(window);
-        let colors = cx.theme().colors();
-        let border = colors.border;
-        // t3code's search field: the row's hover fill, and while it has the keyboard its
-        // focus ring (`focus-within:ring-1 ring-inset ring-ring/70`, t3code#25251). The
-        // border is always there, so focus doesn't move the field.
-        let field_background = colors.ghost_element_hover;
-        let ring = if is_focused {
-            colors.border_focused.opacity(0.7)
-        } else {
-            gpui::transparent_black()
-        };
-        let field = h_flex()
-            .id("sidebar-search-field")
-            .debug_selector(move || {
-                if is_focused {
-                    "sidebar-search-ring".into()
-                } else {
-                    "sidebar-search-field".into()
-                }
-            })
-            .flex_1()
-            .min_w_0()
-            .h_7()
-            .px_1p5()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(ring)
-            .when(is_focused, |this| this.bg(field_background))
-            .hover(|this| this.bg(field_background))
-            .child(
-                Icon::new(IconName::MagnifyingGlass)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(div().flex_1().min_w_0().child(self.search.clone()));
-        let new_title = if self.machines.read(cx).scope(cx) == crate::machines::Scope::Chats {
-            "New Chat"
-        } else {
-            "New Thread"
-        };
-        h_flex()
+        let field = render_search_field("sidebar-search-field", &self.search, window, cx);
+        search_toolbar(cx)
             .debug_selector(|| "sidebar-search".into())
             .key_context(SEARCH_KEY_CONTEXT)
             .on_action(
@@ -160,14 +118,6 @@ impl Sidebar {
                     this.search.update(cx, |search, cx| search.set_text("", cx));
                 }
             }))
-            .h(TOOLBAR_HEIGHT)
-            .flex_none()
-            // The field's own padding and border keep the glass where it was.
-            .pl(px(5.))
-            .pr_2()
-            .gap_1()
-            .border_b_1()
-            .border_color(border)
             .child(field)
             .when(has_query, |this| {
                 this.child(
@@ -180,12 +130,7 @@ impl Sidebar {
                         })),
                 )
             })
-            .child(
-                IconButton::new("sidebar-new-thread", IconName::Plus)
-                    .icon_size(IconSize::Small)
-                    .tooltip(move |_, cx| Tooltip::for_action(new_title, &NewThread, cx))
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx)),
-            )
+            .child(render_new_thread_button(cx))
     }
 
     /// t3code's search result row: the project's icon, the title, and the time, highlighted

@@ -9,7 +9,7 @@ source there first and keep agentZ's behavior and wording the same.
 | Zed (`references/zed`) | GPL/Apache | `ui`, themes, the agent thread view, terminals, the SSH remote server, Node.js for npm agents |
 | GPUI (`references/gpui`, github.com/zed-industries/gpui) | Apache-2.0 | GPUI and its platform crates, `sum_tree` |
 | t3code (`references/t3code`) | MIT | Sidebar, thread cards, settings, agent control (orchestrator MCP), subthreads, checkpoints and diffs, worktrees, terminal drawer, machines and merged projects |
-| herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, the Workspaces view (spaces, tabs, split panes) |
+| herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, Workspace mode (spaces, tabs, split panes) |
 | cow (`references/cow`) | MIT | Pastures: copy-on-write project copies, their sync and bring-back |
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
 | Dictator (`references/dictator`, github.com/TelegramMessenger/Dictator) | MIT | Dictation's microphone handling, its vocabulary |
@@ -557,7 +557,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | File | Owner | What |
 |---|---|---|
 | `state.json` | server | Projects, threads, workspaces |
-| `spaces.json` | server | Workspaces view: spaces, tabs, pane trees |
+| `spaces.json` | server | Workspace mode: spaces, tabs, pane trees |
 | `queues.json` | server | Each thread's queued messages, and whether the first one steers |
 | `terminal-agents.json` | server | The agent CLI each workspace pane and terminal thread runs, with its folder and session, to resume it after a restart |
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
@@ -774,8 +774,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the phone chrome is the web app's, and tests stand in for the web unless they take
   `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons, the
   switch's too. Under 640 px, and in tablet portrait, the sidebar
-  is a drawer over the thread opened by the title bar's toggle (`sidebar_drawer.rs`), as
-  Workspaces' is in a narrow desktop window. Sheets fill the space under the title bar there,
+  is a drawer over the thread or the panes opened by the title bar's toggle
+  (`sidebar_drawer.rs`). Sheets fill the space under the title bar there,
   and the tabbed panel takes the thread's place whenever fewer than 680 px are left for it
   beside the thread after any inline sidebar. The window's minimum size is Zed's 360 × 240
   (`main_window.rs`). The connection status
@@ -789,8 +789,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   ⌘⌥1, ⌘⌥2 and ⌘⌥3 (Ctrl+Alt on Linux; ⌥ with a digit alone types a character on many
   keyboards), View's menu and the command palette. The mode says where
   things open: in the thread's place in **Full Screen**, beside it in the tabbed panel in
-  **Side**, where a new install starts (both under Panels); **Workspace** shows the Workspaces
-  view. It's one enum, `LayoutMode`, kept on this device with the panels' widths
+  **Side**, where a new install starts (both under Panels), and in a pane in **Workspace**
+  (Workspace mode, below). It's one enum, `LayoutMode`, kept on this device with the panels' widths
   (`PanelLayouts::mode`), and `Shell::view` follows from it: what goes to workspaces goes to
   that mode, and what goes to a thread to the last of the other two
   (`PanelLayouts::threads_mode`). Between Full Screen and Side the thing open goes along
@@ -837,13 +837,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   pane pill switcher.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
-  search), then the Workspaces view's and the app's, filtered by command or key as you type.
+  search), then Workspace mode's and the app's, filtered by command or key as you type.
   Each key is the one that runs from where the sheet was opened (`binding_in`: GPUI's
   `bindings_for_input` with the focused element's context stack), so a key taken there by
   another binding isn't listed. Escape closes it and gives focus back.
 - **Command palette** (`command_palette.rs`, Zed's): Cmd-Shift-P lists the actions that apply
-  where it was opened (`Window::available_actions`, so only what's handled there: the
-  Workspaces view registers Rename Tab, Close Workspace, New Worktree… only when they apply,
+  where it was opened (`Window::available_actions`, so only what's handled there:
+  Workspace mode registers Rename Tab, Close Workspace, New Worktree… only when they apply,
   and the shell the Threads view's switcher, Changes and Terminal only there), named as Zed
   names them ("workspaces: split right") with their keys. A list's and a text field's own
   keys (`menu`, `text_input`) are left out. The chosen one runs where the palette was opened.
@@ -881,8 +881,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   words, so globs, products and snake_case stay. t3code's regular expressions look around
   their matches, which the `regex` crate can't, so they're scanned by hand.
 - **Accents in searches** (the `search_folding` crate; t3code's `foldSearchText` in
-  `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's and
-  Workspaces' searches, the command palette, Go To, the shortcut sheet, the mention and slash
+  `packages/shared/src/path.ts`): everything that matches typed text (the sidebar's search, the command palette, Go To, the shortcut sheet, the mention and slash
   command menus, the project, model, branch, checkout, artifact and icon pickers, and Settings'
   Search agents and model filter) ignores case and accents: Latin letters lose their marks
   (`fold_search_text`, with t3code's `LATIN_FOLDS` for ł, ø, ß and the like), so "tim" finds
@@ -992,7 +991,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   icons)
   (`AgentAccounts::thread_color`, `sidebar::thread_agent_icon`, `controls::AgentIcon`, as the
   accounts round's mock draws it): on the card and its details, in Go To, in Workspaces'
-  panes, rows and agents list, and in the thread's composer. Meanwhile the details popover
+  panes, tabs and agents, and in the thread's composer. Meanwhile the details popover
   names the account too, with its avatar, after the agent. Each account is given a color as
   it's added (`AgentAccounts::add`): the first of `ACCOUNT_COLORS` its agent's accounts don't
   have, in an order that keeps the first few apart, then one of the least used, by its id.
@@ -1168,14 +1167,14 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   as Cmd-Shift-] and Cmd-Shift-[ (`design/upstream-features` topic 2 A, t3code 14ff392f7, which
   also made its brackets wrap), bound in `Shell && !Terminal` so a focused terminal keeps
   Ctrl-Tab, and before the brackets so menus and the shortcut sheet name those. They're bound
-  in `Shell` and registered only in the Threads view, so the Workspaces view keeps the same
+  in `Shell` and registered only in the Threads view, so Workspace mode keeps the same
   keys for its tabs. In the composer, Zed's Cmd-1–Cmd-9 pick a
   favorite model first when there's one with that number (`PickFavorite`), and pass the key on
   otherwise. Holding Cmd alone for 200 ms (`JUMP_HINT_DELAY`, t3code's modifier hold: any
   change of modifiers restarts it) shows each card's key at its bottom right, in place of its
   agent icon and the subagents and Started by marks; a quick shortcut never shows them, and
-  letting go, adding Shift, or the window losing focus hides them. Not in a terminal, the
-  Workspaces view or under a sheet. The shortcut sheet lists them as Thread 1–9, Previous
+  letting go, adding Shift, or the window losing focus hides them. Not in a terminal,
+  Workspace mode or under a sheet. The shortcut sheet lists them as Thread 1–9, Previous
   Thread and Next Thread.
 - **Selecting several cards** (`sidebar/selection.rs`, `sidebar/selection_menu.rs`; t3code's
   `threadSelectionStore` and `handleMultiSelectContextMenu`, `design/next-ideas` topic 4 A):
@@ -1285,7 +1284,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
 - **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-panel` topic
-  8 A, t3code's `SidebarUtilityItem` with labels): the Threads and Workspaces sidebars end in a
+  8 A, t3code's `SidebarUtilityItem` with labels): in Full Screen and Side the sidebar ends in a
   44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
   Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
   Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
@@ -1866,7 +1865,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Node.js and the server's log). A thread's size counts its subthreads' conversations, images,
   uploaded files and handoffs, and a chat's folder. Hovering a row shows a trash button that
   asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
-  sidebar and Workspaces view do (`Request::DeleteThread`, `Request::RemoveWorkspace` without
+  sidebar and Workspace mode do (`Request::DeleteThread`, `Request::RemoveWorkspace` without
   `force`). A working thread or chat, a checkout whose thread works, and one with uncommitted
   files or a pasture's own commits are listed with a Working or Has changes tag and no trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
@@ -2206,7 +2205,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   out of the sidebar, the panel is its place at the right (Where a held thread can go), over
   what's in it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
-  goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
+  goes once its machine has loaded. The tabs sit in groups split as a workspace tab's panes
   (`agentz_protocol::layout`'s `TileLayout`): each group has a line of boxed tabs
   (`tab_line.rs`, `design/small-and-wide`, topic 5 B, made to be drawn elsewhere too): a tab's
   icon with its state as a dot at the corner (a subthread's agent in its mark, under Subthreads), its title, and × on the selected one and on
@@ -2224,8 +2223,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   tabs, or the last group hides the panel, keeping its tabs). A tab's right-click menu has Split Right and
   Split Down (that tab to a new group beside), Zoom with several groups and Close Tab, after
   New Terminal and Close Terminal on the Terminal tab. A tab dragged off its bar goes into another
-  group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
-  `pane_drop_edge`); dividers drag; the focused group has the accent outline. A tab opened behind a zoomed
+  group's bar, or to a group's edge as a new group there, or its middle (`spaces_view::pane_drop_edge`); dividers drag; the focused group has the accent outline. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place. A phone has no
   panel: threads open full screen there, and Changes over the thread.
@@ -4506,7 +4504,7 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   type, cache savings, unpriced tokens and calls), the `sessions` that used anything (their
   models and periods, since sessions don't add up across buckets), and where its `prices`
   came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
-  Thread titles; `UsagePlace` a project (Chats and the Workspaces view by their ids), Thread
+  Thread titles; `UsagePlace` a project (Chats and Workspace mode by their ids), Thread
   titles, or Not in a project. It also names every agent's own home the machine could read
   for External (`external_homes`, the user's home as `~`), on or not, for the agent menu.
 - **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
@@ -4832,7 +4830,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   thread, seen or not, until its next turn starts by the user's Retry or message or
   agentZ's Continue at Reset; work of the agent's own doesn't clear it. A turn the user
   stopped, one refused and one at its output limit aren't failures. The sidebar's pill, the
-  phone's rows (in small letters), the Workspaces view, notifications and a subthread's card,
+  phone's rows (in small letters), Workspace mode, notifications and a subthread's card,
   Lineage row and line in its parent say it; Go To shows no states.
 - "Displayed" is Zed's `agent_status_visible`: window active, settings closed, thread open.
 - **Sounds** (`sound.rs`, played with `NSSound`): t3code's completion sound as a thread finishes,
@@ -4850,7 +4848,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   turns quiet: no finished sound, no soft tap for background work and no Finished
   notification, while approvals, questions and failed turns still sound and notify
   (`ThreadStatus::needs_user`, `sound::play_for_status`, `attention::should_notify`, threads
-  and Workspaces panes alike). While it's on, the Sound
+  and workspaces' panes alike). While it's on, the Sound
   when finished row dims and its dropdown is off. Subthreads make no sound and no
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
@@ -4859,7 +4857,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   Notifications › System notifications turns them off, or Finished alone with Only when a
   thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
-- **Agents in Workspaces panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
+- **Agent CLIs in panes** (`ServerClient::set_spaces`, `Shell::notify_pane_attention`,
   herdr's pane notifications): an agent CLI going idle after working plays the finished sound,
   and one becoming blocked the input sound, by the same settings, displayed while its tab is on
   screen. The notification is titled with the agent ("Codex", "storefront › agents ·
@@ -4906,8 +4904,8 @@ for `t3_`.
   (`tools/follow_ups.rs`), `agentz_pending_request` (`tools/pending_requests.rs`; t3code's
   `t3_pending_request`: list, read and answer the questions a thread's agent waits on, its form
   elicitations; never a permission); workspace tools (`tools/workspaces.rs`); terminal
-  tools after herdr's `pane` commands (`tools/terminals.rs`), which also reach the Workspaces
-  view's panes (`paneId`; `agentz_terminal_start` with `folder`, `workspaceId` or `paneId` opens
+  tools after herdr's `pane` commands (`tools/terminals.rs`), which also reach Workspace
+  mode's panes (`paneId`; `agentz_terminal_start` with `folder`, `workspaceId` or `paneId` opens
   a workspace, a tab or a split); `agentz_command_run` (`tools/commands.rs`), a one-off command
   for its output and exit code, which herdr lacks (its agents type into a pane and read it
   back): the user's shell with `-c` and no terminal, in the thread's folder unless given one,
@@ -5027,7 +5025,7 @@ for `t3_`.
   launch (`agentz_thread_launch`, `create_threads`) and list workspaces in another project,
   and a thread id given with it must be that project's (`Caller::named_project`). Without it
   they keep to the caller's project. A thread an agent launches there is marked as the
-  caller's, as here. Chats and threads started in Workspaces panes belong to no project and
+  caller's, as here. Chats and threads started in workspaces' panes belong to no project and
   stay out of reach, a thread's terminals stay with its project (`project_target`), and
   delegated tasks stay in the caller's project. With `machine`, `project` names a project here
   and the call goes to the checkout the app combines with it there, `project` itself left
@@ -5040,7 +5038,7 @@ for `t3_`.
   user's place, as nothing else starts a turn while an agent is idle, but it's marked
   (`ThreadState::task_notices`, with the tasks it announced in
   `ThreadState::announced_tasks`) and not shown, so the agent's next turn just follows. The
-  Workspaces view's panes belong to no project, so any thread may list, open and type into
+  workspaces' panes belong to no project, so any thread may list, open and type into
   them, as the user can, run commands, which can do no more than typing into a pane, and add a
   project, which runs nothing; removing projects and closing panes stay with the user. A chat
   has no project: see Chats for what it may call.
@@ -5315,8 +5313,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
-  everywhere, the conversation, the agent panel's tree, the tabs and the breadcrumbs
-  (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
+  everywhere, the conversation, the agent panel's tree, the tabs, the breadcrumbs
+  and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
   dashed while it's queued; when it needs the user or has ended, a small sign sits at the
   corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
   `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
@@ -5335,7 +5333,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 - **An open subthread** opens where the layout mode says (`agent_view/open_subthread.rs`,
   `subthread_rows.rs`; `design/panels`, topic 7 A; `design/small-and-wide`, topics 1 and 13): in
   Side as a tab of the tabbed panel beside its parent, or with ⌘/Ctrl-click or middle-click in
-  the main view, and in Full Screen or from a Workspaces pane always in the main view. In Full
+  the main view, and in Full Screen or from a workspace pane always in the main view. In Full
   Screen the line back to its parent heads its panel (`back_line.rs`), and Escape goes back
   too, once nothing it would stop or close is there. In the main view it shows t3code's
   breadcrumb in the
@@ -5344,14 +5342,14 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
   "Subchat" — and at its end the state, the time and Stop (`design/small-and-wide`, topic 42 A;
   `agent_view/subthread_head.rs`), an agent's own subagent's Stop only when its agent allows it.
-  In a tab or a Workspaces pane, which has no header, the same is a line over the conversation
+  In a tab or a workspace pane, which has no header, the same is a line over the conversation
   (`render_crumb_line`). Under it the task is one line that opens to the whole of it
   (`render_task_line`); the conversation leaves out the message that brought it, and while
   that isn't fetched the server is asked for it (`Request::TaskDetails`). Once the subthread is
   done, its result is a card over the work (`render_open_result`, in the list's `Row::Head`):
   the whole result with the files it changed (`Request::ThreadDiff`), beside it in a
   conversation wider than 600 px and under it otherwise, and Changes, which opens the Changes
-  tab at all of them (`AgentViewEvent::OpenChanges`). An ended subthread opens at its result, a
+  tab at all of them (`AgentViewEvent::OpenChanges`), in Workspace mode a tab of its own. An ended subthread opens at its result, a
   running one at its end; the result goes while it works again. As t3code's subagent (the
   user's screenshot of December 8, 2026), the conversation opens with t3code's divider
   (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
@@ -5634,7 +5632,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   backgrounds into rectangles in one pass, in the order Zed's merge gives. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
-  be on screen: Workspaces hides the panes of other tabs and workspaces, and all of them
+  be on screen: Workspace mode hides the panes of other tabs and workspaces, and all of them
   behind the Threads view, and the shell the terminal threads kept open but not shown
   (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
   screen, and subscribes again for a whole frame when one is shown.
@@ -5658,7 +5656,7 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   mouse (Zed's `open_links_in_mouse_mode`, on by default), without reporting that click to
   it. A plain click opens a link the program set.
 - **Where they appear**: terminal threads (`terminal_thread_view.rs`, a login shell from New
-  Thread; Cmd-W closes one as it closes a Workspaces pane, deleting the thread and asking first
+  Thread; Cmd-W closes one as it closes a workspace pane, deleting the thread and asking first
   while a program runs in front of its shell, as does the × at the right end of its header,
   "Close Terminal"); the thread's terminal drawer (`terminal_drawer.rs`, t3code's with Zed's terminal tabs,
   picked in `design/thread-terminals/`; as the panel's Terminal tab it's only the terminal, on
@@ -6509,16 +6507,22 @@ leaves out): what works, how each was tried, and what's left out and why.
   with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, so the page changes
   along with the servers it talks to.
 
-### Workspaces view
+### Workspace mode
 
-herdr's model (`concepts.mdx`, `src/layout.rs`, `src/workspace/`). Called *spaces* in code,
-since a thread's workspace is its checkout.
+`design/small-and-wide`, topics 2 to 4 and 18 to 23, on herdr's model (`concepts.mdx`,
+`src/layout.rs`, `src/workspace/`): workspaces with tabs of split panes, each holding a
+terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothing yet. Called
+*spaces* in code, since a thread's workspace is its checkout.
 
-- **Server** (`spaces.rs`, `spaces/folder_git.rs`, `server/space_requests.rs`): spaces rooted at a folder on one machine,
-  with tabs of split-pane trees (`agentz_protocol::layout`, herdr's `TileLayout` with its tests).
-  Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
+- **Server** (`spaces.rs`, `spaces/places.rs`, `spaces/folder_git.rs`, `server/space_requests.rs`):
+  spaces rooted at a folder on one machine, with tabs of split-pane trees
+  (`agentz_protocol::layout`, herdr's `TileLayout` with its tests). Each leaf of a tree is a
+  *place*, by the id of a pane there; other panes can share it (`Pane::shares`), which is how
+  tabs in panes are kept. Saved in `spaces.json` and restored after a restart: terminals as new shells in their folders
   (after a handoff, the same ones), or with the agent CLIs that ran there resumed (Terminals ›
-  Resuming agents after a restart), threads reattached. A workspace is where most of its tabs are: each tab by its top-left pane's
+  Resuming agents after a restart), threads reattached. A file from before loads as it is
+  (`the_workspaces_view_s_spaces_load_unchanged`, on `spaces/tests/spaces-0.7.json`). A
+  workspace is where most of its tabs are: each tab by its top-left pane's
   folder (a shell's foreground process, as terminal threads are followed; a thread pane's
   terminal folder or checkout), a tie going to the earliest tab. That folder, not the one it was
   opened in, names it unless renamed, and its branch and ahead/behind are looked up (`space_git`,
@@ -6527,86 +6531,94 @@ since a thread's workspace is its checkout.
   threads; terminal threads in their own folders read only repository and branch via
   `folder_git`), and whenever a pane moves the workspace to another folder or tabs change
   (`Space::current`, not saved).
-- **App** (`spaces_view.rs`; its sidebar in `spaces_view/sidebar.rs`, `spaces_view/space_row.rs`,
-  `spaces_view/space_details.rs` and `spaces_view/agents.rs`; tabs in `spaces_view/tabs.rs`;
-  panes in `spaces_view/panes.rs`; dragging in `spaces_view/tab_drag.rs`,
-  `spaces_view/space_drag.rs` and `spaces_view/pane_drag.rs`; `new_space_picker.rs`): the sidebar of spaces (search, **+**,
-  rename, reorder) with the agents in panes below, as herdr's two-line agent rows (state and
-  machine · workspace › tab, then the agent's icon and name); each row shows the icon of the
-  project the folder is in (a folder icon outside every project) and the folder's name, then
-  the branch (or the path outside git), its agents by their icons (up to three, then +N), the
-  terminal count, and the machine's icon once there are remote machines, laid out as the
-  sidebar's shell rows, with, on hover, the
-  checkout at a glance in git (branch → upstream with ↑↓, uncommitted files and lines, the last
-  commit, the path, its worktrees; `SpaceGit::{upstream, changes, last_commit}`) or the thread
-  cards' details popover outside it (`sidebar::ThreadDetails`, no pane list); tab bar; panes holding a shell, an agent CLI,
-  or an ACP thread; resize, zoom, close. Which tab shows, focus and zoom are client-only.
-  A dragged tab slides along its bar, raised (a lighter background, full-strength text, a
-  shadow) and held in the bar however far the pointer strays (`TabDrag`): once its edge passes
-  the middle of the next tab, that tab slides over into its place, so the order changes while
-  dragging, and letting go anywhere, even past the window's edge, leaves it there
-  (`SpaceRequest::MoveTab`; the bar keeps that order until the server's arrives). Held near an
-  end of a bar with more tabs than fit, it scrolls the bar.
-  A border between panes follows the pointer and stays where it's let go, wherever that is
-  (`SplitOverride`, `drop_split`): it's drawn there until the server's tree has it
-  (`SpaceRequest::SetSplitRatio`), or for two seconds, so other news meanwhile doesn't put it
-  back.
-  A dragged workspace row does the same up and down the list (`SpaceDrag`; both slide with
-  `slide_drag::SlideDrag`, as the Threads sidebar's cards do): raised (opaque in the selected row's color, with a shadow), held in the list
-  however far left or right the pointer goes, and among its machine's rows. A group's parent
-  takes its worktrees and pastures along, folded or not, and they don't drag themselves
-  (herdr's block move). Letting go sends a `SpaceRequest::MoveSpace` for each workspace that
-  moves (`move_block`), and the list keeps that order until the server's arrives.
-  Dragging a pane's header (in a tab of several panes, not zoomed) carries a small card of it,
-  192×128 with its icon and title over an empty body, the pointer in its middle
-  (`PaneDrag`, `render_carried_pane`). The tab holds still while the pointer moves,
-  so the places under it stay put; a quarter of a second after it stops
-  (`PANE_DROP_PREVIEW_DELAY`; moves within 3px don't count, as the platform repeats the last
-  move while the button is held) the tab is laid out as dropping it there would leave it, the
-  pane itself dimmed to 45% at the size it would get. In another pane, a 3×3 grid decides (`pane_drop_edge`): its top row puts the pane above it, its
-  bottom row below, the middle row's sides beside it (`SpaceRequest::MovePane`,
-  `TileLayout::move_pane`), and the middle swaps the two. They're aimed at the panes as shown,
-  but the tab only ever shows one move from its own tree, the one letting go sends
-  (`find_pane_drop`): swapping with the pane now in its old place puts it back, and a place no
-  one move makes changes nothing. Letting go drops it where it's aimed, shown yet or not, or as
-  shown if the pointer hasn't moved since. Aimed at the pane itself nothing changes, and with
-  the pointer out of the tab it goes back where it was at once, where letting go leaves it. The tab keeps the dropped layout until the server's arrives. Terminals keep their
-  size while a pane is dragged, cut to the place they're shown in, and take their new size once
-  it's dropped (`terminal_entity::hold_sizes`).
-  An ACP thread's pane has one header: the thread's title and agent, with Agent Options
-  (`AgentView::render_agent_options`) first among the pane's buttons, so its toolbar is hidden
-  there (`AgentView::show_in_pane`). It has no changes or terminal drawer in a pane: the
-  workspace has shells beside it.
-  A terminal pane's header names what runs there (its agent, the command it was opened with,
-  or the program in front of its shell) and where it is, within the workspace as
-  "storefront/src" (`Pane::{program, folder}`, which the server looks up with agent detection
-  and doesn't save). The title fits before the folder. The header's buttons are Split Right
-  and Split Down (Zed's split icon, shading the half the new pane takes, and it turned down;
-  each a menu of Shell and New Thread…), Zoom and
-  Close; an unfocused pane's show on hover.
-  Every header along the top of a view (toolbars, tabs, pane headers, the sidebars' search and
-  settings rows) is `agent_view::TOOLBAR_HEIGHT`, so their borders line up.
+- **What a pane holds** (`PaneContent`; `spaces_view/items.rs`): a workspace's server names
+  another machine by its own id, so a thread or a file of any connected machine can be in a
+  pane (`RemoteThread`). One that's gone, or on a machine this window doesn't know, says so
+  with Close Pane. Panes themselves don't go between servers: a thread whose pane is in
+  another machine's workspace, dropped here, gets a pane of its own here.
+- **The view** (`spaces_view.rs` with its modules in `spaces_view/`): the tab bar
+  (`tabs.rs`), the panes (`panes.rs`, what they show in `pane_views.rs`), opening (`open.rs`),
+  what's asked of the server (`requests.rs`), keys and Go To (`actions.rs`). Which tab shows,
+  focus and zoom are client-only.
+- **Tabs** say what's in them: the icon and title of the first thread there, else of
+  the first pane with something in it, the most urgent state in the tab as a dot (a subthread's mark,
+  `SubthreadMark`, in its place, unless a pane beside it needs the user), and +N for the other
+  panes; a name the user gave wins. A dragged tab slides along its bar (`tab_drag.rs`, `SlideDrag`;
+  `SpaceRequest::MoveTab`); held over the panes, a tab of one pane goes where a pane would.
+- **Tabs in panes** (`pane_tabs.rs`; Settings › Appearance › Panels, `tabs_in_panes`, off at
+  first): no bar at the top, and every pane has its own boxed tabs (`tab_line.rs`, the tabbed
+  panel's), in the order they were opened, with the thread's options, +, Split Right and Zoom
+  at the end. On, the window gathers the tabs of a workspace it shows into one
+  (`SpaceRequest::GatherTabs`); off, each hidden tab gets a tab at the top again
+  (`SpreadTabs`). Both move panes, never close one, so terminals keep running.
+- **Opening** (`open.rs`, topic 22 C): what a pane has already gets the focus, wherever it
+  is; else the empty pane in focus takes it; else it gets a tab after the one on screen. ⌘T, +
+  and the splits make an empty pane, and so does a new workspace.
+- **An empty pane** (`empty_pane.rs`, topic 2 A): New Thread, Browse Files, New Terminal and
+  Changes (of the project's latest thread) with their keys, then the project's recent threads.
+  With All projects in the title bar: the projects, a click on one picking it there, New Chat
+  and New Terminal. A window with no workspace shows the same page.
+- **Panes**: one header line, whose buttons (a thread's options, Split Right, Split Down,
+  Zoom, Close) show in the focused pane and on hover in the others. A terminal's names what
+  runs there and where it is within the workspace, as "storefront/src" (`Pane::{program,
+  folder}`, looked up with agent detection and not saved); a thread's is its only header
+  (`AgentView::show_in_pane`), a subthread's with its mark, and it has no drawer or panel
+  there; its links to changes, its result's too, open Changes as a tab. The focused pane is
+  outlined in the accent while there are others. A border between panes follows the pointer
+  and stays where it's let go (`SplitOverride`) until the server's tree has it
+  (`SetSplitRatio`), or for two seconds. A terminal shown in two places takes the size of the
+  view last interacted with (herdr).
+- **Dropping** (`places.rs`, topic 21 A): a pane held by its header, a tab, or a thread from
+  the sidebar (`Shell::thread_places` lists the panes' places with its own). A quarter of the
+  pane at each side splits it there, unless a half would be under 320 × 160; the middle opens a
+  thread in place of what's there, or swaps two panes of a tab; the bar takes it as a tab. The
+  half or pane it would take lights up, and the label in the hand says which ("Split Right",
+  "Open Here", "Swap", "New Tab"). A thread that has a pane moves it. Letting go anywhere
+  else, or Escape, changes nothing.
+- **The sidebar** (`sidebar/sub_rows.rs`, topic 19 A; `Shell::prepare_sidebar`) is Threads',
+  with, in this mode only, a line for each subthread and chat under a thread when it or one of
+  them has a pane, six at first, then Show More. Another thread shows only their count; a click
+  on it unfolds them, or folds them again. What has a pane has a thin mark at the sidebar's
+  left edge, and only what has the real focus is highlighted, so a focused subthread doesn't
+  light up its parent, and a file or terminal nothing. A subthread's line has its mark and its
+  time, or its word when it needs the user or failed. A line is part of its card's row in the
+  list, and can be dragged into a pane as a card can.
+- **As files** (`shell/files_face.rs`, topic 20 A): two buttons at the left of the status line
+  turn the sidebar from threads to the tree of the checkout the focused thread works in, or of
+  a project picked in its row, and back. ⌘⇧E does too. A file opens in a pane.
+- **The status line** (`shell/status_line.rs`, `thread_inspector/status_line.rs`, topic 18 A)
+  follows the focused pane's thread: its machine, branch and changes, the agents with how many
+  need the user (`ThreadStatus::needs_user`), and what's left of its account's usage; each does
+  on a click what it does in the agent panel. Then Settings, and the button that shows the
+  agent panel as its card above the line, where the subthreads in other panes on screen are lit
+  (`Shell::prepare_agent_panel`). With no thread in focus it has the workspace's
+  machine and branch. The Threads sidebar has no foot in this mode.
+- **The workspaces' menu** (`workspace_menu.rs`) at the left of the bar lists the workspaces,
+  each with its name, where it is and its state, New Workspace…, the saved
+  layouts, and what can be done with the workspace on screen: Rename, Move Up, Move Down, Copy
+  Path, Reveal in Finder (this Mac), New Thread Here, New Worktree…, Open Worktree…, Delete
+  Worktree Checkout… and Close Workspace. With several workspaces its button names the one on
+  screen, and has a dot while an agent in another needs the user.
+- **Between the modes** (`shell/workspace.rs`): the thread open in Full Screen or Side is
+  opened as a pane, or its pane focused, going to Workspace, and the focused pane's thread is
+  the one open going back, each with the text not sent yet. Starting the app in Workspace opens
+  nothing.
+- **Phones** show one pane at a time under their own header, with pane dots and a sideways
+  swipe; the workspaces' menu is in the header, and there is no status line, dragging or line
+  under a thread. A narrow desktop window keeps the tab bar, with the sidebar as a drawer.
 - **New Workspace** (`new_space_picker.rs`, Zed's recent projects): the folders of the
   workspaces used here most recently first, then each machine's home and projects' checkouts.
   Picking one always opens a new workspace there, even beside one already open.
-- **No workspaces** (`SpacesView::render_empty_state`, `welcome.rs`; Zed's Welcome page, picked
-  in `design/empty-states/`): the main area says "No workspaces" over Get Started: New
-  Workspace… (the picker), Go To…, Command Palette and Shortcuts, with their keys. The sidebar's
-  list says "No workspaces yet" over a New Workspace… button, and the Agents section is left
-  out.
-- **Worktree groups** (herdr's `workspace_entries`): a workspace in a linked worktree of a
-  repository (`SpaceGit::{checkout, main_checkout}`), or in a project's pasture, sits under the
-  workspace on that repository's main checkout, however it was opened, with tree lines and its
-  branch as its name (without `agentz/`). A group shows once it has both. The parent's ▾/▸
-  folds it to the active worktree (client-only) and then shows the group's most urgent state.
-  Closing a group's only parent closes its worktrees' workspaces too; checkouts and branches
-  stay. A worktree's or pasture's row has Delete Worktree Checkout… (herdr's): it asks, removes
-  it safely (`Request::RemoveWorkspace`, which takes any linked worktree, not only a project's),
-  asks again before forcing when work would be lost, and closes the workspace; the branch
-  stays.
-- **Row menu**: New Tab, Rename, Copy Path, Reveal in Finder (this Mac), New Thread Here (in a
-  project: a draft in the checkout the workspace is in, in the Threads view), Close Workspace,
-  and in a git repository (a project or not) New Worktree… and Open Worktree… (herdr's worktree overlays, `worktree_modal.rs`). New Worktree names the branch
+- **Worktree groups** (`groups.rs`, herdr's `workspace_entries`): a workspace in a linked
+  worktree of a repository (`SpaceGit::{checkout, main_checkout}`), or in a project's pasture,
+  is listed under the workspace on that repository's main checkout, however it was opened, with
+  its branch as its name (without `agentz/`). Moving the parent takes them along, and closing a
+  group's only parent closes its worktrees' workspaces too; checkouts and branches stay.
+  Delete Worktree Checkout… (herdr's) asks, removes it safely (`Request::RemoveWorkspace`,
+  which takes any linked worktree, not only a project's), asks again before forcing when work
+  would be lost, and closes the workspace; the branch stays.
+- **New Worktree… and Open Worktree…** (herdr's worktree overlays, `worktree_modal.rs`), in a
+  git repository, a project or not. New Worktree names the branch
   (herdr's generated `agentz/<adjective>-<noun>-<hex>` by default) and makes a worktree or a
   pasture of the repository's main checkout from what the workspace has checked out, or a
   branch picked in its From list (New Thread's, `branch_picker.rs`, origin's branches and
@@ -6618,10 +6630,11 @@ since a thread's workspace is its checkout.
   `design/upstream-features/`, topic 11 B; agents' taken names get a suffix instead, in
   Worktrees and pastures). Open
   Worktree… lists the repository's other checkouts (`Request::RepositoryCheckouts`: `git worktree
-  list`, then a project's pastures). Either opens as a new workspace with a shell.
-- **Threads in panes**: a pane's New Thread… and a split button's New Thread… start a draft of a
-  Workspaces thread (`ProjectId::WORKSPACES`, `Request::CreateWorkspacesThread`), working where
-  the pane is (its shell's current folder, else the workspace's), in no project. Under its
+  list`, then a project's pastures). Either opens as a new workspace.
+- **Threads outside every project** (`ProjectId::WORKSPACES`,
+  `Request::CreateWorkspacesThread`): New Thread… in the menu of a terminal's pane starts a
+  draft working where the pane is (its shell's current folder, else the workspace's), in no
+  project. Under its
   composer the folder is a chip (`AgentView::render_folder_picker`); in git it's a menu of
   Current checkout, New worktree and New pasture, planned and made from the folder's
   repository with the first message, as a project's new thread's are (a project's is
@@ -6630,28 +6643,27 @@ since a thread's workspace is its checkout.
   machine picker. Closing the pane keeps the thread, and the pane menu's Show Thread lists it.
   The server's tools treat its folder as a project's path (`orchestrator_capabilities` has no
   project).
-- **Tabs**: a tab the user hasn't named is "Tab 1", "Tab 2"… by its position, in muted text,
-  so moving it renumbers it (`tab_label`); a name the user gives stays wherever it moves, and a
-  rename left unchanged keeps it automatic.
 - **Layouts** (`save_layout_modal.rs`, iTerm2's arrangements): a tab's menu has Save Layout…
   (also `workspaces: save layout` in the palette), which names the tab's splits and lists its
   panes, each pane with a command ticked to run it again: the command it was opened with, or
   the command line of what runs in front of its shell (`Pane::command_line`, the foreground
   process's arguments, quoted for the shell). An unticked pane or a thread pane opens a plain
   shell. Layouts are the app's (`AppSettings::saved_layouts`, as `LayoutNode` trees), so one
-  opens in any workspace on any machine; saving under a taken name replaces it. Once there
-  are some, the tab bar's **+** is a menu of New Tab and the layouts, each deletable from its
+  opens in any workspace on any machine; saving under a taken name replaces it. The
+  workspaces' menu lists them, each deletable from its
   row. Opening one sends `SpaceRequest::CreateTabFromLayout`: the server makes the tab with
   its splits in the workspace's folder, running each command in a shell there.
-- **Closing** a pane, tab or workspace asks first while a terminal there runs something in
+- **Closing** a pane, tab or workspace, or opening something in place of a pane, asks first
+  while a terminal there runs something in
   front of its shell (`Pane::program`: a server, an agent CLI even at its prompt), naming it,
   as Ghostty does; idle shells and thread panes close at once (`SpacesView::confirm_close`).
   Once the server closes it, a pane that had focus gives it to the pane in its place
-  (`SpacesView::sync`), so the keys keep working.
+  (`SpacesView::sync`), so the keys keep working. A shell that exits in a workspace's last pane
+  leaves it empty.
 - **Keys** (Mac-style, in the `Workspaces` context, all with Cmd so terminals never get them):
   Cmd-T, Cmd-}/Cmd-{, Cmd-1…9 (a tab by position), Cmd-D/Cmd-Shift-D, Cmd-W, Cmd-Shift-Enter,
-  Cmd-Option-arrows, Cmd-Shift-N.
-- A terminal shown in two places takes the size of the view last interacted with (herdr).
+  Cmd-Option-arrows, Cmd-Shift-N. In an empty pane Cmd-D opens Changes and Cmd-J a terminal, as
+  its links say.
 
 ## User accounts and encrypted cloud sync
 

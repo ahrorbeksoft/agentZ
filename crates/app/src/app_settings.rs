@@ -297,8 +297,11 @@ pub struct AppSettings {
     /// Appearance sets (`text_size`): everything else, code and terminals included, keeps its
     /// size relative to it.
     pub text_size: f32,
-    /// The sidebar was hidden with Cmd-B, in Threads and Workspaces alike.
+    /// The sidebar was hidden with Cmd-B, in every layout mode.
     pub is_sidebar_hidden: bool,
+    /// In the Workspace mode, each pane has tabs of its own, and the workspace none at the top
+    /// (`design/small-and-wide`, topic 23 B).
+    pub tabs_in_panes: bool,
     /// Tabs saved with Save Layout…, which open in any workspace on any machine.
     pub saved_layouts: Vec<SavedLayout>,
     /// Zed's `agent.use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
@@ -401,6 +404,7 @@ impl Default for AppSettings {
             show_repository_owner: true,
             text_size: crate::text_size::DEFAULT_TEXT_SIZE,
             is_sidebar_hidden: false,
+            tabs_in_panes: false,
             use_modifier_to_send: false,
             show_thinking: false,
             chats: true,

@@ -83,12 +83,12 @@ goes before you send, and the two threads link to each other.
 
 ### Workspaces and terminals
 
-- **The Workspaces view.** Workspaces rooted at a folder, with tabs of split panes holding
-  shells, agent CLIs (Claude Code, Codex, Devin, Antigravity, OpenCode and more) and agent
-  threads. agentZ sees when an agent CLI is working, done or waiting for you, and tells you. Save
-  a tab's layout with its commands and open it in any workspace. Worktrees group under their
-  repository.
-- **Real terminals** in the Workspaces view, as threads of their own, in each thread's terminal
+- **Workspace mode.** Workspaces rooted at a folder, with tabs of split panes holding
+  shells, agent CLIs (Claude Code, Codex, Devin, Antigravity, OpenCode and more), agent
+  threads, files and changes. Drag threads in from the sidebar. agentZ sees when an agent CLI
+  is working, done or waiting for you, and tells you. Save a tab's layout with its commands
+  and open it in any workspace. Worktrees group under their repository.
+- **Real terminals** in workspaces, as threads of their own, in each thread's terminal
   drawer, and live in agents' tool calls, with scrollback, find and the mouse.
 
 ### Machines

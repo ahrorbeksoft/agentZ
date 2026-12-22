@@ -193,8 +193,8 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
     assert_eq!(
         shown(cx),
         [
-            notification("pane-local-3", "Codex", "demo › Tab 1 · Finished"),
-            notification("pane-local-7", "Claude", "demo › Tab 2 · Needs attention"),
+            notification("pane-local-3", "Codex", "demo › Codex · Finished"),
+            notification("pane-local-7", "Claude", "demo › Claude · Needs attention"),
             notification("thread-local-5", "Fix the login", "demo · Finished"),
         ]
     );
@@ -242,7 +242,7 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
     assert_eq!(
         shown_now[3..],
         [
-            notification("pane-local-7", "Claude", "demo › Tab 2 · Needs attention"),
+            notification("pane-local-7", "Claude", "demo › Claude · Needs attention"),
             notification("thread-local-5", "Fix the login", "demo · Connection lost"),
             notification(
                 "thread-local-5",

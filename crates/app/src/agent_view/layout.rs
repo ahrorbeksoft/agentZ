@@ -29,7 +29,7 @@ const COMPACT_HEADER_WIDTH: Pixels = px(480.);
 /// their own line as before.
 const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 /// Narrower or shorter than this, the new thread screen shrinks its headline and gaps and
-/// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
+/// wraps what's under its composer, as in a pane of a 3×3 workspace tab.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
 
@@ -57,7 +57,7 @@ impl AgentView {
         let is_card = self.is_panel_card && !is_floating;
         let panel = (!is_drawer_full_screen && self.shows_inspector())
             .then(|| {
-                let is_new_thread = shows_new_thread_screen && !self.is_fresh_fork(cx);
+                let is_new_thread = self.is_on_new_thread_screen;
                 let placement = if is_floating {
                     PanelPlacement::Popover
                 } else if is_card {
@@ -320,7 +320,7 @@ impl AgentView {
         self.is_narrower_than(COMPACT_HEADER_WIDTH)
     }
 
-    /// Whether the new thread screen is small: a pane among many in the Workspaces view.
+    /// Whether the new thread screen is small: a pane among many in Workspace mode.
     pub(super) fn is_new_thread_compact(&self) -> bool {
         self.is_narrower_than(COMPACT_NEW_THREAD_WIDTH)
             || (self.view_height > px(0.) && self.view_height < COMPACT_NEW_THREAD_HEIGHT)
@@ -378,7 +378,7 @@ struct ContentsLayout {
 
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The view follows the window it is in: a thread in a Workspaces pane on a phone is
+        // The view follows the window it is in: a thread in a workspace pane on a phone is
         // the phone layout too, and tests resize the window for it.
         self.in_mobile_shell = crate::responsive::has_phone_chrome(window);
         self.touch_layout = crate::responsive::is_touch_layout(window);
@@ -447,6 +447,7 @@ impl Render for AgentView {
             self.load_new_thread_git(cx);
         }
         let shows_new_thread_screen = is_new_thread || self.is_fresh_fork(cx);
+        self.is_on_new_thread_screen = shows_new_thread_screen && !self.is_fresh_fork(cx);
         if needs_login && !has_rows {
             let account = self.login_account(cx);
             self.login
@@ -526,15 +527,13 @@ impl Render for AgentView {
             .on_action(cx.listener(Self::find_in_thread))
             .on_action(cx.listener(Self::scroll_to_previous_message))
             .on_action(cx.listener(Self::scroll_to_next_message))
-            .when(self.inspector.is_some(), |this| {
+            .when(self.has_own_panel(), |this| {
                 this.on_action(
                     cx.listener(|this, _: &ToggleThreadDetails, _, cx| this.toggle_inspector(cx)),
                 )
-                .when(self.can_start_subchat(cx), |this| {
-                    this.on_action(
-                        cx.listener(|this, _: &StartSubchat, _, cx| this.start_subchat(cx)),
-                    )
-                })
+            })
+            .when(self.can_start_subchat(cx), |this| {
+                this.on_action(cx.listener(|this, _: &StartSubchat, _, cx| this.start_subchat(cx)))
             })
             .when(self.find.is_some(), |this| {
                 this.on_action(cx.listener(Self::dismiss_thread_search))

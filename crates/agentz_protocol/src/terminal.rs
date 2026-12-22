@@ -24,7 +24,7 @@ pub enum TerminalKey {
         thread_id: ThreadId,
         terminal_id: String,
     },
-    /// A terminal pane in the Workspaces view.
+    /// A terminal pane in Workspace mode.
     Pane(PaneId),
     /// Where an agent connection's terminal login runs ([`crate::Request::TerminalLogin`]).
     Login(crate::ConnectionId),

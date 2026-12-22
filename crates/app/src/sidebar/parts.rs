@@ -153,7 +153,7 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
 pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
 
 /// The thread's subthreads that the parent's badge counts.
-pub(super) fn listed_subthreads(
+pub(crate) fn listed_subthreads(
     store: &projects::ProjectStore,
     thread: projects::ThreadId,
 ) -> Vec<&projects::Thread> {
@@ -253,6 +253,32 @@ pub(crate) fn render_status_pill(status: ThreadStatus, cx: &App) -> impl IntoEle
             .weight(FontWeight::MEDIUM)
             .color(status_color(status)),
     )
+}
+
+/// An agent's icon with the dot of how its thread stands at its corner, cut out of what's
+/// under it, `background`.
+pub(crate) fn render_agent_with_state(
+    icon: AgentIcon,
+    status: Option<ThreadStatus>,
+    background: Hsla,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .relative()
+        .flex_none()
+        .child(icon.size(IconSize::Small))
+        .children(status.map(|status| {
+            div()
+                .absolute()
+                .right(px(-3.))
+                .bottom(px(-3.))
+                .size(px(8.))
+                .rounded_full()
+                .border(px(1.5))
+                .border_color(background)
+                .bg(status_color(status).color(cx))
+        }))
+        .into_any_element()
 }
 
 pub(crate) fn render_status_dot(status: ThreadStatus, cx: &App) -> impl IntoElement {

@@ -1,4 +1,4 @@
-//! The Workspaces sidebar's **+** popover: where a new workspace is rooted. Each machine's
+//! New Workspace's picker: where a new workspace is rooted. Each machine's
 //! home folder, and each project's checkout, worktrees and pastures, listed under their
 //! machine like the project switcher's projects.
 

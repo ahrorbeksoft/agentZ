@@ -58,7 +58,7 @@ pub const ASKING_TOOLS: [&str; 25] = [
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
-pub const APP_SETTING_KEYS: [&str; 32] = [
+pub const APP_SETTING_KEYS: [&str; 33] = [
     "theme_mode",
     "light_theme",
     "dark_theme",
@@ -84,6 +84,7 @@ pub const APP_SETTING_KEYS: [&str; 32] = [
     "usage_window",
     "saved_layouts",
     "is_sidebar_hidden",
+    "tabs_in_panes",
     "last_editor",
     "favorite_models",
     "usage_filters",
@@ -387,7 +388,7 @@ pub fn settings_place(
 fn setting_key_place(key: &str) -> SettingsPlace {
     match key {
         "theme_mode" | "light_theme" | "dark_theme" | "accent_color" | "text_size"
-        | "reduce_motion" => SettingsPlace::Appearance,
+        | "reduce_motion" | "tabs_in_panes" => SettingsPlace::Appearance,
         "sound_volume"
         | "play_sound_when_finished"
         | "play_sound_when_input_needed"

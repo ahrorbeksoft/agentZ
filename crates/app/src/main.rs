@@ -168,6 +168,8 @@ actions!(
         ToggleDiff,
         /// Shows or hides the sidebar.
         ToggleSidebar,
+        /// Turns the sidebar from threads to files and back, in Workspace.
+        BrowseFiles,
         /// Opens or closes the terminal under the open thread.
         ToggleTerminalDrawer,
         /// Puts the sidebar, the panels and the terminals back to their default sizes.
@@ -301,6 +303,8 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(secondary!("d"), ToggleDiff, context),
         // Zed's key for its left dock.
         KeyBinding::new(secondary!("b"), ToggleSidebar, context),
+        // Zed's, for its project panel.
+        KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
         KeyBinding::new(secondary!("j"), ToggleTerminalDrawer, context),
         // Not Cmd-O, which is Open Folder here (t3code's Open in Editor key).
         KeyBinding::new(secondary!("shift-o"), OpenInEditor, context),

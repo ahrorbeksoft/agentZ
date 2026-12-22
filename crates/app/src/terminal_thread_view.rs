@@ -27,7 +27,7 @@ actions!(
     ]
 );
 
-/// Cmd-W (Ctrl-Shift-W on Linux) closes a terminal thread, as it closes a Workspaces pane. A
+/// Cmd-W (Ctrl-Shift-W on Linux) closes a terminal thread, as it closes a workspace pane. A
 /// thread's drawer terminals aren't in this context, so it leaves them alone.
 pub fn init(cx: &mut App) {
     let keystroke = if cx.platform_info().is_mac() {
@@ -151,7 +151,7 @@ impl TerminalThreadView {
         }
     }
 
-    /// Deletes the thread, which ends its shell. As a Workspaces pane does, it asks first while a
+    /// Deletes the thread, which ends its shell. As a workspace pane does, it asks first while a
     /// program runs in front of the shell.
     fn close(&mut self, _: &CloseTerminal, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.client.read(cx).projects().clone();

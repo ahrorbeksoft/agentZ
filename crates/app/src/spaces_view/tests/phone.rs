@@ -30,7 +30,7 @@ fn pane_pan(cx: &mut gpui::VisualTestContext, total_x: f32) {
 
 #[gpui::test]
 fn phone_chrome_shows_pane_dots_and_swipes_between_panes(cx: &mut TestAppContext) {
-    let (view, _client, cx) = sidebar_with(spaces(), cx);
+    let (view, _client, cx) = workspace_with(spaces(), cx);
     phone_size(cx);
 
     assert!(cx.debug_bounds("mobile-pane-dots").is_some());
@@ -55,7 +55,7 @@ fn phone_chrome_shows_pane_dots_and_swipes_between_panes(cx: &mut TestAppContext
 #[gpui::test]
 fn narrow_desktop_keeps_the_pill_pane_switcher(cx: &mut TestAppContext) {
     let _desktop = crate::responsive::desktop_chrome_for_test();
-    let (_view, _client, cx) = sidebar_with(spaces(), cx);
+    let (_view, _client, cx) = workspace_with(spaces(), cx);
     phone_size(cx);
 
     assert!(cx.debug_bounds("mobile-pane-switcher").is_some());
@@ -64,11 +64,11 @@ fn narrow_desktop_keeps_the_pill_pane_switcher(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn new_workspace_opens_at_phone_width(cx: &mut TestAppContext) {
-    let (view, _client, cx) = sidebar_with(SpacesSnapshot::default(), cx);
+    let (view, _client, cx) = workspace_with(SpacesSnapshot::default(), cx);
     phone_size(cx);
 
     let new_workspace = cx
-        .debug_bounds("welcome-New Workspace…")
+        .debug_bounds("no-workspace-New Workspace…")
         .expect("New Workspace is listed");
     cx.simulate_click(new_workspace.center(), Modifiers::none());
     cx.run_until_parked();

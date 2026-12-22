@@ -1,7 +1,7 @@
 //! How the main area is laid out (`design/small-and-wide`, topic 12): one switch in the title
 //! bar with three modes. **Full Screen**: whatever is opened takes the thread's place
 //! (`shell/full_place.rs`). **Side**: it opens beside the thread, in the tabbed panel
-//! (`shell/tabbed_panel.rs`). **Workspace**: panes, which today's Workspaces view shows
+//! (`shell/tabbed_panel.rs`). **Workspace**: panes in tabs, as Zed's workspace
 //! (`spaces_view.rs`). The mode is kept on this device by `panel_layouts`, and the shell goes
 //! from one to another (`shell/modes.rs`).
 

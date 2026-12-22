@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::project_store::ProjectStore;
+use collections::HashMap;
 use gpui::{
     App, Context, ElementId, Entity, EventEmitter, KeyBinding, ListState, MouseButton,
     Subscription, Task, UniformListScrollHandle, Window,
@@ -45,12 +46,14 @@ mod recent_searches;
 #[cfg(test)]
 mod recent_searches_tests;
 mod search;
+pub(crate) mod search_field;
 mod selection;
 mod selection_menu;
 #[cfg(test)]
 mod selection_tests;
 mod shelves;
 mod snoozing;
+mod sub_rows;
 mod subthreads_menu;
 #[cfg(test)]
 mod subthreads_menu_tests;
@@ -69,22 +72,22 @@ mod view_tests;
 
 use crate::touch_pan::TouchPan;
 use card_motion::CardMotion;
-pub(crate) use details::{
-    ThreadDetails, details_card, details_row, render_card_popover, render_details_popover,
-};
+pub(crate) use details::details_card;
 pub(crate) use drag::CarriedThread;
 use drag::ThreadDrag;
 use drag_rows::{LetGo, ShelvesSlide};
-pub(crate) use held_thread::DraggedThread;
 use held_thread::FadingLabel;
+pub(crate) use held_thread::{DraggedThread, render_carried_label, render_held_label};
 pub(crate) use parts::{
-    AWAITING_INPUT_COLOR, format_relative_time, regenerate_title, render_chat_icon,
-    render_folder_icon, render_sidebar_foot, render_status_dot, render_status_pill,
-    repository_branch, status_color, thread_agent_icon, with_regenerate_title,
+    AWAITING_INPUT_COLOR, format_relative_time, listed_subthreads, regenerate_title,
+    render_agent_with_state, render_chat_icon, render_folder_icon, render_sidebar_foot,
+    render_status_dot, status_color, thread_agent_icon, with_regenerate_title,
 };
 use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
 use selection::CardSelection;
 use snoozing::SnoozeMenu;
+use sub_rows::HeldSubRow;
+pub(crate) use sub_rows::ThreadsInPanes;
 use subthreads_menu::SubthreadsMenu;
 #[cfg(test)]
 pub(crate) use switching::JUMP_HINT_DELAY;
@@ -188,6 +191,16 @@ pub struct Sidebar {
     /// The open thread's card: its own, or for a subthread or a subchat, which the sidebar
     /// doesn't list, its top-level thread's.
     active_thread: Option<ThreadKey>,
+    /// Which threads have panes, in Workspace mode, where the active thread is the one whose
+    /// pane has the focus, a subthread or a chat too (`sub_rows.rs`).
+    threads_in_panes: Option<ThreadsInPanes>,
+    /// The threads whose lines were folded or unfolded by their count.
+    unfolded_threads: HashMap<ThreadKey, bool>,
+    /// How many of a thread's lines show, once the user asked for more.
+    sub_row_limits: HashMap<ThreadKey, usize>,
+    /// How many lines each card has in the list.
+    sub_row_counts: HashMap<ThreadKey, usize>,
+    held_sub_row: Option<HeldSubRow>,
     /// The open draft's row as it was when the draft was opened. Like t3code, the row doesn't
     /// repaint while you type in it, and a draft never left has none.
     frozen_draft: Option<(ThreadKey, Thread)>,
@@ -311,6 +324,11 @@ impl Sidebar {
         Self {
             machines,
             active_thread: None,
+            threads_in_panes: None,
+            unfolded_threads: HashMap::default(),
+            sub_row_limits: HashMap::default(),
+            sub_row_counts: HashMap::default(),
+            held_sub_row: None,
             frozen_draft: None,
             search,
             search_index: 0,
@@ -364,6 +382,10 @@ impl Sidebar {
         // Subthreads and subchats live in the inspector's Lineage, so their root's card is the
         // one marked.
         let thread = thread.map(|key| self.machines.read(cx).root_thread(key, cx));
+        self.mark_active_thread(thread, cx);
+    }
+
+    fn mark_active_thread(&mut self, thread: Option<ThreadKey>, cx: &mut Context<Self>) {
         if self.active_thread != thread {
             // Opening a thread ends a selection, as in t3code.
             self.selection.clear();
@@ -445,7 +467,12 @@ impl Render for Sidebar {
             .children(self.render_snooze_menu())
             .children(self.render_subthreads_menu())
             .children(self.render_undo_notice(cx, false))
-            .child(render_sidebar_foot("sidebar-foot", cx))
+            // Workspace mode's status line has them.
+            .children(
+                self.threads_in_panes
+                    .is_none()
+                    .then(|| render_sidebar_foot("sidebar-foot", cx)),
+            )
             .into_any_element()
     }
 }

@@ -38,7 +38,7 @@ use blocks::BlockInputs;
 const SERVERS_MAX_HEIGHT: Pixels = px(190.);
 
 /// Where the thread panel draws (`design/panels`, topics 1 A and 2 A).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum PanelPlacement {
     /// A column at the thread's right.
     Docked,
@@ -47,6 +47,9 @@ pub(super) enum PanelPlacement {
     /// Over the conversation from the header's button, where neither fits, until a click
     /// outside.
     Popover,
+    /// The card in the window's corner over Workspace mode's status line, up to as tall as
+    /// the window leaves it (`status_line.rs`).
+    OverPanes { max_height: Pixels },
 }
 
 impl AgentView {
@@ -200,7 +203,9 @@ impl AgentView {
             let mut background = colors.elevated_surface_background;
             background.a = 1.;
             // It fits under the header, whatever is left of the view.
-            let max_height = if self.view_height > px(0.) {
+            let max_height = if let PanelPlacement::OverPanes { max_height } = placement {
+                max_height
+            } else if self.view_height > px(0.) {
                 (self.view_height - TOOLBAR_HEIGHT - INSPECTOR_GAP * 2.).max(px(160.))
             } else {
                 px(560.)
@@ -210,10 +215,10 @@ impl AgentView {
                 // The explorer's list has no height of its own to give the card.
                 .when(is_showing_files, |panel| panel.h(max_height))
                 .map(|panel| {
-                    if placement == PanelPlacement::Card {
-                        panel.rounded(px(16.))
-                    } else {
+                    if placement == PanelPlacement::Popover {
                         panel.rounded_xl()
+                    } else {
+                        panel.rounded(px(16.))
                     }
                 })
                 .border_1()
@@ -351,7 +356,7 @@ impl AgentView {
     /// Whether the thread has had a turn of its own. A thread with none opens on the new
     /// thread screen, whose panel has no Commit or Changes, except a fresh fork, which has only
     /// its source's. (Its entries alone can't say: they load after the panel shows.)
-    fn has_turns(&self, cx: &App) -> bool {
+    pub(super) fn has_turns(&self, cx: &App) -> bool {
         !self.is_fresh_fork(cx)
     }
 

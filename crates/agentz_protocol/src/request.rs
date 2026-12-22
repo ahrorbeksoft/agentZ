@@ -34,6 +34,14 @@ use crate::{
 #[cfg(doc)]
 use crate::{Event, Response, editors, storage::Storage, thread};
 
+/// Whose files a request is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilesOf {
+    /// The folder it works in.
+    Thread(ThreadId),
+    Folder(PathBuf),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Request {
     /// Projects, threads, the registry, agent settings, accounts, skills and MCP servers: a
@@ -426,12 +434,12 @@ pub enum Request {
         /// Its bytes, in base64.
         data: String,
     },
-    /// The files and folders of the folder a thread works in, for its composer's @-mentions:
-    /// [`Response::Files`].
-    ListFiles(ThreadId),
-    /// What git says changed in the folder a thread works in, for its file explorer:
-    /// [`Response::FileStatuses`], none outside git.
-    FileStatuses(ThreadId),
+    /// The files and folders of the folder a thread works in, for its composer's @-mentions, or
+    /// of any folder, for a file explorer: [`Response::Files`].
+    ListFiles(FilesOf),
+    /// What git says changed in that folder, for its file explorer: [`Response::FileStatuses`],
+    /// none outside git.
+    FileStatuses(FilesOf),
     /// A thread's conversation as a mention of it sends it ([`thread::mentioned_thread`]), for
     /// a message on another machine, which gets it as [`PromptPart::Conversation`]:
     /// [`Response::Conversation`]. A thread whose agent isn't running starts to load it.
@@ -1013,7 +1021,7 @@ pub enum Request {
         result: ToolResult,
     },
 
-    /// The Workspaces view's spaces, tabs and panes. Changes reach session subscribers as
+    /// Workspace mode's spaces, tabs and panes. Changes reach session subscribers as
     /// [`Event::Spaces`].
     Spaces(SpaceRequest),
 

@@ -1,5 +1,5 @@
 //! The details popover a thread's row shows after a hover (t3code's row tooltip): the title,
-//! project, branch and model. The thread inspector and the Workspaces view draw the same card.
+//! project, branch and model. The thread inspector and Workspace mode draw the same card.
 
 use std::path::Path;
 
@@ -148,7 +148,6 @@ impl Sidebar {
                 lineage_label(count, running, subchat_count(store, thread.id))
                     .map(SharedString::from)
             }),
-            contents: None,
         }
     }
 }
@@ -170,8 +169,6 @@ pub(crate) struct ThreadDetails {
     pub(crate) account: Option<AccountEntry>,
     /// How many subthreads the thread has, and how many of them run.
     pub(crate) subthreads: Option<SharedString>,
-    /// What a Workspaces view workspace holds, such as "2 terminals · 1 agent".
-    pub(crate) contents: Option<SharedString>,
 }
 
 /// A details card's row: an icon, then a label in the details' color.
@@ -273,12 +270,6 @@ impl ThreadDetails {
             rows.push(detail_row(
                 small_icon(IconName::UserGroup),
                 Label::new(subthreads.clone()).truncate(),
-            ));
-        }
-        if let Some(contents) = &self.contents {
-            rows.push(detail_row(
-                small_icon(IconName::Terminal),
-                Label::new(contents.clone()).truncate(),
             ));
         }
         details_card(self.title, rows, cx)

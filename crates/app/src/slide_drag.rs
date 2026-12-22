@@ -1,5 +1,5 @@
-//! Items sliding along a bar or a list while one is dragged, as the Workspaces view's tabs and
-//! rows and the Threads sidebar's threads do, and the easing the sidebar's cards also take when
+//! Items sliding along a bar or a list while one is dragged, as a workspace's tabs and
+//! the Threads sidebar's threads do, and the easing the sidebar's cards also take when
 //! they move by themselves (`sidebar/card_motion.rs`).
 
 use std::hash::Hash;
@@ -7,7 +7,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use collections::HashMap;
-use gpui::{AnyElement, App, BoxShadow, Context, Task};
+use gpui::{App, Context, Task};
 use ui::prelude::*;
 
 /// An item sliding along a bar or a list while dragged: the order shown meanwhile, with the
@@ -205,41 +205,6 @@ pub(crate) fn scroll_while_held<V: 'static>(
             }
         }
     })
-}
-
-/// Dragged rows, raised: opaque in the selected row's color, with a shadow.
-pub(crate) fn render_raised_rows(
-    rows: Vec<AnyElement>,
-    width: Pixels,
-    cx: &App,
-) -> impl IntoElement {
-    let colors = cx.theme().colors();
-    div()
-        .debug_selector(|| "raised-rows".into())
-        .relative()
-        .w(width)
-        .child(
-            // As wide as a row, which sits in from the list's sides.
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_1()
-                .right_1()
-                .rounded_md()
-                .bg(colors.panel_background)
-                .shadow(vec![
-                    BoxShadow::new(px(0.), px(10.), gpui::black().opacity(0.55))
-                        .blur_radius(px(24.)),
-                ])
-                .child(
-                    div()
-                        .size_full()
-                        .rounded_md()
-                        .bg(colors.ghost_element_selected),
-                ),
-        )
-        .child(v_flex().gap_0p5().children(rows))
 }
 
 #[cfg(test)]

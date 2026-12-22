@@ -63,7 +63,7 @@ pub use prompts::{
     DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus,
     PromptPart, is_secret_name, parse_secret_uri, secret_reference, secret_uri,
 };
-pub use request::{AgentSettingsChange, Request};
+pub use request::{AgentSettingsChange, FilesOf, Request};
 pub use tool_calls::{
     PeerCheckout, PeerCheckouts, PeerMachine, Peers, RelayToolCall, TOOL_TOKEN_VARIABLE,
     ToolCaller, ToolResult,
@@ -76,7 +76,7 @@ pub use projects::ThreadId;
 /// Raised by hand when frames change in a way the other side would refuse (a request, response
 /// or event it doesn't know, a field changed or removed). A client and server whose versions
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].
 pub const CAPABILITY_THREAD_DIFF: &str = "thread_diff";
@@ -92,7 +92,7 @@ pub const CAPABILITY_BROWSE_DIRECTORIES: &str = "browse_directories";
 /// [`ServerWelcome::capabilities`]: agents can reach the app's other machines through it
 /// ([`Request::SetPeers`], [`Event::RelayToolCall`]).
 pub const CAPABILITY_RELAY: &str = "relay";
-/// [`ServerWelcome::capabilities`]: the server keeps the Workspaces view's spaces
+/// [`ServerWelcome::capabilities`]: the server keeps Workspace mode's spaces
 /// ([`Request::Spaces`], [`SessionSnapshot::spaces`]) and runs their pane terminals.
 pub const CAPABILITY_SPACES: &str = "spaces";
 /// [`ServerWelcome::capabilities`]: the server detects its machine's kind and keeps the icon

@@ -13,6 +13,7 @@ use super::drag::{DragItem, DragSection};
 use super::drag_rows::is_dragged;
 use super::held_thread::DraggedThread;
 use super::shelves::HeaderTone;
+use super::sub_rows::SubRow;
 use super::{ARCHIVED_ROW_HEIGHT, CARD_HEIGHT, Shelf, Sidebar};
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Scope, ThreadKey};
@@ -30,6 +31,7 @@ enum ThreadListRow {
         store: Entity<ProjectStore>,
         thread: Thread,
         status: Option<Option<ThreadStatus>>,
+        sub_rows: Vec<SubRow>,
     },
     Empty {
         has_projects: bool,
@@ -41,8 +43,12 @@ enum ThreadListRow {
         item: DragItem,
         store: Entity<ProjectStore>,
         thread: Thread,
+        sub_rows: Vec<SubRow>,
     },
-    DragThreadPlaceholder(DragItem),
+    DragThreadPlaceholder {
+        item: DragItem,
+        sub_rows: Vec<SubRow>,
+    },
     WorkingHeader {
         count: usize,
     },
@@ -121,7 +127,7 @@ impl ThreadListRow {
                 DragItem::Thread(key) => ThreadListRowKey::DragCard(*key),
                 _ => ThreadListRowKey::Empty,
             },
-            Self::DragThreadPlaceholder(item) => match item {
+            Self::DragThreadPlaceholder { item, .. } => match item {
                 DragItem::Thread(key) => ThreadListRowKey::DragThreadPlaceholder(*key),
                 _ => ThreadListRowKey::Empty,
             },
@@ -177,6 +183,14 @@ fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKe
     }
 }
 
+/// A card with its lines under it, one row of the list.
+fn with_sub_rows(card: AnyElement, sub_rows: Option<AnyElement>) -> AnyElement {
+    match sub_rows {
+        Some(sub_rows) => v_flex().child(card).child(sub_rows).into_any_element(),
+        None => card,
+    }
+}
+
 impl Sidebar {
     /// The thread rows as one flat list, virtualized: rows hold their data, and elements are
     /// made only for the rows in view. A short list still ends in the shelves at the bottom.
@@ -206,12 +220,29 @@ impl Sidebar {
                     if *card == key)
             })
         });
-        if row_keys != self.thread_list_row_keys {
+        let sub_row_counts = rows
+            .iter()
+            .filter_map(|row| match row {
+                ThreadListRow::Card { key, sub_rows, .. }
+                | ThreadListRow::DragCard {
+                    item: DragItem::Thread(key),
+                    sub_rows,
+                    ..
+                }
+                | ThreadListRow::DragThreadPlaceholder {
+                    item: DragItem::Thread(key),
+                    sub_rows,
+                } => (!sub_rows.is_empty()).then(|| (*key, sub_rows.len())),
+                _ => None,
+            })
+            .collect();
+        let previous_sub_row_counts = std::mem::replace(&mut self.sub_row_counts, sub_row_counts);
+        if row_keys != self.thread_list_row_keys || previous_sub_row_counts != self.sub_row_counts {
             let spacing = self.estimated_shelf_spacing(&rows, window, cx);
             // Before the list forgets where it drew each row.
-            self.plan_card_motion(&row_keys, spacing, window, cx);
+            self.plan_card_motion(&row_keys, &previous_sub_row_counts, spacing, window, cx);
             let spacing = if is_dragged(&row_keys) || is_dragged(&self.thread_list_row_keys) {
-                self.sync_dragged_list(&row_keys, spacing, window, cx)
+                self.sync_dragged_list(&row_keys, &previous_sub_row_counts, spacing, window, cx)
             } else {
                 sync_list_count(&self.thread_list, rows.len(), window.rem_size());
                 self.thread_list.remeasure();
@@ -349,7 +380,9 @@ impl Sidebar {
         };
         match row {
             ThreadListRowKey::Draft(_) => CARD_HEIGHT.to_pixels(rem) + px(4.),
-            ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => card_height,
+            ThreadListRowKey::Card(key) | ThreadListRowKey::DragCard(key) => {
+                card_height + self.sub_rows_height_of(key, rem)
+            }
             ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
             ThreadListRowKey::Empty => px(32.),
             // 98 px at the default text size: its margins, line, gap and button.
@@ -362,7 +395,7 @@ impl Sidebar {
             ThreadListRowKey::WorkingCardPlaceholder => self
                 .thread_drag
                 .as_ref()
-                .map_or(card_height, |drag| drag.height),
+                .map_or(card_height, |drag| drag.place_height),
             ThreadListRowKey::WorkingHeader
             | ThreadListRowKey::SnoozedHeader
             | ThreadListRowKey::ShellsHeader
@@ -455,11 +488,13 @@ impl Sidebar {
             None => {
                 for (key, store, thread) in cards {
                     let status = card_statuses.get(&key).copied();
+                    let sub_rows = self.sub_rows(key, &store, cx);
                     rows.push(ThreadListRow::Card {
                         key,
                         store,
                         thread,
                         status,
+                        sub_rows,
                     });
                 }
                 if rows.is_empty() && working.is_empty() && snoozed_count == 0 {
@@ -485,14 +520,23 @@ impl Sidebar {
                             rows.push(ThreadListRow::DragLabel(*item));
                         }
                         DragItem::Thread(key) if *key == drag.thread => {
-                            rows.push(ThreadListRow::DragThreadPlaceholder(*item));
+                            let sub_rows = cards
+                                .get(key)
+                                .map(|(store, _)| self.sub_rows(*key, store, cx))
+                                .unwrap_or_default();
+                            rows.push(ThreadListRow::DragThreadPlaceholder {
+                                item: *item,
+                                sub_rows,
+                            });
                         }
                         DragItem::Thread(key) => {
                             if let Some((store, thread)) = cards.remove(key) {
+                                let sub_rows = self.sub_rows(*key, &store, cx);
                                 rows.push(ThreadListRow::DragCard {
                                     item: *item,
                                     store,
                                     thread,
+                                    sub_rows,
                                 });
                             }
                         }
@@ -536,15 +580,17 @@ impl Sidebar {
                     if let Some(drag) = self.thread_drag.as_ref().filter(|drag| drag.thread == key)
                     {
                         if drag.over_own_shelf {
-                            rows.push(ThreadListRow::WorkingCardPlaceholder(drag.height));
+                            rows.push(ThreadListRow::WorkingCardPlaceholder(drag.place_height));
                         }
                         continue;
                     }
+                    let sub_rows = self.sub_rows(key, &store, cx);
                     rows.push(ThreadListRow::Card {
                         key,
                         store,
                         thread,
                         status: Some(status),
+                        sub_rows,
                     });
                 }
             }
@@ -667,10 +713,12 @@ impl Sidebar {
                 store,
                 thread,
                 status,
+                sub_rows,
             } => {
                 let project = store.read(cx).project(thread.project_id).cloned();
                 let card =
                     self.render_thread_card(store, thread.clone(), project, None, *status, cx);
+                let card = with_sub_rows(card, self.render_sub_rows(*key, sub_rows, cx));
                 self.render_moving_card(*key, card, cx)
             }
             ThreadListRow::Empty { has_projects } => h_flex()
@@ -715,13 +763,21 @@ impl Sidebar {
                 item,
                 store,
                 thread,
+                sub_rows,
             } => {
                 let project = store.read(cx).project(thread.project_id).cloned();
+                let key = card_key(store, thread, cx);
                 let card = self.render_thread_card(store, thread.clone(), project, None, None, cx);
+                let card = with_sub_rows(card, self.render_sub_rows(key, sub_rows, cx));
                 self.render_drag_row(*item, card, window, cx)
             }
-            ThreadListRow::DragThreadPlaceholder(item) => {
-                self.render_drag_row(*item, gpui::Empty.into_any_element(), window, cx)
+            ThreadListRow::DragThreadPlaceholder { item, sub_rows } => {
+                let sub_rows = match item {
+                    DragItem::Thread(key) => self.render_sub_rows(*key, sub_rows, cx),
+                    _ => None,
+                };
+                let sub_rows = sub_rows.unwrap_or_else(|| gpui::Empty.into_any_element());
+                self.render_drag_row(*item, sub_rows, window, cx)
             }
             ThreadListRow::WorkingHeader { count } => Self::render_shelf_header(
                 "working-group-toggle",

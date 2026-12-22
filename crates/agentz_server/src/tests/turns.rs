@@ -148,10 +148,17 @@ async fn mentions_go_to_the_agent() {
     );
 
     // The files @ can mention are the folder's.
-    let Response::Files(listing) = client.ok(Request::ListFiles(thread)).await else {
+    let Response::Files(listing) = client.ok(Request::ListFiles(FilesOf::Thread(thread))).await
+    else {
         panic!("expected the thread's files");
     };
     assert!(listing.entries.iter().any(|entry| entry.path == "notes.md"));
+    // An explorer lists a folder of its own, with no thread in it.
+    let folder = listing.root.clone();
+    let Response::Files(same) = client.ok(Request::ListFiles(FilesOf::Folder(folder))).await else {
+        panic!("expected the folder's files");
+    };
+    assert_eq!(same, listing);
 }
 
 /// A thread's conversation outlives the server in its transcript, though the agent replays

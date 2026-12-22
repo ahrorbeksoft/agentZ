@@ -1,6 +1,6 @@
 //! Where a subthread or subchat of this thread opens: a click opens it where the layout mode
 //! says (`Shell::open_in_panel`), beside this thread in Side, ⌘-click or a middle click in this
-//! thread's place. From a Workspaces pane, which has no panel, always in the main view.
+//! thread's place. From a workspace pane, which has no panel, always in the main view.
 
 use gpui::Context;
 use projects::ThreadId;
@@ -43,6 +43,8 @@ impl AgentView {
     /// thread panel of its own, but what it opens as a tab opens beside it.
     pub fn show_in_panel_tab(&mut self, cx: &mut Context<Self>) {
         self.is_panel_tab = true;
+        self.inspector = None;
+        self._inspector_events.clear();
         self.show_in_pane(cx);
     }
 

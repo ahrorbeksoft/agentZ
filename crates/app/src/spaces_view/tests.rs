@@ -1,9 +1,10 @@
-//! The Workspaces view's tests, by feature, and the workspaces and windows they share.
+//! Workspace mode's tests, by feature, and the workspaces and windows they share.
 
 use agentz_protocol::Request;
 use agentz_protocol::layout::Direction;
 use agentz_protocol::spaces::{
-    PaneAgent, PaneAgentState, PaneTerminal, SpaceRequest, SpacesSnapshot, Tab,
+    PaneAgent, PaneAgentState, PaneContent, PanePlace, PaneTerminal, SpaceRequest, SpacesSnapshot,
+    Tab,
 };
 use gpui::Bounds;
 use gpui::TestAppContext;
@@ -11,18 +12,34 @@ use gpui::TestAppContext;
 use super::*;
 use crate::server_client::ServerClient;
 
+mod empty_pane;
 mod hidden_terminals;
-mod pane_drag;
+mod opening;
+mod pane_tabs;
 mod panes;
 mod phone;
-mod sidebar;
-mod space_drag;
+mod places;
 mod tabs;
 
 fn pane(id: u64, agent: Option<PaneAgent>) -> Pane {
     Pane {
         agent,
         ..Pane::new(PaneId(id), PaneContent::Unknown(serde_json::Value::Null))
+    }
+}
+
+/// An idle shell in the workspace's folder.
+fn new_shell() -> PaneContent {
+    PaneContent::Terminal(PaneTerminal {
+        folder: PathBuf::new(),
+        command: None,
+    })
+}
+
+fn pane_key(id: u64) -> PaneKey {
+    PaneKey {
+        machine: MachineId::Local,
+        pane: PaneId(id),
     }
 }
 
@@ -77,26 +94,44 @@ fn assert_close(actual: f32, expected: f32) {
     );
 }
 
-/// A workspace of one shell, `name`, in its own folder.
-fn named_space(id: u64, name: &str) -> Space {
-    Space {
-        id: SpaceId(id),
-        name: Some(name.to_string()),
-        folder: PathBuf::from(format!("/tmp/{name}")),
-        project_id: None,
-        tabs: vec![Tab {
-            id: TabId(id + 1000),
-            name: None,
-            root: Node::Pane(PaneId(id + 2000)),
-            panes: vec![pane(id + 2000, None)],
-        }],
-        git: None,
-        current: None,
+/// demo (1) and api (2) on this Mac with their threads: 5 and 7 are demo's, 6 api's.
+fn add_threads(client: &Entity<ServerClient>, cx: &mut gpui::VisualTestContext) {
+    let store = client.read_with(cx, |client, _| client.projects().clone());
+    store.update(cx, |store, cx| {
+        store.set_snapshot(crate::shell::draft_tests::demo_snapshot(&[], &[]), cx)
+    });
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+}
+
+fn thread_key(id: u64) -> ThreadKey {
+    ThreadKey {
+        machine: MachineId::Local,
+        thread: projects::ThreadId(id),
     }
 }
 
+/// `content` in the demo workspace's panes, 3 to 5, in their order.
+fn spaces_of(content: [PaneContent; 3]) -> SpacesSnapshot {
+    let mut state = spaces();
+    for (pane, content) in state.spaces[0].tabs[0].panes.iter_mut().zip(content) {
+        pane.content = content;
+        pane.agent = None;
+    }
+    state
+}
+
+fn set_tabs_in_panes(on: bool, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.tabs_in_panes = on, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
 /// The workspaces' window, and the client whose requests it records.
-fn sidebar_with(
+fn workspace_with(
     state: SpacesSnapshot,
     cx: &mut TestAppContext,
 ) -> (

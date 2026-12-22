@@ -3,7 +3,6 @@
 use agentz_protocol::spaces::LayoutNode;
 
 use super::*;
-use crate::spaces_view::panes::new_shell;
 
 #[gpui::test]
 fn a_dragged_tab_slides_along_its_bar_and_stays_where_it_is_let_go(cx: &mut TestAppContext) {
@@ -29,20 +28,20 @@ fn a_dragged_tab_slides_along_its_bar_and_stays_where_it_is_let_go(cx: &mut Test
     cx.run_until_parked();
     let none = gpui::Modifiers::none();
     let server = cx
-        .debug_bounds("TAB-workspace-tab-local-10")
+        .debug_bounds("workspace-tab-local-10")
         .expect("server's tab is drawn");
     let logs = cx
-        .debug_bounds("TAB-workspace-tab-local-11")
+        .debug_bounds("workspace-tab-local-11")
         .expect("logs' tab is drawn");
 
     // logs, grabbed past its middle, goes left until its edge passes server's middle,
-    // the pointer far below the bar.
+    // the pointer a little below the bar.
     cx.simulate_mouse_down(logs.center(), MouseButton::Left, none);
     let start = logs.center() - gpui::point(px(4.), px(0.));
     cx.simulate_mouse_move(start, MouseButton::Left, none);
     let grab = start.x - logs.left();
     let left = server.left() + server.size.width / 2. - px(2.);
-    let pointer = gpui::point(left + grab, logs.bottom() + px(200.));
+    let pointer = gpui::point(left + grab, logs.bottom() + px(10.));
     cx.simulate_mouse_move(pointer, MouseButton::Left, none);
     cx.simulate_mouse_move(pointer, MouseButton::Left, none);
     let raised = cx.debug_bounds("raised-tab").expect("the tab is raised");
@@ -51,7 +50,7 @@ fn a_dragged_tab_slides_along_its_bar_and_stays_where_it_is_let_go(cx: &mut Test
     assert_eq!(raised.size.width, logs.size.width);
     // Its place is where server was.
     let place = cx
-        .debug_bounds("dragged-tab-place")
+        .debug_bounds("workspace-tab-local-11")
         .expect("its place is kept");
     assert_eq!(place.left(), server.left());
 
@@ -74,7 +73,7 @@ fn a_dragged_tab_slides_along_its_bar_and_stays_where_it_is_let_go(cx: &mut Test
     );
     // It stays there while the server moves it.
     let logs = cx
-        .debug_bounds("TAB-workspace-tab-local-11")
+        .debug_bounds("workspace-tab-local-11")
         .expect("logs' tab is drawn");
     assert_eq!(logs.left(), server.left());
 }
@@ -103,7 +102,7 @@ fn a_tab_held_at_the_end_of_a_full_bar_scrolls_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let none = gpui::Modifiers::none();
     let first = cx
-        .debug_bounds("TAB-workspace-tab-local-2")
+        .debug_bounds("workspace-tab-local-2")
         .expect("the first tab is drawn");
     let (bar, visible) = view.read_with(cx, |view, _| {
         let bar = view.tab_scroll.bounds();
@@ -127,7 +126,7 @@ fn a_tab_held_at_the_end_of_a_full_bar_scrolls_it(cx: &mut TestAppContext) {
     let held = gpui::point(bar.right() + px(40.), first.center().y);
     cx.simulate_mouse_move(held, MouseButton::Left, none);
     let place_before = cx
-        .debug_bounds("dragged-tab-place")
+        .debug_bounds("workspace-tab-local-2")
         .expect("its place is kept");
     cx.executor().advance_clock(Duration::from_millis(500));
     cx.run_until_parked();
@@ -137,9 +136,9 @@ fn a_tab_held_at_the_end_of_a_full_bar_scrolls_it(cx: &mut TestAppContext) {
     assert!(f32::from(raised.right() - bar.right()).abs() <= 1.);
     // Its place follows it, out past the tabs shown at first.
     let place_after = cx
-        .debug_bounds("dragged-tab-place")
+        .debug_bounds("workspace-tab-local-2")
         .expect("its place is kept");
-    assert!(place_before.right() <= bar.right());
+    assert!(place_before.left() < bar.right());
     assert!(place_after.left() < bar.right() && place_after.right() > raised.left());
 
     // Let go past the window's edge, it stays there.
@@ -163,7 +162,7 @@ fn a_tab_held_at_the_end_of_a_full_bar_scrolls_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_tab_saves_as_a_layout_that_the_plus_menu_opens(cx: &mut TestAppContext) {
+fn a_tab_saves_as_a_layout_that_the_workspaces_menu_opens(cx: &mut TestAppContext) {
     // The middle pane's shell runs npm; the bottom one was opened with claude.
     let mut state = spaces();
     let panes = &mut state.spaces[0].tabs[0].panes;
@@ -235,10 +234,8 @@ fn a_tab_saves_as_a_layout_that_the_plus_menu_opens(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let plus = cx
-        .debug_bounds("new-tab-menu")
-        .expect("with a saved layout, + is a menu");
-    cx.simulate_click(plus.center(), gpui::Modifiers::none());
+    let menu = bounds(cx, "workspace-menu");
+    cx.simulate_click(menu.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     for _ in 0..2 {
         cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -262,20 +259,26 @@ fn a_tab_saves_as_a_layout_that_the_plus_menu_opens(cx: &mut TestAppContext) {
     );
 }
 
-#[test]
-fn unnamed_tabs_are_numbered() {
-    let tab = Tab {
-        id: TabId(4),
-        name: None,
-        root: Node::Pane(PaneId(1)),
-        panes: Vec::new(),
-    };
-    assert_eq!(tab_label(&tab, 1), "Tab 2");
+/// A tab says what's in it: its first pane's, how many others it has, and the name the user
+/// gave it over that.
+#[gpui::test]
+fn a_tab_is_named_after_what_it_holds(cx: &mut TestAppContext) {
+    let mut state = spaces();
     let named = Tab {
         name: Some("server".to_string()),
-        ..tab
+        ..state.spaces[0].tabs[0].clone()
     };
-    assert_eq!(tab_label(&named, 1), "server");
+    for pane in &mut state.spaces[0].tabs[0].panes[..2] {
+        pane.content = PaneContent::Empty;
+    }
+    let (view, _, cx) = workspace_with(state.clone(), cx);
+    let title = |tab: &Tab, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| view.tab_title(MachineId::Local, tab, cx))
+    };
+    // Not after the empty ones before it.
+    assert_eq!(title(&state.spaces[0].tabs[0], cx), "Claude Code");
+    assert_eq!(title(&named, cx), "server");
+    assert!(cx.debug_bounds("workspace-tab-local-2-others").is_some());
 }
 
 /// A tab shown by its keys, by opening it or from a search scrolls into view in a bar with more tabs than fit.
@@ -306,7 +309,7 @@ fn the_shown_tab_scrolls_into_view(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, cx| view.activate_tab(tab, window, cx));
     cx.run_until_parked();
     let last = cx
-        .debug_bounds("TAB-workspace-tab-local-59")
+        .debug_bounds("workspace-tab-local-59")
         .expect("the last tab");
     assert!(last.right() <= bar.right() + px(1.), "{last:?} in {bar:?}");
     assert!(last.left() >= bar.left());

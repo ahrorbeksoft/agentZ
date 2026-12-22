@@ -16,7 +16,7 @@ use util::ResultExt as _;
 use super::{DraftLanding, Shell, ThreadView};
 use crate::machines::{MachineId, Machines, ProjectKey, Scope, ThreadKey};
 use crate::new_thread_modal::{NewThreadModal, NewThreadModalEvent};
-use crate::spaces_view::PaneKey;
+use crate::spaces_view::{PaneItem, PaneKey};
 use crate::{NewChat, NewThread, OpenFolder};
 
 impl Shell {
@@ -62,7 +62,7 @@ impl Shell {
 
     /// The project of the sidebar's first thread, as t3code lands in its most recently active
     /// project, or else the first project shown. Chats land in a chat, and only they do.
-    fn latest_project(&self, cx: &App) -> Option<ProjectKey> {
+    pub(super) fn latest_project(&self, cx: &App) -> Option<ProjectKey> {
         let machines = self.machines.read(cx);
         if machines.scope(cx) == Scope::Chats {
             return Some(ProjectKey {
@@ -172,18 +172,29 @@ impl Shell {
                 .project(project.project)
                 .is_none_or(|project| project.path != *folder)
         });
-        let untouched = self.open_threads.iter().find_map(|(key, open_thread)| {
-            let ThreadView::Agent(view) = &open_thread.view else {
-                return None;
-            };
+        let spaces_view = self.spaces_view.read(cx);
+        let in_panes = spaces_view.agent_views().map(|(_, key, view)| (key, view));
+        let on_their_own =
+            self.open_threads
+                .iter()
+                .filter_map(|(key, open_thread)| match &open_thread.view {
+                    ThreadView::Agent(view) => Some((*key, view)),
+                    ThreadView::Terminal(_) => None,
+                });
+        // An empty pane takes a draft of its own: one elsewhere would take the focus there.
+        let is_pane_empty =
+            self.in_workspace(cx) && spaces_view.focused_item(cx) == Some(PaneItem::Empty);
+        let mut drafts = in_panes.chain(on_their_own).filter(|_| !is_pane_empty);
+        let untouched = drafts.find_map(|(key, view)| {
             let thread = store.read(cx).thread(key.thread)?;
             (key.machine == project.machine
                 && thread.project_id == project.project
                 && thread.workspace == workspace
                 && thread.terminal.is_none()
                 && view.read(cx).is_untouched_draft(cx))
-            .then_some(*key)
+            .then_some(key)
         });
+        drop(drafts);
         // After a browser reload `open_threads` is empty, while the previous untouched draft is
         // still on the server; reuse it instead of creating a new draft on every refresh.
         #[cfg(target_family = "wasm")]
@@ -306,7 +317,7 @@ impl Shell {
         }
     }
 
-    /// New Thread… in a pane: a draft of a Workspaces thread working in `folder`, shown in the
+    /// New Thread… in a pane: a draft of a workspace's thread working in `folder`, shown in the
     /// pane, with the agent used last.
     pub(super) fn start_pane_draft(
         &mut self,
@@ -376,7 +387,7 @@ impl Shell {
         match pane {
             Some(pane) if pane.machine == thread.machine => {
                 self.spaces_view.update(cx, |view, cx| {
-                    view.show_thread_in_pane(pane, thread.thread, cx)
+                    view.show_item_in_pane(pane, &PaneItem::Thread(thread), window, cx)
                 })
             }
             _ => self.open_thread(thread, window, cx),

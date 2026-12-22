@@ -333,11 +333,20 @@ impl AgentView {
                     .min_w_0()
                     .gap_1p5()
                     .child(self.render_message_editor(ComposerStyle::Thread, window, cx))
-                    .when(self.inspector.is_none(), |this| {
+                    .when(self.shows_thread_strip(window), |this| {
                         this.child(self.render_composer_strip(ComposerStyle::Thread, cx))
                     }),
             )
             .into_any_element()
+    }
+
+    /// Where nothing else says where a sent thread works: its panel does, and in a workspace the
+    /// status line, which a phone has no room for.
+    fn shows_thread_strip(&self, window: &Window) -> bool {
+        if self.is_in_pane && !self.is_panel_tab {
+            return crate::responsive::is_phone(window);
+        }
+        !self.has_own_panel()
     }
 
     /// Under the composer's card (`design/composer-2`, topic 1 B, with the user's machine
@@ -357,10 +366,11 @@ impl AgentView {
             if !is_chat {
                 right.extend(self.render_strip_branch("thread-branch", ChipStyle::Strip, cx));
             }
-            // A pane has no details card, so the account's usage, which left the composer's
-            // footer for the mic (`design/composer-subthreads`, topic 1 A), is here.
-            if self.inspector.is_none() {
-                right.extend(self.render_usage_gauge(cx));
+            // A pane on a phone has no details card and no status line, so the account's
+            // usage, which left the composer's footer for the mic
+            // (`design/composer-subthreads`, topic 1 A), is here.
+            if !self.has_own_panel() {
+                right.extend(self.render_usage_gauge(false, cx));
             }
         } else {
             match &self.replacing {

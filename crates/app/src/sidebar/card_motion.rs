@@ -12,6 +12,7 @@ use ui::prelude::*;
 
 use super::Sidebar;
 use super::drag_rows::is_dragged;
+use super::sub_rows::sub_rows_height;
 use super::thread_list_rows::ThreadListRowKey;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{Scope, ThreadKey};
@@ -166,6 +167,7 @@ impl Sidebar {
     pub(super) fn plan_card_motion(
         &mut self,
         new_rows: &[ThreadListRowKey],
+        old_sub_rows: &HashMap<ThreadKey, usize>,
         new_spacing: Pixels,
         window: &Window,
         cx: &App,
@@ -213,6 +215,15 @@ impl Sidebar {
             .map(|key| {
                 let height = match key {
                     ThreadListRowKey::ShelfSpacing => new_spacing,
+                    // Lines can come and go under a card that was measured.
+                    ThreadListRowKey::Card(card) => match measured.get(key) {
+                        Some(height) => {
+                            let old = old_sub_rows.get(card).copied().unwrap_or_default();
+                            *height - sub_rows_height(old, rem)
+                                + self.sub_rows_height_of(*card, rem)
+                        }
+                        None => self.estimated_row_height(*key, rem, shows_all),
+                    },
                     _ => measured
                         .get(key)
                         .copied()

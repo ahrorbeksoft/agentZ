@@ -41,7 +41,7 @@ fn two_tabs() -> SpacesSnapshot {
 #[gpui::test]
 fn a_terminal_in_a_tab_not_shown_stops_streaming_until_shown(cx: &mut TestAppContext) {
     let subscribed = Rc::new(RefCell::new(Vec::new()));
-    let (view, client, cx) = sidebar_with(two_tabs(), cx);
+    let (view, client, cx) = workspace_with(two_tabs(), cx);
     client.update(cx, |client, _| {
         let subscribed = subscribed.clone();
         client.answer_for_test(move |request| match request {

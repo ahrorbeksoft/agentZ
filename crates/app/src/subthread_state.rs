@@ -10,6 +10,7 @@ use gpui::{App, Hsla, TimedTransformation, Transformation, px, svg};
 use projects::TaskEnd;
 use ui::prelude::*;
 
+use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{subthread_ran, thread_agent_icon};
 
@@ -48,6 +49,22 @@ impl SubthreadState {
             Some(TaskEnd::Completed) if thread.failure.is_some() => Self::Failed,
             Some(end) => Self::ended(end),
         })
+    }
+
+    /// How the subthread with this key stands, and its words, from the thread where it works:
+    /// one delegated to another machine works there.
+    pub(crate) fn at_work(
+        machines: &Machines,
+        key: ThreadKey,
+        cx: &App,
+    ) -> Option<(Self, &'static str)> {
+        let stands = |key: ThreadKey| {
+            let store = machines.projects(key.machine, cx)?.read(cx);
+            let thread = store.thread(key.thread)?;
+            let state = Self::of(store, thread)?;
+            Some((state, state.words(thread)))
+        };
+        stands(machines.working_thread(key, cx)).or_else(|| stands(key))
     }
 
     /// How a task that ended this way stands.

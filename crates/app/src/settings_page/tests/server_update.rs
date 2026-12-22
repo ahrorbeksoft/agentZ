@@ -156,7 +156,6 @@ fn panes_running_agents(count: u64) -> SpacesSnapshot {
     let folder = std::path::PathBuf::from("/tmp/demo");
     let panes: Vec<Pane> = (0..count)
         .map(|index| Pane {
-            id: PaneId(10 + index),
             content: PaneContent::Terminal(PaneTerminal {
                 folder: folder.clone(),
                 command: None,
@@ -166,9 +165,7 @@ fn panes_running_agents(count: u64) -> SpacesSnapshot {
                 name: "Codex".to_string(),
                 state: PaneAgentState::Working,
             }),
-            folder: None,
-            program: None,
-            command_line: None,
+            ..Pane::new(PaneId(10 + index), PaneContent::Empty)
         })
         .collect();
     SpacesSnapshot {

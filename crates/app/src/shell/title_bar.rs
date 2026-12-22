@@ -48,7 +48,8 @@ impl Shell {
         if !is_listed {
             Machines::set_scope(Scope::All, cx);
         }
-        if self.view(cx) != MainView::Agents {
+        // A phone's Workspaces page has no such button.
+        if self.is_phone && self.view(cx) != MainView::Agents {
             self.set_view(MainView::Agents, window, cx);
         }
         self.artifact_to_select
@@ -164,28 +165,12 @@ impl Shell {
             scope_label
         };
         let shell = cx.entity().downgrade();
-        let shows_switcher = self.view(cx) == MainView::Agents;
-        // The other view's agents waiting on the user, counted beside its side of the switch.
-        let badge = match self.view(cx) {
-            MainView::Agents => {
-                let (count, status) = self.spaces_view.read(cx).waiting(cx);
-                status.map(|status| (false, count, status))
-            }
-            MainView::Workspaces => {
-                let (count, status) = self.waiting_threads(cx);
-                status.map(|status| (true, count, status))
-            }
-        };
-        let (badge_before, badge_after) = match badge {
-            Some((true, count, status)) => (Some(render_waiting_badge(count, status, cx)), None),
-            Some((false, count, status)) => (None, Some(render_waiting_badge(count, status, cx))),
-            None => (None, None),
-        };
-        let mode_switch = h_flex()
-            .gap_1p5()
-            .children(badge_before)
-            .child(mode_switch)
-            .children(badge_after);
+        // The agents in panes waiting on the user, beside Workspace's side of the switch. In
+        // Workspace the status line counts them.
+        let badge = (self.view(cx) == MainView::Agents)
+            .then(|| self.spaces_view.read(cx).waiting(cx))
+            .and_then(|(count, status)| Some(render_waiting_badge(count, status?, cx)));
+        let mode_switch = h_flex().gap_1p5().child(mode_switch).children(badge);
 
         let decorations = window_decorations::frame(window);
         let supported_controls = window.window_controls();
@@ -205,16 +190,11 @@ impl Shell {
         } else {
             colors.title_bar_inactive_background
         };
-        let sidebar_is_open =
-            if self.view(cx) == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
-                self.tablet_drawer_open
-            } else if self.view(cx) == MainView::Workspaces
-                && crate::responsive::is_narrow_desktop(window)
-            {
-                self.spaces_view.read(cx).is_sidebar_drawer_open()
-            } else {
-                !is_sidebar_hidden(cx)
-            };
+        let sidebar_is_open = if crate::responsive::sidebar_is_drawer(window) {
+            self.tablet_drawer_open
+        } else {
+            !is_sidebar_hidden(cx)
+        };
 
         let sidebar_toggle = div()
             .debug_selector(|| "toggle-sidebar".into())
@@ -236,67 +216,59 @@ impl Shell {
                 })),
             );
 
-        let project_switcher = shows_switcher.then(|| {
-            // Keeps a press on the switcher from starting a window drag.
-            div()
-                .debug_selector(|| "project-switcher".into())
-                .min_w_0()
-                .flex_shrink(1.)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    PopoverMenu::new("project-switcher")
-                        .with_handle(self.switcher_handle.clone())
-                        .menu(move |window, cx| {
-                            let shell = shell.clone();
-                            let open_project_settings =
-                                move |project_id, window: &mut Window, cx: &mut App| {
-                                    shell
-                                        .update(cx, |shell, cx| {
-                                            shell.open_project_settings(project_id, window, cx)
-                                        })
-                                        .ok();
-                                };
-                            Some(
-                                cx.new(|cx| {
-                                    ProjectSwitcher::new(open_project_settings, window, cx)
-                                }),
-                            )
-                        })
-                        .trigger_with_tooltip(
-                            ButtonLike::new("project-switcher-trigger").child(
-                                h_flex()
-                                    .min_w_0()
-                                    .px_1()
-                                    .gap_1p5()
-                                    .child(scope_icon)
-                                    .when(!icon_switcher, |this| {
-                                        this.child(
-                                            div()
-                                                .max_w((width * 0.2).clamp(px(72.), px(240.)))
-                                                .min_w_0()
-                                                .overflow_hidden()
-                                                .child(
-                                                    Label::new(scope_label)
-                                                        .size(LabelSize::Small)
-                                                        .truncate(),
-                                                ),
-                                        )
+        // Keeps a press on the switcher from starting a window drag.
+        let project_switcher = div()
+            .debug_selector(|| "project-switcher".into())
+            .min_w_0()
+            .flex_shrink(1.)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                PopoverMenu::new("project-switcher")
+                    .with_handle(self.switcher_handle.clone())
+                    .menu(move |window, cx| {
+                        let shell = shell.clone();
+                        let open_project_settings =
+                            move |project_id, window: &mut Window, cx: &mut App| {
+                                shell
+                                    .update(cx, |shell, cx| {
+                                        shell.open_project_settings(project_id, window, cx)
                                     })
-                                    .children(scope_machines)
-                                    .child(
-                                        Icon::new(IconName::ChevronDown)
-                                            .size(IconSize::XSmall)
-                                            .color(Color::Muted),
-                                    ),
-                            ),
-                            |_, cx| {
-                                Tooltip::for_action("Switch Project", &ToggleProjectSwitcher, cx)
-                            },
-                        )
-                        .anchor(gpui::Anchor::TopLeft)
-                        .offset(gpui::point(px(0.), px(4.))),
-                )
-        });
+                                    .ok();
+                            };
+                        Some(cx.new(|cx| ProjectSwitcher::new(open_project_settings, window, cx)))
+                    })
+                    .trigger_with_tooltip(
+                        ButtonLike::new("project-switcher-trigger").child(
+                            h_flex()
+                                .min_w_0()
+                                .px_1()
+                                .gap_1p5()
+                                .child(scope_icon)
+                                .when(!icon_switcher, |this| {
+                                    this.child(
+                                        div()
+                                            .max_w((width * 0.2).clamp(px(72.), px(240.)))
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .child(
+                                                Label::new(scope_label)
+                                                    .size(LabelSize::Small)
+                                                    .truncate(),
+                                            ),
+                                    )
+                                })
+                                .children(scope_machines)
+                                .child(
+                                    Icon::new(IconName::ChevronDown)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Muted),
+                                ),
+                        ),
+                        |_, cx| Tooltip::for_action("Switch Project", &ToggleProjectSwitcher, cx),
+                    )
+                    .anchor(gpui::Anchor::TopLeft)
+                    .offset(gpui::point(px(0.), px(4.))),
+            );
 
         let left_group = h_flex()
             .flex_1()
@@ -304,8 +276,8 @@ impl Shell {
             .overflow_hidden()
             .gap_2()
             .child(sidebar_toggle)
-            .children(project_switcher)
-            .when_some(artifact_count.filter(|_| shows_switcher), |group, count| {
+            .child(project_switcher)
+            .when_some(artifact_count, |group, count| {
                 group.child(self.render_artifacts_button(count, compact, cx))
             });
 

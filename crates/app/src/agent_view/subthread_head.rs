@@ -27,6 +27,9 @@ use super::format::{diff_stat, format_duration};
 use super::rendered_markdown::reply_style;
 use super::{AgentView, AgentViewEvent, MarkdownKey, OpenParentThread};
 
+/// A breadcrumb line narrower than this, in a small workspace pane, keeps little of the
+/// titles, or Stop at its end is cut off.
+const NARROW_CRUMB_LINE: Pixels = px(380.);
 /// A breadcrumb line in a tab or a pane, which has no header of its own.
 const CRUMB_LINE_HEIGHT: Pixels = px(34.);
 const TASK_LINE_HEIGHT: Pixels = px(32.);
@@ -309,17 +312,15 @@ impl AgentView {
         )
     }
 
-    /// The breadcrumb line of a subthread in the panel's tab or a Workspaces pane, whose tab or
-    /// pane header has only its title: its parent, which a click goes to, its own title, how it
-    /// stands and Stop.
+    /// The breadcrumb line of a subthread in the panel's tab or a workspace pane, whose tab or
+    /// pane header has only its mark and title: its parent, which a click goes to, its own
+    /// title, how it stands and Stop.
     pub(super) fn render_crumb_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.is_in_pane || self.in_mobile_shell || !self.is_subthread(cx) {
             return None;
         }
         let parent = self.parent(cx)?;
         let colors = cx.theme().colors();
-        // A tab has the mark right above the line; a pane's header doesn't.
-        let mark = (!self.is_panel_tab).then(|| self.subthread_mark(colors.editor_background, cx));
         Some(
             h_flex()
                 .debug_selector(|| "subthread-crumb-line".into())
@@ -337,11 +338,14 @@ impl AgentView {
                         .size(LabelSize::Small)
                         .color(Color::Placeholder),
                 )
-                .children(mark.flatten())
                 .child(
                     div()
                         .debug_selector(|| "thread-header-child-title".into())
-                        .min_w(px(90.))
+                        .min_w(if self.is_narrower_than(NARROW_CRUMB_LINE) {
+                            px(60.)
+                        } else {
+                            px(90.)
+                        })
                         .px_1()
                         .child(
                             Label::new(self.title.clone())
@@ -365,13 +369,15 @@ impl AgentView {
     ) -> AnyElement {
         let hover = cx.theme().colors().ghost_element_hover;
         let focus_handle = self.focus_handle.clone();
+        let is_narrow = self.is_narrower_than(NARROW_CRUMB_LINE);
         h_flex()
             .id("thread-header-parent")
             .debug_selector(|| "thread-header-parent".into())
             .map(|crumb| {
                 if in_line {
                     // The parent's title gives way first: the subthread's own says more.
-                    let mut crumb = crumb.min_w(px(92.)).gap_1();
+                    let min_width = if is_narrow { px(44.) } else { px(92.) };
+                    let mut crumb = crumb.min_w(min_width).gap_1();
                     crumb.style().flex_shrink = Some(1000.);
                     crumb.child(
                         Icon::new(IconName::ChevronLeft)
@@ -606,8 +612,7 @@ impl AgentView {
             },
             None => stored.unwrap_or_default(),
         };
-        // A Workspaces pane has no panel for its changes.
-        let opens_changes = changes.files > 0 && (!self.is_in_pane || self.is_panel_tab);
+        let opens_changes = changes.files > 0;
         let text = match first_line {
             Some(line) => self
                 .markdown(

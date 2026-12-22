@@ -189,8 +189,8 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::ListFiles(thread_id),
-            } => self.list_files(client, id, thread_id),
+                request: Request::ListFiles(of),
+            } => self.list_files(client, id, of),
             Input::Request {
                 client,
                 id,
@@ -199,8 +199,8 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::FileStatuses(thread_id),
-            } => self.file_statuses(client, id, thread_id),
+                request: Request::FileStatuses(of),
+            } => self.file_statuses(client, id, of),
             Input::Request {
                 client,
                 id,

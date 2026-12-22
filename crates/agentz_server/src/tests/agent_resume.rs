@@ -131,9 +131,12 @@ async fn agents_resume_where_they_ran_after_a_restart() {
 
     // Codex in another, with nothing to say which session it runs.
     let Response::SpacePane(plain) = client
-        .ok(Request::Spaces(SpaceRequest::CreateTab {
-            space: first.space,
+        .ok(Request::Spaces(SpaceRequest::OpenPane {
             content: shell,
+            at: PanePlace::Tab {
+                space: first.space,
+                index: None,
+            },
         }))
         .await
     else {

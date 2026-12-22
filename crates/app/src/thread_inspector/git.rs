@@ -109,7 +109,12 @@ impl ThreadInspector {
         });
     }
 
-    fn toggle_menu(&mut self, menu: InspectorMenu, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_menu(
+        &mut self,
+        menu: InspectorMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.open_menu == Some(menu) {
             self.open_menu = None;
         } else {
@@ -211,7 +216,7 @@ impl ThreadInspector {
     }
 
     /// The branch the thread works on and its icon: a worktree's or pasture's mark.
-    fn branch(&self, cx: &App) -> Option<(SharedString, IconName)> {
+    pub(super) fn branch(&self, cx: &App) -> Option<(SharedString, IconName)> {
         let store = self.store.read(cx);
         let folder = store.thread_folder(self.thread_id)?;
         let workspace = store.thread_workspace(self.thread_id).cloned();
@@ -225,7 +230,7 @@ impl ThreadInspector {
         Some((branch.into(), icon))
     }
 
-    fn render_outcome(&self, menu: InspectorMenu) -> Option<AnyElement> {
+    pub(super) fn render_outcome(&self, menu: InspectorMenu) -> Option<AnyElement> {
         let (outcome_menu, outcome) = self.outcome.as_ref()?;
         if *outcome_menu != menu {
             return None;
@@ -244,7 +249,7 @@ impl ThreadInspector {
         )
     }
 
-    fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let hover = rows::row_hover(cx);
         let branches = self.branches.clone();
@@ -407,7 +412,7 @@ impl ThreadInspector {
 
     /// Whether the thread has done nothing yet: no turns of its own and no changes against
     /// its base. t3code hides Push and "+0 −0" then (PR #25251, `quietEmptyDraft`).
-    fn is_quiet_until_work(&self, has_turns: bool) -> bool {
+    pub(super) fn is_quiet_until_work(&self, has_turns: bool) -> bool {
         !has_turns
             && self
                 .base_changes

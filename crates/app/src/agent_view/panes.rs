@@ -123,7 +123,9 @@ impl AgentView {
     /// or none for a thread without one. Also while it's hidden, so showing it moves nothing
     /// else.
     pub(crate) fn panel_room(&self, window: &Window, cx: &App) -> Option<Pixels> {
-        self.inspector.as_ref()?;
+        if !self.has_own_panel() {
+            return None;
+        }
         let style = AppSettingsStore::global(cx)
             .read(cx)
             .settings()
@@ -156,7 +158,7 @@ impl AgentView {
     /// window's panels around. Also while the shell undocks it, which is the shell's to count
     /// in: it measures before it tells the view.
     pub(crate) fn docked_panel_width(&self, cx: &App) -> Option<Pixels> {
-        let docks = self.inspector.is_some()
+        let docks = self.has_own_panel()
             && self.is_inspector_open
             && !self.drawer_full_screen
             && AppSettingsStore::global(cx)
@@ -231,7 +233,7 @@ impl AgentView {
 
     /// Whether the panel shows, beside the conversation or over it.
     pub(super) fn shows_inspector(&self) -> bool {
-        self.inspector.is_some()
+        self.has_own_panel()
             && if self.is_inspector_inline() {
                 self.is_inspector_open
             } else {
@@ -255,10 +257,14 @@ impl AgentView {
         }
     }
 
+    /// Whether the thread draws its panel itself. In a pane of a workspace the shell draws it,
+    /// over the status line, for the pane in focus.
+    pub(super) fn has_own_panel(&self) -> bool {
+        self.inspector.is_some() && !self.is_in_pane
+    }
+
     pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
         self.is_in_pane = true;
-        self.inspector = None;
-        self._inspector_events.clear();
         cx.notify();
     }
 

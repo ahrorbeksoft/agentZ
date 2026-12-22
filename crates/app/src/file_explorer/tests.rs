@@ -108,7 +108,8 @@ fn open_explorer(cx: &mut TestAppContext) -> (Entity<FileExplorer>, &mut VisualT
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
     });
-    let (explorer, cx) = cx.add_window_view(|_, cx| FileExplorer::new(client, ThreadId(1), cx));
+    let (explorer, cx) =
+        cx.add_window_view(|_, cx| FileExplorer::new(client, FilesOf::Thread(ThreadId(1)), cx));
     let focus = explorer.read_with(cx, |explorer, cx| explorer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();

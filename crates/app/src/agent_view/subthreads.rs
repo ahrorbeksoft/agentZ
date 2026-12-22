@@ -518,7 +518,7 @@ impl AgentView {
     }
 
     /// The thread this one took the place of, in Full Screen: the parent it opened from. A
-    /// phone, a Workspaces pane and a tab have their own ways.
+    /// phone, a workspace pane and a tab have their own ways.
     pub(super) fn full_screen_parent(&self, cx: &App) -> Option<ThreadKey> {
         let is_in_place = !self.is_in_pane
             && !self.is_panel_tab

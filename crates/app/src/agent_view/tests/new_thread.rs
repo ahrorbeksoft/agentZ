@@ -64,7 +64,7 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
     assert_eq!(bounds("panel-row-label-Local", cx).left(), label);
 }
 
-/// In a small pane (one of nine in the Workspaces view) the new thread screen shrinks its
+/// In a small pane (one of nine in Workspace mode) the new thread screen shrinks its
 /// headline and gaps, wraps what's under the composer, and starts at its top when it
 /// doesn't fit, rather than being cut off above.
 #[gpui::test]
