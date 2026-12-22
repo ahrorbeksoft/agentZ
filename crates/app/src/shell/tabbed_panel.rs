@@ -165,6 +165,20 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether a thread is held that the panel offers to open beside the one shown.
+    pub(super) fn takes_held_thread(&self, cx: &App) -> bool {
+        self.sidebar
+            .read(cx)
+            .held_thread(cx)
+            .is_some_and(|held| self.opens_beside(held, cx))
+    }
+
+    /// A thread doesn't open beside itself: `open_in_panel` only goes to it in the main view.
+    fn opens_beside(&self, thread: ThreadKey, cx: &App) -> bool {
+        let thread = self.machines.read(cx).working_thread(thread, cx);
+        self.panel_thread().is_some_and(|host| host != thread)
+    }
+
     /// A thread let go of over the panel, or the closed panel's outline, opens as a tab.
     pub(super) fn drop_thread_in_panel(
         &mut self,
@@ -173,7 +187,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         dragged.take();
-        self.is_thread_held = false;
+        if !self.opens_beside(dragged.thread, cx) {
+            return;
+        }
         self.open_in_panel(PanelTab::thread(dragged.thread), window, cx);
     }
 

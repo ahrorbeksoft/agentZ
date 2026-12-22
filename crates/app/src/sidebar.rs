@@ -140,9 +140,6 @@ pub enum SidebarEvent {
     /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
     /// empty search: nothing focused, no shortcut would work.
     FocusMain,
-    /// A thread's card was picked up to drag, or let go: the tabbed panel takes it while held
-    /// (`design/panels`, topic 10 A).
-    ThreadHeld(bool),
 }
 
 /// An element id for a thread's row, unique across machines.
@@ -224,6 +221,8 @@ pub struct Sidebar {
     /// The list's frame, for that spacing to measure itself against.
     thread_list_frame: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     thread_drag: Option<ThreadDrag>,
+    /// The sidebar in the window, as last drawn, which a dragged thread can leave.
+    bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the Archived header is in the window, as last drawn, for dragging onto it.
     archived_top: Rc<Cell<Option<Pixels>>>,
     /// The cards moving to their new places after the list changed by itself.
@@ -322,6 +321,7 @@ impl Sidebar {
             shelf_spacing: Rc::default(),
             thread_list_frame: Rc::default(),
             thread_drag: None,
+            bounds: Rc::default(),
             archived_top: Rc::default(),
             card_motion: CardMotion::default(),
             card_motion_scope: None,
@@ -364,6 +364,7 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.forget_lost_drag(window, cx);
         let phone = crate::responsive::has_phone_chrome(window);
         // The field's offer names what it searches at the width it's drawn: the phone's
         // "Search threads", the desktop's shorter one.
@@ -378,6 +379,7 @@ impl Render for Sidebar {
         let colors = cx.theme().colors();
         let border = colors.border;
         let panel_background = colors.panel_background;
+        let sidebar_bounds = self.bounds.clone();
         let has_projects = self
             .machines
             .read(cx)
@@ -394,8 +396,17 @@ impl Render for Sidebar {
             .border_r_1()
             .border_color(border)
             .bg(panel_background)
-            // A dragged thread is dropped wherever the pointer is, even past the sidebar's
-            // edge, as a dragged workspace row is.
+            .relative()
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| sidebar_bounds.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            // A dragged thread let go of past the sidebar's edge is heard here too: a little
+            // past it, it lands where it's shown, and farther out nothing changes.
             .on_drop(cx.listener(|this, _: &DraggedThread, _, cx| this.drop_thread(cx)))
             .on_mouse_up_out(
                 MouseButton::Left,

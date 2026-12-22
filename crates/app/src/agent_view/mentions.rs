@@ -478,13 +478,15 @@ impl AgentView {
         );
     }
 
+    /// Whether a thread dropped on the composer is mentioned there: any but its own.
+    pub(crate) fn takes_dropped_thread(&self, key: ThreadKey, cx: &App) -> bool {
+        key != self.thread_key(cx)
+    }
+
     /// A thread dropped on the composer: its mention at the cursor, as picking it from the @
-    /// menu gives. A thread dropped on its own composer mentions nothing.
+    /// menu gives.
     pub(super) fn mention_dropped_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
         let own_machine = self.client.read(cx).machine();
-        if key.machine == own_machine && key.thread == self.thread_id {
-            return;
-        }
         let Some(title) = Machines::global(cx)
             .read(cx)
             .client(key.machine, cx)

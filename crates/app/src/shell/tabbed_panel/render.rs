@@ -98,7 +98,7 @@ impl Shell {
             .when(!placement.is_full_screen && !placement.is_touch, |this| {
                 this.child(self.render_panel_edge(cx))
             })
-            .when(self.is_thread_held, |this| {
+            .when(self.takes_held_thread(cx), |this| {
                 this.child(self.render_thread_drop(false, cx))
             })
             .into_any_element()
@@ -169,6 +169,7 @@ impl Shell {
                 this.bg(cx.theme().colors().drop_target_background)
                     .border_color(cx.theme().colors().text_accent)
             })
+            .on_drag_move(DraggedThread::held_over)
             .child(
                 h_flex()
                     .gap_1p5()

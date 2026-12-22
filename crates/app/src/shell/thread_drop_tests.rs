@@ -1,18 +1,21 @@
 //! A thread dragged from the sidebar onto a composer: the composer shows where it would land
 //! while it's held there, and letting go mentions it, as picking it from the @ menu does,
-//! without pinning, archiving or moving it in the list.
+//! without pinning, archiving or moving it in the list. The open thread is offered no place
+//! of its own, and a drag that ends without the sidebar hearing it leaves nothing held.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{PromptPart, Request};
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use projects::ThreadId;
 
 use super::draft_tests::{active_thread, demo_snapshot, install_mock_agent};
+use super::panel_tests::{open, open_shell};
 use super::*;
 use crate::server_client::ServerClient;
+use crate::tabbed_panel::PanelTab;
 
 #[gpui::test]
 fn a_thread_dropped_on_the_composer_is_mentioned(cx: &mut TestAppContext) {
@@ -106,4 +109,243 @@ fn a_thread_dropped_on_the_composer_is_mentioned(cx: &mut TestAppContext) {
         .cloned()
         .collect();
     assert!(organizing.is_empty(), "{organizing:?}");
+}
+
+fn key(thread: u64) -> ThreadKey {
+    ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(thread),
+    }
+}
+
+fn center(selector: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"))
+        .center()
+}
+
+/// The shell with demo's threads 5, open, and 6 on a machine that reads as connected, so the
+/// conversation has its composer.
+fn open_five(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (shell, cx) = open_shell(cx);
+    cx.update(|_, cx| Machines::local(cx).update(cx, |client, cx| client.set_online_for_test(cx)));
+    open(&shell, 5, cx);
+    (shell, cx)
+}
+
+/// Picks up a thread's card and holds it at `at`.
+fn hold_card(card: &'static str, at: Point<Pixels>, cx: &mut VisualTestContext) {
+    let start = center(card, cx);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        start + point(px(0.), px(4.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    for _ in 0..2 {
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+}
+
+fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// The requests that pin, unpin, archive, unarchive or reorder threads.
+fn moves(cx: &mut VisualTestContext) -> Vec<Request> {
+    cx.update(|_, cx| {
+        let client = Machines::global(cx)
+            .read(cx)
+            .client(MachineId::Local, cx)
+            .expect("this Mac");
+        client
+            .read(cx)
+            .sent_for_test()
+            .into_iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    Request::PinThread { .. }
+                        | Request::UnpinThread(_)
+                        | Request::ArchiveThread(_)
+                        | Request::UnarchiveThread(_)
+                        | Request::ReorderThreads { .. }
+                )
+            })
+            .collect()
+    })
+}
+
+fn prompt(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) -> Vec<PromptPart> {
+    shell.read_with(cx, |shell, cx| {
+        match shell
+            .open_threads
+            .get(&key(thread))
+            .or_else(|| shell.panel_views.get(&key(thread)))
+            .map(|open| &open.view)
+        {
+            Some(ThreadView::Agent(view)) => view.read(cx).composer_prompt_for_test(cx),
+            _ => panic!("{thread}'s view"),
+        }
+    })
+}
+
+/// Let go over the conversation at Archived's height, where nothing takes it, a thread stays
+/// where it is, though the sidebar says Archive at that height.
+#[gpui::test]
+fn a_thread_let_go_over_the_conversation_is_not_archived(cx: &mut TestAppContext) {
+    let (_, cx) = open_five(cx);
+    let sidebar = cx.debug_bounds("sidebar").expect("the sidebar");
+    let start = center("thread-card-6", cx);
+    hold_card("thread-card-6", start, cx);
+    let archived = center("archived-shelf-toggle", cx);
+    let composer = cx.debug_bounds("composer").expect("the composer");
+    cx.simulate_mouse_move(archived, MouseButton::Left, Modifiers::none());
+    assert!(cx.debug_bounds("drop-badge-Archive").is_some());
+
+    // Between the sidebar and the composer, past the slack.
+    let over_conversation = point(sidebar.right() + px(40.), archived.y);
+    assert!(!composer.contains(&over_conversation));
+    cx.simulate_mouse_move(over_conversation, MouseButton::Left, Modifiers::none());
+    assert!(cx.debug_bounds("drop-badge-Archive").is_none());
+    let_go(over_conversation, cx);
+    assert_eq!(moves(cx), []);
+    assert!(cx.debug_bounds("thread-card-6").is_some());
+    assert!(cx.debug_bounds("closed-panel-drop").is_none());
+}
+
+/// A panel filling the thread's area starts at the sidebar's edge, within the slack: there the
+/// panel alone has the thread.
+#[gpui::test]
+fn a_panel_by_the_sidebars_edge_takes_the_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::Changes, window, cx);
+        shell.update_panel(|tabs| tabs.is_full_screen = true, cx);
+    });
+    cx.run_until_parked();
+    let start = center("thread-card-6", cx);
+    hold_card("thread-card-6", start, cx);
+    let archived = center("archived-shelf-toggle", cx);
+    let panel = cx.debug_bounds("tabbed-panel").expect("the panel");
+    let sidebar = cx.debug_bounds("sidebar").expect("the sidebar");
+    let near = point(panel.left() + px(10.), archived.y);
+    assert!(near.x < sidebar.right() + px(24.));
+    cx.simulate_mouse_move(near, MouseButton::Left, Modifiers::none());
+    assert!(cx.debug_bounds("panel-thread-drop").is_some());
+    assert!(cx.debug_bounds("drop-badge-Archive").is_none());
+    let_go(near, cx);
+    assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+    assert_eq!(moves(cx), []);
+}
+
+/// The open thread is offered neither its own composer nor a place beside itself, and letting
+/// it go on either does nothing.
+#[gpui::test]
+fn the_open_thread_is_offered_no_place_of_its_own(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let composer = center("composer", cx);
+    let right = point(px(1950.), px(400.));
+    for at in [composer, right] {
+        hold_card("thread-card-5", at, cx);
+        assert!(cx.debug_bounds("composer-drop-highlight").is_none());
+        assert!(cx.debug_bounds("closed-panel-drop").is_none());
+        assert!(cx.debug_bounds("drop-badge-Archive").is_none());
+        let_go(at, cx);
+        assert_eq!(prompt(&shell, 5, cx), []);
+        assert!(cx.debug_bounds("tabbed-panel").is_none());
+        assert_eq!(moves(cx), []);
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.active_thread),
+            Some(key(5))
+        );
+    }
+
+    // Nor does the panel, open with another thread in it.
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(6)), window, cx)
+    });
+    cx.run_until_parked();
+    let tab = center("panel-group-1", cx);
+    hold_card("thread-card-5", tab, cx);
+    assert!(cx.debug_bounds("panel-thread-drop").is_none());
+    let_go(tab, cx);
+    assert!(cx.debug_bounds("panel-tab-local-5").is_none());
+    assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+    assert_eq!(moves(cx), []);
+
+    // Another thread still has both.
+    hold_card("thread-card-6", composer, cx);
+    assert!(cx.debug_bounds("panel-thread-drop").is_some());
+    let_go(composer, cx);
+}
+
+/// A composer in a tab doesn't take its own thread either.
+#[gpui::test]
+fn a_tabs_composer_does_not_take_its_own_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(6)), window, cx)
+    });
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| {
+        match shell.panel_views.get(&key(6)).map(|open| &open.view) {
+            Some(ThreadView::Agent(view)) => view.clone(),
+            _ => panic!("the tab's view"),
+        }
+    });
+    let own = view.read_with(cx, |view, cx| view.takes_dropped_thread(key(6), cx));
+    let other = view.read_with(cx, |view, cx| view.takes_dropped_thread(key(5), cx));
+    assert_eq!((own, other), (false, true));
+}
+
+/// The sidebar hidden, or Workspaces shown, while a thread is held: the thread let go of
+/// meanwhile is held nowhere, and the sidebar comes back with no drag.
+#[gpui::test]
+fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let hide_sidebar = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(
+                    |settings| settings.is_sidebar_hidden = !settings.is_sidebar_hidden,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+    };
+    let set_view = |view: MainView, cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.view = view;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    for away in ["hidden", "workspaces"] {
+        let start = center("thread-card-6", cx);
+        hold_card("thread-card-6", start, cx);
+        let at = center("archived-shelf-toggle", cx);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        assert!(cx.debug_bounds("closed-panel-drop").is_some());
+        if away == "hidden" {
+            hide_sidebar(cx);
+        } else {
+            set_view(MainView::Workspaces, cx);
+        }
+        assert!(cx.debug_bounds("sidebar").is_none());
+        let_go(at, cx);
+        assert!(cx.debug_bounds("closed-panel-drop").is_none(), "{away}");
+        if away == "hidden" {
+            hide_sidebar(cx);
+        } else {
+            set_view(MainView::Agents, cx);
+        }
+        assert!(cx.debug_bounds("sidebar").is_some());
+        assert!(cx.debug_bounds("closed-panel-drop").is_none(), "{away}");
+        assert!(cx.debug_bounds("drag-label-Pinned").is_none(), "{away}");
+        assert!(cx.debug_bounds("raised-rows").is_none(), "{away}");
+        assert_eq!(moves(cx), [], "{away}");
+    }
 }

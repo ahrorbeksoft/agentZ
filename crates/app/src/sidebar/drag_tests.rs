@@ -37,7 +37,7 @@ fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
 
 fn drag_target(sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) -> Option<DragSection> {
     sidebar.read_with(cx, |sidebar, _| {
-        sidebar.thread_drag.as_ref().map(ThreadDrag::target)
+        sidebar.thread_drag.as_ref().and_then(ThreadDrag::target)
     })
 }
 
@@ -440,4 +440,362 @@ fn a_card_dragged_from_the_working_shelf_is_pinned_where_it_is_let_go(cx: &mut T
         ),
         "{requests:?}"
     );
+}
+
+/// Past the sidebar's right edge by `by`, at `y`. The sidebar fills the test's window, so
+/// that's past the window's too.
+fn past_edge(by: f32, y: Pixels, cx: &mut VisualTestContext) -> Point<Pixels> {
+    point(bounds(cx, "sidebar-foot").right() + px(by), y)
+}
+
+fn is_held(sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) -> bool {
+    sidebar.read_with(cx, |sidebar, _| sidebar.thread_drag.is_some())
+        || cx.update(|_, cx| cx.has_active_drag())
+}
+
+/// Out of the sidebar, a held card is nobody's there: it goes back with the others to where
+/// they were, says nothing, and letting go changes nothing. Back inside, it goes on.
+#[gpui::test]
+fn a_card_held_out_of_the_sidebar_is_left_where_it_was(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    show(
+        &store,
+        vec![
+            pinned(thread(1, false, None), "m"),
+            thread(2, false, None),
+            thread(3, false, None),
+        ],
+        cx,
+    );
+    let card = bounds(cx, "thread-card-3");
+    let start = pick_up(card.center(), cx);
+    let place = bounds(cx, "dragged-thread-place");
+    let first = bounds(cx, "thread-card-1");
+    let archived = bounds(cx, "archived-shelf-toggle").center().y;
+
+    // Over the pinned card, where it would be pinned, and out from there.
+    let pinned_y = start.y - (card.top() - first.top()) - px(40.);
+    hold(point(start.x, pinned_y), cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
+    for y in [pinned_y, archived] {
+        let outside = past_edge(60., y, cx);
+        hold(outside, cx);
+        settle(cx);
+        assert_eq!(drag_target(&sidebar, cx), None);
+        assert!(cx.debug_bounds("drop-badge-Pin").is_none());
+        assert!(cx.debug_bounds("drop-badge-Archive").is_none());
+        assert_eq!(bounds(cx, "dragged-thread-place"), place);
+        assert_eq!(bounds(cx, "thread-card-1"), first);
+        assert_eq!(bounds(cx, "thread-card-3").top(), card.top());
+    }
+
+    // Back inside.
+    hold(point(start.x, archived), cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("drop-badge-Archive").is_some());
+
+    // And let go outside, at Archived's height.
+    let outside = past_edge(60., archived, cx);
+    hold(outside, cx);
+    let_go(outside, cx);
+    assert_eq!(organizing_requests(cx), []);
+    assert!(!is_held(&sidebar, cx));
+    assert_eq!(bounds(cx, "thread-card-3").top(), card.top());
+}
+
+/// A hand moving a card down drifts sideways: a little past the edge it's still in the list.
+#[gpui::test]
+fn a_card_let_go_of_just_past_the_edge_lands_where_it_is_shown(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    let card = bounds(cx, "thread-card-1");
+    pick_up(card.center(), cx);
+    let archived = bounds(cx, "archived-shelf-toggle").center().y;
+    let drifted = past_edge(16., archived, cx);
+    hold(drifted, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("drop-badge-Archive").is_some());
+    let_go(drifted, cx);
+    assert_eq!(
+        organizing_requests(cx),
+        [Request::ArchiveThread(ThreadId(1))]
+    );
+}
+
+/// Held near the list's end it scrolls, and only there: out of the sidebar it stays put.
+#[gpui::test]
+fn the_list_does_not_scroll_for_a_card_held_outside(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        (1..=30).map(|id| thread(id, false, None)).collect(),
+        cx,
+    );
+    let offset = |sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext| {
+        sidebar.read_with(cx, |sidebar, _| {
+            sidebar.thread_list.scroll_px_offset_for_scrollbar().y
+        })
+    };
+    let scroll_for_a_while = |cx: &mut VisualTestContext| {
+        for _ in 0..5 {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.run_until_parked();
+        }
+    };
+    let start = pick_up(bounds(cx, "thread-card-30").center(), cx);
+    let list = sidebar.read_with(cx, |sidebar, _| sidebar.thread_list.viewport_bounds());
+    let low = list.bottom() - px(10.);
+    let outside = past_edge(60., low, cx);
+    hold(outside, cx);
+    scroll_for_a_while(cx);
+    assert_eq!(offset(&sidebar, cx), px(0.));
+
+    hold(point(start.x, low), cx);
+    scroll_for_a_while(cx);
+    let scrolled = offset(&sidebar, cx);
+    assert!(scrolled < px(0.));
+
+    hold(outside, cx);
+    scroll_for_a_while(cx);
+    assert_eq!(offset(&sidebar, cx), scrolled);
+    let_go(outside, cx);
+    assert_eq!(organizing_requests(cx), []);
+}
+
+fn group_working_threads(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.working_group = true, cx)
+        })
+    });
+}
+
+/// A working card picked up and let go where it was stays as it was, with its group's header
+/// and place there meanwhile, and Active in the accent only once it's among the cards.
+#[gpui::test]
+fn a_working_card_let_go_in_its_shelf_changes_nothing(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    group_working_threads(cx);
+    // One working thread, two, and a list longer than the view, where the labels opening
+    // push the group down under the pointer.
+    for (count, working) in [(3, vec![2]), (3, vec![2, 3]), (12, vec![2])] {
+        show_snapshot(
+            &store,
+            ProjectsSnapshot {
+                threads: (1..=count).map(|id| thread(id, false, None)).collect(),
+                working_threads: working.iter().copied().map(ThreadId).collect(),
+                ..Default::default()
+            },
+            cx,
+        );
+        settle(cx);
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.thread_list.scroll_to_end();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let card = bounds(cx, "thread-card-2");
+        // By its top, the nearest to the cards above.
+        let start = pick_up(card.origin + point(px(40.), px(3.)), cx);
+        assert_eq!(drag_target(&sidebar, cx), None, "{count} threads");
+        assert!(cx.debug_bounds("working-group-toggle").is_some());
+        let place = bounds(cx, "working-card-place");
+        assert!(place.top() >= bounds(cx, "working-group-toggle").bottom());
+        assert_eq!(place.size.height, card.size.height + px(4.));
+        assert_eq!(bounds(cx, "dragged-thread-place").size.height, px(0.));
+        assert_eq!(bounds(cx, "thread-card-2").top(), card.top());
+
+        hold(start + point(px(3.), px(6.)), cx);
+        assert_eq!(drag_target(&sidebar, cx), None);
+        let_go(start + point(px(3.), px(6.)), cx);
+        assert_eq!(organizing_requests(cx), [], "{count} threads");
+        assert!(!is_held(&sidebar, cx));
+        assert!(cx.debug_bounds("working-card-place").is_none());
+        assert!(bounds(cx, "thread-card-2").top() > bounds(cx, "working-group-toggle").top());
+    }
+}
+
+/// Out of its group, a working card's place moves among the cards; over Archived it's
+/// archived, as any other.
+#[gpui::test]
+fn a_working_card_leaves_its_shelf_for_the_cards_or_archived(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    group_working_threads(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: (1..=3).map(|id| thread(id, false, None)).collect(),
+            working_threads: vec![ThreadId(2)],
+            ..Default::default()
+        },
+        cx,
+    );
+    let card = bounds(cx, "thread-card-2");
+    let last = bounds(cx, "thread-card-1");
+    let start = pick_up(card.center(), cx);
+    hold(point(start.x, last.bottom() + DRAG_LABEL_HEIGHT * 2.), cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Active));
+    assert!(cx.debug_bounds("working-group-toggle").is_some());
+    assert!(cx.debug_bounds("working-card-place").is_none());
+    assert!(bounds(cx, "dragged-thread-place").size.height > px(0.));
+
+    let archived = point(start.x, bounds(cx, "archived-shelf-toggle").center().y);
+    hold(archived, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    let_go(archived, cx);
+    assert_eq!(
+        organizing_requests(cx),
+        [Request::ArchiveThread(ThreadId(2))]
+    );
+}
+
+/// In a list longer than the view the labels opening push Archived down, out from over an
+/// archived row just picked up: letting go there still changes nothing.
+#[gpui::test]
+fn an_archived_row_let_go_where_it_was_stays_archived(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut threads: Vec<_> = (1..=12).map(|id| thread(id, false, None)).collect();
+    for id in 13..=16 {
+        let mut archived = thread(id, false, None);
+        archived.archived_at = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(id));
+        threads.push(archived);
+    }
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads,
+            archived_expanded: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.thread_list.scroll_to_end();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let row = bounds(cx, "archived-row-16");
+    let start = pick_up(row.origin + point(px(40.), px(2.)), cx);
+    hold(start, cx);
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("drop-badge-Unarchive").is_none());
+    let_go(start, cx);
+    assert_eq!(organizing_requests(cx), []);
+}
+
+/// The thread archived, pinned or deleted meanwhile, on another machine or by its agent, isn't
+/// where it was picked up: the drag ends, and letting go changes nothing.
+#[gpui::test]
+fn a_drag_ends_as_its_thread_leaves_the_list(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    let mut archived = thread(1, false, None);
+    archived.archived_at = Some(SystemTime::UNIX_EPOCH);
+    for left in [
+        vec![thread(2, false, None)],
+        vec![archived, thread(2, false, None)],
+        vec![pinned(thread(1, false, None), "m"), thread(2, false, None)],
+    ] {
+        show(
+            &store,
+            vec![thread(1, false, None), thread(2, false, None)],
+            cx,
+        );
+        settle(cx);
+        let start = pick_up(bounds(cx, "thread-card-1").center(), cx);
+        assert!(is_held(&sidebar, cx));
+        show(&store, left, cx);
+        assert!(!is_held(&sidebar, cx));
+        assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+        assert!(cx.debug_bounds("raised-rows").is_none());
+        let archived = point(start.x, start.y + px(400.));
+        hold(archived, cx);
+        let_go(archived, cx);
+        assert_eq!(organizing_requests(cx), []);
+    }
+}
+
+/// The button coming up unheard, while another app had the mouse, ends the drag at the next
+/// move. The window losing focus alone doesn't: the thread is still held.
+#[gpui::test]
+fn a_drag_whose_release_was_missed_ends(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    let start = pick_up(bounds(cx, "thread-card-1").center(), cx);
+    let header = bounds(cx, "archived-shelf-toggle").center().y;
+    hold(point(start.x, header), cx);
+    cx.deactivate_window();
+    assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+
+    cx.simulate_mouse_move(point(start.x, header), None, Modifiers::none());
+    assert!(!is_held(&sidebar, cx));
+    let_go(point(start.x, header), cx);
+    assert_eq!(organizing_requests(cx), []);
+    assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+}
+
+/// A search shows its results in the list's place, so a card held then has nowhere to go.
+#[gpui::test]
+fn a_drag_ends_as_a_search_replaces_the_list(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, false, None), thread(2, false, None)],
+        cx,
+    );
+    let start = pick_up(bounds(cx, "thread-card-1").center(), cx);
+    let header = point(start.x, bounds(cx, "archived-shelf-toggle").center().y);
+    hold(header, cx);
+    let search = sidebar.read_with(cx, |sidebar, _| sidebar.search.clone());
+    search.update(cx, |search, cx| search.set_text("Thread", cx));
+    cx.run_until_parked();
+    assert!(!is_held(&sidebar, cx));
+    let_go(header, cx);
+    assert_eq!(organizing_requests(cx), []);
+}
+
+/// With the list scrolled, the labels open above the view and the cards move down by them
+/// alone, as they do unscrolled: a card let go where it was picked up isn't moved.
+#[gpui::test]
+fn a_card_let_go_in_place_in_a_scrolled_list_is_not_moved(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    show(
+        &store,
+        (1..=30).map(|id| thread(id, false, None)).collect(),
+        cx,
+    );
+    for (scroll, card, next) in [
+        (30., "thread-card-24", "thread-card-23"),
+        (300., "thread-card-21", "thread-card-20"),
+        (1100., "thread-card-11", "thread-card-10"),
+    ] {
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.thread_list.scroll_to(gpui::ListOffset::default());
+            sidebar.thread_list.scroll_by(px(scroll));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = bounds(cx, card);
+        let below = bounds(cx, next);
+        let start = pick_up(at.center(), cx);
+        hold(start, cx);
+        assert_eq!(bounds(cx, card).top(), at.top());
+        assert_eq!(
+            bounds(cx, next).top(),
+            below.top() + DRAG_LABEL_HEIGHT * 2.,
+            "scrolled {scroll}"
+        );
+        let_go(start, cx);
+        assert_eq!(organizing_requests(cx), [], "scrolled {scroll}");
+        assert_eq!(bounds(cx, card).top(), at.top());
+    }
 }

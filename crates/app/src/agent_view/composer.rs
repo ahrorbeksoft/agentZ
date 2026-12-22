@@ -282,8 +282,11 @@ impl AgentView {
     }
 
     /// Where a thread dragged from the sidebar is let go to mention it, as Zed's agent panel
-    /// takes dropped files: over the whole composer, drawn only while one is held over it.
+    /// takes dropped files: over the whole composer, drawn only while one is held over it. The
+    /// composer's own thread can't be mentioned there: it's offered nothing, and letting it go
+    /// does nothing.
     pub(super) fn render_thread_drop_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let own_thread = self.thread_key(cx);
         div()
             .debug_selector(|| "composer-drop-target".into())
             .invisible()
@@ -291,7 +294,14 @@ impl AgentView {
             .inset_0()
             .rounded(COMPOSER_RADIUS)
             .bg(cx.theme().colors().drop_target_background)
-            .drag_over::<DraggedThread>(|this, _, _, _| this.visible())
+            .drag_over::<DraggedThread>(move |this, dragged, _, _| {
+                if dragged.thread == own_thread {
+                    this
+                } else {
+                    this.visible()
+                }
+            })
+            .on_drag_move(DraggedThread::held_over)
             // Drawn only while the highlight shows, for tests to find.
             .child(
                 div()
@@ -300,6 +310,9 @@ impl AgentView {
             )
             .on_drop(cx.listener(|this, dragged: &DraggedThread, window, cx| {
                 dragged.take();
+                if !this.takes_dropped_thread(dragged.thread, cx) {
+                    return;
+                }
                 this.mention_dropped_thread(dragged.thread, cx);
                 window.focus(&this.composer.focus_handle(cx), cx);
             }))
