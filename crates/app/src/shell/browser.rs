@@ -15,7 +15,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != MainView::Agents || self.has_sheet() {
+        if self.view(cx) != MainView::Agents || self.has_sheet() {
             return;
         }
         let view = self
@@ -190,7 +190,7 @@ impl Shell {
     /// Called as the shell draws: opens the thread the page was opened at once it's there,
     /// and otherwise puts what's shown in the address bar, as a new entry of the history.
     pub(super) fn sync_route(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let route = self.current_route(window);
+        let route = self.current_route(window, cx);
         if let Some(pending) = history::OPENED_AT.with(|opened| *opened.borrow()) {
             match pending {
                 history::PendingRoute::Applying(_) => return,

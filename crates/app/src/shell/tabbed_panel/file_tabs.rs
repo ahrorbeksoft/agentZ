@@ -25,7 +25,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let host = self
-            .panel_thread()
+            .panel_thread(cx)
             .filter(|_| !crate::responsive::has_phone_chrome(window));
         let Some(host) = host else {
             crate::machine_files::open_and_log(machine, path, cx);
@@ -54,7 +54,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FileViewer>> {
-        let place = (self.panel_thread()?, tab.clone());
+        let place = (self.panel_thread(cx)?, tab.clone());
         if let Some((viewer, _)) = self.panel_files.get(&place) {
             return Some(viewer.clone());
         }
@@ -83,15 +83,19 @@ impl Shell {
     }
 
     /// The viewer of a file tab of the active thread's, once made.
-    pub(in crate::shell) fn panel_file(&self, tab: &PanelTab) -> Option<&Entity<FileViewer>> {
-        let place = (self.panel_thread()?, tab.clone());
+    pub(in crate::shell) fn panel_file(
+        &self,
+        tab: &PanelTab,
+        cx: &App,
+    ) -> Option<&Entity<FileViewer>> {
+        let place = (self.panel_thread(cx)?, tab.clone());
         self.panel_files.get(&place).map(|(viewer, _)| viewer)
     }
 
     /// Drops the viewers whose tab closed or whose thread isn't open anymore. Returns whether
     /// one of the active thread's went.
     pub(super) fn sync_panel_files(&mut self, cx: &App) -> bool {
-        let active = self.panel_thread();
+        let active = self.panel_thread(cx);
         let open_threads = &self.open_threads;
         let mut dropped_active = false;
         self.panel_files.retain(|(host, tab), _| {
@@ -105,7 +109,7 @@ impl Shell {
 
     /// Tells the viewers which of them the active thread's panel draws.
     pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
-        let active = self.panel_thread();
+        let active = self.panel_thread(cx);
         for ((host, tab), (viewer, _)) in &self.panel_files {
             let is_shown = active == Some(*host) && shown.contains(tab);
             viewer.update(cx, |viewer, cx| viewer.set_shown(is_shown, cx));

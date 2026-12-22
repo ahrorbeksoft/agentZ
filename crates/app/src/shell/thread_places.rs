@@ -104,7 +104,7 @@ impl Shell {
     ) -> Vec<(ThreadPlace, Bounds<Pixels>)> {
         let mut places = Vec::new();
         // The sidebar as a drawer dims and covers what's under it.
-        if !self.shows_agents()
+        if !self.shows_agents(cx)
             || self.tablet_drawer_open
             || crate::responsive::has_phone_chrome(window)
         {
@@ -244,7 +244,7 @@ impl Shell {
             .sidebar
             .read(cx)
             .carried_thread(cx)
-            .filter(|_| shows_sidebar && self.shows_agents());
+            .filter(|_| shows_sidebar && self.shows_agents(cx));
         let places = carried
             .map(|carried| self.thread_places(carried.thread, window, cx))
             .unwrap_or_default();

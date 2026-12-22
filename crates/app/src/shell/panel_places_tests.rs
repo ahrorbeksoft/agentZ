@@ -239,7 +239,7 @@ fn focus_stays_in_another_group(cx: &mut TestAppContext) {
     let has_focus = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             shell
-                .panel_file(&file("/tmp/demo/pay.ts"))
+                .panel_file(&file("/tmp/demo/pay.ts"), cx)
                 .is_some_and(|viewer| viewer.focus_handle(cx).is_focused(window))
         })
     };

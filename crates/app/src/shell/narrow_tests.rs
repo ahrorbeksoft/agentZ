@@ -56,8 +56,8 @@ fn assert_title_bar_fits(cx: &mut VisualTestContext, width: Pixels) {
     assert!(cx.debug_bounds("mobile-two-row-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
     let tabs = cx
-        .debug_bounds("main-view-tabs")
-        .expect("the main view tabs");
+        .debug_bounds("layout-mode-switch")
+        .expect("the mode switch");
     assert!(
         tabs.right() <= width,
         "tabs right {} past width {width:?}",

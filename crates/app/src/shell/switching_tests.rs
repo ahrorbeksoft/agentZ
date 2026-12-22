@@ -44,7 +44,7 @@ fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContex
         shell.set_view(MainView::Workspaces, window, cx)
     });
     cx.simulate_keystrokes(secondary!("3"));
-    assert!(shell.read_with(cx, |shell, _| shell.view == MainView::Workspaces));
+    assert!(shell.read_with(cx, |shell, cx| shell.view(cx) == MainView::Workspaces));
     assert_eq!(active_thread(&shell, cx), Some(6));
 }
 

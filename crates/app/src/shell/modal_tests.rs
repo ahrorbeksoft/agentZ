@@ -496,7 +496,7 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
     cx.run_until_parked();
     shell.read_with(cx, |shell, cx| {
         assert!(shell.overlay.is_none());
-        assert!(shell.view == MainView::Workspaces);
+        assert!(shell.view(cx) == MainView::Workspaces);
         let pane = shell.spaces_view.read(cx).focused_pane(cx);
         assert_eq!(pane.map(|pane| pane.pane.0), Some(7));
     });
@@ -513,8 +513,8 @@ fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
     cx.simulate_input("login");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    shell.read_with(cx, |shell, _| {
-        assert!(shell.view == MainView::Agents);
+    shell.read_with(cx, |shell, cx| {
+        assert!(shell.view(cx) == MainView::Agents);
         assert_eq!(shell.active_thread.map(|thread| thread.thread.0), Some(5));
     });
 }

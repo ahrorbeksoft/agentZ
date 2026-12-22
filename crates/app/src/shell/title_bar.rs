@@ -1,11 +1,9 @@
-//! The title bar agentZ draws itself: the traffic lights' room, the Threads and Workspaces
-//! tabs, the project switcher, the Artifacts button, Update and each machine's connection.
+//! The title bar agentZ draws itself: the traffic lights' room, the project switcher, the
+//! Artifacts button, Update, each machine's connection, and the switch between the layout
+//! modes (`modes.rs`).
 
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
-use ui::{
-    ButtonLike, ContextMenu, PopoverMenu, ToggleButtonGroup, ToggleButtonGroupStyle,
-    ToggleButtonSimple, ToggleButtonWithIcon, Tooltip, prelude::*,
-};
+use ui::{ButtonLike, ContextMenu, PopoverMenu, Tooltip, prelude::*};
 
 use util::ResultExt as _;
 
@@ -28,9 +26,9 @@ pub(super) const TRAFFIC_LIGHTS_WIDTH: Pixels = px(80.);
 /// Under this width the title bar's words give way to icons, names in tooltips, as the
 /// composer's controls do (`design/thread-narrow`, topic 3 B).
 const COMPACT_TITLE_BAR_WIDTH: Pixels = px(800.);
-/// Under this width the Agents | Workspaces switch is two icons and the project switcher drops
-/// its name, so everything fits the 360 px minimum window with the window controls.
-const ICON_TABS_WIDTH: Pixels = px(480.);
+/// Under this width the project switcher drops its name, so everything fits the 360 px minimum
+/// window with the window controls.
+const ICON_SWITCHER_WIDTH: Pixels = px(480.);
 
 impl Shell {
     /// A card's Show in List: the Artifacts button's list, at the artifact. A chat's artifact,
@@ -50,7 +48,7 @@ impl Shell {
         if !is_listed {
             Machines::set_scope(Scope::All, cx);
         }
-        if self.view != MainView::Agents {
+        if self.view(cx) != MainView::Agents {
             self.set_view(MainView::Agents, window, cx);
         }
         self.artifact_to_select
@@ -121,7 +119,8 @@ impl Shell {
     pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let width = window.viewport_size().width;
         let compact = width < COMPACT_TITLE_BAR_WIDTH;
-        let icon_tabs = width < ICON_TABS_WIDTH;
+        let icon_switcher = width < ICON_SWITCHER_WIDTH;
+        let mode_switch = self.render_mode_switch(compact, cx).into_any_element();
         let colors = cx.theme().colors();
         let tabs_border = colors.border;
         let machines = self.machines.read(cx);
@@ -165,74 +164,9 @@ impl Shell {
             scope_label
         };
         let shell = cx.entity().downgrade();
-        // Zed's ToggleButtonGroup, filled, its selected side tinted with the accent
-        // (`design/theme-colors`, topic 3).
-        let view_tab = |label: &'static str, view: MainView| {
-            let shell = shell.clone();
-            ToggleButtonSimple::new(label, move |_, window, cx| {
-                shell
-                    .update(cx, |shell, cx| shell.set_view(view, window, cx))
-                    .ok();
-            })
-        };
-        let selected_index = match self.view {
-            MainView::Agents => 0,
-            MainView::Workspaces => 1,
-        };
-        let view_tabs = if icon_tabs {
-            let agents_shell = shell.clone();
-            let workspaces_shell = shell.clone();
-            ToggleButtonGroup::single_row(
-                "main-view",
-                [
-                    ToggleButtonWithIcon::icon_only(
-                        "Threads",
-                        IconName::Sparkle,
-                        move |_, window, cx| {
-                            agents_shell
-                                .update(cx, |shell, cx| {
-                                    shell.set_view(MainView::Agents, window, cx)
-                                })
-                                .ok();
-                        },
-                    )
-                    .tooltip(Tooltip::text("Threads")),
-                    ToggleButtonWithIcon::icon_only(
-                        "Workspaces",
-                        IconName::Terminal,
-                        move |_, window, cx| {
-                            workspaces_shell
-                                .update(cx, |shell, cx| {
-                                    shell.set_view(MainView::Workspaces, window, cx)
-                                })
-                                .ok();
-                        },
-                    )
-                    .tooltip(Tooltip::text("Workspaces")),
-                ],
-            )
-            .style(ToggleButtonGroupStyle::Filled)
-            .auto_width()
-            .label_size(LabelSize::Small)
-            .selected_index(selected_index)
-            .into_any_element()
-        } else {
-            ToggleButtonGroup::single_row(
-                "main-view",
-                [
-                    view_tab("Threads", MainView::Agents),
-                    view_tab("Workspaces", MainView::Workspaces),
-                ],
-            )
-            .style(ToggleButtonGroupStyle::Filled)
-            .auto_width()
-            .label_size(LabelSize::Small)
-            .selected_index(selected_index)
-            .into_any_element()
-        };
-        let shows_switcher = self.view == MainView::Agents;
+        let shows_switcher = self.view(cx) == MainView::Agents;
         // The other view's agents waiting on the user, counted beside its side of the switch.
-        let badge = match self.view {
+        let badge = match self.view(cx) {
             MainView::Agents => {
                 let (count, status) = self.spaces_view.read(cx).waiting(cx);
                 status.map(|status| (false, count, status))
@@ -247,10 +181,10 @@ impl Shell {
             Some((false, count, status)) => (None, Some(render_waiting_badge(count, status, cx))),
             None => (None, None),
         };
-        let view_tabs = h_flex()
+        let mode_switch = h_flex()
             .gap_1p5()
             .children(badge_before)
-            .child(view_tabs)
+            .child(mode_switch)
             .children(badge_after);
 
         let decorations = window_decorations::frame(window);
@@ -271,16 +205,16 @@ impl Shell {
         } else {
             colors.title_bar_inactive_background
         };
-        let sidebar_is_open = if self.view == MainView::Agents
-            && crate::responsive::sidebar_is_drawer(window)
-        {
-            self.tablet_drawer_open
-        } else if self.view == MainView::Workspaces && crate::responsive::is_narrow_desktop(window)
-        {
-            self.spaces_view.read(cx).is_sidebar_drawer_open()
-        } else {
-            !is_sidebar_hidden(cx)
-        };
+        let sidebar_is_open =
+            if self.view(cx) == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
+                self.tablet_drawer_open
+            } else if self.view(cx) == MainView::Workspaces
+                && crate::responsive::is_narrow_desktop(window)
+            {
+                self.spaces_view.read(cx).is_sidebar_drawer_open()
+            } else {
+                !is_sidebar_hidden(cx)
+            };
 
         let sidebar_toggle = div()
             .debug_selector(|| "toggle-sidebar".into())
@@ -335,7 +269,7 @@ impl Shell {
                                     .px_1()
                                     .gap_1p5()
                                     .child(scope_icon)
-                                    .when(!icon_tabs, |this| {
+                                    .when(!icon_switcher, |this| {
                                         this.child(
                                             div()
                                                 .max_w((width * 0.2).clamp(px(72.), px(240.)))
@@ -442,16 +376,16 @@ impl Shell {
             .child(div().flex_none().child(self.update_button.clone()))
             .children(self.render_connection_status(cx))
             .child(
-                // Keeps a press on the tabs from starting a window drag. Outlined in the
+                // Keeps a press on the switch from starting a window drag. Outlined in the
                 // title bar's own border color: Zed's outlined group fades it to near nothing.
                 div()
-                    .debug_selector(|| "main-view-tabs".into())
+                    .debug_selector(|| "layout-mode-switch".into())
                     .flex_none()
                     .rounded_md()
                     .border_1()
                     .border_color(tabs_border)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(view_tabs),
+                    .child(mode_switch),
             )
             .child(
                 div()

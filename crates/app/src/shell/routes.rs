@@ -4,7 +4,7 @@
 //! lets the phone's navigation — where the list and its open thread are different routes —
 //! be tested headlessly.
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::{MainView, Shell, UsageSheet};
 use crate::responsive::has_phone_chrome;
@@ -14,7 +14,7 @@ use crate::web_routes::Route;
 impl Shell {
     /// The route what's on screen now answers to. On the phone the Agents list is Home even
     /// while a thread stays open underneath it, because the list is what shows.
-    pub(super) fn current_route(&self, window: &Window) -> Route {
+    pub(super) fn current_route(&self, window: &Window, cx: &App) -> Route {
         if self.settings_page.is_some() {
             Route::Settings
         } else if let Some((sheet, _)) = &self.usage_sheet {
@@ -22,7 +22,7 @@ impl Shell {
                 UsageSheet::Usage(_) => Route::Usage,
                 UsageSheet::Stats(_) => Route::Stats,
             }
-        } else if self.view == MainView::Workspaces {
+        } else if self.view(cx) == MainView::Workspaces {
             Route::Workspaces
         } else if has_phone_chrome(window) && !self.mobile_showing_thread {
             Route::Home

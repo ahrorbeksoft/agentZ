@@ -17,8 +17,9 @@ impl Shell {
             return None;
         }
         let target = session.target_key()?;
-        let away =
-            self.active_thread != Some(target) || self.view != MainView::Agents || self.has_sheet();
+        let away = self.active_thread != Some(target)
+            || self.view(cx) != MainView::Agents
+            || self.has_sheet();
         if !away {
             return None;
         }

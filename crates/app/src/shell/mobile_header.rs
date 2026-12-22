@@ -111,7 +111,7 @@ impl Shell {
             .rounded_full()
             .cursor_pointer()
             .hover(|style| style.bg(colors.element_hover))
-            .on_click(cx.listener(|this, _, window, cx| match this.view {
+            .on_click(cx.listener(|this, _, window, cx| match this.view(cx) {
                 MainView::Agents => {
                     window.dispatch_action(Box::new(NewThread), cx);
                 }
@@ -127,7 +127,7 @@ impl Shell {
                     .color(Color::Default),
             );
 
-        let view = self.view;
+        let view = self.view(cx);
         let segment = |label: &'static str, segment_view: MainView, selector: &'static str| {
             let shell = shell.clone();
             let selected = view == segment_view;

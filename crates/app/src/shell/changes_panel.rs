@@ -87,7 +87,7 @@ impl Shell {
     }
 
     fn show_changes_of(&mut self, thread: ThreadKey, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_thread != Some(thread) || self.view != MainView::Agents {
+        if self.active_thread != Some(thread) || self.view(cx) != MainView::Agents {
             self.open_thread(thread, window, cx);
         }
         self.open_in_panel(PanelTab::Changes, window, cx);

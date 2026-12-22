@@ -306,7 +306,7 @@ fn a_tabs_composer_does_not_take_its_own_thread(cx: &mut TestAppContext) {
 /// meanwhile is held nowhere, and the sidebar comes back with no drag.
 #[gpui::test]
 fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContext) {
-    let (shell, cx) = open_five(cx);
+    let (_, cx) = open_five(cx);
     let hide_sidebar = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
@@ -319,9 +319,12 @@ fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContex
         cx.run_until_parked();
     };
     let set_view = |view: MainView, cx: &mut VisualTestContext| {
-        shell.update(cx, |shell, cx| {
-            shell.view = view;
-            cx.notify();
+        cx.update(|_, cx| {
+            let mode = match view {
+                MainView::Agents => crate::layout_mode::LayoutMode::Side,
+                MainView::Workspaces => crate::layout_mode::LayoutMode::Workspace,
+            };
+            crate::panel_layouts::PanelLayouts::set_mode(mode, cx)
         });
         cx.run_until_parked();
     };

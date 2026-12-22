@@ -66,8 +66,8 @@ fn a_long_left_edge_swipe_goes_back_home(cx: &mut TestAppContext) {
 
     assert!(cx.debug_bounds("mobile-home").is_some());
     assert!(cx.debug_bounds("mobile-thread-header").is_none());
-    shell.update_in(cx, |shell, window, _| {
-        assert_eq!(shell.current_route(window), Route::Home);
+    shell.update_in(cx, |shell, window, cx| {
+        assert_eq!(shell.current_route(window, cx), Route::Home);
     });
 }
 

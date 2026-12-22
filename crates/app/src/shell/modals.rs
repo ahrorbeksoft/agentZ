@@ -230,7 +230,7 @@ impl Shell {
         }
         let workspaces = self.spaces_view.read(cx).places(cx);
         let threads = thread_places(cx);
-        let places = match self.view {
+        let places = match self.view(cx) {
             MainView::Workspaces => workspaces.into_iter().chain(threads).collect(),
             MainView::Agents => threads.into_iter().chain(workspaces).collect(),
         };

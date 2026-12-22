@@ -37,6 +37,7 @@ mod form_fields;
 mod go_to_picker;
 mod image_assets;
 mod image_markup;
+mod layout_mode;
 #[cfg(not(target_family = "wasm"))]
 mod loopback_callback;
 mod machine_files;
@@ -131,9 +132,7 @@ mod worktree_modal;
 use std::sync::Arc;
 
 use assets::Assets;
-use gpui::{
-    App, Bounds, Focusable as _, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size,
-};
+use gpui::{App, Bounds, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size};
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
@@ -284,6 +283,7 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
+    layout_mode::bind_keys(cx);
     #[cfg(windows)]
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
@@ -337,6 +337,10 @@ fn init_actions(cx: &mut App) {
             MenuItem::action("Sidebar", ToggleSidebar),
             MenuItem::action("Changes", ToggleDiff),
             MenuItem::action("Terminal", ToggleTerminalDrawer),
+            MenuItem::separator(),
+            MenuItem::action("Full Screen", layout_mode::FullScreen),
+            MenuItem::action("Side", layout_mode::Side),
+            MenuItem::action("Workspace", layout_mode::Workspace),
             MenuItem::separator(),
             MenuItem::action("Reset Layout", ResetLayout),
         ]),
@@ -450,7 +454,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let window = cx.open_window(main_window::main_window_options(bounds), |window, cx| {
                 let shell = cx.new(|cx| Shell::new(window, cx));
-                window.focus(&shell.focus_handle(cx), cx);
+                shell.update(cx, |shell, cx| shell.focus_main(window, cx));
                 // A pairing link opens Add Machine with its address and secret filled in
                 // (decision 9 A).
                 #[cfg(target_family = "wasm")]

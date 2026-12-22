@@ -70,6 +70,7 @@ mod modal_tests;
 mod modals;
 #[cfg(test)]
 mod model_menu_tests;
+mod modes;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
@@ -100,17 +101,11 @@ mod title_bar;
 mod updates;
 
 use attention::thread_from_notification_tag;
+use modes::MainView;
 use sheets::UsageSheet;
 use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
-
-/// The title bar's tabs: one thread full screen, or herdr's workspaces of panes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MainView {
-    Agents,
-    Workspaces,
-}
 
 /// The project a draft opens in when the Threads view has no thread to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,7 +204,8 @@ struct Overlay {
 pub struct Shell {
     focus_handle: FocusHandle,
     machines: Entity<Machines>,
-    view: MainView,
+    /// Whether the window last drew as a phone, which has one layout (`modes.rs`).
+    is_phone: bool,
     sidebar: Entity<Sidebar>,
     spaces_view: Entity<SpacesView>,
     update_button: Entity<crate::updates::UpdateButton>,
@@ -430,7 +426,7 @@ impl Shell {
                         if crate::responsive::has_phone_chrome(window) {
                             return;
                         }
-                        match next.filter(|_| this.shows_agents()) {
+                        match next.filter(|_| this.shows_agents(cx)) {
                             Some(next) => this.open_thread(next, window, cx),
                             None => {
                                 this.pending_draft =
@@ -560,10 +556,19 @@ impl Shell {
         // Machines give it to each server as it connects, and the observers above as it
         // changes.
         artifact_pages::push_page_theme(&machines, cx);
+        // The app opens in the mode it was left in; a phone at its list of threads.
+        let is_phone = crate::responsive::has_phone_chrome(window);
+        if !PanelLayouts::mode(cx).shows_threads() {
+            if is_phone {
+                PanelLayouts::set_mode(PanelLayouts::threads_mode(cx), cx);
+            } else {
+                spaces_view.update(cx, |view, cx| view.set_visible(true, window, cx));
+            }
+        }
         Self {
             focus_handle: cx.focus_handle(),
             machines,
-            view: MainView::Agents,
+            is_phone,
             sidebar,
             spaces_view,
             update_button,
@@ -622,8 +627,8 @@ impl Shell {
     }
 
     /// Whether the Threads view's thread area is on screen, rather than Workspaces or a sheet.
-    fn shows_agents(&self) -> bool {
-        self.view == MainView::Agents && !self.has_sheet()
+    fn shows_agents(&self, cx: &App) -> bool {
+        self.view(cx) == MainView::Agents && !self.has_sheet()
     }
 
     /// The Threads view with no thread open. Before the first project, Zed's Welcome page.
@@ -732,11 +737,12 @@ impl Render for Shell {
             self.sync_route(window, cx);
             self.sync_badge(cx);
         }
+        self.sync_phone(window, cx);
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;
         let sheet = self.shown_sheet();
-        let shows_workspaces = self.view == MainView::Workspaces;
+        let shows_workspaces = self.view(cx) == MainView::Workspaces;
         let sidebar_is_drawer = crate::responsive::sidebar_is_drawer(window);
         if !sidebar_is_drawer && self.tablet_drawer_open {
             self.tablet_drawer_open = false;
@@ -791,9 +797,16 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(|_: &crate::ResetLayout, _, cx| PanelLayouts::reset_sizes(cx))
+            // A phone has one layout.
+            .when(!is_phone_shell, |shell| {
+                shell
+                    .on_action(cx.listener(Self::show_full_screen))
+                    .on_action(cx.listener(Self::show_side))
+                    .on_action(cx.listener(Self::show_workspace))
+            })
             // The Threads view's title bar and thread, which Workspaces doesn't show, so the
             // command palette leaves them out there.
-            .when(self.view == MainView::Agents, |shell| {
+            .when(self.view(cx) == MainView::Agents, |shell| {
                 shell
                     .on_action(cx.listener(Self::toggle_project_switcher))
                     .on_action(cx.listener(Self::toggle_diff))
@@ -807,7 +820,7 @@ impl Render for Shell {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             // While the sidebar's undo notice shows, where it can be seen.
             .when(
-                self.view == MainView::Agents
+                self.view(cx) == MainView::Agents
                     && self.settings_page.is_none()
                     && !is_sidebar_hidden(cx)
                     && self.sidebar.read(cx).has_undo_notice(),
@@ -829,7 +842,7 @@ impl Render for Shell {
             // A revert's Undo Revert lasts until the thread's next turn; its toast's Cmd-Z
             // reaches into text fields until another key is pressed, as the sidebar undo's does.
             .when(
-                self.view == MainView::Agents && undo_revert_available,
+                self.view(cx) == MainView::Agents && undo_revert_available,
                 |shell| {
                     shell.on_action(cx.listener(|this, _: &UndoRevert, window, cx| {
                         let undone = this.diff_panel.as_ref().is_some_and(|panel| {
@@ -842,7 +855,7 @@ impl Render for Shell {
                 },
             )
             .when(
-                self.view == MainView::Agents && undo_revert_notice,
+                self.view(cx) == MainView::Agents && undo_revert_notice,
                 |shell| {
                     shell.capture_action(cx.listener(|this, _: &text_input::Undo, window, cx| {
                         let claims = this

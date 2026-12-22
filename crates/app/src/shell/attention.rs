@@ -108,7 +108,7 @@ impl Shell {
     ) {
         let is_visible = window.is_window_active()
             && !self.has_sheet()
-            && self.view == MainView::Workspaces
+            && self.view(cx) == MainView::Workspaces
             && self.spaces_view.read(cx).shows_pane(key, cx);
         sound::play_for_status(status, is_visible, window.is_window_active(), cx);
         if !should_notify(status, window, cx) {

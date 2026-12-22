@@ -260,7 +260,7 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     shell.read_with(cx, |shell, cx| {
-        assert!(shell.view == MainView::Workspaces);
+        assert!(shell.view(cx) == MainView::Workspaces);
         assert_eq!(
             shell.spaces_view.read(cx).focused_pane(cx),
             Some(PaneKey {

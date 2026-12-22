@@ -94,7 +94,7 @@ impl SetWidths {
 impl Shell {
     /// Whether the sidebar sits beside the thread, rather than hidden or a drawer over it.
     pub(super) fn shows_inline_sidebar(&self, window: &Window, cx: &App) -> bool {
-        self.view == MainView::Agents
+        self.view(cx) == MainView::Agents
             && !is_sidebar_hidden(cx)
             && !crate::responsive::sidebar_is_drawer(window)
     }

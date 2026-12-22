@@ -1,4 +1,4 @@
-//! What the main area shows: opening and starting threads, the Threads and Workspaces tabs,
+//! What the main area shows: opening and starting threads (`modes.rs` has the layout modes),
 //! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
 //! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab and ⌃Tab), the keys shown while ⌘ is held, and
 //! Escape clearing the selected cards.
@@ -13,6 +13,7 @@ use crate::agent_view::{AgentView, AgentViewEvent};
 use crate::app_settings::AppSettingsStore;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
+use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
 use crate::tabbed_panel::PanelTab;
@@ -99,7 +100,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != MainView::Agents || self.has_sheet() {
+        if self.view(cx) != MainView::Agents || self.has_sheet() {
             return;
         }
         let view = self
@@ -124,7 +125,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != MainView::Agents || self.has_sheet() {
+        if self.view(cx) != MainView::Agents || self.has_sheet() {
             return;
         }
         let view = self
@@ -142,12 +143,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
+        if self.view(cx) == MainView::Agents && crate::responsive::sidebar_is_drawer(window) {
             self.tablet_drawer_open = !self.tablet_drawer_open;
             cx.notify();
             return;
         }
-        if self.view == MainView::Workspaces && crate::responsive::is_narrow_desktop(window) {
+        if self.view(cx) == MainView::Workspaces && crate::responsive::is_narrow_desktop(window) {
             self.spaces_view
                 .update(cx, |view, cx| view.toggle_sidebar_drawer(cx));
             return;
@@ -280,11 +281,7 @@ impl Shell {
         self.sheet_previous_focus = None;
         self.mobile_showing_thread = true;
         self.tablet_drawer_open = false;
-        if self.view != MainView::Agents {
-            self.view = MainView::Agents;
-            self.spaces_view
-                .update(cx, |view, cx| view.set_visible(false, window, cx));
-        }
+        self.change_mode(PanelLayouts::threads_mode(cx), window, cx);
         if !self.open_threads.contains_key(&thread_id) {
             let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
                 return;
@@ -340,7 +337,7 @@ impl Shell {
         if !window.is_window_active() || self.has_sheet() {
             return false;
         }
-        match self.view {
+        match self.view(cx) {
             MainView::Agents => self.active_thread == Some(thread_id),
             MainView::Workspaces => self.spaces_view.read(cx).shows_thread(thread_id, cx),
         }
@@ -350,7 +347,7 @@ impl Shell {
         let Some(thread_id) = self.active_thread else {
             return;
         };
-        if self.view == MainView::Agents && self.is_thread_visible(thread_id, window, cx) {
+        if self.view(cx) == MainView::Agents && self.is_thread_visible(thread_id, window, cx) {
             if let Some(store) = self.machines.read(cx).projects(thread_id.machine, cx) {
                 store.update(cx, |store, cx| store.mark_viewed(thread_id.thread, cx));
             }
@@ -517,7 +514,7 @@ impl Shell {
     }
 
     /// Focus goes back to what the main area shows.
-    pub(super) fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((page, _)) = &self.settings_page {
             window.focus(&page.focus_handle(cx), cx);
             return;
@@ -526,7 +523,7 @@ impl Shell {
             window.focus(&focus, cx);
             return;
         }
-        match self.view {
+        match self.view(cx) {
             MainView::Agents => match self
                 .active_thread
                 .and_then(|thread_id| self.open_threads.get(&thread_id))
@@ -538,22 +535,6 @@ impl Shell {
                 .spaces_view
                 .update(cx, |view, cx| view.focus_active(window, cx)),
         }
-    }
-
-    pub(super) fn set_view(&mut self, view: MainView, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings_page = None;
-        self.usage_sheet = None;
-        self.sheet_previous_focus = None;
-        if self.view != view {
-            self.view = view;
-            self.spaces_view.update(cx, |spaces_view, cx| {
-                spaces_view.set_visible(view == MainView::Workspaces, window, cx)
-            });
-        }
-        self.focus_main(window, cx);
-        self.mark_active_thread_viewed(window, cx);
-        self.sync_panel(cx);
-        self.open_pending_draft(window, cx);
     }
 
     /// ⌘1–⌘9: the card at that place in the sidebar.
@@ -611,7 +592,7 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|context| context.contains(terminal_view::KEY_CONTEXT));
-        let can_show = self.view == MainView::Agents && !self.has_sheet() && !in_terminal;
+        let can_show = self.view(cx) == MainView::Agents && !self.has_sheet() && !in_terminal;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.modifiers_changed(event.modifiers, can_show, cx)
         });

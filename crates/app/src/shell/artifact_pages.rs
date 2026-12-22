@@ -34,7 +34,7 @@ impl Shell {
             ArtifactAutoOpen::FirstPublish => artifact.latest() == 1,
             ArtifactAutoOpen::WhenInThread => {
                 window.is_window_active()
-                    && self.view == MainView::Agents
+                    && self.view(cx) == MainView::Agents
                     && self.active_thread.is_some_and(|key| {
                         key.machine == machine && artifact.thread_id == Some(key.thread)
                     })

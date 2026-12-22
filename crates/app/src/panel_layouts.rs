@@ -2,7 +2,8 @@
 //! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9): the sidebar's one width, and the
 //! thread panel's and the tabbed panel's widths either per thread (the default) or one each for
 //! every thread, as Settings › Appearance › Panel widths says. Both kinds are kept, so switching
-//! loses neither. A thread's tabs, and whether its panel is open, are always its own.
+//! loses neither. A thread's tabs, and whether its panel is open, are always its own. The
+//! layout mode (`layout_mode`) is kept here too, one for the app.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
+use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
 use crate::tabbed_panel::PanelTabs;
 
@@ -88,6 +90,11 @@ impl ThreadLayout {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
+    mode: LayoutMode,
+    /// The last of the modes that show threads, which what goes to a thread goes back to.
+    #[serde(default)]
+    threads_mode: LayoutMode,
+    #[serde(default)]
     sidebar: Option<f32>,
     /// The widths every thread shows with Panel widths' "The same for every thread".
     #[serde(default)]
@@ -160,6 +167,34 @@ impl PanelLayouts {
 
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalPanelLayouts>().0.clone()
+    }
+
+    /// How the main area is laid out.
+    pub fn mode(cx: &App) -> LayoutMode {
+        Self::global(cx).read(cx).saved.mode
+    }
+
+    /// The mode threads show in: the one now, or the last before Workspace.
+    pub fn threads_mode(cx: &App) -> LayoutMode {
+        let saved = &Self::global(cx).read(cx).saved;
+        if saved.mode.shows_threads() {
+            saved.mode
+        } else {
+            saved.threads_mode
+        }
+    }
+
+    pub fn set_mode(mode: LayoutMode, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            if layouts.saved.mode == mode {
+                return;
+            }
+            layouts.saved.mode = mode;
+            if mode.shows_threads() {
+                layouts.saved.threads_mode = mode;
+            }
+            layouts.changed(cx);
+        });
     }
 
     /// The sidebar's width as set.

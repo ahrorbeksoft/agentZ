@@ -235,7 +235,7 @@ impl Shell {
                 .terminal_drawer(cx)
                 .map(|drawer| drawer.into_any_element()),
             Some(tab @ PanelTab::File { .. }) => self
-                .panel_file(tab)
+                .panel_file(tab, cx)
                 .map(|viewer| viewer.clone().into_any_element()),
             Some(tab) => tab
                 .thread_key()
@@ -682,7 +682,7 @@ impl Shell {
         let this = cx.entity().downgrade();
         let can_subchat = self.can_start_subchat_in_panel(cx);
         let has_changes = self
-            .panel_thread()
+            .panel_thread(cx)
             .is_some_and(|key| self.has_changes(key, cx));
         div()
             .debug_selector(move || format!("panel-new-tab-{id}"))

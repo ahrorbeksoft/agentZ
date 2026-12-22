@@ -20,6 +20,7 @@ use crate::agent_view::{
     ToggleRegex, ToggleWholeWord,
 };
 use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::layout_mode;
 use crate::spaces_view::{
     self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
     ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
@@ -233,6 +234,9 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("New Thread…", &NewThread),
             entry("Open Folder…", &OpenFolder),
             entry("Toggle Sidebar", &ToggleSidebar),
+            entry("Full Screen", &layout_mode::FullScreen),
+            entry("Side", &layout_mode::Side),
+            entry("Workspace", &layout_mode::Workspace),
             entry("Reset Layout", &crate::ResetLayout),
         ];
         // The project switcher and the open thread's panels, which the Workspaces view

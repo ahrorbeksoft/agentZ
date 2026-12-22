@@ -235,7 +235,8 @@ impl Shell {
         let Some(landing) = self.pending_draft else {
             return;
         };
-        if !self.shows_agents() || self.active_thread.is_some() || self._starting_draft.is_some() {
+        if !self.shows_agents(cx) || self.active_thread.is_some() || self._starting_draft.is_some()
+        {
             return;
         }
         // On the phone the Agents list is itself the landing: no blank draft opens over it
@@ -288,7 +289,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_thread != Some(thread) || !self.shows_agents() {
+        if self.active_thread != Some(thread) || !self.shows_agents(cx) {
             return;
         }
         // On the phone the archived thread closes and the list shows; a draft pushed over it
