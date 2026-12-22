@@ -241,6 +241,31 @@ fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A load fails while the machine is away, so Changes loads again once it's back.
+#[gpui::test]
+fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {
+    let client = test_client(cx);
+    let (_panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    let loads = |cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            let sent = client.sent_for_test();
+            sent.iter()
+                .filter(|request| matches!(request, Request::ThreadDiff { .. }))
+                .count()
+        })
+    };
+    let before = loads(cx);
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(crate::server_client::MachineStatus::Connecting, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(loads(cx), before);
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(loads(cx), before + 1);
+}
+
 /// Before the first answer, the panel is already shaped as files: four pulsing header
 /// placeholders rather than a centred Loading label.
 #[gpui::test]
