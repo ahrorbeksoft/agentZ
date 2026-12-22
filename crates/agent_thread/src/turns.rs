@@ -78,6 +78,7 @@ impl AgentThread {
         self.view.state.verification_url = None;
         // The new reply isn't more of what the failed turn said.
         self.new_message_due = true;
+        self.retrying = true;
         if agent_stopped {
             self.queued_prompts.push(message.parts);
             self.start_waiting_turn();
@@ -595,6 +596,11 @@ impl AgentThread {
                 ended_at: Some(SystemTime::now()),
                 failure,
             });
+            if std::mem::take(&mut self.retrying)
+                && !matches!(outcome, TurnOutcome::Failed | TurnOutcome::Stopped)
+            {
+                self.forget_retried_failures();
+            }
             self.conversation_revision += 1;
         }
         self.view.state.turn_model_changes.clear();

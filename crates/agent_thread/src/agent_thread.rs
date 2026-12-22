@@ -483,6 +483,8 @@ pub struct AgentThread {
     turn_outcome: TurnOutcome,
     /// What it failed with, when it did.
     turn_failure: Option<FailedTurn>,
+    /// The turn running, or about to, is the user's Retry of the last message.
+    retrying: bool,
     /// What the last turn's quota-exceeded error said ([`Self::quota_exceeded`]).
     quota_exceeded: Option<QuotaExceeded>,
     /// Announced rewind cursors and ACP message ids for the live session.
@@ -904,6 +906,7 @@ impl AgentThread {
             agent_version: None,
             turn_outcome: TurnOutcome::Completed,
             turn_failure: None,
+            retrying: false,
             quota_exceeded: None,
             cursors: SessionCursors::default(),
             pending_rewind: None,

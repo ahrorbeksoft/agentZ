@@ -783,7 +783,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Layout modes** (`layout_mode.rs`, `shell/modes.rs`; `design/small-and-wide`, topic 12 A):
   Full Screen | Side | Workspace in the title bar, each with its icon and name (Zed's filled
   `ToggleButtonGroup`, the selected side tinted with the accent, `design/theme-colors` topic 3),
-  ⌥1, ⌥2 and ⌥3 outside terminals, View's menu and the command palette. The mode says where
+  ⌘⌥1, ⌘⌥2 and ⌘⌥3 (Ctrl+Alt on Linux; ⌥ with a digit alone types a character on many
+  keyboards), View's menu and the command palette. The mode says where
   things open: in the thread's place in **Full Screen**, beside it in the tabbed panel in
   **Side**, where a new install starts (both under Panels); **Workspace** shows the Workspaces
   view. It's one enum, `LayoutMode`, kept on this device with the panels' widths
@@ -1182,7 +1183,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   with none: Pin (n), or Unpin (n) once all are pinned, then Snooze (n) ▸ when every one can be
   snoozed (the presets, and Custom… for all of them), Archive (n), Mark Unread (n) and Delete
   (n)…, which asks once. Pinning keeps their order; archiving and snoozing join the undo
-  notice's run. Escape clears the selection wherever the keys are, before anything else takes
+  notice's run. Escape cancels a drag, whatever is held (`Shell::take_escape_first`), and else
+  clears the selection wherever the keys are, before anything else takes
   it (`Shell::clear_card_selection_on_escape`, a keystroke interceptor; a menu open over it
   closes first), as do a plain click, opening a thread and finishing an entry. A card that
   leaves the list leaves the selection.
@@ -3300,7 +3302,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and nothing under the user's message, but for a message with no reply at all: that one is
   "Not sent · Retry", and the box under it only says why. A long or JSON error is cut there as
   in the callout (Errors). A Retry's reply goes on below the box, which stays without its
-  button and folds away with what it ended once that turn is over. What another notice says has
+  button while it runs and goes for good once it works (the user's word of December 22, 2026;
+  `AgentThread::forget_retried_failures` clears the message's tries on the server); one that
+  fails too has its own box, and a new message in place of a Retry leaves the box. What another notice says has
   no box: a usage limit while its notice stands (the box waits up to 5 seconds for the read of
   the account that brings it, and shows once the notice is closed or the limit has reset), and
   a login or an agent that didn't start before any reply. After a restart of the server the
@@ -4775,7 +4779,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   Lineage row and line in its parent say it; Go To shows no states.
 - "Displayed" is Zed's `agent_status_visible`: window active, settings closed, thread open.
 - **Sounds** (`sound.rs`, played with `NSSound`): t3code's completion sound as a thread finishes,
-  t3code's input sound as it waits for a permission or an answer. Settings › Notifications
+  t3code's input sound as it waits for a permission or an answer, or its turn failed. Settings › Notifications
   sets each (`PlaySound`) to Never, When in another thread (Zed's When hidden: not displayed,
   so Settings open or another app in front counts too), When in another app (only while
   agentZ's window isn't active) or Always; finishing defaults to When in another thread, input
@@ -4787,8 +4791,9 @@ Designed in `design/sounds/` and `design/notifications/`.
   System notifications (`notify_only_when_needed`, off by default; t3code 13df8580d's
   switch, which quiets its sounds too; `design/upstream-features`, topic 1 A), keeps finished
   turns quiet: no finished sound, no soft tap for background work and no Finished
-  notification, while approvals and questions still sound and notify (`sound::play_for_status`,
-  `attention::should_notify`, threads and Workspaces panes alike). While it's on, the Sound
+  notification, while approvals, questions and failed turns still sound and notify
+  (`ThreadStatus::needs_user`, `sound::play_for_status`, `attention::should_notify`, threads
+  and Workspaces panes alike). While it's on, the Sound
   when finished row dims and its dropdown is off. Subthreads make no sound and no
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.

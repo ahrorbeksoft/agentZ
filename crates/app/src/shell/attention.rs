@@ -182,13 +182,9 @@ pub(super) fn render_waiting_badge(count: usize, status: ThreadStatus, cx: &App)
 /// while Only when a thread needs you is on.
 fn should_notify(status: ThreadStatus, window: &Window, cx: &App) -> bool {
     let settings = AppSettingsStore::global(cx).read(cx).settings();
-    let needs_user = matches!(
-        status,
-        ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-    );
     !window.is_window_active()
         && settings.notify_when_unfocused
-        && (needs_user || !settings.notify_only_when_needed)
+        && (status.needs_user() || !settings.notify_only_when_needed)
 }
 
 pub(super) fn notification_tag(thread: ThreadKey) -> SharedString {

@@ -1,6 +1,7 @@
 //! The sounds an agent makes as it finishes its turn or starts waiting for the user
 //! (`design/sounds-2`): t3code's `notification-completion.mp3` (`agent_finished.wav`, at
-//! −8 dB), and t3code's `notification-input.mp3` for input. A turn that ends with the agent
+//! −8 dB), and t3code's `notification-input.mp3` for input, and for a failed turn, which waits
+//! for the user too. A turn that ends with the agent
 //! still waiting on its background work gets a soft wooden tap (`agent_waiting.wav`, made by
 //! `design/sounds-2/synth.py`), so the finish sound means it's done. Played with AppKit's
 //! `NSSound` on macOS, the desktop's own player on Linux, where Zed brings in rodio, Windows'
@@ -27,11 +28,11 @@ pub enum Sound {
 impl Sound {
     pub fn for_status(status: ThreadStatus) -> Self {
         match status {
-            ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => Self::NeedsInput,
+            ThreadStatus::PendingApproval
+            | ThreadStatus::AwaitingInput
+            | ThreadStatus::Failed(_) => Self::NeedsInput,
             ThreadStatus::Waiting => Self::Waiting,
-            ThreadStatus::Working | ThreadStatus::Completed | ThreadStatus::Failed(_) => {
-                Self::Finished
-            }
+            ThreadStatus::Working | ThreadStatus::Completed => Self::Finished,
         }
     }
 
@@ -59,23 +60,13 @@ pub fn play_for_status(
 ) {
     let sound = Sound::for_status(status);
     let settings = AppSettingsStore::global(cx).read(cx).settings();
-    let when = match status {
-        ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => {
-            settings.play_sound_when_input_needed
-        }
+    let when = if status.needs_user() {
+        settings.play_sound_when_input_needed
+    } else if settings.notify_only_when_needed {
         // Only when a thread needs you: a finished turn, and its soft tap, stay quiet.
-        ThreadStatus::Waiting
-        | ThreadStatus::Working
-        | ThreadStatus::Completed
-        | ThreadStatus::Failed(_)
-            if settings.notify_only_when_needed =>
-        {
-            return;
-        }
-        ThreadStatus::Waiting
-        | ThreadStatus::Working
-        | ThreadStatus::Completed
-        | ThreadStatus::Failed(_) => settings.play_sound_when_finished,
+        return;
+    } else {
+        settings.play_sound_when_finished
     };
     if when.should_play(is_visible, is_window_active) {
         play(sound, cx);

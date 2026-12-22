@@ -337,7 +337,7 @@ pub struct AppSettings {
     pub sound_volume: f32,
     /// System notifications show only while another app is in front, as t3code's do.
     pub notify_when_unfocused: bool,
-    /// Only a thread that needs the user (an approval, a question) raises a system notification
+    /// Only a thread that needs the user (an approval, a question, a failed turn) raises a system notification
     /// or plays a sound; finished turns stay quiet, as t3code's "Only when a thread needs you"
     /// (`design/upstream-features`, topic 1 A).
     pub notify_only_when_needed: bool,

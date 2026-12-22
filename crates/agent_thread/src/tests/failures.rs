@@ -8,10 +8,18 @@ fn last_failure(thread: &AgentThread) -> Option<&FailedTurn> {
     thread.state.finished_turns.last()?.failure.as_ref()
 }
 
-/// The turn's record keeps what it failed with, the transcript included, and the next turn's
-/// leaves it there.
+fn failures(thread: &AgentThread) -> Vec<bool> {
+    let transcript = Transcript::from(thread.transcript().expect("the conversation"));
+    transcript
+        .finished_turns
+        .iter()
+        .map(|turn| turn.failure.is_some())
+        .collect()
+}
+
+/// The turn's record keeps what it failed with, the transcript included, until a Retry works.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_turn_keeps_what_went_wrong() {
+async fn a_failed_turn_keeps_what_went_wrong_until_a_retry_works() {
     let Some(command) = mock_agent(&[]) else {
         return;
     };
@@ -27,19 +35,35 @@ async fn a_failed_turn_keeps_what_went_wrong() {
     let failure = last_failure(&thread.thread).expect("the turn's failure");
     assert_eq!(failure.kind, TurnFailure::ConnectionLost);
     assert_eq!(failure.message, "API Error: Connection error.");
+    assert_eq!(failures(&thread.thread), [true]);
 
     thread.update(AgentThread::retry_message);
     thread
         .wait_until(|thread| !thread.is_working() && thread.state.finished_turns.len() == 2)
         .await;
     assert_eq!(thread.thread.failure(), None);
-    let transcript = Transcript::from(thread.thread.transcript().expect("the conversation"));
-    let failures: Vec<bool> = transcript
-        .finished_turns
-        .iter()
-        .map(|turn| turn.failure.is_some())
-        .collect();
-    assert_eq!(failures, [true, false]);
+    assert_eq!(failures(&thread.thread), [false, false]);
+}
+
+/// Another message in place of a Retry leaves what went wrong with the reply it cut short.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_not_retried_stays() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("network-error".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.failure().is_some())
+        .await;
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && thread.state.finished_turns.len() == 2)
+        .await;
+    assert_eq!(failures(&thread.thread), [true, false]);
 }
 
 /// A turn the user stopped didn't fail.
@@ -102,4 +126,6 @@ async fn retry_starts_an_agent_that_stopped() {
         .await;
     assert_eq!(thread.thread.failure(), None);
     assert_eq!(user_messages(&thread.thread), ["crash"]);
+    assert_eq!(last_failure(&thread.thread), None);
+    assert!(!failures(&thread.thread).contains(&true));
 }

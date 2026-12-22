@@ -13,6 +13,11 @@ picks), and what's built.
   panes turned on (a setting, off at first) there is no bar at the top, and each pane has boxed
   tabs, never grouped by thread.
 - **43, many at once:** nothing.
+- **12, the keys:** ⌘⌥1, ⌘⌥2 and ⌘⌥3 (Ctrl+Alt on Linux), not ⌥1 to ⌥3, which type characters.
+- **36, notifying:** a failed turn notifies and sounds as a thread that needs the user, also with
+  Only when a thread needs you.
+- **37, after a Retry:** the red box goes once the Retry works.
+- **27 to 31, dragging:** Escape cancels it, whatever is held.
 
 ## Built
 

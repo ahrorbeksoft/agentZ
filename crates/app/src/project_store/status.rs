@@ -13,6 +13,15 @@ impl ThreadStatus {
             Self::Completed => "Completed",
         }
     }
+
+    /// Whether the thread stands still until the user does something: an approval, an answer,
+    /// or the Retry of a failed turn.
+    pub(crate) fn needs_user(self) -> bool {
+        match self {
+            Self::PendingApproval | Self::AwaitingInput | Self::Failed(_) => true,
+            Self::Working | Self::Waiting | Self::Completed => false,
+        }
+    }
 }
 
 #[cfg(test)]

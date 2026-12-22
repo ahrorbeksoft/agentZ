@@ -2,7 +2,7 @@
 //! record for the conversation and named in the thread's state (`design/small-and-wide`,
 //! topics 36 D and 37 A).
 
-use agentz_protocol::thread::{FailedMessage, FailedTurn, TurnOutcome};
+use agentz_protocol::thread::{Entry, FailedMessage, FailedTurn, TurnOutcome};
 use projects::TurnFailure;
 
 use crate::{AgentThread, QUOTA_EXCEEDED, error_message};
@@ -26,6 +26,21 @@ impl AgentThread {
             turn.outcome = TurnOutcome::Failed;
             turn.failure = Some(failure);
             self.conversation_revision += 1;
+        }
+    }
+
+    /// A Retry worked: what its message's earlier tries failed with is over, and their boxes
+    /// go from the conversation (the user's word of December 22, 2026).
+    pub(crate) fn forget_retried_failures(&mut self) {
+        let message = (0..self.view.entries.len()).rev().find(|index| {
+            matches!(self.view.entries[*index], Entry::UserMessage(_))
+                && !self.view.is_steered_message(*index)
+        });
+        for turn in self.view.state.finished_turns.iter_mut().rev() {
+            if message.is_some_and(|message| turn.entries_end <= message) {
+                break;
+            }
+            turn.failure = None;
         }
     }
 

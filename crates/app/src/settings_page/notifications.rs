@@ -154,8 +154,8 @@ impl SettingsPage {
         wrap_row(row, |row| div().opacity(0.5).child(row).into_any_element())
     }
 
-    /// t3code's "Only when a thread needs you": approvals and questions still notify and
-    /// sound, and finished turns don't.
+    /// t3code's "Only when a thread needs you": approvals, questions and failed turns still
+    /// notify and sound, and finished turns don't.
     fn render_only_when_needed_row(
         &self,
         only_when_needed: bool,
@@ -164,7 +164,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Only when a thread needs you",
-            "Approvals and questions. Finished turns stay quiet.",
+            "Approvals, questions and failed turns. Finished turns stay quiet.",
             div()
                 .debug_selector(|| "notify-only-when-needed".to_string())
                 .child(
