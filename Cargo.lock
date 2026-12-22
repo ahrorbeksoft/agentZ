@@ -4633,6 +4633,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "collections",
+ "futures",
  "gpui",
  "html5ever 0.39.0",
  "linkify",

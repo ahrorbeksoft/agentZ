@@ -2171,7 +2171,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per
   entry, and the view redoes only the changed entries' markdown and row heights. Markdown is
-  created with its parsing deferred until laid out or searched, streaming chunks collect for
+  created with its parsing deferred until laid out or searched, and what's laid out with
+  nothing parsed yet is parsed right there, up to 64 KB
+  (`Markdown::ensure_parsed_for_layout`), so a message has its text and height in its first
+  frame; later changes parse in the background. Streaming chunks collect for
   80 ms before one append copies and reparses the growing text, and markdown entities and their
   observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
