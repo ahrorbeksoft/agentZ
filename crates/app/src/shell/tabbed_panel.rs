@@ -199,7 +199,7 @@ impl Shell {
         let open = panel
             .as_ref()
             .filter(|(key, tabs)| tabs.is_open && self.open_threads.contains_key(key));
-        // The Changes panel is kept while its tab is open, so switching tabs doesn't reload it.
+        // The Changes panel shows while its tab is open, so switching tabs doesn't reload it.
         let changes = open
             .filter(|(_, tabs)| tabs.find(&PanelTab::Changes).is_some())
             .map(|(key, _)| *key);
@@ -213,7 +213,7 @@ impl Shell {
             .unwrap_or_default();
         let before = self.panel_views.len();
         self.panel_views.retain(|key, _| wanted.contains(key));
-        let dropped_files = self.sync_panel_files(open);
+        let dropped_files = self.sync_panel_files(cx);
         if self.panel_views.len() < before || dropped_files {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
@@ -287,6 +287,7 @@ impl Shell {
         {
             self.file_viewer(tab, window, cx);
         }
+        self.show_panel_files(&shown, cx);
         for (key, open_thread) in &self.panel_views {
             if let ThreadView::Terminal(view) = &open_thread.view {
                 let hidden = !shown.contains(&PanelTab::thread(*key));
@@ -303,10 +304,9 @@ impl Shell {
                 PanelTab::Terminal => self
                     .terminal_drawer(cx)
                     .map(|drawer| drawer.focus_handle(cx)),
-                PanelTab::File { .. } => self
-                    .panel_files
-                    .get(&tab)
-                    .map(|(viewer, _)| viewer.focus_handle(cx)),
+                PanelTab::File { .. } => {
+                    self.panel_file(&tab).map(|viewer| viewer.focus_handle(cx))
+                }
             };
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
@@ -366,11 +366,13 @@ impl Shell {
                 cx,
             )
             .flatten();
-        // A file shown again is read again: something else may have written it.
-        if let Some((viewer, _)) = self
+        // A click on the file already showing reads it again, as showing another does.
+        if let Some(viewer) = self
             .focus_panel_tab
             .as_ref()
-            .and_then(|tab| self.panel_files.get(tab))
+            .and_then(|tab| self.panel_file(tab))
+            .filter(|viewer| viewer.read(cx).is_shown())
+            .cloned()
         {
             viewer.update(cx, |viewer, cx| viewer.reload(cx));
         }

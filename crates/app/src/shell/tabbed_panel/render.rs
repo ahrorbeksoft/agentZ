@@ -289,9 +289,8 @@ impl Shell {
                 .terminal_drawer(cx)
                 .map(|drawer| drawer.into_any_element()),
             Some(tab @ PanelTab::File { .. }) => self
-                .panel_files
-                .get(tab)
-                .map(|(viewer, _)| viewer.clone().into_any_element()),
+                .panel_file(tab)
+                .map(|viewer| viewer.clone().into_any_element()),
             Some(tab) => tab
                 .thread_key()
                 .and_then(|key| self.panel_views.get(&key))

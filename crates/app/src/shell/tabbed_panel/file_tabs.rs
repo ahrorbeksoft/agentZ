@@ -1,15 +1,17 @@
 //! Files as tabs of the panel (`design/panels`, topics 6 E and 15): a file picked in the
-//! explorer or a link to one opens in a viewer there, kept while its tab is in the active
-//! thread's panel, and the lines a viewer sends go to that thread's composer.
+//! explorer or a link to one opens in a viewer there, kept while its thread is open and has the
+//! tab, so coming back finds it where it was, and the lines a viewer sends go to that thread's
+//! composer.
 
 use std::path::Path;
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::super::Shell;
 use crate::file_viewer::{FileViewer, FileViewerEvent};
-use crate::machines::{MachineId, ThreadKey};
-use crate::tabbed_panel::{PanelTab, PanelTabs};
+use crate::machines::MachineId;
+use crate::panel_layouts::PanelLayouts;
+use crate::tabbed_panel::PanelTab;
 
 impl Shell {
     /// Opens a file as a tab beside the active thread, at `line` (from 1). A phone has no
@@ -22,12 +24,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.panel_thread().is_none() || crate::responsive::has_phone_chrome(window) {
+        let host = self
+            .panel_thread()
+            .filter(|_| !crate::responsive::has_phone_chrome(window));
+        let Some(host) = host else {
             crate::machine_files::open_and_log(machine, path, cx);
             return;
-        }
+        };
         let tab = PanelTab::file(machine, path);
-        let was_open = self.panel_files.contains_key(&tab);
+        let was_open = self.panel_files.contains_key(&(host, tab.clone()));
         self.open_in_panel(tab.clone(), window, cx);
         if let Some(viewer) = self.file_viewer(&tab, window, cx) {
             viewer.update(cx, |viewer, cx| {
@@ -42,23 +47,21 @@ impl Shell {
         }
     }
 
-    /// The viewer of a file tab, made the first time it's asked for.
+    /// The viewer of a file tab of the active thread's, made the first time it's asked for.
     pub(super) fn file_viewer(
         &mut self,
         tab: &PanelTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FileViewer>> {
-        if let Some((viewer, _)) = self.panel_files.get(tab) {
+        let place = (self.panel_thread()?, tab.clone());
+        if let Some((viewer, _)) = self.panel_files.get(&place) {
             return Some(viewer.clone());
         }
         let (machine, path) = tab.file_place()?;
         let client = self.machines.read(cx).client(machine, cx)?;
         // The host's turns end with what its agent wrote, which the viewer reads again.
-        let thread = self
-            .panel_thread()
-            .filter(|host| host.machine == machine)
-            .map(|host| host.thread);
+        let thread = (place.0.machine == machine).then_some(place.0.thread);
         let viewer = cx.new(|cx| FileViewer::new(client, thread, path, cx));
         let subscription = cx.subscribe_in(
             &viewer,
@@ -74,24 +77,37 @@ impl Shell {
             },
         );
         self.panel_files
-            .insert(tab.clone(), (viewer.clone(), subscription));
+            .insert(place, (viewer.clone(), subscription));
         Some(viewer)
     }
 
-    /// Keeps the viewers of the file tabs in the active thread's open panel.
-    pub(super) fn sync_panel_files(&mut self, open: Option<&(ThreadKey, PanelTabs)>) -> bool {
-        let before = self.panel_files.len();
-        match open {
-            Some((_, tabs)) => {
-                let wanted: Vec<&PanelTab> = tabs
-                    .tabs()
-                    .map(|(_, tab)| tab)
-                    .filter(|tab| matches!(tab, PanelTab::File { .. }))
-                    .collect();
-                self.panel_files.retain(|tab, _| wanted.contains(&tab));
-            }
-            None => self.panel_files.clear(),
+    /// The viewer of a file tab of the active thread's, once made.
+    pub(in crate::shell) fn panel_file(&self, tab: &PanelTab) -> Option<&Entity<FileViewer>> {
+        let place = (self.panel_thread()?, tab.clone());
+        self.panel_files.get(&place).map(|(viewer, _)| viewer)
+    }
+
+    /// Drops the viewers whose tab closed or whose thread isn't open anymore. Returns whether
+    /// one of the active thread's went.
+    pub(super) fn sync_panel_files(&mut self, cx: &App) -> bool {
+        let active = self.panel_thread();
+        let open_threads = &self.open_threads;
+        let mut dropped_active = false;
+        self.panel_files.retain(|(host, tab), _| {
+            let is_kept = open_threads.contains_key(host)
+                && PanelLayouts::tabs(*host, cx).find(tab).is_some();
+            dropped_active |= !is_kept && active == Some(*host);
+            is_kept
+        });
+        dropped_active
+    }
+
+    /// Tells the viewers which of them the active thread's panel draws.
+    pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
+        let active = self.panel_thread();
+        for ((host, tab), (viewer, _)) in &self.panel_files {
+            let is_shown = active == Some(*host) && shown.contains(tab);
+            viewer.update(cx, |viewer, cx| viewer.set_shown(is_shown, cx));
         }
-        self.panel_files.len() < before
     }
 }
