@@ -254,3 +254,46 @@ fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_tab_is_whole("panel-tab-changes", cx);
 }
+
+/// A tab let go over another group's bar goes where it was aimed among the tabs showing, though
+/// the bar is scrolled past others.
+#[gpui::test]
+fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    with_long_titles(&shell, cx);
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, 6, cx);
+    open_tab(&shell, 7, cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::Terminal, window, cx)
+    });
+    cx.run_until_parked();
+    click("panel-split-right-1", cx);
+    shell.update(cx, |shell, cx| shell.select_panel_tab(1, 2, cx));
+    cx.run_until_parked();
+    assert_tab_is_whole("panel-tab-local-7", cx);
+
+    let from = bounds("panel-tab-terminal", cx).center();
+    let to = point(bounds("panel-new-tab-1", cx).left() - px(6.), from.y);
+    let none = Modifiers::none();
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    cx.simulate_mouse_move(from + point(px(0.), px(4.)), MouseButton::Left, none);
+    cx.simulate_mouse_move(to, MouseButton::Left, none);
+    cx.simulate_mouse_move(to, MouseButton::Left, none);
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    cx.run_until_parked();
+    let tabs = shell.read_with(cx, |shell, cx| shell.panel_tabs(cx).map(|(_, tabs)| tabs));
+    let order = tabs
+        .and_then(|tabs| tabs.group(1).map(|group| group.tabs.clone()))
+        .unwrap_or_default();
+    assert_eq!(
+        order,
+        [
+            PanelTab::Changes,
+            PanelTab::thread(key(6)),
+            PanelTab::thread(key(7)),
+            PanelTab::Terminal,
+        ]
+    );
+}

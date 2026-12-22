@@ -130,7 +130,7 @@ impl Shell {
                         (0..tab_count)
                             .take_while(|index| {
                                 bar.bounds_for_item(*index)
-                                    .is_some_and(|tab| tab.center().x < position.x)
+                                    .is_some_and(|tab| tab.center().x + bar.offset().x < position.x)
                             })
                             .count()
                     })
