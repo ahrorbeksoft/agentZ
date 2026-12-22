@@ -3729,8 +3729,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   change, so views redo only those. A draft (not a fork) shows the new thread screen while its
   agent starts, never "Loading…", and one made again with another agent or account takes over
   the screen's repository and panel (`ComposerDraft::screen`), so the switch doesn't flash.
-  A new thread in a folder starts with the repository last read there, which is read
-  again meanwhile (`project_store/repositories.rs`).
+  A new thread in a folder starts with the repository last read there, and a thread's Changes
+  row with the counts last read (`project_store/repositories.rs`), each read again meanwhile.
 - **No thread open** (`Shell::open_pending_draft`, `Shell::open_draft_after_archiving`,
   `Shell::render_no_thread`; t3code's index route, picked in `design/empty-states/`): the
   Threads view drops into a draft rather than stay empty. At launch, once this Mac's session

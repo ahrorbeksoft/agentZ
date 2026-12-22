@@ -94,3 +94,45 @@ fn a_new_thread_starts_with_its_folders_repository(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread-folder-menu").is_some());
     assert!(cx.debug_bounds("new-thread-folder").is_none());
 }
+
+/// The project's folder has `main` checked out.
+fn snapshot_on_main() -> ProjectsSnapshot {
+    let mut snapshot = snapshot(None);
+    snapshot.git_heads = vec![(
+        "/tmp/demo".into(),
+        projects::GitHead {
+            branch: "main".into(),
+            worktree: None,
+        },
+    )];
+    snapshot
+}
+
+/// The panel's Changes says "vs base" and "+0 −0" only of changes that were read, and a thread
+/// opened again shows those last read at once.
+#[gpui::test]
+fn changes_show_only_what_was_read(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(snapshot_on_main(), 2, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("inspector-changes").expect("Changes");
+    assert!(cx.debug_bounds("inspector-changes-stat").is_none());
+    assert!(cx.debug_bounds("inspector-changes-base").is_none());
+
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, _| {
+        store.keep_base_changes(
+            ThreadId(2),
+            crate::project_store::BaseChanges {
+                base_ref: Some("origin/main".into()),
+                additions: 12,
+                deletions: 3,
+            },
+        )
+    });
+    open_anew(&view, 2, cx);
+    assert!(cx.debug_bounds("inspector-changes-stat").is_some());
+    assert!(cx.debug_bounds("inspector-changes-base").is_some());
+    // The row itself is as it was.
+    assert_eq!(cx.debug_bounds("inspector-changes"), Some(row));
+}
