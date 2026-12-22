@@ -114,7 +114,8 @@ impl AgentView {
         (account.read_error.is_none() && read.read_at < ended_at).then_some(left)
     }
 
-    /// Whether the user's last message got any of its reply before its turn failed: the box has its Retry then, and nothing shows under it.
+    /// Whether the user's last message got any of its reply before its turn failed: the box
+    /// has its Retry then, and nothing shows under it.
     pub(super) fn failed_mid_reply(&self, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         got_reply(thread, thread.entries().len())
