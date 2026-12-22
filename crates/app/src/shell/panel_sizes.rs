@@ -1,8 +1,11 @@
 //! How wide the sidebar and Changes draw in the window there is (`design/panels`, topic 4 B):
 //! as the window narrows, Changes shrinks toward its minimum first, then the thread panel, then
 //! the sidebar, and they grow back as room returns, keeping the widths set. Only once the
-//! minimums don't fit does a panel hide or fill the thread's area. Also dragging the sidebar's
-//! edge and the tabbed panel's, which set their widths (topic 3 A).
+//! minimums don't fit does a panel hide or fill the thread's area. Until its edge is dragged,
+//! the tabbed panel's width follows the window's (`design/small-and-wide`, topics 24 C and
+//! 25 A): on a laptop the thread panel makes way for it, on a wide window it has half the
+//! room or more. Also dragging the sidebar's edge and the tabbed panel's, which set their
+//! widths (topic 3 A).
 
 use gpui::{App, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Window, px};
 use ui::prelude::*;
@@ -20,6 +23,14 @@ use crate::window_decorations;
 /// The narrowest a conversation gets beside the docked thread panel, as the thread's view
 /// keeps it.
 pub(super) const MIN_CONVERSATION_BESIDE_PANEL: Pixels = px(560.);
+
+/// The widest the conversation gets beside the tabbed panel until its edge is dragged: a wider
+/// window is the panel's.
+const MAX_CONVERSATION_BESIDE_TABS: Pixels = px(860.);
+
+/// The room the tabbed panel needs beside the docked thread panel: with less, the thread panel
+/// makes way for it.
+const ROOM_BESIDE_DOCKED_PANEL: Pixels = px(510.);
 
 /// The sidebar's right edge, being dragged to resize it.
 pub(super) struct DraggedSidebarEdge;
@@ -59,6 +70,32 @@ pub(super) fn fit(
     Fitted { sidebar, changes }
 }
 
+/// Whether `window` has room for the tabbed panel with the thread panel docked, of
+/// `agent_panel` px. It goes by the widths panels have until they're dragged, so dragging an
+/// edge never takes the thread panel away.
+fn fits_docked_panel(window: Pixels, has_sidebar: bool, agent_panel: Pixels) -> bool {
+    let sidebar = if has_sidebar {
+        DEFAULT_SIDEBAR_WIDTH
+    } else {
+        px(0.)
+    };
+    window >= sidebar + MIN_CONVERSATION_BESIDE_PANEL + agent_panel + ROOM_BESIDE_DOCKED_PANEL
+}
+
+/// The tabbed panel's width until it's dragged, in what the sidebar and the docked thread
+/// panel leave, `room` px: all but the conversation's 560 px on a laptop, half on a wide
+/// window, and what the conversation has no use for on a wider one.
+fn default_panel_width(room: Pixels, is_docked: bool) -> Pixels {
+    let conversation = if is_docked {
+        (room / 2.)
+            .round()
+            .clamp(MIN_CONVERSATION_BESIDE_PANEL, MAX_CONVERSATION_BESIDE_TABS)
+    } else {
+        MIN_CONVERSATION_BESIDE_PANEL
+    };
+    (room - conversation).max(MIN_DIFF_PANEL_WIDTH)
+}
+
 /// The widths the panels are set to, and the window they share.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SetWidths {
@@ -69,15 +106,23 @@ pub(super) struct SetWidths {
     pub(super) changes: Option<Pixels>,
     /// The tabbed panel takes what the sidebar leaves instead.
     pub(super) is_full_screen: bool,
-    /// The thread panel's, while the thread docks it.
+    /// The thread panel's, while the thread docks it with nothing open beside it.
     pub(super) agent_panel: Option<Pixels>,
+    /// The tabbed panel leaves the thread panel no room to dock.
+    pub(super) is_agent_panel_undocked: bool,
 }
 
 impl SetWidths {
     /// The widths they draw at.
     pub(super) fn fit(self) -> Fitted {
         let changes = self.changes.filter(|_| !self.is_full_screen);
-        fit(self.window, self.sidebar, changes, self.agent_panel)
+        if !self.is_agent_panel_undocked {
+            return fit(self.window, self.sidebar, changes, self.agent_panel);
+        }
+        // The docked panel may have narrowed the sidebar. Opening something in its place keeps
+        // it so, or the sidebar would widen just as the thread loses room.
+        let sidebar = fit(self.window, self.sidebar, None, self.agent_panel).sidebar;
+        fit(self.window, sidebar, changes, None)
     }
 
     /// Whether the tabbed panel fits beside the thread once the panels have given way. Full
@@ -100,24 +145,46 @@ impl Shell {
     }
 
     pub(super) fn set_widths(&self, window: &Window, cx: &App) -> SetWidths {
+        let panel = self.side_panel(cx);
+        SetWidths {
+            is_full_screen: panel.as_ref().is_some_and(|(_, tabs)| tabs.is_full_screen),
+            ..self.set_widths_with(panel.is_some(), window, cx)
+        }
+    }
+
+    /// The widths with the tabbed panel open beside the thread or not, as opening or closing it
+    /// would leave them.
+    pub(super) fn set_widths_with(&self, has_panel: bool, window: &Window, cx: &App) -> SetWidths {
         let active_view = self
             .active_thread
             .and_then(|thread| self.open_threads.get(&thread))
-            .map(|open_thread| &open_thread.view);
-        let panel = self.side_panel(cx);
+            .and_then(|open_thread| match &open_thread.view {
+                ThreadView::Agent(view) => Some(view.read(cx)),
+                ThreadView::Terminal(_) => None,
+            });
+        let has_sidebar = self.shows_inline_sidebar(window, cx);
+        let sidebar = if has_sidebar {
+            PanelLayouts::sidebar_width(cx)
+        } else {
+            px(0.)
+        };
+        let window_width = window_decorations::content_width(window);
+        let agent_room = active_view.and_then(|view| view.panel_room(window, cx));
+        let fits_docked =
+            fits_docked_panel(window_width, has_sidebar, agent_room.unwrap_or(px(0.)));
+        let is_agent_panel_undocked = has_panel && agent_room.is_some() && !fits_docked;
         SetWidths {
-            window: window_decorations::content_width(window),
-            sidebar: if self.shows_inline_sidebar(window, cx) {
-                PanelLayouts::sidebar_width(cx)
-            } else {
-                px(0.)
-            },
-            changes: panel.as_ref().map(|_| self.panel_width(cx)),
-            is_full_screen: panel.is_some_and(|(_, tabs)| tabs.is_full_screen),
-            agent_panel: match active_view {
-                Some(ThreadView::Agent(view)) => view.read(cx).docked_panel_width(cx),
-                _ => None,
-            },
+            window: window_width,
+            sidebar,
+            changes: has_panel.then(|| {
+                self.dragged_panel_width(cx).unwrap_or_else(|| {
+                    let agent_room = agent_room.filter(|_| fits_docked).unwrap_or(px(0.));
+                    default_panel_width(window_width - sidebar - agent_room, fits_docked)
+                })
+            }),
+            is_full_screen: false,
+            agent_panel: active_view.and_then(|view| view.docked_panel_width(cx)),
+            is_agent_panel_undocked,
         }
     }
 

@@ -1083,7 +1083,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`place_look`, `render_place`) and an arm in `drop_carried_thread`. With no panel open, the
   thread held at the window's right edge opens an empty column with its name after the thread
   and its agent panel, as wide as the panel that will be there (`SideRoom`), so nothing moves
-  as it's let go; where there's no room beside the thread the outline only fills in. The
+  as it's let go (the agent panel, where the panel there leaves it no room, goes as the
+  column opens); where there's no room beside the thread the outline only fills in. The
   column takes the thread as wide as it will be from the moment it starts to open, and
   the outline is much narrower, so nothing flickers at the edge between them. An open panel
   is the right side itself. The agent's view notes where its composer is as it's drawn
@@ -2129,10 +2130,20 @@ repository (the models are in its history) is why it's vendored rather than a gi
 The sidebar, the docked thread panel and the tabbed panel resize (`design/panels`, topics 3
 to 5). Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under
 its minimum: sidebar 220, thread panel 240, tabbed panel 360) and puts it back on a
-double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narrows, the
+double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). Until its edge is dragged, the
+tabbed panel's width follows the window's (`panel_sizes::default_panel_width`;
+`design/small-and-wide`, topics 24 C and 25 A). With 1,640 px or more (less without the
+sidebar) everything shows: the thread with its panel, then the tabbed panel in half the room
+they leave, and on wider windows in all but the conversation's 860 px. With less, about a
+laptop, the thread panel goes to its card while the tabbed panel is open
+(`AgentView::set_undocked`): the header's details button brings it over the thread, a click
+outside puts it away, and it docks again once nothing is open; the conversation then has
+560 px and the tabbed panel the rest. That goes by the window alone, so dragging an edge never
+takes the thread panel away, and the sidebar keeps the width it has with nothing open, so
+opening something moves nothing before the thread. As the window narrows, the
 tabbed panel gives way toward its minimum first, then the thread panel, then the sidebar, and
 they grow back as room returns, keeping the widths set (`panel_sizes::fit`); only once the
-minimums don't fit does the thread panel hide or the tabbed panel fill the thread's area.
+minimums don't fit does the tabbed panel fill the thread's area.
 What they share is the window without the frame agentZ draws on Linux
 (`window_decorations::content_width`). An edge stops where its panel does, and a width is
 kept only once it's drawn: one dragged past the room there is would jump in later. The thread
@@ -2194,7 +2205,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
   agent icon with its running dot and state dot, its title, × on the selected one and on
   hover; tabs slide along the bar when dragged, `SlideDrag`) and + (Changes, Terminal, New
-  Subchat). In a bar narrower than its tabs the selected one is scrolled into view, whole, and
+  Subchat). What's opened is a tab of the focused group (`PanelTabs::open`, the one place that
+  says), however wide the window is: a tab gets a column of its own only by Split Right or by
+  being dragged out (the user's word of December 22, 2026). In a bar narrower than its tabs the selected one is scrolled into view, whole, and
   stays there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
   Workspaces' bar and the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`),
   and a tab is never wider than its bar: its title gives, not its icon or ×. Then

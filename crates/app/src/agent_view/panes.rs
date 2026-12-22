@@ -78,16 +78,31 @@ impl AgentView {
         self.inspector = Some(inspector);
     }
 
-    /// The header's details button: shows or hides the panel, or where the view is too narrow
-    /// for it beside the conversation, floats it over the conversation.
+    /// The header's details button: shows or hides the panel, or where there's no room for it
+    /// beside the conversation, floats it over the conversation.
     pub(super) fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
-        if self.is_inspector_inline() || !self.is_inspector_open {
+        if self.is_inspector_inline() {
             self.is_inspector_open = !self.is_inspector_open;
             self.is_inspector_floating = false;
         } else {
             self.is_inspector_floating = !self.is_inspector_floating;
         }
         cx.notify();
+    }
+
+    /// Where the window has no room for the panel and what's open beside the thread, the shell
+    /// takes it from the conversation's side: the header's button then floats it over the
+    /// conversation (`design/small-and-wide`, topic 24 C).
+    pub(crate) fn set_undocked(&mut self, is_undocked: bool) {
+        if self.is_panel_undocked == is_undocked {
+            return;
+        }
+        // It goes from the conversation's side, not to its card there and then. One that
+        // floated already, in a narrow view, stays as it is.
+        if is_undocked && self.is_inspector_inline() {
+            self.is_inspector_floating = false;
+        }
+        self.is_panel_undocked = is_undocked;
     }
 
     /// Whether the view is wide enough for the panel beside a conversation of at least
@@ -100,7 +115,22 @@ impl AgentView {
         } else {
             MIN_AGENT_PANEL_WIDTH
         };
-        !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+        !self.is_panel_undocked && !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+    }
+
+    /// What the panel takes beside the conversation until it's dragged, docked or as a card,
+    /// or none for a thread without one. Also while it's hidden, so showing it moves nothing
+    /// else.
+    pub(crate) fn panel_room(&self, window: &Window, cx: &App) -> Option<Pixels> {
+        self.inspector.as_ref()?;
+        let style = AppSettingsStore::global(cx)
+            .read(cx)
+            .settings()
+            .thread_panel;
+        Some(match style {
+            ThreadPanelStyle::Docked => inspector_width(window.rem_size()),
+            ThreadPanelStyle::Card => card_room(window.rem_size()),
+        })
     }
 
     /// The docked panel's width as set: dragged, or its default for the text size.
@@ -122,7 +152,8 @@ impl AgentView {
     }
 
     /// The docked panel's width as set, when the view docks it, for the shell to fit the
-    /// window's panels around.
+    /// window's panels around. Also while the shell undocks it, which is the shell's to count
+    /// in: it measures before it tells the view.
     pub(crate) fn docked_panel_width(&self, cx: &App) -> Option<Pixels> {
         let docks = self.inspector.is_some()
             && self.is_inspector_open
@@ -200,8 +231,11 @@ impl AgentView {
     /// Whether the panel shows, beside the conversation or over it.
     pub(super) fn shows_inspector(&self) -> bool {
         self.inspector.is_some()
-            && self.is_inspector_open
-            && (self.is_inspector_inline() || self.is_inspector_floating)
+            && if self.is_inspector_inline() {
+                self.is_inspector_open
+            } else {
+                self.is_inspector_floating
+            }
     }
 
     /// Subchats open beside a top-level thread with a conversation: not beside a subthread or

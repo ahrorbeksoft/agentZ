@@ -17,7 +17,7 @@ use crate::ToggleDiff;
 use crate::agent_view::AgentView;
 use crate::followed_tab::FollowedTab;
 use crate::machines::ThreadKey;
-use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
+use crate::panel_layouts::{PanelLayouts, ThreadPanel};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabGroup};
 use agentz_protocol::layout::Direction;
 
@@ -61,14 +61,14 @@ impl Shell {
             .filter(|_| !self.is_full_screen_mode(cx))
     }
 
-    /// The panel's width as set: dragged, or its default.
-    pub(super) fn panel_width(&self, cx: &App) -> Pixels {
+    /// The panel's width once its edge was dragged; until then it follows the window's
+    /// (`set_widths`).
+    pub(super) fn dragged_panel_width(&self, cx: &App) -> Option<Pixels> {
         self.panel_thread(cx)
             .and_then(|key| PanelLayouts::width(key, ThreadPanel::Tabbed, cx))
-            .unwrap_or(DEFAULT_TABBED_PANEL_WIDTH)
     }
 
-    /// `None` puts it back to its default, as a double-click on its edge does.
+    /// `None` has it follow the window again, as a double-click on its edge does.
     pub(super) fn set_panel_width(&mut self, width: Option<Pixels>, cx: &mut Context<Self>) {
         if let Some(key) = self.panel_thread(cx) {
             PanelLayouts::set_width(key, ThreadPanel::Tabbed, width, cx);

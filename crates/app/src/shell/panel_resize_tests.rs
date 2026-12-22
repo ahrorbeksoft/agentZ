@@ -10,7 +10,7 @@ use super::panel_tests::{drag, open, open_shell, width};
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::PanelWidths;
-use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, DEFAULT_TABBED_PANEL_WIDTH, ThreadPanel};
+use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, ThreadPanel};
 use crate::tabbed_panel::PanelTab;
 
 fn resize(width: f32, cx: &mut VisualTestContext) {
@@ -50,26 +50,30 @@ fn a_drag_past_the_room_there_is_keeps_the_width_set(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
-    // The conversation keeps 560 px beside the thread panel's 280, so Changes has 370 left.
-    resize(1500., cx);
-    assert_eq!(width("tabbed-panel", cx), Some(px(370.)));
+    cx.run_until_parked();
+    // As wide as leaves the conversation 560 px beside the thread panel's 280.
+    drag("tabbed-panel-resize-edge", -400., cx);
+    assert_eq!(width("tabbed-panel", cx), Some(px(872.)));
+    // Those leave Changes 570 here.
+    resize(1700., cx);
+    assert_eq!(width("tabbed-panel", cx), Some(px(570.)));
     drag("tabbed-panel-resize-edge", -200., cx);
-    assert_eq!(width("tabbed-panel", cx), Some(px(370.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(570.)));
 
     // The sidebar's widens as far as the others give way: Changes to 360, the thread panel to
     // 240.
     drag("sidebar-resize-edge", 300., cx);
-    assert_eq!(width("sidebar", cx), Some(px(340.)));
+    assert_eq!(width("sidebar", cx), Some(px(540.)));
 
     resize(2400., cx);
-    assert_eq!(width("tabbed-panel", cx), Some(DEFAULT_TABBED_PANEL_WIDTH));
-    assert_eq!(width("sidebar", cx), Some(px(340.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(872.)));
+    assert_eq!(width("sidebar", cx), Some(px(540.)));
 
     // Full screen, Changes has no width of its own to leave.
     resize(1440., cx);
     click("panel-full-screen-1", cx);
     drag("sidebar-resize-edge", 40., cx);
-    assert_eq!(width("sidebar", cx), Some(px(380.)));
+    assert_eq!(width("sidebar", cx), Some(px(580.)));
 }
 
 /// With Changes narrowed for want of room, the thread panel narrows by as far as its edge is
@@ -79,9 +83,11 @@ fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppCon
     let (shell, cx) = open_shell(cx);
     open(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
-    resize(1600., cx);
+    cx.run_until_parked();
+    drag("tabbed-panel-resize-edge", -400., cx);
+    resize(1700., cx);
     assert_eq!(width("thread-inspector", cx), Some(px(280.)));
-    assert_eq!(width("tabbed-panel", cx), Some(px(470.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(570.)));
 
     // On the panel's very edge, so its width follows to the pixel.
     let edge = point(
@@ -95,7 +101,7 @@ fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppCon
     }
     cx.run_until_parked();
     assert_eq!(width("thread-inspector", cx), Some(px(260.)));
-    assert_eq!(width("tabbed-panel", cx), Some(px(490.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(590.)));
 
     for by in [10., 0., 0.] {
         cx.simulate_mouse_move(edge + point(px(by), px(0.)), MouseButton::Left, none);
@@ -103,7 +109,7 @@ fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppCon
     cx.simulate_mouse_up(edge, MouseButton::Left, none);
     cx.run_until_parked();
     assert_eq!(width("thread-inspector", cx), Some(px(280.)));
-    assert_eq!(width("tabbed-panel", cx), Some(px(470.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(570.)));
 }
 
 /// A thread in a tab beside the one whose panel is dragged doesn't take the drag as its own,
@@ -165,15 +171,20 @@ fn the_windows_own_frame_is_no_room_for_panels(cx: &mut TestAppContext) {
             tiling: Tiling::default(),
         },
     );
-    resize(1420., cx);
-    // 11 px at each side leaves 1398.
+    // 11 px at each side leaves 1640, just enough for all of them.
+    resize(1662., cx);
     let panel = bounds("thread-inspector", cx);
-    assert_eq!(width("thread-inspector", cx), Some(px(240.)));
-    assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
+    assert_eq!(width("thread-inspector", cx), Some(px(280.)));
+    assert_eq!(width("tabbed-panel", cx), Some(px(510.)));
     assert!(panel.right() <= bounds("tabbed-panel", cx).left() + px(1.));
     let title_bar = bounds("title-bar", cx);
     assert_eq!(bounds("tabbed-panel", cx).right(), title_bar.right());
-    assert_eq!(title_bar.size.width, px(1398.));
+    assert_eq!(title_bar.size.width, px(1640.));
+
+    // Any less, and the thread panel makes way for the other.
+    resize(1652., cx);
+    assert_eq!(width("thread-inspector", cx), None);
+    assert_eq!(width("tabbed-panel", cx), Some(px(1630. - 290. - 560.)));
 }
 
 /// Renames the threads, thread 6 waiting for an answer, so its tab has a state dot.
@@ -234,6 +245,7 @@ fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
     assert_tab_is_whole("panel-tab-local-6", cx);
 
     resize(1440., cx);
+    drag("tabbed-panel-resize-edge", 400., cx);
     assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
     assert_tab_is_whole("panel-tab-local-6", cx);
     open_tab(&shell, 7, cx);
@@ -263,6 +275,9 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     open(&shell, 5, cx);
     with_long_titles(&shell, cx);
     cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    // Too narrow for its tabs once split.
+    drag("tabbed-panel-resize-edge", 195., cx);
     open_tab(&shell, 6, cx);
     open_tab(&shell, 7, cx);
     shell.update_in(cx, |shell, window, cx| {

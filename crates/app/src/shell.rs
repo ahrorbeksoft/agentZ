@@ -91,6 +91,8 @@ mod sheets;
 #[cfg(test)]
 mod sheets_tests;
 #[cfg(test)]
+mod side_layout_tests;
+#[cfg(test)]
 mod switching_tests;
 mod tabbed_panel;
 #[cfg(test)]
@@ -781,8 +783,13 @@ impl Render for Shell {
             .as_ref()
             .is_some_and(|(_, tabs)| tabs.is_full_screen || !panel_fits_beside);
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
+        let is_agent_panel_undocked =
+            widths.is_agent_panel_undocked || self.side_room_undocks_agent_panel(window, cx);
         if let Some(ThreadView::Agent(view)) = &active_view {
-            view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
+            view.update(cx, |view, _| {
+                view.set_in_mobile_shell(is_phone_shell);
+                view.set_undocked(is_agent_panel_undocked);
+            });
         }
         let is_covered =
             shows_workspaces || is_panel_full_screen || self.thing_in_place(cx).is_some();

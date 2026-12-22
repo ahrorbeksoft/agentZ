@@ -24,8 +24,6 @@ pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(290.);
 pub const MIN_SIDEBAR_WIDTH: Pixels = px(220.);
 pub const MIN_AGENT_PANEL_WIDTH: Pixels = px(240.);
 pub const MIN_TABBED_PANEL_WIDTH: Pixels = px(360.);
-/// The tabbed panel's width until it's dragged: the Changes panel's before it.
-pub const DEFAULT_TABBED_PANEL_WIDTH: Pixels = px(520.);
 /// How long a drag rests before its width is written, so a drag isn't a write a frame.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 

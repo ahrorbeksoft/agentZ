@@ -9,9 +9,12 @@ use projects::{ProjectsSnapshot, ThreadId};
 use super::modal_tests::demo_project;
 use super::*;
 use crate::ToggleDiff;
-use crate::panel_layouts::DEFAULT_TABBED_PANEL_WIDTH as DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::server_client::ServerClient;
+
+/// Half of what the sidebar and the thread panel leave in [`open_shell`]'s window, as
+/// [`width`] rounds it.
+const DIFF_PANEL_WIDTH: Pixels = px(716.);
 
 pub(super) fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -47,7 +50,7 @@ pub(super) fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut Visual
     });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     // Room for the sidebar, Changes dragged wider, the conversation and the thread panel.
-    cx.simulate_resize(gpui::size(px(2000.), px(800.)));
+    cx.simulate_resize(gpui::size(px(2002.), px(800.)));
     (shell, cx)
 }
 
@@ -130,15 +133,18 @@ fn changes_shrinks_before_the_sidebar(cx: &mut TestAppContext) {
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
+    drag("tabbed-panel-resize-edge", -100., cx);
+    let set = DIFF_PANEL_WIDTH + px(100.);
+    assert_eq!(width("tabbed-panel", cx), Some(set));
     // Changes gives 100 px first. The conversation keeps 560 px beside the thread panel's 280.
-    let wide = DEFAULT_SIDEBAR_WIDTH + DIFF_PANEL_WIDTH + px(560. + 280.);
+    let wide = DEFAULT_SIDEBAR_WIDTH + set + px(560. + 280.);
     cx.simulate_resize(gpui::size(wide - px(100.), px(800.)));
     cx.run_until_parked();
-    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH - px(100.)));
+    assert_eq!(width("tabbed-panel", cx), Some(set - px(100.)));
     assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
     cx.simulate_resize(gpui::size(wide + px(200.), px(800.)));
     cx.run_until_parked();
-    assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(width("tabbed-panel", cx), Some(set));
 }
 
 /// Changes' width is each thread's own by default, and with Panel widths' "The same for every

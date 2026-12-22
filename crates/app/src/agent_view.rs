@@ -581,6 +581,8 @@ pub struct AgentView {
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
     /// over it, opened from the header's button.
     is_inspector_floating: bool,
+    /// The shell has no room for the panel beside the conversation (`set_undocked`).
+    is_panel_undocked: bool,
     /// Settings › Appearance › Thread panel is Card: the panel sits over the conversation's
     /// top right rather than docked beside it (`design/panels`, topic 1 A). Read as it draws.
     is_panel_card: bool,
@@ -989,6 +991,7 @@ impl AgentView {
             file_explorer: Default::default(),
             is_inspector_open: true,
             is_inspector_floating: false,
+            is_panel_undocked: false,
             is_panel_card: false,
             panel_blocks: Default::default(),
             shows_thoughts: crate::app_settings::AppSettingsStore::global(cx)

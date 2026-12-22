@@ -15,7 +15,6 @@ use super::title_bar::TRAFFIC_LIGHTS_WIDTH;
 use super::*;
 use crate::ToggleDiff;
 use crate::artifacts_list::ShowInList;
-use crate::panel_layouts::DEFAULT_TABBED_PANEL_WIDTH as DIFF_PANEL_WIDTH;
 use crate::server_client::ServerClient;
 
 #[gpui::test]
@@ -758,8 +757,10 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
         crate::sidebar::init(cx);
     });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    // Wide enough that Changes, dragged wider, needn't shrink beside the thread panel.
+    // Wide enough that Changes, dragged wider, needn't shrink beside the thread panel. Until
+    // then it's half of what the sidebar and the thread panel leave.
     cx.simulate_resize(gpui::size(px(2000.), px(800.)));
+    let default_width = px(715.);
     let open = |thread: u64, cx: &mut gpui::VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             let key = ThreadKey {
@@ -783,7 +784,7 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
     assert_eq!(panel_width(cx), None);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(panel_width(cx), Some(default_width));
     let edge = cx
         .debug_bounds("tabbed-panel-resize-edge")
         .expect("the edge drags");
@@ -798,14 +799,14 @@ fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(dragged, MouseButton::Left, none);
     cx.run_until_parked();
     let wider = panel_width(cx).expect("the panel is shown");
-    assert!(wider > DIFF_PANEL_WIDTH + px(90.), "{wider:?}");
+    assert!(wider > default_width + px(90.), "{wider:?}");
 
     // The other thread's stays hidden, and opens at its own width.
     open(6, cx);
     assert_eq!(panel_width(cx), None);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(DIFF_PANEL_WIDTH));
+    assert_eq!(panel_width(cx), Some(default_width));
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
 

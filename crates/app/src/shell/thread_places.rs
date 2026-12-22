@@ -172,13 +172,8 @@ impl Shell {
         }
         let outline = SIDE_OUTLINE_WIDTH + SIDE_OUTLINE_MARGIN;
         let room = self
-            .with_side_room(widths, cx)
-            .filter(|_| {
-                self.thread_places
-                    .room
-                    .as_ref()
-                    .is_some_and(|room| room.is_open)
-            })
+            .with_side_room(window, cx)
+            .filter(|_| self.is_side_room_open())
             .map(|widths| widths.fit().changes);
         // Wider once it's open, and wholly so from the start: the pointer that opened it is
         // well inside, so nothing goes back and forth at its edge.
@@ -186,12 +181,24 @@ impl Shell {
     }
 
     /// The window's widths with the panel open beside the thread, if there's room for it.
-    fn with_side_room(&self, widths: SetWidths, cx: &App) -> Option<SetWidths> {
-        let widths = SetWidths {
-            changes: Some(self.panel_width(cx)),
-            ..widths
-        };
-        widths.panel_fits_beside().then_some(widths)
+    fn with_side_room(&self, window: &Window, cx: &App) -> Option<SetWidths> {
+        Some(self.set_widths_with(true, window, cx)).filter(|widths| widths.panel_fits_beside())
+    }
+
+    fn is_side_room_open(&self) -> bool {
+        self.thread_places
+            .room
+            .as_ref()
+            .is_some_and(|room| room.is_open)
+    }
+
+    /// Whether the room opening for a held thread leaves the docked thread panel none, as the
+    /// panel there will: it goes as the room opens, so letting go moves nothing.
+    pub(super) fn side_room_undocks_agent_panel(&self, window: &Window, cx: &App) -> bool {
+        self.is_side_room_open()
+            && self
+                .with_side_room(window, cx)
+                .is_some_and(|widths| widths.is_agent_panel_undocked)
     }
 
     fn drawn_agent_view(&self, key: ThreadKey) -> Option<&Entity<AgentView>> {
@@ -260,7 +267,7 @@ impl Shell {
         });
         let has_panel = self.side_panel(cx).is_some();
         let with_room = (!has_panel)
-            .then(|| self.with_side_room(widths, cx))
+            .then(|| self.with_side_room(window, cx))
             .flatten();
         let opens_room = over == Some(ThreadPlace::Side) && with_room.is_some();
 
