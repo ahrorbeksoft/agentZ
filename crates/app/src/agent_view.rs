@@ -664,6 +664,8 @@ pub struct AgentView {
     drawer_full_screen: bool,
     /// The drawer is a tab of the tabbed panel, not under the conversation.
     is_terminal_in_panel: bool,
+    /// That tab shows, so nothing in its terminals runs out of sight.
+    is_terminal_tab_shown: bool,
     /// The terminals the agent runs its commands in, by the ids it got, shown in their tool
     /// calls.
     tool_terminals: HashMap<String, Entity<TerminalView>>,
@@ -1027,6 +1029,7 @@ impl AgentView {
             drawer_height: DRAWER_HEIGHT,
             drawer_full_screen: false,
             is_terminal_in_panel: false,
+            is_terminal_tab_shown: false,
             tool_terminals: HashMap::default(),
             login,
             login_dialog: None,

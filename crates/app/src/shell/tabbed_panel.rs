@@ -18,11 +18,22 @@ use crate::agent_view::AgentView;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::sidebar::DraggedThread;
-use crate::tabbed_panel::{PanelTab, PanelTabs};
+use crate::tabbed_panel::{PanelTab, PanelTabs, TabGroup};
 use agentz_protocol::layout::Direction;
 
 pub(super) use render::{DraggedPanelEdge, PanelPlacement};
 pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
+
+/// The tab a group's bar scrolled into view, and what the panel showed then: any of it changing
+/// may leave the selected tab out of sight.
+#[derive(PartialEq)]
+pub(super) struct RevealedTab {
+    host: ThreadKey,
+    tab: PanelTab,
+    index: usize,
+    is_full_screen: bool,
+    groups: Vec<u64>,
+}
 
 /// What a dragged panel leaves of the thread.
 pub(super) const MIN_THREAD_WIDTH: Pixels = px(320.);
@@ -67,13 +78,33 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<R> {
         let key = self.panel_thread()?;
-        let was_shown = self.shown_panel(cx).is_some();
+        let shown = self.shown_panel(cx).map(|(_, tabs)| tabs);
         let result = PanelLayouts::update_tabs(key, update, cx);
         self.sync_panel(cx);
-        if was_shown && self.shown_panel(cx).is_none() {
-            self.refocus_after_panel_close = true;
+        if let Some(shown) = shown {
+            if self.shown_panel(cx).is_none() {
+                self.refocus_after_panel_close = true;
+            }
+            let tabs = PanelLayouts::tabs(key, cx);
+            let closed = shown.visible_groups().into_iter().filter(|id| {
+                shown
+                    .group(*id)
+                    .and_then(TabGroup::selected_tab)
+                    .is_some_and(|tab| tabs.find(tab).is_none())
+            });
+            self.closed_panel_tabs.extend(closed);
         }
         Some(result)
+    }
+
+    /// The last of `host`'s terminals ended, in its own panel, whichever thread is active.
+    pub(super) fn close_terminal_tab_of(&mut self, host: ThreadKey, cx: &mut Context<Self>) {
+        if self.panel_thread() == Some(host) {
+            self.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
+        } else {
+            PanelLayouts::update_tabs(host, |tabs| tabs.remove(&PanelTab::Terminal), cx);
+            self.sync_panel(cx);
+        }
     }
 
     /// Whether the thread has changes to show: a chat has none.
@@ -218,15 +249,25 @@ impl Shell {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
         }
-        // The terminals' tab, open or not, has the drawer.
-        let terminal_host = panel
-            .as_ref()
-            .filter(|(_, tabs)| tabs.find(&PanelTab::Terminal).is_some())
-            .map(|(key, _)| *key);
+        let shown_terminal = open.filter(|(_, tabs)| tabs.shows(&PanelTab::Terminal));
         for (key, open_thread) in &self.open_threads {
             if let ThreadView::Agent(view) = &open_thread.view {
-                let in_panel = terminal_host == Some(*key);
-                view.update(cx, |view, cx| view.set_terminal_in_panel(in_panel, cx));
+                // The terminals' tab, open or not, has the drawer, also while its thread is
+                // hidden, so it closes as its last shell ends then.
+                let in_panel = PanelLayouts::tabs(*key, cx)
+                    .find(&PanelTab::Terminal)
+                    .is_some();
+                let shown = shown_terminal
+                    .filter(|(host, _)| host == key)
+                    .map(|(_, tabs)| tabs);
+                view.update(cx, |view, cx| {
+                    view.set_terminal_in_panel(in_panel, cx);
+                    view.set_terminal_tab(
+                        shown.is_some(),
+                        shown.is_some_and(|tabs| tabs.is_full_screen),
+                        cx,
+                    );
+                });
             }
         }
         let shows_changes = open
@@ -268,8 +309,15 @@ impl Shell {
             .map(|(_, tabs)| tabs.visible_groups())
             .unwrap_or_default();
         self.panel_bar_scrolls.retain(|id, _| groups.contains(id));
-        for id in groups {
-            self.panel_bar_scrolls.entry(id).or_default();
+        self.panel_bar_reveals.retain(|id, _| groups.contains(id));
+        for id in &groups {
+            self.panel_bar_scrolls.entry(*id).or_default();
+            self.panel_group_focus
+                .entry(*id)
+                .or_insert_with(|| cx.focus_handle());
+        }
+        if let Some((host, tabs)) = &panel {
+            self.reveal_selected_tabs(*host, tabs, &groups);
         }
         let shown: Vec<PanelTab> = panel
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
@@ -314,13 +362,46 @@ impl Shell {
         }
         // Focus was in what closed (the last frame drew it), went with its view, or is on
         // something no longer drawn at all, where no key would reach the shell.
-        if std::mem::take(&mut self.refocus_after_panel_close)
-            && (window.focused(cx).is_none()
-                || !self.focus_handle.contains_focused(window, cx)
-                || (self.shown_panel(cx).is_none()
-                    && self.panel_focus.contains_focused(window, cx)))
+        let is_refocusing = std::mem::take(&mut self.refocus_after_panel_close);
+        let had_focus = std::mem::take(&mut self.closed_panel_tabs)
+            .iter()
+            .filter_map(|group| self.panel_group_focus.get(group))
+            .any(|focus| focus.contains_focused(window, cx));
+        if had_focus
+            || is_refocusing
+                && (window.focused(cx).is_none()
+                    || !self.focus_handle.contains_focused(window, cx)
+                    || (self.shown_panel(cx).is_none()
+                        && self.panel_focus.contains_focused(window, cx)))
         {
             self.focus_main(window, cx);
+        }
+        self.panel_group_focus.retain(|id, _| groups.contains(id));
+    }
+
+    /// Scrolls each group's bar to its selected tab, as Zed's panes do: opened, selected by its
+    /// shortcut or left by its neighbor, it may be past the bar's end.
+    fn reveal_selected_tabs(&mut self, host: ThreadKey, tabs: &PanelTabs, groups: &[u64]) {
+        for id in groups {
+            let Some(group) = tabs.group(*id) else {
+                continue;
+            };
+            let Some(tab) = group.selected_tab() else {
+                continue;
+            };
+            let revealed = RevealedTab {
+                host,
+                tab: tab.clone(),
+                index: group.selected,
+                is_full_screen: tabs.is_full_screen,
+                groups: groups.to_vec(),
+            };
+            if self.panel_bar_reveals.get(id) != Some(&revealed) {
+                if let Some(scroll) = self.panel_bar_scrolls.get(id) {
+                    scroll.scroll_to_item(group.selected);
+                }
+                self.panel_bar_reveals.insert(*id, revealed);
+            }
         }
     }
 
@@ -347,7 +428,7 @@ impl Shell {
     }
 
     /// The main view's thread, for the panel's New Subchat and the lines a file's tab sends.
-    fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
+    pub(super) fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
         match &self.open_threads.get(&self.active_thread?)?.view {
             ThreadView::Agent(view) => Some(view.clone()),
             ThreadView::Terminal(_) => None,
@@ -413,6 +494,16 @@ impl Shell {
 
     pub(super) fn toggle_panel_full_screen(&mut self, cx: &mut Context<Self>) {
         self.update_panel(|tabs| tabs.is_full_screen = !tabs.is_full_screen, cx);
+    }
+
+    /// Leaves full screen, which hides the thread, as something of the thread's takes the focus:
+    /// what's typed next would go nowhere otherwise. Returns whether the panel was full screen.
+    pub(super) fn leave_panel_full_screen(&mut self, cx: &mut Context<Self>) -> bool {
+        self.shown_panel(cx)
+            .is_some_and(|(_, tabs)| tabs.is_full_screen)
+            && self
+                .update_panel(|tabs| tabs.is_full_screen = false, cx)
+                .is_some()
     }
 
     pub(super) fn focus_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {

@@ -74,6 +74,8 @@ mod model_menu_tests;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
+#[cfg(test)]
+mod panel_places_tests;
 mod panel_sizes;
 #[cfg(test)]
 mod panel_tests;
@@ -266,6 +268,12 @@ pub struct Shell {
     >,
     /// Each group's tab bar, where a dragged tab slides.
     panel_bar_scrolls: HashMap<u64, gpui::ScrollHandle>,
+    /// What each bar last scrolled into view, so it's left where the user scrolls it.
+    panel_bar_reveals: HashMap<u64, tabbed_panel::RevealedTab>,
+    /// Each group's content's, which holds focus while anything in it has it.
+    panel_group_focus: HashMap<u64, FocusHandle>,
+    /// The groups whose shown tab just closed, which may have had focus.
+    closed_panel_tabs: Vec<u64>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
     /// A thread's card is held in the sidebar, which the panel takes (`design/panels`, 10 A).
@@ -589,6 +597,9 @@ impl Shell {
             pending_file_open: None,
             panel_views: HashMap::default(),
             panel_bar_scrolls: HashMap::default(),
+            panel_bar_reveals: HashMap::default(),
+            panel_group_focus: HashMap::default(),
+            closed_panel_tabs: Vec::new(),
             panel_tab_drag: None,
             is_thread_held: false,
             focus_panel_tab: None,

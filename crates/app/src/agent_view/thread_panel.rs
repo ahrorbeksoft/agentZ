@@ -52,8 +52,8 @@ pub(super) enum PanelPlacement {
 impl AgentView {
     /// The changes, terminal and agent options buttons; a chat's agent options alone.
     /// The commands still running in the thread's terminals while its drawer is hidden.
-    fn hidden_running_commands(&self, cx: &App) -> Vec<String> {
-        if self.is_drawer_open {
+    pub(super) fn hidden_running_commands(&self, cx: &App) -> Vec<String> {
+        if self.is_drawer_open || self.is_terminal_tab_shown {
             return Vec::new();
         }
         self.client

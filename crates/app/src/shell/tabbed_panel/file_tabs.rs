@@ -69,6 +69,7 @@ impl Shell {
             |this, _, event: &FileViewerEvent, window, cx| match event {
                 FileViewerEvent::AddToPrompt { path, lines, text } => {
                     if let Some(view) = this.active_agent_view() {
+                        this.leave_panel_full_screen(cx);
                         view.update(cx, |view, cx| {
                             view.mention_lines(path, lines.clone(), text, window, cx)
                         });

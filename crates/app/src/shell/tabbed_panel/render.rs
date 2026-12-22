@@ -330,6 +330,9 @@ impl Shell {
             .child(
                 div()
                     .relative()
+                    .when_some(self.panel_group_focus.get(&id), |this, focus| {
+                        this.track_focus(focus)
+                    })
                     .flex_1()
                     .min_h_0()
                     .w_full()

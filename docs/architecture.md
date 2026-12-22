@@ -2107,13 +2107,15 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   details button and the terminal's, shows or hides it as it was left, or opens it at Changes
   when it has no tabs (`PanelTabs::toggle_shown`, `AgentViewEvent::TogglePanel`); a chat's
   button shows only once it has tabs (`AgentView::set_tabbed_panel`). Its tabs are Changes (the `DiffPanel`, kept while its
-  tab is open, ⌘D and the thread panel's Changes row open or select it, or close the panel
+  tab is open, with its scope and what's viewed, also while its thread is kept hidden, when it
+  loads nothing (`shell/changes_panel.rs`); ⌘D and the thread panel's Changes row open or select it, or close the panel
   when it shows) and threads, each a live `AgentView` with its own composer
   (`show_in_panel_tab`): subthreads and subchats opened as tabs (`agent_view/open_subthread.rs`
   emits `OpenInPanel`; a new `/btw` subchat too), any thread whose sidebar card is dropped
   on it, and Terminal (topic 6 F): the thread's drawer moves into the panel as a tab
   (`AgentView::set_terminal_in_panel`), ⌘J then shows or hides its tab, and once the tab
-  closes the drawer is under the conversation again. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
+  closes the drawer is under the conversation again. ⌘J for the drawer and a file's Add to Prompt
+  leave the panel's full screen, which would hide what they focus. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
   "Open beside", or, closed, a 240 px outline at the window's right edge does; it covers what's
   under it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
@@ -2126,7 +2128,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   Full Screen while there's room beside the thread, and Close (the group with its tabs, or the
   last group hides the panel, keeping its tabs). A tab dragged off its bar goes into another
   group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
-  `pane_drop_edge`); dividers drag; the focused group has the accent outline. A phone has no
+  `pane_drop_edge`); dividers drag; the focused group has the accent outline. The bar scrolls to the
+  selected tab as it's opened or selected (`reveal_selected_tabs`), a tab opened behind a zoomed
+  group zooms out, and a focused tab that closes gives the thread the focus. A phone has no
   panel: threads open full screen there, and Changes over the thread.
 - **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
   with `file_viewer/render.rs` and `find.rs`, `agent_view/files.rs`,
@@ -2143,7 +2147,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   dimmed; arrows and Enter open one. A file opens as a `PanelTab::File` tab (its icon and
   name) in a `FileViewer`: read through the machine's server
   (`BrowserFilesRequest::ReadFile`), read-only, numbered lines that scroll sideways, read
-  again as the panel's thread ends a turn and when its tab is selected. A click, drag or
+  again as the panel's thread ends a turn and its machine reconnects while it shows, and when it
+  shows again or its tab is selected, staying at its place and match; each kept thread's files
+  stay as they were left (`panel_files`). A click, drag or
   shift-click selects lines, which ⌘C copies and ⌘L (Add to Prompt) mentions in the panel's
   thread's composer as `pay.ts:12–16` (`AgentView::mention_lines`: the lines go as text with
   the file's path from the thread's folder). ⌘F finds (Enter and ⇧Enter step, Escape closes),
@@ -5448,7 +5454,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   "Close Terminal"); the thread's terminal drawer (`terminal_drawer.rs`, t3code's with Zed's terminal tabs,
   picked in `design/thread-terminals/`: Cmd-J, a 30-pixel strip with a tab for each shell,
   named by what runs in front of it as the server reports it (`drawer_commands`, else
-  "Shell"), then New Terminal and Full Screen; a tab's × asks first while a program runs; a
+  "Shell"), then New Terminal and Full Screen; it opens with the shells still running
+  (`Request::DrawerTerminals`), or a first one; a tab's × asks first while a program runs, and
+  the focus goes to the next shell, or the composer after the last; a
   dot on its button while something runs with the drawer hidden); ACP
   client terminals, shown live in tool calls; terminal logins, under the login buttons.
 - **Agent detection** (`detect.rs`, `detect/`): herdr's manifests read the bottom of the screen;
