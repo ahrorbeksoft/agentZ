@@ -14,18 +14,28 @@ use serde_json::Value;
 use theme::{GlobalTheme, IconTheme};
 use util::paths::PathExt as _;
 
+mod answer;
 pub mod commands;
+mod described;
 mod json_words;
+mod mcp;
 mod own_results;
 pub mod reads;
 mod row_parts;
 mod sentence;
+mod small_calls;
 mod titles;
+mod tool_words;
+mod web;
 
+pub use answer::{Block, Fact, FactValue, Item, Page, without_scheme};
+pub use described::{Described, describe, markdown_source, reference};
+pub use mcp::RequestLine;
 pub use row_parts::{
     ActionLabel, CallState, LabelPart, OwnPart, OwnResult, Sentence, Span, SpanStyle, Subject,
     SubjectStyle, ThreadLine, ThreadState,
 };
+pub use small_calls::{Reference, Referred, duration_words};
 pub use titles::plain_label;
 use titles::{ProxiedMcpCall, catalog_tool_in_title, is_mcp_proxy_title, own_tool_in_title};
 
@@ -115,8 +125,12 @@ impl ToolCallKind {
 
 /// A command or a change to a file, never one of agentZ's tools: its title is the command
 /// or the path, which may name a tool without being one (a commit message that mentions
-/// `request_secret`).
+/// `request_secret`). Codex and Antigravity report an MCP server's tool as a command too, but
+/// its input names it.
 fn is_command_or_file(tool_call: &ToolCall) -> bool {
+    if is_mcp_command(tool_call) {
+        return false;
+    }
     matches!(
         tool_call.kind,
         acp::ToolKind::Execute
@@ -125,6 +139,12 @@ fn is_command_or_file(tool_call: &ToolCall) -> bool {
             | acp::ToolKind::Delete
             | acp::ToolKind::Move
     )
+}
+
+/// Whether the call is an MCP server's tool that its agent reports as a command, as Codex and
+/// Antigravity do.
+pub fn is_mcp_command(tool_call: &ToolCall) -> bool {
+    matches!(tool_call.kind, acp::ToolKind::Execute) && mcp::is_proxied(tool_call)
 }
 
 /// The one of agentZ's own tools the call is, by its title, or by its input when its title

@@ -221,11 +221,8 @@ fn antigravitys_proxied_calls_to_other_servers_are_named_by_their_tool() {
     assert!(matches!(ToolCallKind::of(&call), ToolCallKind::Plain));
     assert!(!is_delegation(&call));
     assert_eq!(
-        plain_label(&call, None),
-        Some(ActionLabel {
-            parts: vec![LabelPart::Name("create_issue".to_string())],
-            detail: Some("github".to_string()),
-        })
+        describe(&call, &Referred::default()).map(|call| call.label.plain_text()),
+        Some("Created issue Bug github".to_string())
     );
     // Another server's tool of the same name as agentZ's isn't agentZ's.
     let lookalike = tool_call(
@@ -407,6 +404,7 @@ fn antigravitys_reads_take_their_path_from_locations_until_the_input_comes() {
                 LabelPart::Code("README.md".to_string()),
             ],
             detail: None,
+            outcome: None,
         })
     );
 }
@@ -1066,4 +1064,56 @@ fn catalog_tools_called_by_name_say_what_they_did() {
     // A tool of another server isn't agentZ's.
     let other = tool_call("github: create_issue", None, None);
     assert!(matches!(ToolCallKind::of(&other), ToolCallKind::Plain));
+}
+
+/// Antigravity titles a read and an edit alike: "File src/cart.rs".
+#[test]
+fn a_title_that_only_names_a_file_says_what_was_done_to_it() {
+    let mut call = tool_call(
+        "File src/cart.rs",
+        Some(json!({"Path": "/tmp/demo/src/cart.rs"})),
+        None,
+    );
+    let words = |call: &ToolCall| {
+        plain_label(call, Some(Path::new("/tmp/demo"))).map(|label| label.plain_text())
+    };
+    call.kind = acp::ToolKind::Read;
+    assert_eq!(words(&call).as_deref(), Some("Read src/cart.rs"));
+    call.kind = acp::ToolKind::Edit;
+    call.status = acp::ToolCallStatus::Failed;
+    assert_eq!(words(&call).as_deref(), Some("Edit src/cart.rs"));
+}
+
+/// Codex and Antigravity report an MCP server's tool as a command.
+#[test]
+fn an_mcp_call_reported_as_a_command_is_no_command() {
+    let mut call = tool_call(
+        "postgres: run_query",
+        Some(json!({
+            "server": "postgres",
+            "tool": "run_query",
+            "arguments": {"sql": "select 1 from carts"},
+        })),
+        Some(r#"{"rows": [{"id": 1}]}"#),
+    );
+    call.kind = acp::ToolKind::Execute;
+    assert!(is_mcp_command(&call));
+    assert_eq!(commands::command(&call, None), None);
+    let described = describe(&call, &Referred::default()).expect("an MCP call");
+    assert!(
+        described
+            .label
+            .plain_text()
+            .starts_with("Ran query select 1 from carts postgres"),
+        "{}",
+        described.label.plain_text()
+    );
+    // One of agentZ's own, reached the same way, is agentZ's.
+    let mut own = tool_call(
+        "agentz: agentz_thread_list",
+        Some(json!({"server": "agentz", "tool": "agentz_thread_list", "arguments": {}})),
+        None,
+    );
+    own.kind = acp::ToolKind::Execute;
+    assert!(matches!(ToolCallKind::of(&own), ToolCallKind::Own { .. }));
 }

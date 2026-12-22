@@ -179,7 +179,7 @@ fn cut(text: &str) -> String {
 }
 
 /// A JSON key as words: `alreadyAdded` and `already_added` as "Already added".
-fn words_of_key(key: &str) -> String {
+pub(super) fn words_of_key(key: &str) -> String {
     let mut words = String::new();
     let mut previous_lower = false;
     for character in key.chars() {

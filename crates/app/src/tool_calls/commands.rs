@@ -58,7 +58,10 @@ impl Command {
 
 /// The command an Execute call ran, as its row shows it. `folder` is the thread's own.
 pub fn command(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Command> {
-    if !matches!(tool_call.kind, acp::ToolKind::Execute) || read_lines(tool_call).is_some() {
+    if !matches!(tool_call.kind, acp::ToolKind::Execute)
+        || read_lines(tool_call).is_some()
+        || super::is_mcp_command(tool_call)
+    {
         return None;
     }
     let input = raw_input(tool_call);

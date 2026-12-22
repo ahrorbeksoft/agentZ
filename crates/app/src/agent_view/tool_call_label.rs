@@ -147,6 +147,7 @@ impl AgentView {
                     return ActionLabel {
                         parts: vec![LabelPart::Name(one_line(&sentence.verb))],
                         detail: None,
+                        outcome: None,
                     };
                 };
                 let subject_part = |subject: &tool_calls::Subject| {
@@ -168,6 +169,7 @@ impl AgentView {
                 ActionLabel {
                     parts,
                     detail: None,
+                    outcome: None,
                 }
             }
             _ => {
@@ -242,6 +244,7 @@ impl AgentView {
                     ActionLabel {
                         parts,
                         detail: None,
+                        outcome: None,
                     }
                 }
             }
@@ -271,6 +274,7 @@ impl AgentView {
                 })
                 .collect(),
             detail: line.detail,
+            outcome: None,
         }
     }
 }
@@ -292,6 +296,7 @@ fn command_label(
                 LabelPart::Words(if running { "running" } else { "failed" }.to_string()),
             ],
             detail: None,
+            outcome: None,
         });
     }
     if let Some((path, range)) = commands::read_lines(tool_call) {
@@ -301,6 +306,7 @@ fn command_label(
                 LabelPart::Code(tool_calls::display_path(&path, folder)),
             ],
             detail: Some(range),
+            outcome: None,
         });
     }
     // A command only in the title keeps the title's own phrasing (`tool_call_line`).
@@ -329,6 +335,7 @@ fn command_label(
     Some(ActionLabel {
         parts,
         detail: (!detail.is_empty()).then(|| detail.join(" ")),
+        outcome: None,
     })
 }
 

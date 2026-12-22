@@ -359,13 +359,14 @@ impl Subject {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionLabel {
     pub parts: Vec<LabelPart>,
-    /// Dim words after them.
+    /// Dim words after them: where it was, or an MCP server's name.
     pub detail: Option<String>,
+    /// What came of it, last, after a dot.
+    pub outcome: Option<String>,
 }
 
 impl ActionLabel {
-    /// The line as one run of words, for a line drawn in one style (the running turn's live
-    /// line, which shimmers).
+    /// The line as one run of words, as it reads.
     pub fn plain_text(&self) -> String {
         self.parts
             .iter()
@@ -376,6 +377,7 @@ impl ActionLabel {
                 | LabelPart::Title(text) => text.as_str(),
             })
             .chain(self.detail.as_deref())
+            .chain(self.outcome.iter().flat_map(|outcome| ["·", outcome]))
             .collect::<Vec<_>>()
             .join(" ")
     }

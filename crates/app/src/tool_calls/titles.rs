@@ -16,8 +16,8 @@ use super::{OwnTool, arguments_in, display_path, raw_input, text_in};
 /// tools its context budget left out with: the server and tool its input names, and what it
 /// passed them (t3code's `extractMcpToolCallIdentity`).
 pub(super) struct ProxiedMcpCall {
-    server: String,
-    tool: String,
+    pub(super) server: String,
+    pub(super) tool: String,
     pub(super) arguments: Value,
 }
 
@@ -64,7 +64,7 @@ pub(super) fn is_mcp_proxy_title(title: &str) -> bool {
 /// The tool an Antigravity title names: agy titles a call "Running <tool>", or "Run <tool>"
 /// ("Run <tool>?" while it asks for permission), and a proxied MCP call "MCP Tool <tool>".
 /// Only one word counts, so "Run tests" names no tool any agent wrote out.
-fn antigravity_tool_name(title: &str) -> Option<&str> {
+pub(super) fn antigravity_tool_name(title: &str) -> Option<&str> {
     let title = title.trim();
     let name = ["Running ", "Run ", "MCP Tool "]
         .iter()
@@ -135,20 +135,9 @@ fn tool_in<T>(word: &str, named: &impl Fn(&str) -> Option<T>) -> Option<T> {
 }
 
 /// A plain call's line when its title is only its tool's name, as Antigravity titles its own
-/// tools ("Running view_file", "Run run_command?") and the MCP tools it reaches through
-/// `call_mcp_tool`: what it did, from its input, as other agents' titles say it ("Read
+/// tools ("Running view_file", "Run run_command?"): what it did, from its input, as other agents' titles say it ("Read
 /// sidebar.rs", "Ran cargo test"). `None` for any other call, whose title already says it.
 pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<ActionLabel> {
-    if let Some(proxied) = ProxiedMcpCall::of(tool_call) {
-        // agentZ's own tools are rows of their own ([`ToolCallKind::Own`]).
-        if proxied.own_tool().is_some() {
-            return None;
-        }
-        return Some(ActionLabel {
-            parts: vec![LabelPart::Name(proxied.tool)],
-            detail: Some(proxied.server),
-        });
-    }
     let Some(name) = antigravity_tool_name(&tool_call.title) else {
         return generic_plain_label(tool_call, folder);
     };
@@ -251,12 +240,19 @@ pub fn plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Action
     Some(phrase.label(CallState::of_call(tool_call)))
 }
 
+/// Antigravity's "File src/cart.rs", for a read and an edit alike.
+fn names_a_file(title: &str) -> bool {
+    title
+        .strip_prefix("File ")
+        .is_some_and(|path| !path.trim().is_empty())
+}
+
 /// Enriches generic ACP tool titles (`"Read file"`, `"Edit file"`, `"Search for ..."`, etc.)
 /// using `locations`, `diffs`, and `raw_input` (mirrors t3code's `deriveToolActivityPresentation`).
 fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<ActionLabel> {
     let input = raw_input(tool_call).unwrap_or(Value::Null);
     let field = |keys: &[&str]| keys.iter().find_map(|key| text_in(input.get(*key)));
-    const PATH_KEYS: [&str; 8] = [
+    const PATH_KEYS: [&str; 9] = [
         "file_path",
         "filePath",
         "path",
@@ -264,6 +260,7 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
         "absolute_path",
         "TargetFile",
         "File",
+        "Path",
         "target_file",
     ];
     let primary_path = || {
@@ -283,7 +280,7 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
             if matches!(
                 lowered.as_str(),
                 "" | "read" | "read file" | "read files" | "read_file" | "view_file" | "tool"
-            ) =>
+            ) || names_a_file(title) =>
         {
             let path = primary_path()?;
             let mut label = Phrase {
@@ -312,7 +309,8 @@ fn generic_plain_label(tool_call: &ToolCall, folder: Option<&Path>) -> Option<Ac
                         | "move"
                         | "move file"
                         | "tool"
-                ) =>
+                )
+                || tool_call.diffs.is_empty() && names_a_file(title) =>
         {
             let path = primary_path()?;
             let verbs = if matches!(tool_call.kind, acp::ToolKind::Delete)
@@ -446,6 +444,7 @@ impl Phrase {
         ActionLabel {
             parts,
             detail: None,
+            outcome: None,
         }
     }
 }
