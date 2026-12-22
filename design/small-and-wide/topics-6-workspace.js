@@ -125,14 +125,14 @@ TOPICS.push({
     { key: 'C', name: 'A mark for each pane', from: 'Arc’s split tabs', desc: 'A small mark for each pane with its state, then the thread’s title.', good: 'You see all that’s in a tab without opening it.', cost: 'Wider, and busier with four panes.', ui: { tab: wsTabNames.C }, mock: wsTabSheet },
   ],
 });
-const wsTabbed = (...more) => wsRow({ ...wsLeaf('t0', ...more), active: 0 }, wsCol({ ...wsLeaf('page', 'file'), active: 1 }, wsLeaf('term'), .58), .52);
-const wsTabbedMock = (tabs, ...more) => (ui) => wsWindow(wsTabbed(...more), ui, { focus: 't0', tabs, ...(tabs === 'only' ? { others: [] } : {}) });
+const wsTabbed = (folded) => wsRow({ ...wsLeaf('t0', 'page', 'changes', 't1'), active: 0 }, wsCol({ ...wsLeaf('t2', 'login', 't3', 'file'), active: 3, folded: folded ? ['t2'] : [] }, wsLeaf('term'), .58), .56);
+const wsTabbedMock = (tabs) => (ui) => wsWindow(wsTabbed(tabs !== 'plain'), ui, { focus: 't0', tabs, ...(tabs === 'both' ? { others: [wsLeaf('t4')] } : { others: [] }) });
 TOPICS.push({
   id: 'ws-tabs-on', section: '2. Workspace', title: 'With tabs in the panes turned on', size: 'wide', rec: 'A',
-  ask: `Settings › Appearance › Tabs in Panes, off at first. Off, it’s the tabs at the top and plain panes. On, what happens to the tabs at the top? ${swTry}`,
+  ask: `Settings › Appearance › Tabs in Panes, off at first. Off, it’s the tabs at the top and plain panes. On, it’s the grouped tabs from the first drawing. ${swTry}`,
   options: [
-    { key: 'A', name: 'They move into the panes', from: 'the first drawing of this mode; Zed', desc: 'As I drew it first: the bar at the top is gone, and each pane has boxed tabs of its own in place of its title. What you click opens as a tab in the pane you’re in. Turning it on puts what was in your other tabs into that pane; turning it off gives each its tab at the top again.', good: 'One bar, never two, and every open thing is in one place.', cost: 'You no longer switch between whole sets of panes.', mock: wsTabbedMock('only', 't1', 't3') },
-    { key: 'B', name: 'Both, all boxed', from: 'Ghostty with tmux in it', desc: 'The tabs at the top stay, and each pane has boxed tabs under them.', good: 'Sets of panes, and several things in each.', cost: 'Two bars that look the same, one on the other.', mock: wsTabbedMock('boxed') },
-    { key: 'C', name: 'Both, soft in the panes', from: 'Arc, Cursor', desc: 'The tabs at the top stay boxed; a pane’s own are rounded, without lines.', good: 'You can tell the two kinds apart.', cost: 'Two bars, in two styles.', mock: wsTabbedMock('soft') },
+    { key: 'A', name: 'Grouped by thread, in the panes', from: 'the first drawing of this mode; Chrome’s and Safari’s tab groups', desc: 'The bar at the top is gone, and each pane has its own tabs. A thread’s subthreads, files, terminals and changes stand with it in one group, and one you open from it joins that group. The arrow at a group’s end folds it to the thread with how many more there are (“Fix flaky login test +1” here); closing a folded group closes all of it. Drag a tab along the bar, to another pane, or to an edge to split. Turning it on puts your other tabs into the pane you’re in; turning it off gives each its tab at the top again.', good: 'Ten tabs become three things, and you always see what belongs to which thread.', cost: 'You no longer switch between whole sets of panes. A tab leaves its group once you drag it to another pane.', mock: wsTabbedMock('grouped') },
+    { key: 'B', name: 'Grouped, and the tabs at the top stay', from: 'A, with the Workspaces bar', desc: 'As A, but the bar at the top stays and each of its tabs holds its own set of panes.', good: 'Sets of panes, and groups in each.', cost: 'Two bars, one on the other.', mock: wsTabbedMock('both') },
+    { key: 'C', name: 'In the panes, not grouped', from: 'Zed', desc: 'As A, but with the boxed tabs side by side in the order you opened them.', good: 'The simplest bar.', cost: 'With several threads you can’t tell which file is whose.', mock: wsTabbedMock('plain') },
   ],
 });

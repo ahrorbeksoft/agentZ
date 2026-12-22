@@ -34,3 +34,4 @@
 .m .ws-mono { display: inline-flex; margin-right: -1px; } .m .ws-mono .mono { width: 16px; height: 16px; font-size: 8px; }
 .m .sw-named .sw-line { display: none; } .m .sw-named .sw-code { padding-top: 14px; }
 .m .ws-switch { width: 30px; height: 18px; border-radius: 9px; background: var(--sel); position: relative; flex: none; } .m .ws-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--mu); }
+.m .ws-fold { display: grid; place-items: center; width: 18px; height: 26px; border-radius: 6px; color: var(--ph); flex: none; } .m .ws-fold:hover { color: var(--t); background: var(--sel); }

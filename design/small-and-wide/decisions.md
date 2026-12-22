@@ -2,7 +2,7 @@
 
 Picked on the design board (`design/small-and-wide/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
 
-**Status: open.** 22 of 43 topics settled; still open: Tabs inside a pane, if you want them, Side, on a 13-inch MacBook, Side, on a wide monitor, A file named in a message, What you hold, Showing where it can go, In Side: opening it beside, Moving it in the list, Letting go, What the small calls open to, While a call runs, Calls that say nothing to you, Web searches and pages, In the sidebar, In the conversation, Subthreads at work, in the conversation, What a subthread brings back, The agent’s own subagents, The list in the panel, An open subthread, and its result, Many at once.
+**Status: open.** 22 of 43 topics settled; still open: With tabs in the panes turned on, Side, on a 13-inch MacBook, Side, on a wide monitor, A file named in a message, What you hold, Showing where it can go, In Side: opening it beside, Moving it in the list, Letting go, What the small calls open to, While a call runs, Calls that say nothing to you, Web searches and pages, In the sidebar, In the conversation, Subthreads at work, in the conversation, What a subthread brings back, The agent’s own subagents, The list in the panel, An open subthread, and its result, Many at once.
 
 ## 1. Back, in the column at the right: A. A line with the thread’s name
 
@@ -216,17 +216,17 @@ Picked on the design board (`design/small-and-wide/`, served by `design-board`).
 
 **Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
 
-## 22. Clicking a thread that has no pane yet: A. In the pane you’re in, with ‹
+## 22. Clicking a thread that has no pane yet: C. In a new tab
 
 *2. Workspace*
 
 **Today:** 
 
-**A. In the pane you’re in, with ‹** (from browsers; Full Screen here): It takes the place of what was there, and ‹ at the pane’s left goes back to it. ⌘-click, or dragging it, opens it beside; dropped on the tabs at the top, it gets a tab.
+**C. In a new tab** (from browsers; your first words for this mode): It gets a tab of its own at the top, filling the workspace. The panes you had are in their tab, untouched.
 
 **Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
 
-## 23. Tabs inside a pane, if you want them: Not decided yet
+## 23. With tabs in the panes turned on: Not decided yet
 
 *2. Workspace*
 

@@ -6,6 +6,7 @@ const wsItems = Object.fromEntries([
   ...PN_THREADS.map((t, i) => ({ id: `t${i}`, kind: 'thread', thread: i, title: t.title, agent: t.agent, state: WS_STATE[t.state], project: t.project, mono: t.mono, color: t.color })),
   ...[swSub, swSub2, swPay, swTerm, swChanges, { id: 'page', kind: 'file', title: 'page.tsx', folder: 'src/app/checkout' }, { id: 'photo', kind: 'media', title: 'checkout.png', folder: 'public' }, { id: 'chat', kind: 'chat', title: 'Why the cart reloads twice', state: 'done' }].map((item) => ({ ...item, project: 'storefront', mono: 'ST', color: 'g', of: 't0' })),
   { id: 'files', kind: 'files', title: 'Files', project: 'storefront', mono: 'ST', color: 'g', of: 't0' },
+  { id: 'login', kind: 'file', title: 'login.test.ts', folder: 'tests', project: 'api', mono: 'AP', color: 't', of: 't2' },
   { id: 'empty', kind: 'empty', title: 'New Pane' },
 ].map((item) => [item.id, item]));
 
@@ -57,11 +58,27 @@ const wsHeads = {
   B: (item, { on, back }) => `<div class="ws-ph bare ${on ? 'on' : ''}">${back ? wsBtn('chev-left', 'back') : ''}${swIcon(item)}<span class="t">${item.title}</span><span class="grow"></span>${wsActs}</div>`,
 };
 const wsEnd = `<div class="sw-end">${swBtn('plus')}${swBtn('columns')}${swBtn('expand2')}</div>`;
+// Tabs in groups, as this mode was first drawn: a thread with its subthreads, files, terminals and
+// changes in one. The group's end folds it to its first tab.
+const wsGroupOf = (id) => wsItems[id].of || id;
+function wsGrouped(ids) { const by = new Map(); for (const id of ids) by.set(wsGroupOf(id), [...(by.get(wsGroupOf(id)) || []), id]); return [...by.values()].map((group) => group.sort((a, b) => (b === wsGroupOf(b)) - (a === wsGroupOf(a)))); }
+function wsGroupBar(items, active, folded = []) {
+  // Long titles give way first; short ones only once those are at their least.
+  const gives = (isLong) => isLong ? 'flex-shrink:1000;min-width:104px' : 'flex-shrink:1;min-width:34px';
+  const tab = (id, i, more = '') => { const on = i === active; return `<div class="sw-tab ${on ? 'on' : ''}" data-i="${i}" style="${gives(items[i].title.length > 16)}">${swIcon(items[i])}<span class="t">${items[i].title}</span>${more}${on ? `<span class="x">${ic('x', 'xs')}</span>` : ''}</div>`; };
+  const ids = items.map((item) => item.id);
+  const html = wsGrouped(ids).map((group) => {
+    const key = wsGroupOf(group[0]), isFolded = folded.includes(key), at = (id) => ids.indexOf(id);
+    if (group.length === 1) return tab(group[0], at(group[0]));
+    return `<div class="ws-group" style="flex-shrink:${group.some((id) => items[at(id)].title.length > 16) ? 1000 : 1}">${isFolded ? tab(group[0], at(group[0]), `<span class="ph sm none" data-fold="${key}">+${group.length - 1}</span>`) : group.map((id) => tab(id, at(id))).join('') + `<span class="ws-fold" data-fold="${key}">${ic('chev-left', 'xs')}</span>`}</div>`;
+  }).join('');
+  return `<div class="sw-bar sw-pills">${html}${swEnd}</div>`;
+}
 const wsPaneHtml = (leaf, ui, { text, project, head = '', on = false, tabs = false } = {}) => {
-  const items = leaf.tabs.map((id) => wsItems[id]), item = items[leaf.active];
-  // `tabs`: 'only' (in the panes, with none at the top), 'boxed' or 'soft' (in both).
+  const items = leaf.tabs.map((id) => id === 'empty' && (tabs || leaf.tabs.length > 1) ? { ...wsItems.empty, title: 'New Tab' } : wsItems[id]), item = items[leaf.active];
+  // `tabs`: 'grouped' or 'plain' (in the panes, with none at the top), or 'both' (grouped, and at the top).
   const isTabbed = tabs || items.length > 1;
-  const top = isTabbed ? (tabs === 'soft' ? swBars.A : ui.bar)(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
+  const top = isTabbed ? (tabs === 'plain' ? ui.bar : wsGroupBar)(items, leaf.active, leaf.folded).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
   return `${top}${head}<div class="sw-fill ${item.kind === 'file' && !isTabbed ? 'sw-named' : ''}" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
 };
 const wsPaneStyle = (r, lines = true) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${lines && r.x ? 'border-left:1px solid var(--b);' : ''}${lines && r.y ? 'border-top:1px solid var(--b);' : ''}`;
@@ -103,7 +120,7 @@ const wsOthers = () => [wsLeaf('t1'), wsRow(wsLeaf('t3'), wsLeaf('page'))];
 // for the focused thread) or 'pane' (a line in each thread's own pane).
 function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, others = wsOthers(), at = 0, tabs = false, extra = swModeBtn('workspace') } = {}) {
   const u = swUi(ui), foot = panel === 'status' ? WS_STATUS : 0, dock = panel === 'dock' ? 250 : 0, H = h - 34;
-  const top = tabs === 'only' ? 0 : WS_TABS;
+  const top = ['grouped', 'plain'].includes(tabs) ? 0 : WS_TABS;
   const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot - top), trees = [...others.slice(0, at), tree, ...others.slice(at)], open = trees.flatMap(wsLeaves).flatMap((leaf) => leaf.tabs);
   const line = (item) => panel === 'pane' && item.kind === 'thread' ? `<div class="ws-inpane">${ic('branch', 'xs')}${item.thread ? 'fix-login' : 'main'}<span class="okc">+${item.thread ? 9 : 266}</span>${item.thread ? '' : `<span class="row g1">${ic('bot', 'xs')}2</span>`}<span class="grow"></span>${ic('panel-right', 'xs')}</div>` : '';
   const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { on, tabs, project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
