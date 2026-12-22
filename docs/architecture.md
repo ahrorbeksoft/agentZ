@@ -2129,7 +2129,8 @@ loses neither. Each thread's tabs are saved there too.
   agent icon with its running dot and state dot, its title, × on the selected one and on
   hover; tabs slide along the bar when dragged, `SlideDrag`) and + (Changes, Terminal, New
   Subchat). In a bar narrower than its tabs the selected one is scrolled into view, whole, and
-  stays there as the bar narrows, until the user scrolls it away (`followed_tab.rs`; Zed's `scroll_to_item`, t3code's `scrollIntoView`),
+  stays there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
+  Workspaces' bar and the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`),
   and a tab is never wider than its bar: its title gives, not its icon or ×. Then
   Split Right, Split Down (the selected tab to a new group beside), Zoom with several groups,
   Full Screen while there's room beside the thread, and Close (the group with its tabs, or the

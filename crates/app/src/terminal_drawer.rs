@@ -8,11 +8,13 @@
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::{CAPABILITY_DRAWER_TERMINALS, Request, Response};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, PromptLevel, Subscription, Window,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, PromptLevel, ScrollHandle,
+    Subscription, Window,
 };
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
+use crate::followed_tab::FollowedTab;
 use crate::server_client::ServerClient;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
@@ -42,6 +44,8 @@ pub struct TerminalDrawer {
     active: u32,
     next_number: u32,
     is_full_screen: bool,
+    tab_scroll: ScrollHandle,
+    shown_tab: FollowedTab<u32>,
     /// The tabs name what runs in each shell, which the server reports in the projects.
     _programs: Subscription,
 }
@@ -69,6 +73,8 @@ impl TerminalDrawer {
             active: 1,
             next_number: 1,
             is_full_screen: false,
+            tab_scroll: ScrollHandle::new(),
+            shown_tab: FollowedTab::default(),
             _programs: cx.observe(&projects, |_, _, cx| cx.notify()),
         };
         this.add_terminal(cx);
@@ -321,6 +327,7 @@ impl TerminalDrawer {
                     .h_full()
                     .min_w_0()
                     .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
                     .children(tabs),
             )
             // The tab in front has no bottom border, so it runs into its shell.
@@ -369,6 +376,13 @@ impl TerminalDrawer {
 
 impl Render for TerminalDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(index) = self
+            .terminals
+            .iter()
+            .position(|terminal| terminal.number == self.active)
+        {
+            self.shown_tab.follow(&self.tab_scroll, self.active, index);
+        }
         let active = self
             .terminal(self.active)
             .map(|terminal| (terminal.number, terminal.view.clone()));
@@ -510,6 +524,23 @@ mod tests {
         let first = tab(cx, 1);
         cx.simulate_click(first.center(), gpui::Modifiers::none());
         assert_eq!(drawer.read_with(cx, |drawer, _| drawer.active), 1);
+    }
+
+    /// With more shells than the strip has room for, a new one's tab scrolls into view.
+    #[gpui::test]
+    fn a_new_shells_tab_scrolls_into_view(cx: &mut TestAppContext) {
+        let (_, drawer, cx) = open(cx);
+        cx.simulate_resize(gpui::size(px(400.), px(300.)));
+        drawer.update(cx, |drawer, cx| {
+            for _ in 0..12 {
+                drawer.add_terminal(cx);
+            }
+        });
+        cx.run_until_parked();
+        let strip = drawer.read_with(cx, |drawer, _| drawer.tab_scroll.bounds());
+        let last = cx.debug_bounds("drawer-tab-13").expect("the new tab");
+        assert!(last.right() <= strip.right() + px(1.), "{last:?} {strip:?}");
+        assert!(strip.right() < px(400.));
     }
 
     /// An idle shell's × ends it at once; while a program runs, it asks first.

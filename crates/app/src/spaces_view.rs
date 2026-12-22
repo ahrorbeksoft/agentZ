@@ -36,6 +36,7 @@ use ui::{PopoverMenu, PopoverMenuHandle, prelude::*};
 use crate::agent_view::{AgentView, ComposerDraft};
 use crate::app_settings::AppSettingsStore;
 use crate::confirm_dialog::ConfirmRequest;
+use crate::followed_tab::FollowedTab;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::new_space_picker::NewSpacePicker;
 use crate::save_layout_modal::LayoutPane;
@@ -297,6 +298,8 @@ pub struct SpacesView {
     dropped_space_order: Option<DroppedSpaceOrder>,
     /// The visible tab bar's tabs, which a dragged tab is measured against and scrolls.
     tab_scroll: ScrollHandle,
+    /// The shown tab, kept in view in its bar.
+    followed_tab: FollowedTab<TabKey>,
     tab_drag: Option<TabDrag>,
     dropped_tab_order: Option<DroppedTabOrder>,
     renaming: Option<RenameTarget>,
@@ -366,6 +369,7 @@ impl SpacesView {
             space_drag: None,
             dropped_space_order: None,
             tab_scroll: ScrollHandle::new(),
+            followed_tab: FollowedTab::default(),
             tab_drag: None,
             dropped_tab_order: None,
             renaming: None,
