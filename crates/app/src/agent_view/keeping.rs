@@ -43,4 +43,35 @@ impl AgentView {
     pub(crate) fn composer_text_for_test(&self, cx: &gpui::App) -> String {
         self.composer.read(cx).text().to_string()
     }
+
+    /// Gives the thread `count` messages, one under the other.
+    #[cfg(test)]
+    pub(crate) fn fill_for_test(&self, count: usize, cx: &mut Context<Self>) {
+        let messages = (0..count)
+            .map(|index| agentz_protocol::thread::Entry::UserMessage(format!("Message {index}")))
+            .collect();
+        self.thread
+            .update(cx, |thread, cx| thread.set_entries_for_test(messages, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scroll_to_for_test(&self, item: usize, cx: &mut Context<Self>) {
+        self.list_state.scroll_to(gpui::ListOffset {
+            item_ix: item,
+            offset_in_item: gpui::px(6.),
+        });
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scroll_top_for_test(&self) -> (usize, gpui::Pixels) {
+        let top = self.list_state.logical_scroll_top();
+        (top.item_ix, top.offset_in_item)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_for_test(&self, text: &str, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.set_text(text, cx));
+    }
 }

@@ -15,6 +15,7 @@ use ui::prelude::*;
 use super::panel_sizes::{Fitted, SetWidths};
 use super::{Shell, ThreadView};
 use crate::agent_view::AgentView;
+use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
 use crate::sidebar::{CarriedThread, DraggedThread, thread_agent_icon};
 use crate::slide_drag::eased_progress;
@@ -121,7 +122,7 @@ impl Shell {
             });
         places.extend(side.map(|side| (ThreadPlace::Side, side)));
 
-        let panel = self.shown_panel(cx);
+        let panel = self.side_panel(cx);
         let fills = panel.as_ref().is_some_and(|(_, tabs)| {
             tabs.is_full_screen || !self.set_widths(window, cx).panel_fits_beside()
         });
@@ -130,9 +131,11 @@ impl Shell {
             .filter(|_| side.is_none())
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        // So does what has the thread's place in Full Screen.
+        let is_covered = fills || self.thing_in_place(cx).is_some();
         let boxes = self
             .active_thread
-            .filter(|_| !fills)
+            .filter(|_| !is_covered)
             .into_iter()
             .chain(tabs.iter().filter_map(PanelTab::thread_key));
         for key in boxes {
@@ -147,9 +150,10 @@ impl Shell {
     }
 
     /// How wide the right side takes `held`: as wide as the panel open there, the room open
-    /// for it, or its outline at the window's edge.
+    /// for it, or its outline at the window's edge. Full Screen has nothing beside the thread:
+    /// only the message box takes one there.
     fn side_width(&self, held: ThreadKey, window: &Window, cx: &App) -> Option<Pixels> {
-        if !self.opens_beside(held, cx) {
+        if self.mode(cx) != LayoutMode::Side || !self.opens_beside(held, cx) {
             return None;
         }
         let widths = self.set_widths(window, cx);
@@ -254,7 +258,7 @@ impl Shell {
                 .find(|(_, bounds)| bounds.contains(&carried.pointer))
                 .map(|(place, _)| *place)
         });
-        let has_panel = self.shown_panel(cx).is_some();
+        let has_panel = self.side_panel(cx).is_some();
         let with_room = (!has_panel)
             .then(|| self.with_side_room(widths, cx))
             .flatten();

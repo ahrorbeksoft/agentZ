@@ -5,6 +5,8 @@
 //! window's; the server keeps the terminals running, and lists them so a restarted app finds
 //! them again.
 
+mod list;
+
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::{CAPABILITY_DRAWER_TERMINALS, Request, Response};
 use gpui::{
@@ -45,6 +47,8 @@ pub struct TerminalDrawer {
     active: u32,
     next_number: u32,
     is_full_screen: bool,
+    /// In the thread's place, with its shells listed beside it rather than in the strip.
+    is_in_place: bool,
     tab_scroll: ScrollHandle,
     shown_tab: FollowedTab<u32>,
     /// What holds the focus while there's no shell to: before the first one is known, and as
@@ -78,6 +82,7 @@ impl TerminalDrawer {
             active: 1,
             next_number: 1,
             is_full_screen: false,
+            is_in_place: false,
             tab_scroll: ScrollHandle::new(),
             shown_tab: FollowedTab::default(),
             interim_focus: cx.focus_handle(),
@@ -208,6 +213,12 @@ impl TerminalDrawer {
             .map(|(_, command)| command.to_string())
     }
 
+    /// What a shell is called: what runs in it, as a Workspaces pane names it.
+    fn name(&self, number: u32, cx: &App) -> SharedString {
+        self.running_program(number, cx)
+            .map_or_else(|| "Shell".into(), SharedString::from)
+    }
+
     /// A tab's × ends an idle shell at once, and asks first while a program runs in it, as
     /// closing a Workspaces pane does.
     fn request_close(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -284,9 +295,7 @@ impl TerminalDrawer {
         } else {
             Color::Muted
         };
-        let name = self
-            .running_program(number, cx)
-            .unwrap_or_else(|| "Shell".to_string());
+        let name = self.name(number, cx);
         let group = SharedString::from(format!("drawer-tab-{number}"));
         h_flex()
             .id(("drawer-tab", number as usize))
@@ -426,7 +435,9 @@ impl Render for TerminalDrawer {
                 drawer.track_focus(&self.interim_focus)
             })
             .bg(cx.theme().colors().terminal_background)
-            .child(self.render_strip(cx))
+            .when(!self.is_in_place, |drawer| {
+                drawer.child(self.render_strip(cx))
+            })
             .children(active.map(|(number, view)| {
                 div()
                     .id(("drawer-terminal", number as usize))

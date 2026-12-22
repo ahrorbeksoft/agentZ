@@ -3,7 +3,7 @@
 //! the changes against the base branch.
 
 use agentz_protocol::diff::DiffScope;
-use gpui::{AppContext as _, Context, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::{MainView, Shell};
 use crate::diff_panel::{DiffPanel, DiffPanelEvent};
@@ -34,12 +34,27 @@ impl Shell {
             }
         }
         let open_threads = &self.open_threads;
+        // In Full Screen they have no tab to stand for them between two looks.
+        let is_in_place = self.is_full_screen_mode(cx);
         self.hidden_diff_panels.retain(|key, _| {
             open_threads.contains_key(key)
-                && PanelLayouts::tabs(*key, cx)
-                    .find(&PanelTab::Changes)
-                    .is_some()
+                && (is_in_place
+                    || PanelLayouts::tabs(*key, cx)
+                        .find(&PanelTab::Changes)
+                        .is_some())
         });
+    }
+
+    /// A thread's Changes, shown or as they were left.
+    pub(super) fn changes_panel_of(&self, key: ThreadKey, cx: &App) -> Option<Entity<DiffPanel>> {
+        self.diff_panel
+            .as_ref()
+            .filter(|panel| {
+                let panel = panel.read(cx);
+                panel.thread_id() == key.thread && panel.client().read(cx).machine() == key.machine
+            })
+            .or_else(|| self.hidden_diff_panels.get(&key).map(|(panel, _)| panel))
+            .cloned()
     }
 
     fn show_diff_panel(&mut self, key: ThreadKey, cx: &mut Context<Self>) {

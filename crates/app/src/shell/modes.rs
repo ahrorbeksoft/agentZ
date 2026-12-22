@@ -103,7 +103,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let before = self.view(cx);
+        let threads_mode = PanelLayouts::threads_mode(cx);
         PanelLayouts::set_mode(mode, cx);
+        if PanelLayouts::threads_mode(cx) != threads_mode {
+            self.carry_open_thing(mode, window, cx);
+        }
         let view = self.view(cx);
         if view != before {
             self.spaces_view.update(cx, |spaces_view, cx| {

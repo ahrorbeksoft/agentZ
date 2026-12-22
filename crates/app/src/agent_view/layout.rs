@@ -499,6 +499,15 @@ impl Render for AgentView {
                     this.open_thread(parent, cx)
                 }))
             })
+            .when_some(
+                self.full_screen_parent(cx)
+                    .filter(|_| !self.takes_messages(cx)),
+                |this, parent| {
+                    this.on_action(cx.listener(move |this, _: &menu::Cancel, _, cx| {
+                        this.open_thread(parent, cx)
+                    }))
+                },
+            )
             .on_action(cx.listener(|this, _: &AllowOnce, _, cx| {
                 this.answer_first_request(acp::PermissionOptionKind::AllowOnce, cx)
             }))

@@ -289,6 +289,8 @@ pub fn init(cx: &mut App) {
         // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
         // macOS too, as in Zed.
         KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
+        // Without a composer, which has its own: back from a subthread in Full Screen.
+        KeyBinding::new("escape", menu::Cancel, Some(THREAD_KEY_CONTEXT)),
         // Zed's keys for going between the user's messages, from anywhere in the thread. A
         // terminal keeps them for its scrollback.
         KeyBinding::new(
@@ -419,6 +421,8 @@ pub enum AgentViewEvent {
         path: PathBuf,
         line: Option<u32>,
     },
+    /// The explorer beside a file in Full Screen was left: the thread comes back.
+    BackToThread,
     /// The header's panel button: the tabbed panel shows or hides.
     TogglePanel,
     /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.

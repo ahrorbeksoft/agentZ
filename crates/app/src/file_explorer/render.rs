@@ -1,5 +1,5 @@
-//! The explorer as the thread panel shows it: a "‹ Details" header that goes back, the field,
-//! and the rows, Zed's project panel's (`project_panel.rs`: 24 px, `indent_size` 20, folder
+//! The explorer as the thread panel and Full Screen's column show it, each under its own way
+//! back: the field, and the rows, Zed's project panel's (`project_panel.rs`: 24 px, `indent_size` 20, folder
 //! icons from the icon theme, no chevrons, faint indent guides, names in git's colors).
 
 use std::ops::Range;
@@ -9,8 +9,7 @@ use gpui::{AnyElement, App, Context, Focusable as _, Hsla, Stateful, Window, uni
 use theme::GlobalTheme;
 use ui::{HighlightedLabel, WithScrollbar as _, prelude::*};
 
-use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
-use crate::thread_inspector::rows;
+use super::{FileExplorer, KEY_CONTEXT, Row};
 
 const ROW_HEIGHT: Pixels = px(24.);
 const INDENT: Pixels = px(20.);
@@ -29,27 +28,12 @@ impl Render for FileExplorer {
             .on_action(cx.listener(Self::cancel))
             .size_full()
             .min_h_0()
-            .child(self.render_header(cx))
             .child(self.render_field(cx))
             .child(self.render_rows(window, cx))
     }
 }
 
 impl FileExplorer {
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        rows::row_frame("file-explorer-back")
-            .debug_selector(|| "file-explorer-back".into())
-            .flex_none()
-            .cursor_pointer()
-            .hover({
-                let hover = rows::row_hover(cx);
-                move |style| style.bg(hover)
-            })
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(FileExplorerEvent::Back)))
-            .child(rows::row_icon(IconName::ChevronLeft))
-            .child(rows::row_label("Details", cx))
-    }
-
     fn render_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         h_flex()
@@ -141,6 +125,7 @@ impl FileExplorer {
     fn row_frame(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors();
         let is_selected = self.selected == Some(index);
+        let is_open = self.open_file.as_ref() == Some(&row.path);
         let hover = colors.ghost_element_hover;
         let path = row.path.clone();
         h_flex()
@@ -152,7 +137,20 @@ impl FileExplorer {
             .gap_1p5()
             .pr_2()
             .cursor_pointer()
-            .when(is_selected, |row| row.bg(colors.ghost_element_selected))
+            .map(|row| {
+                if is_open {
+                    row.bg(colors.ghost_element_selected)
+                } else if is_selected {
+                    // With a file open beside the tree, only that one has the full mark.
+                    row.bg(if self.open_file.is_some() {
+                        hover
+                    } else {
+                        colors.ghost_element_selected
+                    })
+                } else {
+                    row
+                }
+            })
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.activate(index, cx);

@@ -41,17 +41,24 @@ impl Shell {
             .filter(|_| self.view(cx) == MainView::Agents)
     }
 
-    /// The active thread's tabs as they were left.
+    /// The active thread's tabs as they were left, or in Full Screen the one thing open in its
+    /// place (`full_place.rs`).
     pub(super) fn panel_tabs(&self, cx: &App) -> Option<(ThreadKey, PanelTabs)> {
         let key = self.panel_thread(cx)?;
-        Some((key, PanelLayouts::tabs(key, cx)))
+        Some((key, self.tabs_of(key, cx)))
     }
 
-    /// The panel as it shows beside the thread: open, with tabs, beside a thread's view.
+    /// The panel as it shows: open, with tabs, for a thread that has its view.
     pub(super) fn shown_panel(&self, cx: &App) -> Option<(ThreadKey, PanelTabs)> {
         self.panel_tabs(cx).filter(|(key, tabs)| {
             tabs.is_open && !tabs.is_empty() && self.open_threads.contains_key(key)
         })
+    }
+
+    /// The panel as it shows beside the thread: in Full Screen there's none.
+    pub(super) fn side_panel(&self, cx: &App) -> Option<(ThreadKey, PanelTabs)> {
+        self.shown_panel(cx)
+            .filter(|_| !self.is_full_screen_mode(cx))
     }
 
     /// The panel's width as set: dragged, or its default.
@@ -76,13 +83,13 @@ impl Shell {
     ) -> Option<R> {
         let key = self.panel_thread(cx)?;
         let shown = self.shown_panel(cx).map(|(_, tabs)| tabs);
-        let result = PanelLayouts::update_tabs(key, update, cx);
+        let result = self.update_tabs_of(key, update, cx);
         self.sync_panel(cx);
         if let Some(shown) = shown {
             if self.shown_panel(cx).is_none() {
                 self.refocus_after_panel_close = true;
             }
-            let tabs = PanelLayouts::tabs(key, cx);
+            let tabs = self.tabs_of(key, cx);
             let now_shown = tabs.shown_tabs();
             for id in shown.visible_groups() {
                 let Some(tab) = shown.group(id).and_then(TabGroup::selected_tab) else {
@@ -108,10 +115,10 @@ impl Shell {
     pub(super) fn close_terminal_tab_of(&mut self, host: ThreadKey, cx: &mut Context<Self>) {
         if self.panel_thread(cx) == Some(host) {
             self.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
-        } else {
-            PanelLayouts::update_tabs(host, |tabs| tabs.remove(&PanelTab::Terminal), cx);
-            self.sync_panel(cx);
         }
+        // Also the tab kept for the panel while they had the thread's place in Full Screen.
+        PanelLayouts::update_tabs(host, |tabs| tabs.remove(&PanelTab::Terminal), cx);
+        self.sync_panel(cx);
     }
 
     /// Whether the thread has changes to show: a chat has none.
@@ -181,7 +188,9 @@ impl Shell {
                 // A task delegated to another machine works there.
                 let key = self.machines.read(cx).working_thread(key, cx);
                 // A phone has no panel: threads open full screen there.
-                if self.panel_thread(cx).is_none_or(|host| host == key)
+                // In Full Screen it takes the thread's place as any thread does.
+                if self.is_full_screen_mode(cx)
+                    || self.panel_thread(cx).is_none_or(|host| host == key)
                     || self.thread(key, cx).is_none()
                     || crate::responsive::has_phone_chrome(window)
                 {
@@ -212,13 +221,15 @@ impl Shell {
     /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the
     /// views of thread tabs no longer in the panel, and tells the views what shows.
     pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
+        let is_in_place = self.is_full_screen_mode(cx);
         let panel = self.panel_thread(cx).map(|key| {
-            let gone: Vec<PanelTab> = PanelLayouts::tabs(key, cx)
+            let gone: Vec<PanelTab> = self
+                .tabs_of(key, cx)
                 .tabs()
                 .map(|(_, tab)| tab.clone())
                 .filter(|tab| self.is_gone(key, tab, cx))
                 .collect();
-            let tabs = PanelLayouts::update_tabs(
+            let tabs = self.update_tabs_of(
                 key,
                 |tabs| {
                     tabs.retain(|tab| !gone.contains(tab));
@@ -255,17 +266,17 @@ impl Shell {
             if let ThreadView::Agent(view) = &open_thread.view {
                 // The terminals' tab, open or not, has the drawer, also while its thread is
                 // hidden, so it closes as its last shell ends then.
-                let in_panel = PanelLayouts::tabs(*key, cx)
-                    .find(&PanelTab::Terminal)
-                    .is_some();
+                let has_tab = self.tabs_of(*key, cx).find(&PanelTab::Terminal).is_some();
                 let shown = shown_terminal
                     .filter(|(host, _)| host == key)
                     .map(|(_, tabs)| tabs);
                 view.update(cx, |view, cx| {
-                    view.set_terminal_in_panel(in_panel, cx);
+                    // In Full Screen there's no drawer under a thread.
+                    view.set_terminal_in_panel(is_in_place || has_tab, has_tab, cx);
                     view.set_terminal_tab(
                         shown.is_some(),
                         shown.is_some_and(|tabs| tabs.is_full_screen),
+                        is_in_place,
                         cx,
                     );
                 });
@@ -277,9 +288,9 @@ impl Shell {
         let shown = open
             .filter(|(_, tabs)| !tabs.is_empty())
             .map(|(key, _)| *key);
-        // Only the Threads view's thread has the panel; a chat's button waits for tabs.
+        // Only the Threads view's thread has the panel, in Side; a chat's button waits for tabs.
         let can_show = panel.as_ref().and_then(|(key, tabs)| {
-            (!tabs.is_empty() || self.has_changes(*key, cx)).then_some(*key)
+            (!is_in_place && (!tabs.is_empty() || self.has_changes(*key, cx))).then_some(*key)
         });
         for (key, open_thread) in &self.open_threads {
             open_thread
@@ -359,22 +370,7 @@ impl Shell {
             .map(|(_, next)| next);
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
         if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
-            let focus = match &tab {
-                PanelTab::Thread { .. } => tab
-                    .thread_key()
-                    .and_then(|key| self.panel_views.get(&key))
-                    .map(|open_thread| open_thread.view.focus_handle(cx)),
-                PanelTab::Changes => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
-                PanelTab::Terminal => self
-                    .terminal_drawer(cx)
-                    .map(|drawer| drawer.focus_handle(cx)),
-                PanelTab::File { .. } => self
-                    .panel_file(&tab, cx)
-                    .map(|viewer| viewer.focus_handle(cx)),
-            };
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+            self.focus_tab(&tab, window, cx);
         }
         // Focus was in what closed, went with its view, or is on something no longer drawn at
         // all, where no key would reach the shell.
@@ -389,6 +385,26 @@ impl Shell {
             self.focus_main(window, cx);
         }
         self.panel_group_focus.retain(|id, _| groups.contains(id));
+    }
+
+    /// Focuses what `tab` shows, once it has a view.
+    pub(super) fn focus_tab(&self, tab: &PanelTab, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match tab {
+            PanelTab::Thread { .. } => tab
+                .thread_key()
+                .and_then(|key| self.panel_views.get(&key))
+                .map(|open_thread| open_thread.view.focus_handle(cx)),
+            PanelTab::Changes => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
+            PanelTab::Terminal => self
+                .terminal_drawer(cx)
+                .map(|drawer| drawer.focus_handle(cx)),
+            PanelTab::File { .. } => self
+                .panel_file(tab, cx)
+                .map(|viewer| viewer.focus_handle(cx)),
+        };
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+        }
     }
 
     /// The terminals the Terminal tab shows: the main view's drawer.
@@ -484,7 +500,11 @@ impl Shell {
 
     /// Leaves full screen, which hides the thread, as something of the thread's takes the focus:
     /// what's typed next would go nowhere otherwise. Returns whether the panel was full screen.
+    /// In Full Screen, what has the thread's place goes instead.
     pub(super) fn leave_panel_full_screen(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_full_screen_mode(cx) {
+            return self.leave_full_place(cx);
+        }
         self.shown_panel(cx)
             .is_some_and(|(_, tabs)| tabs.is_full_screen)
             && self

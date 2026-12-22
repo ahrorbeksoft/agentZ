@@ -80,7 +80,7 @@ use held_thread::FadingLabel;
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, regenerate_title, render_chat_icon,
     render_folder_icon, render_sidebar_foot, render_status_dot, render_status_pill,
-    repository_branch, thread_agent_icon, with_regenerate_title,
+    repository_branch, status_color, thread_agent_icon, with_regenerate_title,
 };
 use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
 use selection::CardSelection;

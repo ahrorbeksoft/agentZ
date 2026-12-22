@@ -282,6 +282,7 @@ impl Shell {
         self.mobile_showing_thread = true;
         self.tablet_drawer_open = false;
         self.change_mode(PanelLayouts::threads_mode(cx), window, cx);
+        self.clear_full_place();
         if !self.open_threads.contains_key(&thread_id) {
             let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
                 return;
@@ -338,7 +339,9 @@ impl Shell {
             return false;
         }
         match self.view(cx) {
-            MainView::Agents => self.active_thread == Some(thread_id),
+            MainView::Agents => {
+                self.active_thread == Some(thread_id) && self.thing_in_place(cx).is_none()
+            }
             MainView::Workspaces => self.spaces_view.read(cx).shows_thread(thread_id, cx),
         }
     }
@@ -424,6 +427,9 @@ impl Shell {
                 }
                 AgentViewEvent::OpenFile { path, line } => {
                     this.open_file_in_panel(key.machine, path, *line, window, cx)
+                }
+                AgentViewEvent::BackToThread => {
+                    this.leave_full_place(cx);
                 }
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
                 AgentViewEvent::TogglePanel => this.toggle_panel(cx),
@@ -528,7 +534,14 @@ impl Shell {
                 .active_thread
                 .and_then(|thread_id| self.open_threads.get(&thread_id))
             {
-                Some(open_thread) => window.focus(&open_thread.view.focus_handle(cx), cx),
+                Some(open_thread) => {
+                    window.focus(&open_thread.view.focus_handle(cx), cx);
+                    // What covers it takes the focus once it's drawn.
+                    if let Some((_, tab)) = self.thing_in_place(cx) {
+                        self.focus_tab(&tab, window, cx);
+                        self.focus_panel_tab = Some(tab);
+                    }
+                }
                 None => window.focus(&self.focus_handle, cx),
             },
             MainView::Workspaces => self

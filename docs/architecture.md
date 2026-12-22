@@ -763,15 +763,14 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Window** (`main_window.rs`, `responsive.rs`, `sidebar_drawer.rs`, `shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
   screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
   Project…),
-  connection status, and Threads | Workspaces tabs (Zed's filled `ToggleButtonGroup`, the selected
-  side tinted with the accent, `design/theme-colors` topic 3), the view not shown counting its agents
+  connection status, and the layout modes' switch (Layout modes, below), the view not shown counting its agents
   waiting for an approval or an answer beside its side, in the most urgent one's color; the
   sidebar; the open thread; the
-  diff panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
+  tabbed panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
   keeps its title bar and window controls at every width (`responsive::keeps_desktop_chrome`);
   the phone chrome is the web app's, and tests stand in for the web unless they take
-  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons, and under
-  480 px Agents | Workspaces is two icons. Under 640 px, and in tablet portrait, the sidebar
+  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons, the
+  switch's too. Under 640 px, and in tablet portrait, the sidebar
   is a drawer over the thread opened by the title bar's toggle (`sidebar_drawer.rs`), as
   Workspaces' is in a narrow desktop window. Sheets fill the space under the title bar there,
   and the tabbed panel takes the thread's place whenever fewer than 680 px are left for it
@@ -781,6 +780,18 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   be reached or runs an older server, by its own icon with a dot: accent for an update,
   warning for attention, dim while it reconnects. Its tooltip says which and why, and a click
   opens Settings › Machines.
+- **Layout modes** (`layout_mode.rs`, `shell/modes.rs`; `design/small-and-wide`, topic 12 A):
+  Full Screen | Side | Workspace in the title bar, each with its icon and name (Zed's filled
+  `ToggleButtonGroup`, the selected side tinted with the accent, `design/theme-colors` topic 3),
+  ⌥1, ⌥2 and ⌥3 outside terminals, View's menu and the command palette. The mode says where
+  things open: in the thread's place in **Full Screen**, beside it in the tabbed panel in
+  **Side**, where a new install starts (both under Panels); **Workspace** shows the Workspaces
+  view. It's one enum, `LayoutMode`, kept on this device with the panels' widths
+  (`PanelLayouts::mode`), and `Shell::view` follows from it: what goes to workspaces goes to
+  that mode, and what goes to a thread to the last of the other two
+  (`PanelLayouts::threads_mode`). Between Full Screen and Side the thing open goes along
+  (`Shell::carry_open_thing`). A phone keeps its Threads | Workspaces switch and opens things
+  as in Side.
 - **Dialogs fit their window** (`dialog_layout.rs`, `shell/modal_layer.rs`; `design/mobile-view`
   topic 13 A): every dialog's width comes from one helper (`dialog_width` /
   `dialog_surface`), its preferred width clamped to the window less a 12 px margin each side,
@@ -1101,12 +1112,6 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   whose last activity (or creation) is older than that, unless pinned, working, blocked,
   awaiting input or waiting, open in some client, or with something for their agent to do.
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
-- **Where they open** (`AppSettings::subthread_open_target`, `settings_page/subthread_open.rs`,
-  Settings › Subthreads; picked in `design/composer-subthreads`, topic 6 C; t3code's
-  `sideThreadOpenTarget`, #52117; `design/panels`, topic 7 A): Tab (default), a tab of the
-  tabbed panel (Panels), or Main view. A click on a subthread or subchat opens it there;
-  ⌘-click (Ctrl-click off macOS) or middle-click opens it in the other place
-  (`subthread_rows::open_target`).
 - **Subthreads at once** (Settings › Subthreads, a stepper from 1 to 16, then "No limit" (`None`),
   from which − goes back to 16; 4 by default, `DEFAULT_SUBTHREAD_LIMIT`; picked in
   `design/planned-ui/`, topic 5 A; `agentz_server::server::subthread_limit`): owned by each
@@ -1403,7 +1408,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
-  window, and Chats), Subthreads (Agents use their own subagents, Where they open and
+  window, and Chats), Subthreads (Agents use their own subagents and
   Subthreads at once, see Subthreads),
   Thread titles (its machine picker in the header, with Shared, below) and Artifacts.
   Agents: Agents, Usage, Skills, MCP Servers. Machines: Machines,
@@ -2142,9 +2147,31 @@ to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`)
 on the web), written once a drag rests or as the app quits: the sidebar's one, and the
 thread panel's and the tabbed panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
-loses neither. Each thread's tabs are saved there too.
+loses neither. Each thread's tabs and the layout mode are saved there too.
 
-- **The tabbed panel** (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
+- **Full Screen** (`shell/full_place.rs` with `full_place/render.rs`, `back_line.rs`;
+  `design/small-and-wide`, topics 1 and 13 to 17): the mode with no tabbed panel. A file, the
+  changes or the terminals take the active thread's place, one at a time and not kept once left
+  (`FullPlace::open`); a thread opened from another is just the active thread. The rest of the
+  shell acts on it as on a panel's tabs: `Shell::tabs_of` and `update_tabs_of` give the one
+  thing as a panel of a single tab, so ⌘D, ⌘J, a file link and the thread panel's rows open and
+  close it as they do in Side. Over it is the breadcrumb a subthread has, with the thread, which
+  goes back, the thing's name (a file's folder after it) and what acts on it: a file's Find,
+  Preview and Open in the editor and its Copy Path menu, or the terminals' menu. The thread
+  panel's column stays, as wide, with the thing's own list: the explorer, opened to the file
+  (the thread panel's own explorer, `AgentView::set_explorer_beside_file`), the changed files
+  (`diff_panel/file_list.rs`, whose click goes to the file in the changes) or the shells
+  (`terminal_drawer/list.rs`, in place of the drawer's strip). It starts with the line back
+  (‹, the agent with its state's dot, the thread's name), and Escape goes back too, except in a
+  terminal, whose programs need it; a search or menu open there closes first. Where the column
+  has no 240 px beside 560 px of content, the header's button floats it over the content. What
+  opens fades in over what it replaces in 180 ms, and out the same way; turned back halfway it
+  goes on from there. Reduce Motion, going from file to file, and another thread from the
+  sidebar are at once. The thread it covers keeps its view, so its place and draft are there on
+  the way back, and what finishes meanwhile counts as unread. A thread held from the sidebar can
+  only be dropped on its message box (`Shell::side_width`).
+
+- **The tabbed panel**, in Side (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
   panes): one panel at the right of the Threads view's thread, in place of the Changes panel
   and the 400 px subthread side panel. The thread header's right-panel button, between the
@@ -2563,8 +2590,8 @@ loses neither. Each thread's tabs are saved there too.
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
   model, "✓ Completed 7m 38s" and its result's first line; the parent's and subchats' the title
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
-  it where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
-  other); clicking the parent opens it full screen. The foot
+  it where the layout mode says (An open subthread, under Subthreads); clicking the parent opens
+  it in the main view. The foot
   has t3code's context bar (`agent_view/thread_panel/context.rs`, the "context" block, back
   on the user's word of December 16, 2026 after it was dropped for the ring on December 12):
   "Context ─── 170k / 1M" in the meters' columns, its fill in the accent, amber from 80% and
@@ -3492,7 +3519,7 @@ loses neither. Each thread's tabs are saved there too.
   deleted file), hidden when no editor is found. A file link (a sent file mention
   `[@video.mov](file:///…)`, an agent's `[AUDIT.md](/path/AUDIT.md)`, or a path from the
   thread's folder, with `:line[:col]` or `#L12`; `FileLink::parse`) opens as a tab of the
-  tabbed panel (Files in Panels). In a workspace pane, a local thread's opens in the OS default
+  tabbed panel, or in the thread's place in Full Screen (Panels). In a workspace pane, a local thread's opens in the OS default
   app (`cx.open_with_system` in `AgentView::open_link`) instead of forcing an editor; on an SSH
   machine it opens in the preferred remote-capable editor at its line, or says it couldn't open
   it when no editor here opens files on another machine.
@@ -5221,11 +5248,13 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   its subthreads is open; the details popover says what its
   lineage holds ("3 subthreads, 1 running · 2 subchats"; `lineage_label` in
   `sidebar/parts.rs`).
-- **An open subthread** opens where Settings › Subthreads › Where they open says
-  (`agent_view/open_subthread.rs`, `subthread_rows.rs`; `design/panels`, topic 7 A): by default
-  as a tab of the tabbed panel beside its parent (Panels), and in the main view from a
-  Workspaces pane, which has no panel. Opening in the main view (or
-  ⌘/Ctrl-click / middle-click) shows t3code's breadcrumb in the
+- **An open subthread** opens where the layout mode says (`agent_view/open_subthread.rs`,
+  `subthread_rows.rs`; `design/panels`, topic 7 A; `design/small-and-wide`, topics 1 and 13): in
+  Side as a tab of the tabbed panel beside its parent, or with ⌘/Ctrl-click or middle-click in
+  the main view, and in Full Screen or from a Workspaces pane always in the main view. In Full
+  Screen the line back to its parent heads its panel (`back_line.rs`), and Escape goes back
+  too, once nothing it would stop or close is there. In the main view it shows t3code's
+  breadcrumb in the
   header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
   the project, the parent's title, which a click opens, "/", its own title with a pill for its
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
@@ -5269,8 +5298,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   first line once done; at the right, the lines it changed, how long it has run or ran
   ("Queued", "Done · 4m 20s", "Failed · 1m 35s" in red, or a running/stopped one's time), Stop
   while it runs (`Request::Cancel`, not for queued) and Open. A click on a row or Open opens it
-  where Settings › Subthreads › Where they open says (⌘/Ctrl-click or middle-click for the
-  other). Delegations aren't work, so a finished run doesn't fold them. The first 6 rows show,
+  where the layout mode says, as from the lineage. Delegations aren't work, so a finished run doesn't fold them. The first 6 rows show,
   then "Show 12 more" (`shown_subthreads`).
 - **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;
   picked in `design/planned-ui/`, topic 6 A): Stop in the composer, Escape there and the
@@ -5396,7 +5424,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
   ⌥↑ moves back; the current file's header carries an accent wash and bar, and the header count
   has the next key beside it (`diff_panel/review.rs`). It's the tabbed panel's Changes tab
-  (Panels), which hides it, makes it full screen and keeps it per thread. Revert puts files back at once, only for a thread alone in its worktree
+  (Panels), which hides it, makes it full screen and keeps it per thread, or in Full Screen it
+  has the thread's place, with the changed files listed beside it. Revert puts files back at once, only for a thread alone in its worktree
   or pasture; ACP can't rewind a conversation, so only files go back. A bottom toast offers Undo
   (⌘Z) for 10 seconds, longer while hovered, and the header button reads Undo Revert until the
   thread's next turn drops the server's pre-revert checkpoint (`diff_panel/undo.rs`).
@@ -5544,7 +5573,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   picked in `design/thread-terminals/`: Cmd-J, a 30-pixel strip with a tab for each shell,
   named by what runs in front of it as the server reports it (`drawer_commands`, else
   "Shell"), then New Terminal and Full Screen; it opens with the shells still running
-  (`Request::DrawerTerminals`), or a first one; a tab's × asks first while a program runs, and
+  (`Request::DrawerTerminals`), or a first one; in Full Screen the terminals have the thread's
+  place and a list instead of the strip (Panels); a tab's × asks first while a program runs, and
   the focus goes to the next shell, or the composer after the last; a
   dot on its button while something runs with the drawer hidden); ACP
   client terminals, shown live in tool calls; terminal logins, under the login buttons.

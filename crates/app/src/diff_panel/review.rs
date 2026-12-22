@@ -1,7 +1,7 @@
 //! Keyboard review of the diff's files, as Zed's git panel moves through entries: mark one
 //! viewed, or only move through them, with the current file's header kept in view.
 
-use gpui::{Context, ListOffset, Window, px};
+use gpui::{Context, ListOffset, ScrollStrategy, Window, px};
 
 use super::rows::{Row, content_hash};
 use super::{DiffPanel, MarkViewedAndNext, ReviewNextFile, ReviewPreviousFile};
@@ -25,7 +25,7 @@ impl DiffPanel {
             .or(Some(0))
     }
 
-    fn set_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn set_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(diff) = &self.diff else {
             return;
         };
@@ -33,6 +33,8 @@ impl DiffPanel {
             return;
         };
         self.current_file = Some(file.path.clone());
+        self.file_list_scroll
+            .scroll_to_item(index, ScrollStrategy::Nearest);
         if let Some(item_ix) = self
             .rows
             .iter()

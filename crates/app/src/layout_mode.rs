@@ -23,6 +23,10 @@ actions!(
     ]
 );
 
+/// What has the thread's place in Full Screen: Escape there goes back to the thread, unless a
+/// terminal, a search or a menu in it takes the key.
+pub const FULL_PLACE_KEY_CONTEXT: &str = "FullPlace";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LayoutMode {
@@ -76,5 +80,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-1", FullScreen, context),
         KeyBinding::new("alt-2", Side, context),
         KeyBinding::new("alt-3", Workspace, context),
+        KeyBinding::new("escape", menu::Cancel, Some(FULL_PLACE_KEY_CONTEXT)),
     ]);
 }

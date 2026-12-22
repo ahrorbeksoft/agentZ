@@ -45,11 +45,11 @@ impl Render for DraggedPanelDivider {
 }
 
 /// What a tab says.
-struct TabLabel {
-    icon: AnyElement,
+pub(in crate::shell) struct TabLabel {
+    pub(in crate::shell) icon: AnyElement,
     /// A thread's state dot. Running, its icon has the dot.
     state: Option<AnyElement>,
-    title: SharedString,
+    pub(in crate::shell) title: SharedString,
 }
 
 /// How the panel sits.
@@ -384,7 +384,7 @@ impl Shell {
 
     /// The tab's icon, a thread's state dot and the title: Changes, or a thread's agent and its
     /// title.
-    fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> TabLabel {
+    pub(in crate::shell) fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> TabLabel {
         let plain = |icon: IconName, title: &'static str| TabLabel {
             icon: Icon::new(icon)
                 .size(IconSize::Small)

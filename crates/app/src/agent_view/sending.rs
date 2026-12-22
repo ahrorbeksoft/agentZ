@@ -385,6 +385,9 @@ impl AgentView {
         if self.cancel_queued_edit(cx) {
             return;
         }
+        if self.go_back_on_escape(cx) {
+            return;
+        }
         self.stop_turn(cx);
     }
 }

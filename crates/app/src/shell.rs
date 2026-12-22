@@ -47,6 +47,7 @@ mod draft_tests;
 mod drafts;
 #[cfg(test)]
 mod file_tabs_tests;
+mod full_place;
 #[cfg(test)]
 mod go_to_tests;
 mod kept_threads;
@@ -71,6 +72,8 @@ mod modals;
 #[cfg(test)]
 mod model_menu_tests;
 mod modes;
+#[cfg(test)]
+mod modes_tests;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
@@ -247,6 +250,8 @@ pub struct Shell {
     /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
+    /// What has the active thread's place in Full Screen (`full_place.rs`).
+    full_place: full_place::FullPlace,
     /// The active thread's changes while its Changes tab is open.
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
@@ -594,6 +599,7 @@ impl Shell {
             active_thread: None,
             active_project: None,
             pending_draft: Some(DraftLanding::Latest),
+            full_place: full_place::FullPlace::default(),
             diff_panel: None,
             _diff_panel_events: None,
             hidden_diff_panels: HashMap::default(),
@@ -749,7 +755,8 @@ impl Render for Shell {
         }
         let show_inline_sidebar = self.shows_inline_sidebar(window, cx);
         self.prepare_panel(window, cx);
-        let panel = self.shown_panel(cx);
+        self.prepare_full_place(window, cx);
+        let panel = self.side_panel(cx);
         let active_view = self
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
@@ -777,9 +784,9 @@ impl Render for Shell {
         if let Some(ThreadView::Agent(view)) = &active_view {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
-        self.sync_hidden_terminal_threads(shows_workspaces || is_panel_full_screen, cx);
-        let no_thread =
-            (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
+        let is_covered =
+            shows_workspaces || is_panel_full_screen || self.thing_in_place(cx).is_some();
+        self.sync_hidden_terminal_threads(is_covered, cx);
         let decorations = window_decorations::frame(window);
         text_size::apply(window, cx);
 
@@ -972,10 +979,7 @@ impl Render for Shell {
                                     })
                                     .h_full()
                                     .bg(main_background)
-                                    .map(|main| match active_view {
-                                        Some(view) => main.child(view.into_any_element()),
-                                        None => main.children(no_thread),
-                                    }),
+                                    .child(self.render_thread_area(content_width, window, cx)),
                             )
                         })
                         .when(panel.is_none(), |row| {

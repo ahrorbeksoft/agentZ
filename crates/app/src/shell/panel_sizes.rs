@@ -104,7 +104,7 @@ impl Shell {
             .active_thread
             .and_then(|thread| self.open_threads.get(&thread))
             .map(|open_thread| &open_thread.view);
-        let panel = self.shown_panel(cx);
+        let panel = self.side_panel(cx);
         SetWidths {
             window: window_decorations::content_width(window),
             sidebar: if self.shows_inline_sidebar(window, cx) {

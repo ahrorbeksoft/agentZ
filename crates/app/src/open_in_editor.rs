@@ -153,9 +153,13 @@ impl Choices {
                 }
             }
         }
-        menu = menu.separator();
+        self.add_path_items(menu.separator(), folder, cx)
+    }
+
+    /// Show in Finder, for a path on this Mac, and Copy Path.
+    pub fn add_path_items(&self, mut menu: ContextMenu, path: &Path, cx: &App) -> ContextMenu {
         if self.remote.is_none() && crate::machine_files::can_reveal(self.machine, cx) {
-            let folder = folder.to_path_buf();
+            let path = path.to_path_buf();
             let machine = self.machine;
             menu = menu.item(
                 ContextMenuEntry::new(match cx.platform_info().os {
@@ -165,10 +169,10 @@ impl Choices {
                 })
                 .icon(IconName::FolderOpen)
                 .icon_color(Color::Muted)
-                .handler(move |_, cx| crate::machine_files::reveal(machine, &folder, cx)),
+                .handler(move |_, cx| crate::machine_files::reveal(machine, &path, cx)),
             );
         }
-        let path = folder.display().to_string();
+        let path = path.display().to_string();
         menu.item(
             ContextMenuEntry::new("Copy Path")
                 .icon(IconName::Copy)

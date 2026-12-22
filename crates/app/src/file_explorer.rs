@@ -9,7 +9,7 @@ mod render;
 mod tests;
 mod tree;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agentz_protocol::{FileListing, GitFileStatus, Request, Response};
 use collections::{HashMap, HashSet};
@@ -39,7 +39,7 @@ pub fn init(cx: &mut App) {
 pub enum FileExplorerEvent {
     /// A file picked, by its whole path on the thread's machine.
     Open(PathBuf),
-    /// Its back button, or Escape with nothing typed: the thread panel comes back.
+    /// Escape with nothing typed: what it took the place of comes back.
     Back,
 }
 
@@ -79,6 +79,12 @@ pub struct FileExplorer {
     /// The rows shown: the tree's open folders, or a search's results.
     rows: Vec<Row>,
     selected: Option<usize>,
+    /// The file open in Full Screen, relative to the folder, marked in the tree.
+    open_file: Option<String>,
+    /// The file to open the tree to once the folder is listed.
+    revealing: Option<PathBuf>,
+    /// The open file is still to be scrolled to, once it has a row.
+    is_scrolling_to_file: bool,
     scroll: UniformListScrollHandle,
     _load: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -111,6 +117,9 @@ impl FileExplorer {
             expanded: HashSet::default(),
             rows: Vec::new(),
             selected: None,
+            open_file: None,
+            revealing: None,
+            is_scrolling_to_file: false,
             scroll: UniformListScrollHandle::new(),
             _load: Task::ready(()),
             _subscriptions: subscriptions,
@@ -166,6 +175,7 @@ impl FileExplorer {
 
     /// The rows again: the search's results while something's typed, or else the tree.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
+        self.open_to_file();
         let query = self.query_text(cx);
         self.rows = if query.trim().is_empty() {
             self.tree.visible_rows(&self.expanded)
@@ -178,7 +188,51 @@ impl FileExplorer {
         {
             self.selected = None;
         }
+        // Once: after that the tree stays where the user scrolls it.
+        if self.is_scrolling_to_file
+            && query.trim().is_empty()
+            && let Some(row) = self.open_file_row()
+        {
+            self.is_scrolling_to_file = false;
+            self.scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Center);
+        }
         cx.notify();
+    }
+
+    /// Opens the tree to `file` and marks it, once it's listed. One outside the folder leaves
+    /// nothing marked.
+    pub fn reveal(&mut self, file: &Path, cx: &mut Context<Self>) {
+        self.open_file = None;
+        self.selected = None;
+        self.is_scrolling_to_file = false;
+        self.revealing = Some(file.to_path_buf());
+        self.refresh_rows(cx);
+    }
+
+    /// Opens the folders around the file being revealed, once the thread's folder is known.
+    fn open_to_file(&mut self) {
+        let Some(root) = &self.root else {
+            return;
+        };
+        let Some(file) = self.revealing.take() else {
+            return;
+        };
+        self.open_file = file
+            .strip_prefix(root)
+            .ok()
+            .map(|path| path.to_string_lossy().replace('\\', "/"));
+        self.is_scrolling_to_file = self.open_file.is_some();
+        let mut path = self.open_file.as_deref().unwrap_or_default();
+        while let Some((folder, _)) = path.rsplit_once('/') {
+            self.expanded.insert(folder.to_string());
+            path = folder;
+        }
+    }
+
+    fn open_file_row(&self) -> Option<usize> {
+        let open = self.open_file.as_deref()?;
+        self.rows.iter().position(|row| row.path == open)
     }
 
     /// A folder opens or closes; a file opens in the viewer.
@@ -216,7 +270,7 @@ impl FileExplorer {
             return;
         }
         let last = self.rows.len() - 1;
-        let next = match self.selected {
+        let next = match self.selected.or_else(|| self.open_file_row()) {
             None if by > 0 => 0,
             None => last,
             Some(selected) => selected.saturating_add_signed(by).min(last),

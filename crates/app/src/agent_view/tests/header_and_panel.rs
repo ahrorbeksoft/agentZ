@@ -1156,10 +1156,12 @@ fn a_terminal_tab_that_shows_hides_nothing(cx: &mut TestAppContext) {
     };
     assert_eq!(hidden(cx), 1);
     view.update(cx, |view, cx| {
-        view.set_terminal_in_panel(true, cx);
-        view.set_terminal_tab(true, false, cx);
+        view.set_terminal_in_panel(true, true, cx);
+        view.set_terminal_tab(true, false, false, cx);
     });
     assert_eq!(hidden(cx), 0);
-    view.update(cx, |view, cx| view.set_terminal_tab(false, false, cx));
+    view.update(cx, |view, cx| {
+        view.set_terminal_tab(false, false, false, cx)
+    });
     assert_eq!(hidden(cx), 1);
 }

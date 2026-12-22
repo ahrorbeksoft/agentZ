@@ -11,6 +11,7 @@ mod animated_height;
 mod app_settings;
 mod artifacts_list;
 mod attachment_image;
+mod back_line;
 mod background_tasks;
 mod boot_service;
 mod branch_picker;

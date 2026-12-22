@@ -21,6 +21,8 @@ pub(super) struct FilesState {
     explorer: Option<Entity<FileExplorer>>,
     /// The explorer has the panel, in place of its blocks.
     is_shown: bool,
+    /// It stands beside a file open in the thread's place, in the shell's column.
+    is_beside_file: bool,
     _events: Option<Subscription>,
 }
 
@@ -48,33 +50,75 @@ impl AgentView {
 
     /// Gives the panel to the explorer, listing the folder again, with its field focused.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let explorer = match &self.file_explorer.explorer {
-            Some(explorer) => {
-                explorer.update(cx, |explorer, cx| explorer.reload(cx));
-                explorer.clone()
-            }
-            None => {
-                let client = self.client.clone();
-                let thread_id = self.thread_id;
-                let explorer = cx.new(|cx| FileExplorer::new(client, thread_id, cx));
-                self.file_explorer._events = Some(cx.subscribe_in(
-                    &explorer,
-                    window,
-                    |this, _, event: &FileExplorerEvent, window, cx| match event {
-                        FileExplorerEvent::Open(path) => cx.emit(AgentViewEvent::OpenFile {
-                            path: path.clone(),
-                            line: None,
-                        }),
-                        FileExplorerEvent::Back => this.hide_files(window, cx),
-                    },
-                ));
-                self.file_explorer.explorer = Some(explorer.clone());
-                explorer
-            }
-        };
+        let explorer = self.fresh_file_explorer(window, cx);
         self.file_explorer.is_shown = true;
         window.focus(&explorer.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// The thread's explorer, made the first time it's asked for and listing the folder again
+    /// after that: for the panel here, or the shell's column beside a file in Full Screen.
+    pub(crate) fn fresh_file_explorer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FileExplorer> {
+        if let Some(explorer) = &self.file_explorer.explorer {
+            explorer.update(cx, |explorer, cx| explorer.reload(cx));
+            return explorer.clone();
+        }
+        let client = self.client.clone();
+        let thread_id = self.thread_id;
+        let explorer = cx.new(|cx| FileExplorer::new(client, thread_id, cx));
+        self.file_explorer._events = Some(cx.subscribe_in(
+            &explorer,
+            window,
+            |this, _, event: &FileExplorerEvent, window, cx| match event {
+                FileExplorerEvent::Open(path) => cx.emit(AgentViewEvent::OpenFile {
+                    path: path.clone(),
+                    line: None,
+                }),
+                // Beside a file in Full Screen, the way back is to the thread.
+                FileExplorerEvent::Back if this.file_explorer.is_beside_file => {
+                    cx.emit(AgentViewEvent::BackToThread)
+                }
+                FileExplorerEvent::Back => this.hide_files(window, cx),
+            },
+        ));
+        self.file_explorer.explorer = Some(explorer.clone());
+        explorer
+    }
+
+    pub(crate) fn file_explorer(&self) -> Option<Entity<FileExplorer>> {
+        self.file_explorer.explorer.clone()
+    }
+
+    pub(crate) fn set_explorer_beside_file(&mut self, is_beside_file: bool) {
+        self.file_explorer.is_beside_file = is_beside_file;
+    }
+
+    /// The explorer in the panel, under a "‹ Details" line that goes back.
+    pub(super) fn render_panel_explorer(
+        &self,
+        explorer: Entity<FileExplorer>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = rows::row_hover(cx);
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(
+                rows::row_frame("file-explorer-back")
+                    .debug_selector(|| "file-explorer-back".into())
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(cx.listener(|this, _, window, cx| this.hide_files(window, cx)))
+                    .child(rows::row_icon(IconName::ChevronLeft))
+                    .child(rows::row_label("Details", cx)),
+            )
+            .child(div().flex_1().min_h_0().child(explorer))
+            .into_any_element()
     }
 
     pub(super) fn hide_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {

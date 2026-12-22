@@ -11,7 +11,7 @@ use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
-    Subscription, Task, Window, list,
+    Subscription, Task, UniformListScrollHandle, Window, list,
 };
 use projects::ThreadId;
 use ui::prelude::*;
@@ -21,6 +21,7 @@ use crate::quick_loading::shown_once_slow;
 use crate::server_client::ServerClient;
 
 mod actions;
+pub(crate) mod file_list;
 mod header;
 mod loading;
 mod review;
@@ -104,6 +105,8 @@ pub struct DiffPanel {
     is_online: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
+    /// The changed files' list, beside the changes in Full Screen.
+    file_list_scroll: UniformListScrollHandle,
     _load: Task<()>,
     /// Asks again every few seconds while a scope shows the folder as it is.
     _live_refresh: Option<Task<()>>,
@@ -167,6 +170,7 @@ impl DiffPanel {
             working,
             rows: Rc::new(Vec::new()),
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
+            file_list_scroll: UniformListScrollHandle::new(),
             _load: Task::ready(()),
             _live_refresh: None,
             _subscriptions: subscriptions,

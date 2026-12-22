@@ -353,17 +353,23 @@ impl AgentView {
 
     /// The thread's terminals as a tab of the tabbed panel (`design/panels`, topic 6 F): the
     /// drawer moves into the panel, and ⌘J goes to its tab there, until the tab closes and
-    /// the drawer is under the conversation again, closed.
-    pub(crate) fn set_terminal_in_panel(&mut self, in_panel: bool, cx: &mut Context<Self>) {
+    /// the drawer is under the conversation again, closed. In Full Screen it's always the
+    /// shell's, which shows it in the thread's place, `is_open` or not.
+    pub(crate) fn set_terminal_in_panel(
+        &mut self,
+        in_panel: bool,
+        is_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if in_panel && is_open {
+            self.ensure_drawer(cx);
+        }
         if self.is_terminal_in_panel == in_panel {
             return;
         }
         self.is_terminal_in_panel = in_panel;
         self.is_drawer_open = false;
         self.drawer_full_screen = false;
-        if in_panel {
-            self.ensure_drawer(cx);
-        }
         if let Some((drawer, _)) = &self.drawer {
             drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
         }
@@ -371,11 +377,13 @@ impl AgentView {
     }
 
     /// How the panel draws the Terminal tab: whether it shows, and full screen, which the
-    /// drawer's own button then leaves.
+    /// drawer's own button then leaves. In the thread's place, in Full Screen, the terminals
+    /// are listed beside the one that shows, so it has no strip of tabs.
     pub(crate) fn set_terminal_tab(
         &mut self,
         is_shown: bool,
         is_full_screen: bool,
+        is_in_place: bool,
         cx: &mut Context<Self>,
     ) {
         if self.is_terminal_tab_shown != is_shown {
@@ -385,7 +393,10 @@ impl AgentView {
         if self.is_terminal_in_panel
             && let Some((drawer, _)) = &self.drawer
         {
-            drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
+            drawer.update(cx, |drawer, cx| {
+                drawer.set_full_screen(is_full_screen, cx);
+                drawer.set_in_place(is_in_place, cx);
+            });
         }
     }
 

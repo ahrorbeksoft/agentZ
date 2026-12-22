@@ -15,7 +15,9 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
+use crate::layout_mode::LayoutMode;
 use crate::machines::{Machines, ThreadKey};
+use crate::panel_layouts::PanelLayouts;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
@@ -535,6 +537,32 @@ impl AgentView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The thread this one took the place of, in Full Screen: the parent it opened from. A
+    /// phone, a Workspaces pane and a tab have their own ways.
+    pub(super) fn full_screen_parent(&self, cx: &App) -> Option<ThreadKey> {
+        let is_in_place = !self.is_in_pane
+            && !self.is_panel_tab
+            && !self.in_mobile_shell
+            && PanelLayouts::mode(cx) == LayoutMode::FullScreen;
+        self.parent(cx).filter(|_| is_in_place)
+    }
+
+    /// Escape in a subthread that took its parent's place goes back there, once there's
+    /// nothing else for it to close and no turn to stop.
+    pub(super) fn go_back_on_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(parent) = self.full_screen_parent(cx) else {
+            return false;
+        };
+        let is_at_rest = matches!(
+            self.store.read(cx).thread_status(self.thread_id),
+            None | Some(ThreadStatus::Completed)
+        );
+        if is_at_rest {
+            self.open_thread(parent, cx);
+        }
+        is_at_rest
     }
 
     /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,

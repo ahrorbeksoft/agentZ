@@ -1,7 +1,7 @@
 //! Files as tabs of the panel (`design/panels`, topics 6 E and 15): a file picked in the
 //! explorer or a link to one opens in a viewer there, kept while its thread is open and has the
 //! tab, so coming back finds it where it was, and the lines a viewer sends go to that thread's
-//! composer.
+//! composer. In Full Screen the one open has the thread's place instead (`full_place.rs`).
 
 use std::path::Path;
 
@@ -9,7 +9,7 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 
 use super::super::Shell;
 use crate::file_viewer::{FileViewer, FileViewerEvent};
-use crate::machines::MachineId;
+use crate::machines::{MachineId, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
 use crate::tabbed_panel::PanelTab;
 
@@ -88,8 +88,17 @@ impl Shell {
         tab: &PanelTab,
         cx: &App,
     ) -> Option<&Entity<FileViewer>> {
-        let place = (self.panel_thread(cx)?, tab.clone());
-        self.panel_files.get(&place).map(|(viewer, _)| viewer)
+        self.file_viewer_of(self.panel_thread(cx)?, tab)
+    }
+
+    pub(in crate::shell) fn file_viewer_of(
+        &self,
+        host: ThreadKey,
+        tab: &PanelTab,
+    ) -> Option<&Entity<FileViewer>> {
+        self.panel_files
+            .get(&(host, tab.clone()))
+            .map(|(viewer, _)| viewer)
     }
 
     /// Drops the viewers whose tab closed or whose thread isn't open anymore. Returns whether
@@ -100,7 +109,8 @@ impl Shell {
         let mut dropped_active = false;
         self.panel_files.retain(|(host, tab), _| {
             let is_kept = open_threads.contains_key(host)
-                && PanelLayouts::tabs(*host, cx).find(tab).is_some();
+                && (PanelLayouts::tabs(*host, cx).find(tab).is_some()
+                    || self.full_place.draws(*host, tab));
             dropped_active |= !is_kept && active == Some(*host);
             is_kept
         });
@@ -110,9 +120,13 @@ impl Shell {
     /// Tells the viewers which of them the active thread's panel draws.
     pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
         let active = self.panel_thread(cx);
+        let is_in_place = self.is_full_screen_mode(cx);
         for ((host, tab), (viewer, _)) in &self.panel_files {
             let is_shown = active == Some(*host) && shown.contains(tab);
-            viewer.update(cx, |viewer, cx| viewer.set_shown(is_shown, cx));
+            viewer.update(cx, |viewer, cx| {
+                viewer.set_shown(is_shown, cx);
+                viewer.set_in_place(is_in_place, cx);
+            });
         }
     }
 }

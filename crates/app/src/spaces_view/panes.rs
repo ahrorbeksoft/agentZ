@@ -193,6 +193,8 @@ impl SpacesView {
                                 place: place.clone(),
                             })
                         }
+                        // Only from beside a file, in Full Screen.
+                        AgentViewEvent::BackToThread => {}
                     });
                     (PaneView::Agent(view), vec![subscription])
                 }

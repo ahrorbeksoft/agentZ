@@ -50,7 +50,9 @@ impl Render for FileViewer {
             .size_full()
             .min_h_0()
             .bg(cx.theme().colors().editor_background)
-            .child(self.render_toolbar(cx))
+            .when(!self.is_in_place, |viewer| {
+                viewer.child(self.render_toolbar(cx))
+            })
             .children(self.render_find(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
@@ -58,6 +60,27 @@ impl Render for FileViewer {
 
 impl FileViewer {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .flex_none()
+            .h(TOOLBAR_HEIGHT)
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().colors().border)
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(self.path.to_string_lossy().into_owned())
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate_start(),
+                ),
+            )
+            .child(self.render_tools(cx))
+    }
+
+    /// What acts on the file, for the toolbar, or for the header over it in Full Screen: the
+    /// lines selected with Add to Prompt and Copy, the preview's toggle, Find and Open in.
+    pub(crate) fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.focus_handle.clone();
         let selected = self
             .selection
@@ -76,19 +99,7 @@ impl FileViewer {
         let is_preview = self.is_preview();
         h_flex()
             .flex_none()
-            .h(TOOLBAR_HEIGHT)
-            .px_2()
             .gap_1()
-            .border_b_1()
-            .border_color(cx.theme().colors().border)
-            .child(
-                div().flex_1().min_w_0().child(
-                    Label::new(self.path.to_string_lossy().into_owned())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .truncate_start(),
-                ),
-            )
             .when_some(selected, |this, selected| {
                 this.child(
                     Label::new(selected)
@@ -124,11 +135,13 @@ impl FileViewer {
                         })),
                 )
             })
-            .child(
-                Label::new("Read-only")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
-            )
+            .when(!self.is_in_place, |this| {
+                this.child(
+                    Label::new("Read-only")
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
+                )
+            })
             .when(has_preview, |this| {
                 this.child(
                     IconButton::new("file-viewer-preview", IconName::Eye)
@@ -168,6 +181,7 @@ impl FileViewer {
                     .on_click(cx.listener(|this, _, window, cx| this.open_in_editor(window, cx))),
                 )
             })
+            .into_any_element()
     }
 
     fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
