@@ -114,8 +114,12 @@ pub(crate) fn message_markdown(parts: &[MessagePart]) -> String {
         .iter()
         .map(|part| match part {
             MessagePart::Text(text) => text.clone(),
-            MessagePart::File { path, .. } | MessagePart::Folder(path) => {
+            MessagePart::File { path, .. } => {
                 format!("[@{}]({})", path_name(path), file_uri(path))
+            }
+            // Ends as a folder's link does, which doesn't open as a file.
+            MessagePart::Folder(path) => {
+                format!("[@{}]({}/)", path_name(path), file_uri(path))
             }
             MessagePart::Thread { uri, title, .. } => format!("[@{title}]({uri})"),
             MessagePart::Image { id, .. } => id.markdown_link(),

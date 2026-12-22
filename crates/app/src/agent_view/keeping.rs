@@ -19,6 +19,7 @@ impl AgentView {
         if kept {
             self.save_unsent_text_now(cx);
             self.hovered_image = None;
+            self.hovered_file = None;
             self.turn_rail_hover = Default::default();
             if let Some(inspector) = &self.inspector {
                 inspector.update(cx, |inspector, cx| inspector.clear_hover_card(cx));

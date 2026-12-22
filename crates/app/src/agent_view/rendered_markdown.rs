@@ -21,6 +21,7 @@ use crate::attachment_image::{
     image_chip, load_image, message_images, web_image,
 };
 
+use super::file_chips::file_chip;
 use super::images::{HoveredImage, render_unavailable_image};
 use super::{AgentView, ImagePlace, MarkdownKey};
 
@@ -32,8 +33,8 @@ const MARKDOWN_IMAGE_SIZE: gpui::Size<Pixels> = gpui::Size {
 
 impl AgentView {
     /// A message's markdown: its image links show their thumbnail on hover and open the
-    /// viewer on click, and its file links open in the OS default app (or over SSH in an
-    /// editor for another machine's thread).
+    /// viewer on click, and its file links are chips that open in the file viewer (in a
+    /// pane without one, in the OS default app, or over SSH in an editor).
     pub(super) fn markdown(
         &self,
         key: MarkdownKey,
@@ -41,10 +42,14 @@ impl AgentView {
         cx: &Context<Self>,
     ) -> Option<MarkdownElement> {
         let markdown = self.markdowns.get(&key)?;
-        // An image's or a secret's link draws as the chip the composer draws for it.
+        // An image's or a secret's link draws as the chip the composer draws for it, and a
+        // file's as its own.
         let mut style = style;
-        style.link_chip = Some(Rc::new(|url, _, _| {
-            image_chip(url).or_else(|| crate::message_secret::secret_chip(url))
+        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        style.link_chip = Some(Rc::new(move |url, text, cx| {
+            image_chip(url)
+                .or_else(|| crate::message_secret::secret_chip(url))
+                .or_else(|| file_chip(url, text, folder.as_deref(), cx))
         }));
         let hovered = cx.weak_entity();
         let clicked = cx.weak_entity();
@@ -94,7 +99,11 @@ impl AgentView {
                     let id = url.as_deref().and_then(AttachmentId::from_uri);
                     let position = window.mouse_position();
                     hovered
-                        .update(cx, |this, cx| this.hover_image_link(key, id, position, cx))
+                        .update(cx, |this, cx| {
+                            let file = url.filter(|_| id.is_none());
+                            this.hover_file_link(key, file, position, cx);
+                            this.hover_image_link(key, id, position, cx)
+                        })
                         .ok();
                 })
                 .on_context_menu({
@@ -128,7 +137,14 @@ impl AgentView {
                             .ok();
                     }
                     None => {
-                        clicked.update(cx, |this, cx| this.open_link(&url, cx)).ok();
+                        clicked
+                            .update(cx, |this, cx| {
+                                // What opens beside the thread moves the link from under it.
+                                this.hovered_file = None;
+                                cx.notify();
+                                this.open_link(&url, cx)
+                            })
+                            .ok();
                     }
                 }),
         )

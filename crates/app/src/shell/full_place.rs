@@ -321,7 +321,10 @@ impl Shell {
         }
     }
 
-    fn agent_view(&self, thread: ThreadKey) -> Option<Entity<crate::agent_view::AgentView>> {
+    pub(in crate::shell) fn agent_view(
+        &self,
+        thread: ThreadKey,
+    ) -> Option<Entity<crate::agent_view::AgentView>> {
         match &self.open_threads.get(&thread)?.view {
             ThreadView::Agent(view) => Some(view.clone()),
             ThreadView::Terminal(_) => None,

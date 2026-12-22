@@ -52,7 +52,7 @@ fn a_sent_message_keeps_its_first_lines_indentation() {
             MessagePart::Folder(PathBuf::from("/tmp/a")),
             MessagePart::Text("\n  and this".into()),
         ]),
-        "  look at [@a](file:///tmp/a)\n  and this"
+        "  look at [@a](file:///tmp/a/)\n  and this"
     );
 }
 

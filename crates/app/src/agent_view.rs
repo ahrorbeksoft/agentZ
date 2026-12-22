@@ -35,6 +35,7 @@ mod dictation;
 mod drafts;
 mod entries;
 mod failed_turns;
+mod file_chips;
 mod files;
 mod find;
 mod forks;
@@ -619,6 +620,7 @@ pub struct AgentView {
     /// Why a pasted or dropped file couldn't be attached.
     attachment_error: Option<SharedString>,
     hovered_image: Option<HoveredImage>,
+    hovered_file: Option<file_chips::HoveredFile>,
     /// The images to show in the viewer and which of them first, and the composer's image to
     /// mark up, which opens at the next render, where the window is.
     pending_image_viewer: Option<(Vec<ViewedImage>, usize, Option<ComposerImage>)>,
@@ -1013,6 +1015,7 @@ impl AgentView {
             marked_chips: HashMap::default(),
             attachment_error: None,
             hovered_image: None,
+            hovered_file: None,
             pending_image_viewer: None,
             image_viewer: None,
             mention_query: None,

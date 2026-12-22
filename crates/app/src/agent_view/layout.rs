@@ -134,9 +134,11 @@ impl AgentView {
                                         cx.notify();
                                     }),
                                 )
-                                // A link scrolled from under the mouse no longer shows its image.
+                                // A link scrolled from under the mouse no longer shows its image
+                                // or folder.
                                 .on_scroll(cx.listener(|this, _, _, cx| {
-                                    if this.hovered_image.take().is_some() {
+                                    let had_file = this.hovered_file.take().is_some();
+                                    if this.hovered_image.take().is_some() || had_file {
                                         cx.notify();
                                     }
                                 }))
@@ -296,6 +298,7 @@ impl AgentView {
                     .children(docked_panel),
             )
             .children(self.render_image_hover(cx))
+            .children(self.render_file_hover(cx))
             .children(self.render_image_viewer())
             .children(self.render_phone_sheet(window, cx))
             .children(self.render_login_dialog())

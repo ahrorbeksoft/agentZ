@@ -13,6 +13,7 @@ mod delivery;
 mod dictation;
 mod elicitations;
 mod failed_turns;
+mod file_chips;
 mod find;
 mod first_frames;
 mod forks;
