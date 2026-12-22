@@ -67,6 +67,8 @@ impl TerminalThreadView {
         let terminal = Terminal::shared(client, TerminalKey::Thread(thread_id), cx);
         let view = cx.new(|cx| TerminalView::new(terminal.clone(), TerminalMode::Scrollable, cx));
         let store = client.read(cx).projects().clone();
+        // Those last read, so the header's button isn't an icon that turns into their counts.
+        let changes = store.read(cx).last_changes(thread_id).unwrap_or_default();
         let subscriptions = vec![
             cx.observe(&terminal, |_, _, cx| cx.notify()),
             cx.observe(&store, |this, _, cx| this.load_changes(cx)),
@@ -78,7 +80,7 @@ impl TerminalThreadView {
             is_diff_open: false,
             client: client.clone(),
             thread_id,
-            changes: ChangeStat::default(),
+            changes,
             changes_asked_for: None,
             _changes_load: Task::ready(()),
             terminal,
@@ -112,6 +114,8 @@ impl TerminalThreadView {
                 return;
             };
             this.update(cx, |this, cx| {
+                let store = this.client.read(cx).projects().clone();
+                store.update(cx, |store, _| store.keep_changes(this.thread_id, changes));
                 if this.changes != changes {
                     this.changes = changes;
                     cx.notify();
@@ -290,6 +294,37 @@ mod tests {
 
     use super::*;
     use crate::machines::MachineId;
+
+    /// A terminal thread opened again starts with the changes last read: its header's button
+    /// was drawn as an icon, then grew to their counts and moved its neighbours.
+    #[gpui::test]
+    fn opens_with_the_changes_last_read(cx: &mut TestAppContext) {
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(
+                MachineId::Local,
+                "This Mac".into(),
+                SpacesSnapshot::default(),
+                cx,
+            )
+        });
+        let read = ChangeStat::of_task(projects::TaskChanges {
+            files: 1,
+            additions: 12,
+            deletions: 3,
+        });
+        let open = |cx: &mut TestAppContext| {
+            cx.new(|cx| {
+                let command = TerminalCommand::default();
+                TerminalThreadView::new(&client, ThreadId(1), "demo".into(), command, cx)
+            })
+            .read_with(cx, |view, _| view.changes)
+        };
+        assert_eq!(open(cx), ChangeStat::default());
+        let store = client.read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, _| store.keep_changes(ThreadId(1), read));
+        assert_eq!(open(cx), read);
+    }
 
     /// Cmd-W ends an idle shell at once, and asks first while a program runs in it.
     #[gpui::test]

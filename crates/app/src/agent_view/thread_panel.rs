@@ -599,7 +599,7 @@ pub(crate) struct ChangeStat {
 
 impl ChangeStat {
     /// What a task's thread changed, as its server kept it when it ended.
-    pub(super) fn of_task(changes: projects::TaskChanges) -> Self {
+    pub(crate) fn of_task(changes: projects::TaskChanges) -> Self {
         Self {
             files: changes.files as usize,
             additions: changes.additions as usize,
