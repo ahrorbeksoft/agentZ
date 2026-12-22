@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Side and Full View · Design Board</title>
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../panels/mock-panels.css">
+<link rel="stylesheet" href="kit.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="side-and-full" data-title="Side and Full View" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>From the user, December 22, 2026: “failed turn should look failed … improve all the subthread shit … opening shit in the right side new panel, they’re all rough and doesn’t work well … something like sidechat vs full view chat but for the full panel”.</p>
+<p><b>What I found using it:</b> at a laptop’s 1,440 px, sidebar, thread, details and panel don’t fit together. So opening one subthread hides the details, and the list of subthreads, Files and Changes go with them. The rest follows from that.</p>
+<p><b>What I’d do:</b> one column at the right, never two, and two sizes for everything in it, <b>Side</b> and <b>Full</b>. The recommended picks add up to that. The first topic draws the bar every later screen uses.</p>
+<p>Mocks are at 1,440 px in One Dark. “Today” is the Linux app at this commit with the mock agent.</p>`;
+// window.ROUND_SOURCES = 'Options say which reference they borrow from (<b>Linear</b>, <b>Stripe</b>, …) or <b>new</b>.';
+</script>
+<script src="../panels/mock-panels.js"></script>
+<script src="kit.js"></script>
+<script src="topics-view.js"></script>
+<script src="topics-subthreads.js"></script>
+<script src="topics-files.js"></script>
+<script src="topics-failed.js"></script>
+<script>
+// Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a
+// request when many come at once, and that mock is then drawn without styles. Inline them once.
+// (design-board's own check runs this page's scripts without a document.)
+if (typeof document !== 'undefined') document.querySelectorAll('link[rel="stylesheet"]:not([href$="board.css"])').forEach((link) => {
+  const style = document.createElement('style');
+  style.textContent = [...link.sheet.cssRules].map((rule) => rule.cssText).join('\n');
+  link.replaceWith(style);
+});
+</script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
