@@ -75,7 +75,8 @@ print("wallet: $%.2f, awake memory limit %s GB" % (b["balance_usd"], b["memory_l
 cmd_sleep() {
   boxes | while read -r name id status; do
     [ "$status" = running ] || continue
-    if ssh_box "$id" 'flock -n -o /root/.box.lock true' 2>/dev/null; then
+    # Its input is the list of boxes, which ssh would read to its end.
+    if ssh_box "$id" 'flock -n -o /root/.box.lock true' </dev/null 2>/dev/null; then
       api POST "/instances/$id/sleep" >/dev/null && echo "box: $name asleep" >&2
     else
       echo "box: $name is busy with another run; left awake" >&2
