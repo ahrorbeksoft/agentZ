@@ -238,12 +238,8 @@ impl SettingsPage {
         ]
     }
 
-    /// Where subthreads open, and how many run at once.
-    pub(super) fn render_subthreads(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    /// Whether agents use their own subagents, and how many subthreads run at once.
+    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let scope = self.behavior_view(cx);
         let has_multiple = self.has_multiple_machines(cx);
         let (subthreads, show_server_rows) = match scope {
@@ -275,7 +271,6 @@ impl SettingsPage {
         if show_server_rows {
             rows.push(self.render_native_subagents_row(scope, subthreads.native_subagents, cx));
         }
-        rows.push(self.render_subthread_open_row(window, cx));
         if show_server_rows {
             rows.push(self.render_subthread_limit_row(scope, subthreads.subthread_limit, cx));
         }

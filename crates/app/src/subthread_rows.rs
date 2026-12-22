@@ -11,7 +11,6 @@ use projects::ThreadId;
 use ui::prelude::*;
 
 use crate::agent_icons::agent_logo_or;
-use crate::app_settings::{AppSettingsStore, SubthreadOpenTarget};
 use crate::machines::Machines;
 use crate::markdown_text::markdown_text;
 use crate::server_client::ServerClient;
@@ -109,20 +108,10 @@ pub(crate) fn render_agent_avatar(icon: Icon, is_running: bool, size: IconSize, 
         })
 }
 
-/// Whether a click asks for the other place than Settings › Subthreads › Where they open:
+/// Whether a click asks for the thread's place rather than beside it, in the Side mode:
 /// ⌘-click (Ctrl-click off macOS) or a middle click, as t3code's `sideThreadOpenIntentOf`.
 pub(crate) fn wants_other_place(event: &ClickEvent, cx: &App) -> bool {
     event.is_middle_click() || event.modifiers().secondary(cx)
-}
-
-/// Where a click opens a subthread or a subchat, t3code's `resolveSideThreadOpenTarget`: the
-/// setting's place, ⌘-click the other.
-pub(crate) fn open_target(other_place: bool, cx: &App) -> SubthreadOpenTarget {
-    let target = AppSettingsStore::global(cx)
-        .read(cx)
-        .settings()
-        .subthread_open_target;
-    if other_place { target.other() } else { target }
 }
 
 /// The client of the machine a subthread's task was delegated to and its thread there, or

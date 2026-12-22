@@ -80,7 +80,6 @@ setting_keys! {
     "show_thinking" => show_thinking,
     "working_group" => working_group,
     "chats" => chats,
-    "subthread_open_target" => subthread_open_target,
     "artifact_auto_open" => artifact_auto_open,
     "usage_window" => usage_window,
     "saved_layouts" => saved_layouts,

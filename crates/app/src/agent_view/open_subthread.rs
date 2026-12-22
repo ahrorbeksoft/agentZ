@@ -1,14 +1,12 @@
-//! Where a subthread or subchat of this thread opens (`design/panels`, topic 7 A): a click opens
-//! it where Settings › Subthreads › Where they open says, ⌘-click or a middle click in the other
-//! place. As a tab it opens in the shell's tabbed panel, beside this thread; in a Workspaces
-//! pane, which has no panel, always in the main view.
+//! Where a subthread or subchat of this thread opens: a click opens it where the layout mode
+//! says (`Shell::open_in_panel`), beside this thread in Side, ⌘-click or a middle click in this
+//! thread's place. From a Workspaces pane, which has no panel, always in the main view.
 
 use gpui::Context;
 use projects::ThreadId;
 
-use crate::app_settings::SubthreadOpenTarget;
 use crate::machines::ThreadKey;
-use crate::subthread_rows::{open_target, working_thread};
+use crate::subthread_rows::working_thread;
 
 use super::{AgentView, AgentViewEvent};
 
@@ -34,7 +32,7 @@ impl AgentView {
             },
         };
         let has_panel = !self.is_in_pane || self.is_panel_tab;
-        if open_target(other_place, cx) == SubthreadOpenTarget::Tab && has_panel {
+        if has_panel && !other_place {
             cx.emit(AgentViewEvent::OpenInPanel(key));
         } else {
             self.open_thread(key, cx);

@@ -48,7 +48,6 @@ mod search;
 mod sharing;
 mod skills;
 mod storage;
-mod subthread_open;
 mod terminal_shell;
 mod thread_titles;
 mod updates;
@@ -721,7 +720,7 @@ impl SettingsPage {
             ),
             Section::Subthreads => (
                 self.behavior_header("Subthreads", "subthreads-machine", window, cx),
-                self.render_subthreads(window, cx),
+                self.render_subthreads(cx),
             ),
             Section::ThreadTitles => (
                 self.thread_titles_header(window, cx),

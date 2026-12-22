@@ -10,8 +10,8 @@ use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::{
-    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, SavedLayout, SubthreadOpenTarget,
-    ThemeMode, ThreadPanelPart, UsageWindow,
+    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, SavedLayout, ThemeMode,
+    ThreadPanelPart, UsageWindow,
 };
 use crate::machines::{GroupKey, ProjectGroupingMode};
 use crate::shared_settings::{
@@ -109,7 +109,6 @@ pub(crate) struct SyncedPreferences {
     pub show_thinking: bool,
     pub chats: bool,
     pub working_group: bool,
-    pub subthread_open_target: SubthreadOpenTarget,
     pub favorite_models: Vec<FavoriteModel>,
     pub download_updates: bool,
     pub artifact_auto_open: ArtifactAutoOpen,
@@ -151,7 +150,6 @@ impl SyncedPreferences {
             show_thinking: settings.show_thinking,
             chats: settings.chats,
             working_group: settings.working_group,
-            subthread_open_target: settings.subthread_open_target,
             favorite_models: settings.favorite_models.clone(),
             download_updates: settings.download_updates,
             artifact_auto_open: settings.artifact_auto_open,
@@ -185,7 +183,6 @@ impl SyncedPreferences {
         settings.show_thinking = self.show_thinking;
         settings.chats = self.chats;
         settings.working_group = self.working_group;
-        settings.subthread_open_target = self.subthread_open_target;
         settings.favorite_models = self.favorite_models.clone();
         settings.download_updates = self.download_updates;
         settings.artifact_auto_open = self.artifact_auto_open;

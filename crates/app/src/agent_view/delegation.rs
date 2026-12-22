@@ -160,8 +160,8 @@ impl AgentView {
     /// topic 8 A, t3code's subagent cards): its state, the agent's logo with a dot while it
     /// runs, the title, "· model", the worktree or pasture it works in, and under them its
     /// latest line, or its result once it ended; at the right the lines it changed, how long it
-    /// has run or ran, Stop while it runs, and Open. A click opens it where Settings ›
-    /// Subthreads › Where they open says, ⌘-click or a middle click in the other place.
+    /// has run or ran, Stop while it runs, and Open. A click opens it where the layout mode
+    /// says, ⌘-click or a middle click in the thread's place.
     fn render_started_subthread(
         &self,
         thread_id: ThreadId,

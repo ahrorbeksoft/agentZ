@@ -113,39 +113,6 @@ impl UsageWindow {
     }
 }
 
-/// Where a click opens a subthread or a subchat (t3code's `sideThreadOpenTarget`, #52117):
-/// ⌘-click or a middle click opens it in the other.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SubthreadOpenTarget {
-    /// A tab of the tabbed panel, beside its parent (`design/panels`, topic 7 A). The
-    /// alias keeps a settings file from before loading.
-    #[default]
-    #[serde(alias = "side_panel")]
-    Tab,
-    /// Full screen, in place of its parent.
-    MainView,
-}
-
-impl SubthreadOpenTarget {
-    pub const ALL: [Self; 2] = [Self::Tab, Self::MainView];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Tab => "Tab",
-            Self::MainView => "Main view",
-        }
-    }
-
-    /// Where ⌘-click opens it: the other place.
-    pub fn other(self) -> Self {
-        match self {
-            Self::Tab => Self::MainView,
-            Self::MainView => Self::Tab,
-        }
-    }
-}
-
 /// How long a thread may go without activity before it's archived, which each machine's server
 /// does while the app is closed too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,9 +311,6 @@ pub struct AppSettings {
     /// The sidebar groups the threads whose agents are working under Working, t3code's Working
     /// shelf. Off by default, as there.
     pub working_group: bool,
-    /// Where a click opens a subthread or a subchat: a tab by default, ⌘-click the
-    /// other place (Settings › Subthreads › Where they open).
-    pub subthread_open_target: SubthreadOpenTarget,
     /// Every favorite model, across agents, in the order of the picker's Favorites and of
     /// ⌘1–⌘9 (`design/model-picker`, topic 6 A).
     #[serde(default)]
@@ -441,7 +405,6 @@ impl Default for AppSettings {
             show_thinking: false,
             chats: true,
             working_group: false,
-            subthread_open_target: SubthreadOpenTarget::default(),
             favorite_models: Vec::new(),
             download_updates: true,
             artifact_auto_open: ArtifactAutoOpen::default(),

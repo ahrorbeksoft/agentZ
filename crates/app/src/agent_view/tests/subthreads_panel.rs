@@ -3,7 +3,6 @@
 //! lineage groups, and the latest line of a subthread at work.
 
 use super::*;
-use crate::app_settings::{AppSettingsStore, SubthreadOpenTarget};
 
 /// Thread 2's subthreads: 10 running with a child 14, its child 15, its child 16 and its child
 /// 17, four levels down; 11 done; 18 waiting its turn; and 19, the agent's own subagent at work.
@@ -250,9 +249,8 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
     }
 }
 
-/// Settings › Subthreads › Where they open (`design/panels`, topic 7 A): a click opens the
-/// subthread as a tab of the tabbed panel, beside its parent; ⌘-click opens it in the main
-/// view. With Main view picked, it's the other way round.
+/// A click opens the subthread where the layout mode says, a tab beside its parent in Side
+/// (`design/panels`, topic 7 A); ⌘-click opens it in its parent's place.
 #[gpui::test]
 fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(subthreads_snapshot(&[10]), cx);
@@ -271,24 +269,6 @@ fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("thread-inspector").is_some());
     click_for_other_place("inspector-subthread-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
-
-    // With Main view picked, a click opens it there and ⌘-click as a tab.
-    cx.update(|_, cx| {
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| settings.subthread_open_target = SubthreadOpenTarget::MainView,
-                cx,
-            )
-        })
-    });
-    cx.run_until_parked();
-    if cx.debug_bounds("inspector-subthread-10").is_none() {
-        click_on("inspector-previous", cx);
-    }
-    click_on("inspector-subthread-10", cx);
-    assert_eq!(*opened.borrow(), vec![ThreadId(11), ThreadId(10)]);
-    click_for_other_place("inspector-subthread-10", cx);
-    assert_eq!(*in_panel.borrow(), vec![ThreadId(11), ThreadId(10)]);
 }
 
 /// The card of subthreads started together shows the latest line of one at work, under its

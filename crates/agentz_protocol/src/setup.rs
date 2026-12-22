@@ -58,7 +58,7 @@ pub const ASKING_TOOLS: [&str; 25] = [
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
-pub const APP_SETTING_KEYS: [&str; 33] = [
+pub const APP_SETTING_KEYS: [&str; 32] = [
     "theme_mode",
     "light_theme",
     "dark_theme",
@@ -80,7 +80,6 @@ pub const APP_SETTING_KEYS: [&str; 33] = [
     "show_thinking",
     "working_group",
     "chats",
-    "subthread_open_target",
     "artifact_auto_open",
     "usage_window",
     "saved_layouts",
@@ -394,9 +393,7 @@ fn setting_key_place(key: &str) -> SettingsPlace {
         | "play_sound_when_input_needed"
         | "notify_when_unfocused"
         | "notify_only_when_needed" => SettingsPlace::Notifications,
-        "native_subagents" | "subthread_open_target" | "subthread_limit" => {
-            SettingsPlace::Subthreads
-        }
+        "native_subagents" | "subthread_limit" => SettingsPlace::Subthreads,
         "artifact_auto_open" | "design_settings" => SettingsPlace::Artifacts,
         "model_preferences" => SettingsPlace::Agents,
         "thread_order"

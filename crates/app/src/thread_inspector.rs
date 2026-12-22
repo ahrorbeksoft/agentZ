@@ -100,8 +100,8 @@ pub enum ThreadInspectorEvent {
     /// Show a thread of the lineage full screen: the parent, or a subthread of another branch
     /// of the tree.
     OpenThread(ThreadId),
-    /// Open one of this thread's subthreads or subchats where a click opens them (Settings ›
-    /// Subthreads › Where they open), or with `other_place` (⌘-click) in the other place.
+    /// Open one of this thread's subthreads or subchats where the layout mode opens them, or
+    /// with `other_place` (⌘-click) in the thread's place.
     OpenSubthread { thread: ThreadId, other_place: bool },
     /// The subthread's Stop.
     StopSubthread(ThreadId),

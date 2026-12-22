@@ -438,8 +438,8 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     settle_motion(cx);
 }
 
-/// ⌘-clicks (Ctrl-clicks off macOS) the element: a subthread opens in the other place than
-/// Settings › Subthreads › Where they open says.
+/// ⌘-clicks (Ctrl-clicks off macOS) the element: a subthread opens in the thread's place rather
+/// than beside it.
 fn click_for_other_place(selector: &'static str, cx: &mut VisualTestContext) {
     let bounds = cx
         .debug_bounds(selector)
