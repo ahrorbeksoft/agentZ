@@ -38,6 +38,7 @@ impl Shell {
             viewer.update(cx, |viewer, cx| {
                 // Opened again, it shows the file as it is now.
                 if was_open {
+                    viewer.show_own_file(cx);
                     viewer.reload(cx);
                 }
                 if let Some(line) = line {
@@ -62,7 +63,10 @@ impl Shell {
         let client = self.machines.read(cx).client(machine, cx)?;
         // The host's turns end with what its agent wrote, which the viewer reads again.
         let thread = (place.0.machine == machine).then_some(place.0.thread);
-        let viewer = cx.new(|cx| FileViewer::new(client, thread, path, cx));
+        let view = thread
+            .and_then(|_| self.agent_view(place.0))
+            .map(|view| view.downgrade());
+        let viewer = cx.new(|cx| FileViewer::new(client, thread, path, view, cx));
         let subscription = cx.subscribe_in(
             &viewer,
             window,
@@ -75,6 +79,8 @@ impl Shell {
                         });
                     }
                 }
+                // Its tab is named after the picture it shows.
+                FileViewerEvent::ShownChanged => cx.notify(),
             },
         );
         self.panel_files

@@ -115,3 +115,172 @@ fn a_link_opens_its_file_as_a_tab_at_its_line(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("panel-tab-file-/tmp/demo/pay.ts").is_some());
     assert!(cx.debug_bounds("file-line-3").is_some());
 }
+
+/// A one-color picture as a file has it.
+fn png(width: u32, height: u32) -> String {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba([200, 90, 60, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("a picture");
+    base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+}
+
+/// Opens a picture of a thread that has two and a video, in a panel `panel` wide.
+fn open_picture(
+    window: gpui::Size<Pixels>,
+    panel: Pixels,
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (shell, cx) = open_shell(cx);
+    let wide = png(1280, 800);
+    shell.update(cx, |shell, cx| {
+        let client = shell
+            .machines
+            .read(cx)
+            .client(MachineId::Local, cx)
+            .expect("This Mac");
+        client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.answer_for_test(move |request| match request {
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile(_)) => {
+                    Some(Response::BrowserFiles(BrowserFilesResponse::File {
+                        name: "cart.png".into(),
+                        data: wide.clone(),
+                    }))
+                }
+                Request::ImageFile { .. } => Some(Response::AttachmentData(
+                    agentz_protocol::attachments::AttachmentData {
+                        mime_type: "image/png".into(),
+                        data: wide.clone(),
+                    },
+                )),
+                _ => None,
+            })
+        });
+    });
+    open(&shell, 5, cx);
+    let view = shell
+        .read_with(cx, |shell, _| shell.active_agent_view())
+        .expect("the thread's view");
+    view.update(cx, |view, cx| {
+        view.set_entries_for_test(
+            vec![agentz_protocol::thread::Entry::AgentMessage(
+                "[cart.png](out/cart.png), [pay.png](out/pay.png) and [demo.mp4](demo.mp4)".into(),
+            )],
+            cx,
+        )
+    });
+    cx.simulate_resize(window);
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(panel), cx));
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_file_in_panel(
+            MachineId::Local,
+            std::path::Path::new("/tmp/demo/out/cart.png"),
+            None,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    (shell, cx)
+}
+
+fn shown_bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"))
+}
+
+/// A picture opens as itself, whole and in the middle of the space over the strip, on a laptop
+/// and an ultrawide.
+#[gpui::test]
+fn a_picture_opens_fitted_over_the_strip(cx: &mut TestAppContext) {
+    let (shell, cx) = open_picture(gpui::size(px(1440.), px(900.)), px(480.), cx);
+    let check = |cx: &mut VisualTestContext| {
+        let stage = shown_bounds("file-viewer-stage", cx);
+        let picture = shown_bounds("file-viewer-picture", cx);
+        assert!(stage.left() < picture.left() && picture.right() < stage.right());
+        assert!((picture.center().x - stage.center().x).abs() <= px(1.));
+        assert!((picture.center().y - stage.center().y).abs() <= px(1.));
+        // Its shape, 16 by 10.
+        let shape = picture.size.width / picture.size.height;
+        assert!((shape - 1.6).abs() < 0.02, "{shape}");
+        let strip = shown_bounds("file-viewer-strip", cx);
+        assert_eq!(strip.size.height, px(84.));
+        assert_eq!(strip.top(), stage.bottom());
+        // The three are in the middle.
+        let first = shown_bounds("file-viewer-thumbnail-0", cx);
+        let last = shown_bounds("file-viewer-thumbnail-2", cx);
+        let middle = (first.left() + last.right()) * 0.5;
+        assert!((middle - strip.center().x).abs() <= px(1.));
+        picture.size.width
+    };
+    let laptop = check(cx);
+    cx.simulate_resize(gpui::size(px(3440.), px(1400.)));
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(1300.)), cx));
+    cx.run_until_parked();
+    assert!(check(cx) > laptop);
+}
+
+/// → and ← go through the thread's pictures and videos and around its ends, the tab named after
+/// the one shown; a video has a button that opens it elsewhere. Opening the file again shows it.
+#[gpui::test]
+fn the_arrows_go_through_the_threads_pictures(cx: &mut TestAppContext) {
+    let (shell, cx) = open_picture(gpui::size(px(1440.), px(900.)), px(480.), cx);
+    let tab = PanelTab::file(
+        MachineId::Local,
+        std::path::Path::new("/tmp/demo/out/cart.png"),
+    );
+    let name = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell
+                .panel_file(&tab)
+                .map(|viewer| viewer.read(cx).shown_name().to_string())
+        })
+    };
+    assert_eq!(name(cx).as_deref(), Some("cart.png"));
+    click("file-viewer-thumbnail-1", cx);
+    assert_eq!(name(cx).as_deref(), Some("pay.png"));
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert_eq!(name(cx).as_deref(), Some("demo.mp4"));
+    assert!(cx.debug_bounds("file-viewer-picture").is_none());
+    assert!(cx.debug_bounds("file-viewer-open-default").is_some());
+    cx.simulate_keystrokes("right");
+    assert_eq!(name(cx).as_deref(), Some("cart.png"));
+    cx.simulate_keystrokes("left left");
+    cx.run_until_parked();
+    assert_eq!(name(cx).as_deref(), Some("pay.png"));
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_file_in_panel(
+            MachineId::Local,
+            std::path::Path::new("/tmp/demo/out/cart.png"),
+            None,
+            window,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert_eq!(name(cx).as_deref(), Some("cart.png"));
+}
+
+/// Scrolling zooms where the mouse is and never past the space it has; a click goes back to the
+/// whole picture.
+#[gpui::test]
+fn scrolling_zooms_a_picture(cx: &mut TestAppContext) {
+    let (_, cx) = open_picture(gpui::size(px(1440.), px(900.)), px(480.), cx);
+    let whole = shown_bounds("file-viewer-picture", cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: whole.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(700.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let zoomed = shown_bounds("file-viewer-picture", cx);
+    let stage = shown_bounds("file-viewer-stage", cx);
+    assert!(zoomed.size.height > whole.size.height);
+    assert!(zoomed.right() <= stage.right() && zoomed.bottom() <= stage.bottom());
+    cx.simulate_click(zoomed.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(shown_bounds("file-viewer-picture", cx), whole);
+}

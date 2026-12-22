@@ -56,6 +56,12 @@ pub fn can_reveal(machine: MachineId, cx: &App) -> bool {
     opens_on_this_device(machine, cx)
 }
 
+/// Whether [`open`] can open the machine's files: in a browser it always can, as it shows or
+/// downloads what it can't open.
+pub fn can_open(machine: MachineId, cx: &App) -> bool {
+    cfg!(target_family = "wasm") || opens_on_this_device(machine, cx)
+}
+
 /// Opens a file or folder on the machine: with the system where it [opens on this
 /// device](opens_on_this_device), otherwise, in a browser, the file shown or downloaded.
 pub fn open(machine: MachineId, path: &Path, cx: &mut App) -> Task<Result<()>> {

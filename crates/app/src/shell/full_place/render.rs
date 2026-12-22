@@ -4,7 +4,7 @@
 //! fades in, what it replaces is drawn under it.
 
 use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Window};
-use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 
 use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
@@ -309,14 +309,10 @@ impl Shell {
             folder,
         } = self.name_of(host, tab, cx);
         let tools = match tab {
-            PanelTab::File { .. } => self.file_viewer_of(host, tab).cloned().map(|viewer| {
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .child(viewer.update(cx, |viewer, cx| viewer.render_tools(cx)))
-                    .children(render_path_menu(tab))
-                    .into_any_element()
-            }),
+            PanelTab::File { .. } => self
+                .file_viewer_of(host, tab)
+                .cloned()
+                .map(|viewer| viewer.update(cx, |viewer, cx| viewer.render_tools(false, cx))),
             PanelTab::Terminal => self
                 .agent_view(host)
                 .and_then(|view| view.read(cx).terminal_drawer())
@@ -432,51 +428,24 @@ impl Shell {
                 folder: None,
             };
         }
+        // A picture's viewer may show another of the thread's.
+        if let Some(viewer) = self.file_viewer_of(host, tab) {
+            let viewer = viewer.read(cx);
+            return Name {
+                icon: viewer
+                    .shown_icon(cx)
+                    .size(IconSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+                title: viewer.shown_name(),
+                folder: viewer.shown_folder(cx),
+            };
+        }
         let label = self.panel_tab_label(tab, cx);
-        // From the thread's folder, as the explorer beside it shows it.
-        let folder = tab.file_place().and_then(|(machine, path)| {
-            let root = self
-                .machines
-                .read(cx)
-                .projects(host.machine, cx)
-                .filter(|_| machine == host.machine)
-                .and_then(|store| store.read(cx).thread_folder(host.thread));
-            let folder = path.parent()?;
-            let folder = root
-                .and_then(|root| folder.strip_prefix(root).ok())
-                .unwrap_or(folder);
-            let folder = folder.to_string_lossy().into_owned();
-            (!folder.is_empty()).then(|| SharedString::from(folder))
-        });
         Name {
             icon: label.icon,
             title: label.title,
-            folder,
+            folder: None,
         }
     }
-}
-
-/// The header's ⋯ over a file: Show in Finder, on this Mac, and Copy Path.
-fn render_path_menu(tab: &PanelTab) -> Option<AnyElement> {
-    let (machine, path) = tab.file_place()?;
-    Some(
-        div()
-            .debug_selector(|| "full-place-menu".into())
-            .child(
-                PopoverMenu::new("full-place-menu")
-                    .trigger(
-                        IconButton::new("full-place-menu-button", IconName::Ellipsis)
-                            .icon_size(IconSize::Small),
-                    )
-                    .anchor(gpui::Anchor::TopRight)
-                    .menu(move |window, cx| {
-                        let choices = crate::open_in_editor::Choices::of(machine, cx);
-                        let path = path.clone();
-                        Some(ContextMenu::build(window, cx, move |menu, _, cx| {
-                            choices.add_path_items(menu, &path, cx)
-                        }))
-                    }),
-            )
-            .into_any_element(),
-    )
 }

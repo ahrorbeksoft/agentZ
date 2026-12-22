@@ -5,12 +5,11 @@
 use std::ops::Range;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Focusable as _, KeyBinding, ScrollStrategy,
-    Subscription, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, KeyBinding, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::prelude::*;
 
+use super::text::FileText;
 use super::{FileViewer, Find, GoToLine, LineSelection};
 
 pub(super) const FIND_KEY_CONTEXT: &str = "FileViewerFind";
@@ -65,6 +64,10 @@ impl FileViewer {
     }
 
     fn open_find(&mut self, mode: FindMode, window: &mut Window, cx: &mut Context<Self>) {
+        // A picture has no lines.
+        if self.media.is_some() && self.text().is_none() {
+            return;
+        }
         self.is_preview = false;
         let placeholder = match mode {
             FindMode::Text => "Find…",
@@ -145,16 +148,15 @@ impl FileViewer {
     }
 
     fn reveal_match(&mut self, cx: &mut Context<Self>) {
-        let Some(line) = self
+        let current = self
             .find
             .as_ref()
             .and_then(|find| find.matches.get(find.current?))
-            .map(|(line, _)| *line)
-        else {
-            return;
-        };
-        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
-        cx.notify();
+            .map(|(line, range)| (*line, range.start));
+        if current.is_some() {
+            self.reveal = current;
+            cx.notify();
+        }
     }
 
     fn jump_to_typed_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,7 +203,10 @@ impl FileViewer {
             return;
         }
         let query = find.query.read(cx).plain_text();
-        let matches = find_matches(self.lines(), &query);
+        let matches = match self.text() {
+            Some(text) => find_matches(text, &query),
+            None => Vec::new(),
+        };
         let current = matches
             .iter()
             .position(|(line, range)| (*line, range.start) >= from)
@@ -213,28 +218,35 @@ impl FileViewer {
         cx.notify();
     }
 
-    /// The matches on a line, and which of them is current.
-    pub(super) fn matches_on(&self, line: usize) -> Vec<(Range<usize>, bool)> {
+    /// The matches in a part of a line, clipped to it and counted from its start, and which of
+    /// them is current.
+    pub(super) fn matches_in(&self, line: usize, part: &Range<usize>) -> Vec<(Range<usize>, bool)> {
         let Some(find) = &self.find else {
             return Vec::new();
         };
-        let start = find.matches.partition_point(|(at, _)| *at < line);
+        let start = find
+            .matches
+            .partition_point(|(at, range)| (*at, range.end) <= (line, part.start));
         find.matches[start..]
             .iter()
             .enumerate()
-            .take_while(|(_, (at, _))| *at == line)
-            .map(|(offset, (_, range))| (range.clone(), find.current == Some(start + offset)))
+            .take_while(|(_, (at, range))| *at == line && range.start < part.end)
+            .map(|(offset, (_, range))| {
+                let shown =
+                    range.start.max(part.start) - part.start..range.end.min(part.end) - part.start;
+                (shown, find.current == Some(start + offset))
+            })
             .collect()
     }
 }
 
 /// Where `query` is in the lines, ignoring ASCII case, each line's matches in order.
-pub(super) fn find_matches(lines: &[SharedString], query: &str) -> Vec<(usize, Range<usize>)> {
+pub(super) fn find_matches(text: &FileText, query: &str) -> Vec<(usize, Range<usize>)> {
     if query.is_empty() {
         return Vec::new();
     }
     let mut matches = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
+    for (index, line) in text.lines().enumerate() {
         if query.is_ascii() {
             let (bytes, needle) = (line.as_bytes(), query.as_bytes());
             let mut at = 0;

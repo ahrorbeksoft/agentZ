@@ -16,7 +16,7 @@ fn a_file_splits_into_its_lines_and_binary_isnt_text() {
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
     assert_eq!(
         decode(&encode(b"one\r\n\ttwo\n")).ok(),
-        Some(Content::Text(vec!["one".into(), "\ttwo".into()]))
+        Some(Content::Text(FileText::new("one\r\n\ttwo\n".into())))
     );
     assert_eq!(decode(&encode(b"PNG\0\x01")).ok(), Some(Content::Binary));
     assert_eq!(
@@ -27,12 +27,12 @@ fn a_file_splits_into_its_lines_and_binary_isnt_text() {
 
 #[test]
 fn find_ignores_case_and_finds_each_match() {
-    let lines: Vec<SharedString> = vec!["let Total = total;".into(), "none".into()];
-    assert_eq!(find_matches(&lines, "total"), [(0, 4..9), (0, 12..17)]);
-    assert!(find_matches(&lines, "").is_empty());
+    let text = FileText::new("let Total = total;\nnone".into());
+    assert_eq!(find_matches(&text, "total"), [(0, 4..9), (0, 12..17)]);
+    assert!(find_matches(&text, "").is_empty());
 }
 
-fn open_viewer<'a>(
+pub(super) fn open_viewer<'a>(
     path: &str,
     text: &'static str,
     cx: &'a mut TestAppContext,
@@ -72,7 +72,7 @@ fn open_changing_viewer<'a>(
         client
     });
     let path = PathBuf::from(path);
-    let (viewer, cx) = cx.add_window_view(|_, cx| FileViewer::new(client, None, path, cx));
+    let (viewer, cx) = cx.add_window_view(|_, cx| FileViewer::new(client, None, path, None, cx));
     let focus = viewer.read_with(cx, |viewer, cx| viewer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
@@ -96,7 +96,9 @@ fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let sent = sent.clone();
         cx.subscribe(&viewer, move |_, event: &FileViewerEvent, _| {
-            let FileViewerEvent::AddToPrompt { path, lines, text } = event;
+            let FileViewerEvent::AddToPrompt { path, lines, text } = event else {
+                return;
+            };
             sent.borrow_mut()
                 .push((path.clone(), lines.clone(), text.clone()));
         })
@@ -207,7 +209,7 @@ fn it_reads_again_when_it_can_be_seen(cx: &mut TestAppContext) {
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         cx.run_until_parked();
     };
-    let count = |cx: &mut VisualTestContext| viewer.read_with(cx, |viewer, _| viewer.lines().len());
+    let count = |cx: &mut VisualTestContext| viewer.read_with(cx, |viewer, _| viewer.line_count());
 
     text.borrow_mut().push_str("two\n");
     reconnect(cx);
@@ -247,13 +249,13 @@ fn lines_are_as_tall_as_their_text(cx: &mut TestAppContext) {
     let (_, cx) = open_viewer("/tmp/demo/a.txt", "one\ntwo\n", cx);
     let height =
         |cx: &mut VisualTestContext| cx.debug_bounds("file-line-1").map(|line| line.size.height);
-    assert_eq!(height(cx), Some(px(18.)));
+    assert_eq!(height(cx), Some(px(21.)));
     cx.update(|window, _| {
         window.set_rem_size(px(32.));
         window.refresh();
     });
     cx.run_until_parked();
-    assert_eq!(height(cx), Some(px(36.)));
+    assert_eq!(height(cx), Some(px(42.)));
 }
 
 /// A preview scrolled down is still there after another tab showed in its place.

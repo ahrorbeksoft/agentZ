@@ -5,7 +5,10 @@
 mod copy_image;
 mod image_viewer;
 
-pub(crate) use image_viewer::{ImageViewer, ViewedImage};
+pub(crate) use image_viewer::{
+    CLICK_ZOOM, DRAG_DISTANCE, ImageViewer, MAX_ZOOM, Press, ViewedImage, ViewerLayout,
+    wheel_growth,
+};
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -407,7 +410,7 @@ pub(crate) struct LoadFailure {
 /// (`640 × 640`, enough for 2× Retina conversation strips and hover previews).
 const THUMBNAIL_MAX_SIZE: u32 = 640;
 
-fn decode_image(
+pub(crate) fn decode_image(
     format: ImageFormat,
     bytes: Vec<u8>,
     thumbnail: bool,

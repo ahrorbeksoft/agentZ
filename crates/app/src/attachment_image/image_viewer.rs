@@ -23,11 +23,11 @@ pub(crate) struct ViewedImage {
     pub name: SharedString,
 }
 
-const MAX_ZOOM: f32 = 8.;
-const CLICK_ZOOM: f32 = 2.;
+pub(crate) const MAX_ZOOM: f32 = 8.;
+pub(crate) const CLICK_ZOOM: f32 = 2.;
 const KEY_ZOOM_STEP: f32 = 1.5;
 /// How far a press on a zoomed image moves before it's a drag rather than a click.
-const DRAG_DISTANCE: f32 = 4.;
+pub(crate) const DRAG_DISTANCE: f32 = 4.;
 const PAN_STEP: Pixels = px(40.);
 const ARROW_SIZE: Pixels = px(32.);
 /// Room above the close button for the markup toolbar, in a viewer that can mark up.
@@ -54,40 +54,58 @@ pub(crate) struct ImageViewer {
 }
 
 /// A press on the image: a click zooms, and a drag moves a zoomed image.
-struct Press {
-    position: Point<Pixels>,
-    scroll: Point<Pixels>,
-    is_drag: bool,
+pub(crate) struct Press {
+    pub(crate) position: Point<Pixels>,
+    pub(crate) scroll: Point<Pixels>,
+    pub(crate) is_drag: bool,
 }
 
 /// Where the viewer draws an image: fitted to the room the window has for it, then zoomed, in
 /// a frame centered in the window that shows as much of it as fits.
 #[derive(Clone, Copy, Debug)]
-struct ViewerLayout {
-    image: Size<Pixels>,
-    frame: Bounds<Pixels>,
+pub(crate) struct ViewerLayout {
+    pub(crate) image: Size<Pixels>,
+    pub(crate) frame: Bounds<Pixels>,
 }
 
 impl ViewerLayout {
     fn new(viewport: Size<Pixels>, image: Size<Pixels>, zoom: f32, toolbar: bool) -> Self {
         let room = viewer_room(viewport, toolbar);
-        let fit = (room.width / image.width)
-            .min(room.height / image.height)
+        let toolbar_room = if toolbar { TOOLBAR_ROOM } else { px(0.) };
+        let center = point(viewport.width * 0.5, (viewport.height + toolbar_room) * 0.5);
+        Self::in_room(Bounds::centered_at(center, room), image, zoom)
+    }
+
+    /// The image in the middle of `room`, no larger than it is unless zoomed.
+    pub(crate) fn in_room(room: Bounds<Pixels>, image: Size<Pixels>, zoom: f32) -> Self {
+        let fit = (room.size.width / image.width)
+            .min(room.size.height / image.height)
             .min(1.);
         let image = size(image.width * (fit * zoom), image.height * (fit * zoom));
-        let frame = size(image.width.min(room.width), image.height.min(room.height));
-        let toolbar_room = if toolbar { TOOLBAR_ROOM } else { px(0.) };
-        let origin = point(
-            (viewport.width - frame.width) * 0.5,
-            (viewport.height - frame.height + toolbar_room) * 0.5,
+        let frame = size(
+            image.width.min(room.size.width),
+            image.height.min(room.size.height),
         );
         Self {
             image,
-            frame: Bounds::new(origin, frame),
+            frame: Bounds::centered_at(room.center(), frame),
         }
     }
 
-    fn clamp_scroll(&self, scroll: Point<Pixels>) -> Point<Pixels> {
+    /// The scroll that keeps the point of the image at `at` where it is as `self` becomes
+    /// `after`, scrolled by `scroll`, as t3code does.
+    pub(crate) fn scroll_after(
+        &self,
+        after: &Self,
+        scroll: Point<Pixels>,
+        at: Point<Pixels>,
+    ) -> Point<Pixels> {
+        let growth = after.image.width / self.image.width;
+        let on_image = scroll + (at - self.frame.origin);
+        after.clamp_scroll(on_image * growth - (at - after.frame.origin))
+    }
+
+    pub(crate) fn clamp_scroll(&self, scroll: Point<Pixels>) -> Point<Pixels> {
         let max = point(
             (self.image.width - self.frame.size.width).max(px(0.)),
             (self.image.height - self.frame.size.height).max(px(0.)),
@@ -109,6 +127,14 @@ fn viewer_room(viewport: Size<Pixels>, toolbar: bool) -> Size<Pixels> {
         (viewport.width * 0.92 - arrows).max(px(1.)),
         ((viewport.height * 0.86).min(viewport.height - px(160.)) - toolbar_room).max(px(1.)),
     )
+}
+
+/// How much scrolling zooms, at t3code's rates: faster with control, which browsers add to a
+/// trackpad's pinch.
+pub(crate) fn wheel_growth(event: &ScrollEvent) -> Option<f32> {
+    let delta = f32::from(event.delta.pixel_delta(px(16.)).y);
+    let rate = if event.modifiers.control { 0.01 } else { 0.002 };
+    (delta != 0.).then(|| (delta * rate).exp())
 }
 
 impl EventEmitter<DismissEvent> for ImageViewer {}
@@ -381,11 +407,9 @@ impl ImageViewer {
             return;
         }
         let at = at.unwrap_or_else(|| before.frame.center());
-        // Where `at` is on the image, at its fitted size.
-        let anchor = (self.scroll + (at - before.frame.origin)) * (1. / self.zoom);
         let after = ViewerLayout::new(viewport, image_size, zoom, self.markup.is_some());
+        self.scroll = before.scroll_after(&after, self.scroll, at);
         self.zoom = zoom;
-        self.scroll = after.clamp_scroll(anchor * zoom - (at - after.frame.origin));
         cx.notify();
     }
 
@@ -476,19 +500,11 @@ impl ImageViewer {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = f32::from(event.delta.pixel_delta(px(16.)).y);
-        if delta == 0. {
+        let Some(growth) = wheel_growth(event) else {
             return;
-        }
+        };
         cx.stop_propagation();
-        // t3code's rates: faster with control, which browsers add to a trackpad's pinch.
-        let rate = if event.modifiers.control { 0.01 } else { 0.002 };
-        self.zoom_to(
-            self.zoom * (delta * rate).exp(),
-            Some(event.position),
-            window,
-            cx,
-        );
+        self.zoom_to(self.zoom * growth, Some(event.position), window, cx);
     }
 
     fn pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
