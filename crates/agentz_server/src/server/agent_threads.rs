@@ -170,6 +170,9 @@ impl Server {
         };
         let mut account = thread.account;
         let is_draft = thread.is_draft;
+        // Each prediction is a request on the user's plan, and a delegated task's next message
+        // comes from its parent (t3code's `canSuggestPrompt`).
+        let prompt_suggestions = self.prompt_suggestions && thread.task.is_none();
         // A draft has nothing of a login's yet, so one made while the agent had no account
         // takes the account for new threads once there is one.
         if account.is_none() && is_draft {
@@ -294,7 +297,7 @@ impl Server {
             Some(self.agent_terminal_host(thread_id)),
             Some(self.agent_mcp_host()),
             self.acp_v2,
-            self.prompt_suggestions,
+            prompt_suggestions,
         );
         agent_thread.set_session_login(session_login);
         agent_thread.set_agent_version(self.agent_version(&agent_id));

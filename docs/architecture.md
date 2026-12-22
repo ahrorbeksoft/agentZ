@@ -2361,7 +2361,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   switch on (kept in `prompt-suggestions.json`, off by default as t3code's Labs switch, since
   each prediction is a request on the user's plan), agentZ tells agents it takes ACP's
   unstable `prompt_suggestions_update` (`ClientSessionCapabilities::prompt_suggestions`, in
-  `initialize`, so agents started before a change keep theirs). Claude Agent then sends the
+  `initialize`, so agents started before a change keep theirs), except a delegated task's,
+  whose next message is its parent's. Claude Agent then sends the
   message it predicts the user sends next once a turn ends. The thread keeps the first
   suggestion's text, unsaved, and drops it when the agent withdraws it (an empty list) or the
   next turn starts; a blank one, or one that reads as agentZ's notice of ended tasks

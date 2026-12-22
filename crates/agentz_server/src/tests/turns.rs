@@ -626,3 +626,36 @@ async fn prompt_suggestions_reach_the_client_while_they_are_on() {
         })
         .await;
 }
+
+/// A delegated task's agent isn't told, as nobody types its next message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delegated_task_is_not_asked_for_prompt_suggestions() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SetPromptSuggestions(true)).await;
+    let parent = client.create_thread(&server).await;
+    let started = client
+        .tool(
+            parent,
+            "delegate_task",
+            serde_json::json!({"task": "suggest Ship it"}),
+        )
+        .await;
+    let child = projects::ThreadId(started["taskId"].as_u64().expect("the task's thread"));
+    let connection = ConnectionId::Thread(child);
+    client.subscribe_thread(connection).await;
+    // The mock only echoes the prompt when it isn't told suggestions are taken.
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working()
+                && thread
+                    .entries()
+                    .iter()
+                    .any(|entry| matches!(entry, agentz_protocol::thread::Entry::AgentMessage(_)))
+        })
+        .await;
+    assert!(client.thread(connection).prompt_suggestion().is_none());
+}
