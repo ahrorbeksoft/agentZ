@@ -91,103 +91,94 @@ const swRail = () => `<div class="sw-rail" style="border-right:1px solid var(--b
 function swDetails() {
   const row = (icon, label, end = '') => `<div class="sw-drow">${ic(icon, 'sm mu')}<span class="grow trunc">${label}</span>${end}</div>`;
   const agent = (item) => `<div class="sw-drow" style="padding-right:12px">${swIcon(item)}<span class="grow trunc">${item.title}</span><span class="xs" style="color:var(--${item.state === 'pending' ? 'warn' : 'ph'})">${item.state === 'pending' ? 'Needs you' : item.time}</span></div>`;
-  return `<div class="col" style="height:100%;background:var(--panel);--sw-under:var(--panel);padding:4px 0"><div>${row('laptop', 'This Mac')}${row('branch', 'main')}${row('commit', 'Commit')}${row('file-diff', 'Changes', '<span class="okc sm">+266</span>&nbsp;<span class="delc sm">−5</span>')}${row('folder', 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Subthreads · 1 needs you</div>${agent(swSub2)}${agent(swSub)}<span class="grow"></span>${pnMeter('5-hour', .52, '48% left', 'var(--ok)')}${pnMeter('Weekly', .29, '71% left', 'var(--ok)')}</div>`;
+  return `<div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0"><div>${row('laptop', 'This Mac')}${row('branch', 'main')}${row('commit', 'Commit')}${row('file-diff', 'Changes', '<span class="okc sm">+266</span>&nbsp;<span class="delc sm">−5</span>')}${row('folder', 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Subthreads · 1 needs you</div>${agent(swSub2)}${agent(swSub)}<span class="grow"></span>${pnMeter('5-hour', .52, '48% left', 'var(--ok)')}${pnMeter('Weekly', .29, '71% left', 'var(--ok)')}</div>`;
 }
 
-// Where everything goes. `idea` is the letter of topics 5 and 6; `items` are what's open, the
-// last one opened last. Gives panes in pixels, below a 34 px title bar.
-const SW_SMALL = 1700;
-function swLayout(idea, w, h, items) {
-  const panes = [];
+// Where everything goes: the thread with its agent panel as one unit, then what's open. In Side
+// it stands after the unit; in Full it takes the unit's place, with its own list where the agent
+// panel was. Gives panes in pixels, below a 34 px title bar.
+//   mode   side | full
+//   small  how Side fits a laptop: A the sidebar folds, B the unit slides, C the agent panel
+//          folds to marks, D the panel covers the agent panel
+//   wide   how Side uses a wide window: A one panel, B a column each, C one over the other
+const SW_SMALL = 1640;
+function swLayout({ mode = 'side', small = 'A', wide = 'B' } = {}, w, h, items) {
+  const panes = [], tight = w < SW_SMALL, open = items.length > 0, last = items.length - 1;
   const add = (id, x, width, more = {}) => panes.push({ id, x: Math.round(x), w: Math.round(width), ...more });
-  const small = w < SW_SMALL, open = items.length > 0;
-  const details = !small && w >= 2200 && idea !== 'C' ? 280 : 0;
-  if (idea === 'A') { // Everything makes room
-    const side = small && open ? 56 : 270;
-    let room = w - side - details;
-    add('sidebar', 0, side, { rail: side === 56 });
-    if (!open) add('thread', side, room);
-    else {
-      const thread = Math.max(560, Math.min(760, room / 2));
-      room -= thread;
-      const count = Math.max(1, Math.min(items.length, Math.floor(room / 540)));
-      add('thread', side, thread);
-      for (let i = 0; i < count; i++) {
-        const own = i === count - 1 ? items.slice(i) : [items[i]];
-        add(own[0].id, side + thread + (room / count) * i, room / count, { items: own, active: own.length - 1, line: true });
-      }
-    }
-    if (details) add('details', w - details, details, { line: true });
-  } else if (idea === 'B') { // A strip that slides
-    const side = 270, gap = 8, view = w - side - details, column = Math.min(640, view - 60);
-    const total = (items.length + 1) * (column + gap) + gap;
-    const slide = Math.max(0, total - view);
-    const left = open ? side - slide : side;
-    if (!open) add('thread', side + gap, view - gap * 2, { card: true, top: gap });
-    else {
-      const wide = total < view ? (view - gap) / (items.length + 1) - gap : column;
-      add('thread', left + gap, wide, { card: true, top: gap });
-      items.forEach((item, i) => add(item.id, left + gap + (i + 1) * (wide + gap), wide, { items: [item], active: 0, card: true, top: gap }));
-    }
-    add('sidebar', 0, side, { z: 2 });
-    if (details) add('details', w - details, details, { line: true, z: 2 });
-  } else if (idea === 'C') { // The chat steps aside
-    const side = small && open ? 56 : 270;
-    add('sidebar', 0, side, { rail: side === 56 });
-    if (!open) add('thread', side, w - side);
-    else if (small) {
-      add(items[0].id, side, w - side, { items, active: items.length - 1, line: true });
-      add('thread', w - 400 - 16, 400, { float: true, top: h - 34 - 500 - 16, height: 500, z: 4, chat: true });
+  const bar = 270, agent = tight ? 250 : 280;
+  if (!open || mode === 'full') {
+    add('sidebar', 0, bar);
+    add(open ? 'full' : 'unit', bar, w - bar, { items, active: last, agent });
+  } else if (tight) {
+    if (small === 'A') {
+      const unit = 540 + agent;
+      add('sidebar', 0, 56, { rail: true });
+      add('unit', 56, unit, { agent });
+      add('panel', 56 + unit, w - 56 - unit, { items, active: last, line: true });
+    } else if (small === 'B') {
+      const panel = 640, unit = 580 + agent;
+      add('unit', w - panel - unit, unit, { agent });
+      add('panel', w - panel, panel, { items, active: last, line: true });
+      add('sidebar', 0, bar, { z: 2 });
     } else {
-      const chat = 440, room = w - side - chat, count = Math.max(1, Math.min(items.length, Math.floor(room / 700)));
-      for (let i = 0; i < count; i++) {
-        const own = i === count - 1 ? items.slice(i) : [items[i]];
-        add(own[0].id, side + (room / count) * i, room / count, { items: own, active: own.length - 1, line: i > 0 });
-      }
-      add('thread', w - chat, chat, { line: true, chat: true });
+      const strip = small === 'C' ? 44 : 0, unit = 550 + strip;
+      add('sidebar', 0, bar);
+      add('unit', bar, unit, { agent: strip, strip: strip > 0 });
+      add('panel', bar + unit, w - bar - unit, { items, active: last, line: true });
     }
-  } else if (idea === 'D') { // One place with tabs
-    const side = 270, room = w - side - details, chat = { id: 'chat', kind: 'chat', title: 'Checkout page' };
-    add('sidebar', 0, side);
-    if (!open) add('thread', side, room);
-    else if (small) add(items[0].id, side, room, { items: [chat, ...items], active: items.length });
-    else {
-      add('thread', side, room / 2);
-      add(items[0].id, side + room / 2, room / 2, { items, active: items.length - 1, line: true });
+  } else {
+    add('sidebar', 0, bar);
+    const room = w - bar - agent, columns = wide === 'B' ? Math.max(1, Math.min(items.length, Math.floor((room - 700) / 540))) : 1;
+    const thread = Math.max(560, Math.min(860, room / (columns + 1))), each = (room - thread) / columns, from = bar + thread + agent;
+    add('unit', bar, thread + agent, { agent });
+    if (wide === 'C' && items.length > 1) {
+      add('panel', from, each, { items: items.slice(0, -1), active: last - 1, line: true, height: Math.round((h - 34) * .58) });
+      add('panel2', from, each, { items: [items[last]], active: 0, line: true, top: Math.round((h - 34) * .58), over: true });
+    } else for (let i = 0; i < columns; i++) {
+      const own = i === columns - 1 ? items.slice(i) : [items[i]];
+      add(i ? `panel${i + 1}` : 'panel', from + each * i, each, { items: own, active: own.length - 1, line: true });
     }
-    if (details) add('details', w - details, details, { line: true });
-  } else { // A sheet over the thread
-    const side = 270, room = w - side - details;
-    add('sidebar', 0, side);
-    if (!open) add('thread', side, room);
-    else if (small) {
-      add('thread', side, room, { scrim: true });
-      add(items[0].id, w - Math.min(room - 130, 960), Math.min(room - 130, 960), { items, active: items.length - 1, sheet: true, z: 4 });
-    } else {
-      const panel = Math.min(1100, room * .48);
-      add('thread', side, room - panel);
-      add(items[0].id, side + room - panel, panel, { items, active: items.length - 1, line: true });
-    }
-    if (details) add('details', w - details, details, { line: true });
   }
   return panes;
 }
-const swPaneHtml = (pane, ui) => {
-  if (pane.id === 'sidebar') return pane.rail ? swRail() : swSidebar();
-  if (pane.id === 'details') return swDetails();
-  if (pane.id === 'thread') {
-    if (pane.chat) return `<div class="sw-line" style="height:40px;font-size:13px">${ic('chat', 'sm mu')}<span class="b5 trunc">Checkout page with pay button</span><span class="grow"></span>${pane.float ? swBtn('minus') : ''}${swBtn('expand2')}</div>${swThread({ head: false })}`;
-    return `${swThread({ end: `${swBtn('panel-right')}${swBtn('panel-bottom')}` })}${pane.scrim ? '<div class="sw-scrim"></div>' : ''}`;
-  }
-  const item = pane.items[pane.active];
-  return `${ui.bar(pane.items, pane.active, { w: pane.w })}<div class="sw-fill">${item.kind === 'chat' ? swThread({ head: false }) : swBody(item, ui, { w: pane.w })}</div>`;
+
+// What stands beside the open thing in Full, where the agent panel was.
+const swSideRow = (icon, label, end = '', on = false) => `<div class="sw-drow" style="${on ? 'background:var(--sel);border-radius:6px;margin:0 6px;padding:0 6px' : ''}">${icon}<span class="grow trunc">${label}</span>${end}</div>`;
+const swSideCol = (inner) => `<div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0;overflow:hidden">${inner}</div>`;
+const swTree = () => `<div class="sw-tree">${pnTree({ kind: 'zed' })}</div>`;
+const swSearch = '<div style="padding:4px 8px 6px"><div class="field" style="height:28px">' + ic('search', 'sm mu') + '<span class="grow ph">Search files</span></div></div>';
+const swExplorer = () => swSideCol(swSearch + swTree());
+const swChangedRow = (name, folder, plus, minus = 0, on = false) => swSideRow(pnFileIcon(name), `${name} <span class="ph sm">${folder}</span>`, `<span class="okc sm">+${plus}</span>${minus ? `&nbsp;<span class="delc sm">−${minus}</span>` : ''}`, on);
+const swCompanion = {
+  file: swExplorer,
+  changes: () => swSideCol(`<div class="sw-hd">5 files changed</div>${swChangedRow('page.tsx', 'src/app/checkout', 38, 3, true)}${swChangedRow('CartSummary.tsx', 'src/components', 86)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('pay.ts', 'src/lib', 24)}${swChangedRow('package.json', '', 26, 1)}`),
+  term: () => swSideCol(`<div class="sw-hd">Terminals</div>${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>', true)}${swSideRow(ic('terminal', 'sm mu'), 'zsh', '<span class="ph xs">storefront</span>')}${swSideRow(ic('plus', 'sm mu'), '<span class="mu">New Terminal</span>')}`),
+  sub: () => swSideCol(`<div>${swSideRow(ic('laptop', 'sm mu'), 'This Mac')}${swSideRow(ic('branch', 'sm mu'), 'icon-picker')}${swSideRow(ic('file-diff', 'sm mu'), 'Changes', '<span class="okc sm">+182</span>')}${swSideRow(ic('folder', 'sm mu'), 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Beside it</div>${swSideRow(swIcon(swSub), swSub.title, '<span class="ph xs">6m</span>', true)}${swSideRow(swIcon(swSub2), swSub2.title, '<span class="warnc xs">Needs you</span>')}`),
 };
-const swPaneClass = (pane) => `sw-pane ${pane.line ? 'line' : ''} ${pane.card ? 'card' : ''} ${pane.float || pane.sheet ? 'float' : ''}`;
+const swStrip = () => `<div class="sw-rail" style="background:var(--ed);padding-top:4px">${ibtn('branch')}${ibtn('file-diff')}${ibtn('folder')}<span style="height:1px;width:22px;background:${PN_HAIR}"></span>${[swSub2, swSub].map((item) => `<span class="it" style="width:32px;height:30px">${swIcon(item)}</span>`).join('')}<span class="grow"></span></div>`;
+
+const swTwo = (on) => `<span class="seg none" style="margin:0 2px">${['Side', 'Full'].map((l, i) => `<span class="sw-two ${i === on ? 'on' : ''}">${l}</span>`).join('')}</span>`;
+const swThreadHead = `${mono('ST', 'g')}<span class="mu">storefront</span><span class="ph">/</span><span class="trunc b5">Checkout page with pay button</span>`;
+const swBack = (label = 'Checkout page', state = '<b class="sw-live" style="background:var(--ac)"></b>') => `<span class="sw-back">${ic('chev-left', 'sm')}<span class="sw-av">${glyph('claude', 'sm')}${state}</span><span class="trunc">${label}</span></span>`;
+const swMain = (talk, foot) => `<div class="sw-conv"><div>${talk}</div></div>${foot}`;
+const swUnitHtml = (pane, ui) => ui.unit({ head: `${swThreadHead}<span class="grow"></span>${swBtn('panel-right')}${swBtn('panel-bottom')}`, main: swMain(swTalk(), swComposer()), side: pane.strip ? swStrip() : swDetails(), w: pane.agent, strip: pane.strip });
+// Full: `foot` under what's open, `side` in place of its own list, `head` in place of Back and tabs.
+function swFullHtml(pane, ui, { foot = '', side = null, head = null, main = null } = {}) {
+  const item = pane.items[pane.active];
+  return ui.unit({ full: true, head: head ?? `${swBack()}<div class="grow" style="min-width:0">${ui.bar(pane.items, pane.active)}</div>`, main: `${main ?? `<div class="sw-fill">${swBody(item, ui, { w: pane.w - pane.agent })}</div>`}${foot}`, side: side ?? swCompanion[item.kind](), w: pane.agent });
+}
+const swPaneHtml = (pane, ui, opts = {}) => {
+  if (pane.id === 'sidebar') return pane.rail ? swRail() : swSidebar();
+  if (pane.id === 'unit') return swUnitHtml(pane, ui);
+  if (pane.id === 'full') return swFullHtml(pane, ui, opts);
+  return `${ui.bar(pane.items, pane.active, { w: pane.w })}<div class="sw-fill">${swBody(pane.items[pane.active], ui, { w: pane.w })}</div>`;
+};
+const swPaneClass = (pane) => `sw-pane ${pane.line ? 'line' : ''} ${pane.over ? 'over' : ''} ${pane.card ? 'card' : ''} ${pane.float || pane.sheet ? 'float' : ''}`;
 const swPaneStyle = (pane) => `left:${pane.x}px;width:${pane.w}px;${pane.top != null ? `top:${pane.top}px;` : ''}${pane.height ? `height:${pane.height}px;bottom:auto;` : pane.card ? 'bottom:8px;' : ''}${pane.z ? `z-index:${pane.z};` : ''}${pane.sheet ? 'top:0;border-width:0 0 0 1px;border-radius:12px 0 0 0;' : ''}`;
 const swTitlebar = (extra = '') => `<div class="titlebar">${lights()}${ic('sidebar', 'sm mu')}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}<div class="viewtabs"><span class="on">Threads</span><span>Workspaces</span></div>${extra}</div>`;
 const swWindow = (body, { w, h, extra = '' }) => `<div class="m sw-win" style="width:${w}px;height:${h}px">${swTitlebar(extra)}<div class="sw-body">${body}</div></div>`;
-function swStage(idea, items, { w = 1440, h = 900, ui, extra = '', over = '' } = {}) {
+function swStage(how, items, { w = 1440, h = 900, ui, extra = '', over = '', full = {} } = {}) {
   const u = swUi(ui);
-  return swWindow(swLayout(idea, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u)}</div>`).join('') + over, { w, h, extra });
+  return swWindow(swLayout(how, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u, full)}</div>`).join('') + over, { w, h, extra });
 }
 const swCrop = (inner, w, h, style = '') => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);position:relative;overflow:hidden;${style}">${inner}</div>`, { w, h });

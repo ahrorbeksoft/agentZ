@@ -1,119 +1,172 @@
-// Topics 5 to 9: where everything goes, small and wide, and how it moves.
-const SW_IDEAS = {
-  A: { name: 'Everything makes room', from: 'macOS split view; Linear; Cursor' },
-  B: { name: 'A strip that slides', from: 'niri and PaperWM; Are.na; new for agents' },
-  C: { name: 'The chat steps aside', from: 'Claude’s side chat and Minimize, turned around; Figma’s and Notion’s AI' },
-  D: { name: 'One place with tabs', from: 'Cursor’s narrow window; browsers; Conductor' },
-  E: { name: 'A sheet over the thread', from: 'Linear’s and Notion’s peek; t3code below 980 px' },
+// Side and Full: the thread with its agent panel is one unit; what you open stands after it (Side)
+// or takes its place (Full), on every screen. From the user's words of December 22, 2026.
+const swUnits = {
+  A: ({ head, main, side, w, full }) => `<div class="sw-unit" style="--sw-side:var(--ed)"><div class="sw-uh ${full ? 'full' : ''}">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w}px">${side}</div>` : ''}</div></div>`,
+  B: ({ head, main, side, w, full }) => `<div class="sw-unit" style="--sw-side:var(--ed)"><div class="sw-uh ${full ? 'full' : ''}" style="border-bottom:1px solid var(--b)">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w}px;border-left:1px solid var(--b)">${side}</div>` : ''}</div></div>`,
+  C: ({ head, main, side, w, full }) => `<div class="sw-unit"><div class="sw-uh ${full ? 'full' : ''}">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w - 10}px;margin:2px 10px 14px 0;border:1px solid var(--b);border-radius:10px">${side}</div>` : ''}</div></div>`,
+  D: ({ head, main, side, w, full, strip }) => full || strip ? swUnits.A({ head, main, side, w, full }) : `<div class="sw-unit"><div class="sw-uh">${head}</div><div class="row none" style="height:32px;padding:0 14px;gap:14px;font-size:12px;color:var(--mu);border-bottom:1px solid var(--bv);overflow:hidden;white-space:nowrap">${[`${ic('branch', 'xs')}main`, `${ic('file-diff', 'xs')}<span class="okc">+266</span><span class="delc">−5</span>`, `${ic('folder', 'xs')}Files`, `${swIcon(swSub2)}<span class="warnc">1 needs you</span>`, `${swIcon(swSub)}1 working`].map((x) => `<span class="row g15 none">${x}</span>`).join('')}<span class="grow"></span>${ic('chev-down', 'xs')}</div><div class="sw-um" style="min-height:0">${main}</div></div>`,
 };
-const swIdea = (key, items, size) => (ui) => swStage(key, items, { ...size, ui });
+Object.assign(swDefaults, { unit: swUnits.A });
 const swSmall = { w: 1440, h: 900 }, swWide = { w: 2560, h: 1300 };
-const swTry = 'Drag the width yourself on the <a href="try.html" target="_blank">live page</a>.';
+const swTry = 'Try it on the <a href="try.html" target="_blank">live page</a>.';
+const swShow = (how, items, size, full) => (ui) => swStage(how, items, { ...size, ui, full });
 TOPICS.push({
-  id: 'small', section: 'Small and wide', title: 'On a 13-inch MacBook', size: 'wide', rec: 'A',
-  ask: `A subthread was open, then a file. The same letter in the next topic is the same idea on a wide monitor. ${swTry}`,
-  now: 'Sidebar, thread, details and panel don’t fit at 1,440 px. Opening one thing hides the details, and the panel gets a 360 px strip.',
-  nowImg: '../side-and-full/img/now-subthread-1440.png',
-  issues: ['The file has 40 letters a line.', 'What you had in view jumps.', 'Two different “full” modes, neither good for reading and chatting at once.'],
-  options: [
-    { key: 'A', ...SW_IDEAS.A, desc: 'As you open something, the sidebar folds to a slim strip of your threads with their states, and the thread and the panel take half each. Close it and the sidebar comes back. Expand gives the panel everything.', good: 'Both sides are wide enough to read, and nothing is covered.', cost: 'The thread reflows once, and titles in the sidebar need a hover.', mock: swIdea('A', [swSub, swPay], swSmall) },
-    { key: 'B', ...SW_IDEAS.B, desc: 'Each thing you open is a column to the right of the last. Nothing ever shrinks: the row slides, by trackpad or ⌘⌥←→, and the edge of the next column shows there’s more.', good: 'Text never reflows, and no tabs to manage. The smoothest with a trackpad.', cost: 'New to learn, and with two things open the chat is off the screen until you slide back.', mock: swIdea('B', [swSub, swPay], swSmall) },
-    { key: 'C', ...SW_IDEAS.C, desc: 'What you open gets the whole window; the chat becomes a small card in the corner that you can still type in, drag to another corner or fold to a line.', good: 'The most room for a file, and the chat is never gone.', cost: 'The card covers a corner of what you read.', mock: swIdea('C', [swSub, swPay], swSmall) },
-    { key: 'D', ...SW_IDEAS.D, desc: 'The thread is the first tab, and what you open are tabs beside it, each with the full width. ⌃Tab goes back and forth.', good: 'The simplest: one thing at a time, always comfortable.', cost: 'You can’t see the chat and the file together.', mock: swIdea('D', [swSub, swPay], swSmall) },
-    { key: 'E', ...SW_IDEAS.E, desc: 'What you open slides over the thread as a wide sheet. A click beside it or Esc puts it away, and the thread hasn’t moved.', good: 'Quick looks in and out; nothing reflows.', cost: 'The chat is dimmed while you read: answering means closing it.', mock: swIdea('E', [swSub, swPay], swSmall) },
-  ],
-});
-TOPICS.push({
-  id: 'wide', section: 'Small and wide', title: 'On a wide monitor', size: 'wide', rec: 'A',
-  ask: `2,560 px wide, with a subthread, a file and a terminal open. ${swTry}`,
-  now: 'The same panel, up to about half the window; the thread keeps its 736 px in the middle of what’s left, with empty space on both sides.',
+  id: 'unit', section: 'Side and Full', title: 'The agent panel, part of the thread', component: true, size: 'wide', rec: 'A',
+  ask: 'Machine, branch, changes, files, subthreads and usage. It always stays with the thread; nothing opens between the two. Every window after this is drawn with your pick.',
+  now: 'A column in another color with a line before it. What you open goes between the thread and it, or hides it.',
   nowImg: '../side-and-full/img/now-subthread-1600.png',
-  issues: ['A wide monitor shows no more than a laptop unless you split the panel by hand.'],
   options: [
-    { key: 'A', ...SW_IDEAS.A, desc: 'What you open gets a column of its own while there’s room for one, then tabs in the last. The details stay at the far right. The sidebar stays whole.', good: 'The width shows more things, not wider ones.', cost: 'Opening a second thing narrows the first, once.', mock: swIdea('A', [swSub, swPay, swTerm], swWide) },
-    { key: 'B', ...SW_IDEAS.B, desc: 'The same strip, with three columns in sight in place of one and a half. The details stay at the right.', good: 'Exactly the laptop’s way, just more of it.', cost: 'The fourth thing is off the edge until you slide.', mock: swIdea('B', [swSub, swPay, swTerm], swWide) },
-    { key: 'C', ...SW_IDEAS.C, desc: 'What you opened is the main thing, side by side when there are two; the chat docks at the right, full height.', good: 'An editor’s layout: work in the middle, the agent beside it.', cost: 'The chat is 440 px, even while it’s what you’re reading. The details go to a button.', mock: swIdea('C', [swSub, swPay, swTerm], swWide) },
-    { key: 'D', ...SW_IDEAS.D, desc: 'Two halves: the thread at the left, everything open as tabs at the right.', good: 'Simple and even.', cost: 'Never more than one thing beside the chat.', mock: swIdea('D', [swSub, swPay, swTerm], swWide) },
-    { key: 'E', ...SW_IDEAS.E, desc: 'The sheet docks beside the thread as a panel you can drag, with tabs. That’s today’s layout, tidied.', good: 'The least change.', cost: 'A wide monitor still shows one thing at a time.', mock: swIdea('E', [swSub, swPay, swTerm], swWide) },
+    { key: 'A', name: 'One surface', from: 'Linear’s issue page, Notion’s', desc: 'One header over both, the same background and no line between them. The agent panel reads as the thread’s right margin.', good: 'It’s plainly one thing, and the quietest.', cost: 'Only space separates the two.', ui: { unit: swUnits.A }, mock: swShow({}, [], swSmall) },
+    { key: 'B', name: 'One header, a thin line', from: 'GitHub’s pull request sidebar', desc: 'As A, with a line under the header and one before the agent panel.', good: 'A clear edge to drag.', cost: 'More lines, closer to today.', ui: { unit: swUnits.B }, mock: swShow({}, [], swSmall) },
+    { key: 'C', name: 'A card inside the thread', from: 'Arc, macOS’ inset sidebars', desc: 'The agent panel is a rounded card lying in the thread’s own area.', good: 'Belongs to the thread, still easy to find.', cost: 'A frame, and 10 px of margin around it.', ui: { unit: swUnits.C }, mock: swShow({}, [], swSmall) },
+    { key: 'D', name: 'A line under the header', from: 'Conductor’s and GitHub Desktop’s top bar', desc: 'No column: branch, changes, files and subthreads are one line under the title. The arrow opens the full list below it.', good: 'The thread gets all the width, on any screen.', cost: 'Usage and the names of subthreads are a click away.', ui: { unit: swUnits.D }, mock: swShow({}, [], swSmall) },
   ],
 });
 
-const swModeSeg = (labels, on) => `<span class="seg" style="margin-left:auto">${labels.map((l, i) => `<span class="${i === on ? 'on' : ''}">${l}</span>`).join('')}</span>`;
-const swMode = (note, extra, tail = '') => () => frame(`<div class="col" style="width:100%;height:100%;background:#22252b;padding:22px;gap:14px">
-  <div style="border:1px solid var(--b);border-radius:9px;overflow:hidden" class="none"><div class="titlebar" style="border:0">${lights()}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}<span class="grow"></span>${extra}</div></div>${tail}
-  <div class="sm mu" style="line-height:19px">${note}</div></div>`, { w: 620, h: 250 });
-const swSizes = (names, on) => `<div class="row g3">${names.map((n, i) => `<div class="card" style="flex:1;padding:8px 10px;font-size:12px;${i === on ? 'border-color:var(--ac)' : ''}"><div class="row g1" style="height:34px;align-items:stretch;margin-bottom:7px">${n[1].map((f, k) => `<i style="flex:${f};border-radius:3px;background:${k === 0 ? 'var(--sel)' : k === 1 ? '#59606e' : 'rgba(116,173,232,.5)'}"></i>`).join('')}</div><div class="row"><span class="b5 grow">${n[0]}</span><kbd>${n[2]}</kbd></div></div>`).join('')}</div>`;
 TOPICS.push({
-  id: 'switch', section: 'Small and wide', title: 'What decides between them', size: 'medium', rec: 'B',
-  now: 'You do, by dragging edges and picking Zoom or Full Screen. One width is kept for every window size.',
+  id: 'side-small', section: 'Side and Full', title: 'Side, on a 13-inch MacBook', size: 'wide', rec: 'A',
+  ask: `What you open stands after the agent panel. 1,440 px can’t hold everything whole, so something gives. ${swTry}`,
+  now: 'The agent panel hides and what you opened gets a 360 px strip.',
+  nowImg: '../side-and-full/img/now-subthread-1440.png',
   options: [
-    { key: 'A', name: 'The window’s width, always', from: 'iPadOS, responsive web apps', desc: 'agentZ picks what fits as the window grows or shrinks. No setting and no button.', good: 'Nothing to think about.', cost: 'You can’t ask for the other look on a middling window.', mock: swMode('Drag the window from the MacBook to the big monitor and it rearranges by itself. Edges can still be dragged.', ibtn('users', 'sm'), swSizes([['Up to 1,700 px', [1, 5, 5], ''], ['Up to 2,200', [2, 5, 5], ''], ['Wider', [2, 4, 4, 4, 2], '']], 0)) },
-    { key: 'B', name: 'The width, and what you dragged last', from: 'new; macOS remembers a window per display', desc: 'As A, but widths you drag are kept apart for small and for wide windows. Plug the MacBook into the monitor and each has its own arrangement back.', good: 'Automatic, and it learns yours.', cost: 'The same drag can mean different things on two screens.', mock: swMode('Your widths on the MacBook and on the monitor are kept apart. A double click on an edge goes back to agentZ’s own.', ibtn('users', 'sm'), swSizes([['MacBook', [1, 5, 5], ''], ['Monitor', [2, 5, 4, 4], '']], 0)) },
-    { key: 'C', name: 'A switch you hold', from: 'Arc’s and Zen’s compact mode; Xcode’s editor modes', desc: 'Chat, Side and Columns in the title bar. agentZ picks the first one for the window’s size; after that it’s yours until you change it.', good: 'You always know which look you’re in.', cost: 'One more control, always in sight.', mock: swMode('The three looks have keys, and the one you pick stays for that window.', pnSeg(['Chat', 'Side', 'Columns'], 1), swSizes([['Chat', [2, 9], '⌘⌥1'], ['Side', [1, 5, 5], '⌘⌥2'], ['Columns', [2, 4, 3, 3], '⌘⌥3']], 1)) },
+    { key: 'A', name: 'The sidebar folds', from: 'macOS Mail, Linear', desc: 'Your threads become a 56 px strip of marks with their states while something is open. The thread, its agent panel and the file all stay.', good: 'Everything about this thread is in view.', cost: 'Other threads’ titles need a hover.', mock: swShow({ small: 'A' }, [swSub, swPay], swSmall) },
+    { key: 'B', name: 'The thread slides left', from: 'niri, PaperWM', desc: 'Nothing gets narrower. The thread moves partly under the sidebar and the file comes in after it; two fingers slide back and forth.', good: 'No text reflows, and any number of things fit.', cost: 'You see only the end of the chat’s lines until you slide back.', mock: swShow({ small: 'B' }, [swSub, swPay], swSmall) },
+    { key: 'C', name: 'The agent panel folds to marks', from: 'VS Code’s activity bar', desc: 'The agent panel becomes a 44 px strip: branch, changes, files, each subthread with its state. A click opens it over the file.', good: 'The sidebar stays whole.', cost: 'Subthreads lose their names.', mock: swShow({ small: 'C' }, [swSub, swPay], swSmall) },
+    { key: 'D', name: 'It covers the agent panel', from: 'Slack’s thread view', desc: 'What you open comes over the agent panel’s place. Close it and the agent panel is there again.', good: 'The simplest, with the most room for both.', cost: 'You can’t see subthreads while a file is open.', mock: swShow({ small: 'D' }, [swSub, swPay], swSmall) },
+  ],
+});
+TOPICS.push({
+  id: 'side-wide', section: 'Side and Full', title: 'Side, on a wide monitor', size: 'wide', rec: 'B',
+  ask: `2,560 px, with a subthread, a file and a terminal open. ${swTry}`,
+  now: 'One panel up to about half the window, and empty space on both sides of the thread.',
+  options: [
+    { key: 'A', name: 'One panel with tabs', from: 'Cursor, Zed', desc: 'The same as on the MacBook, only wider.', good: 'One habit everywhere.', cost: 'One thing at a time on a big screen.', mock: swShow({ wide: 'A' }, [swSub, swPay, swTerm], swWide) },
+    { key: 'B', name: 'A column for each', from: 'Are.na, TweetDeck', desc: 'Each thing gets its own column while there’s room; after that they become tabs in the last one.', good: 'The width shows more things, not wider ones.', cost: 'Opening a second thing narrows the first, once.', mock: swShow({ wide: 'B' }, [swSub, swPay, swTerm], swWide) },
+    { key: 'C', name: 'One over the other', from: 'VS Code’s editor and terminal', desc: 'One wide column after the thread: what you opened last below, the rest above as tabs.', good: 'Long lines and terminals get the width they want.', cost: 'Each has a little over half the height.', mock: swShow({ wide: 'C' }, [swSub, swPay, swTerm], swWide) },
   ],
 });
 
-const swShelfChips = `<div class="row g15" style="width:min(736px,100%);margin:0 auto;padding:0 14px 8px;--sw-under:var(--panel)">${[[swSub2, '<span class="warnc">needs you</span>'], [swSub, '<span class="ph">6m</span>'], [swTerm, '<span class="ph">:5173</span>'], [swPay, '']].map(([item, end]) => `<span class="sw-chip">${swIcon(item)}<span class="trunc">${item.title}</span>${end}</span>`).join('')}</div>`;
+const swAskFoot = swComposer('Ask about pay.ts…');
+const swPeek = `<div style="position:absolute;left:0;right:0;bottom:16px;display:flex;justify-content:center;pointer-events:none"><span class="sw-chip" style="height:34px;border-radius:17px;padding:0 14px;box-shadow:0 8px 24px rgba(0,0,0,.4);border-color:#535968"><span class="sw-av">${glyph('claude', 'sm')}<b class="sw-live" style="background:var(--ac)"></b></span><span class="mu">Running</span><span class="mono-font sm">npm test</span><span style="width:1px;height:14px;background:var(--b)"></span>Ask<kbd>⌘L</kbd></span></div>`;
+TOPICS.push({
+  id: 'full', section: 'Side and Full', title: 'Full: a file in the thread’s place', size: 'wide', rec: 'B',
+  ask: `The file stands where the thread was, the explorer where the agent panel was, and Back returns to the thread as you left it. What’s left of the chat while you read? ${swTry}`,
+  now: 'Zoom and Full Screen make the panel bigger, with the thread gone and no file list beside it.',
+  nowImg: '../side-and-full/img/now-file-side.png',
+  options: [
+    { key: 'A', name: 'Nothing', from: 'Zed, Xcode', desc: 'Only the file and its explorer. Back’s mark shows whether the agent works or needs you.', good: 'The most room to read.', cost: 'To ask something you go back first.', mock: swShow({ mode: 'full' }, [swSub, swPay], swSmall) },
+    { key: 'B', name: 'The composer', from: 'Cursor’s ⌘K, Notion’s AI; a full subthread here', desc: 'The thread’s composer stays under the file. Select lines and they go in as a mention; sending it takes you back to the thread to read the answer.', good: 'Read and ask in one place, just as in a subthread.', cost: 'Takes about 100 px of the height.', mock: swShow({ mode: 'full' }, [swSub, swPay], swSmall, { foot: swAskFoot }) },
+    { key: 'C', name: 'A pill that says what it’s doing', from: 'Dynamic Island, Figma’s toolbar', desc: 'A small pill at the bottom has the agent’s current step. Click it or press ⌘L and it becomes the composer.', good: 'You know what happens and keep the height.', cost: 'Covers a line or two at the bottom.', mock: swShow({ mode: 'full' }, [swSub, swPay], swSmall, { foot: swPeek }) },
+  ],
+});
+const swReadable = (ui) => `<div class="sw-fill" style="width:min(900px,100%);margin:0 auto">${swBody(swPay, ui, { w: 900 })}</div>`;
+const swPair = (ui) => `<div class="row" style="flex:1;min-height:0;align-items:stretch"><div class="sw-fill" style="flex:1.2">${swBody(swPay, ui, {})}</div><div class="sw-fill" style="flex:1;border-left:1px solid var(--b)">${swMain(swTalk(), swComposer())}</div></div>`;
+TOPICS.push({
+  id: 'full-wide', section: 'Side and Full', title: 'Full, on a wide monitor', size: 'wide', rec: 'B',
+  ask: 'The same mode at 2,560 px. A file’s lines are rarely over 100 letters, so most of the width would be empty.',
+  options: [
+    { key: 'A', name: 'The file takes it all', from: 'Zed', desc: 'From the sidebar to the explorer, lines at the left.', good: 'Long lines never wrap.', cost: 'A lot of empty space at the right.', mock: (ui) => swStage({ mode: 'full' }, [swSub, swPay], { ...swWide, ui }) },
+    { key: 'B', name: 'A page in the middle', from: 'iA Writer, the thread itself', desc: 'The file keeps to a comfortable width in the middle, as the conversation does.', good: 'Your eyes stay where the chat was.', cost: 'Very long lines wrap.', mock: (ui) => swStage({ mode: 'full' }, [swSub, swPay], { ...swWide, ui, full: { main: swReadable(swUi(ui)) } }) },
+    { key: 'C', name: 'The thread moves beside it', from: 'Cursor’s editor window', desc: 'With this much room, the thread isn’t replaced: it moves to the right of the file, and the explorer stays at the edge.', good: 'Nothing is hidden on a big screen.', cost: 'Full looks close to Side there.', mock: (ui) => swStage({ mode: 'full' }, [swSub, swPay], { ...swWide, ui, full: { main: swPair(swUi(ui)) } }) },
+  ],
+});
+
+const swFullCrop = (full, item = swPay, h = 430, w = 1170) => (ui) => {
+  const u = swUi(ui), items = item === swPay ? [swSub, swPay] : [item];
+  return frame(`<div class="col" style="width:100%;height:100%;overflow:hidden;background:var(--ed)">${swFullHtml({ items, active: items.length - 1, agent: 270, w }, u, typeof full === 'function' ? full(u) : full)}</div>`, { w, h });
+};
+TOPICS.push({
+  id: 'full-head', section: 'Side and Full', title: 'Full: the top line and the way back', size: 'wide', rec: 'A',
+  ask: 'Esc goes back in every option, and the mark on Back shows what the agent is doing.',
+  options: [
+    { key: 'A', name: 'Back, then your tabs', from: 'Safari’s toolbar', desc: 'Back with the thread’s name, then the same tabs as in Side. The two-way arrow at the right moves everything to Side and back.', good: 'Side and Full are the same tabs in another place.', cost: 'Both a title and tabs in one line.', mock: swFullCrop({}) },
+    { key: 'B', name: 'Back, then where you are', from: 'subthreads here; Finder’s path', desc: 'The breadcrumb a subthread has: thread, folder, file. No tabs; what else is open is in the agent panel.', good: 'One way of going in and out for subthreads and files.', cost: 'Going between two files takes the explorer or ⌃Tab.', mock: swFullCrop({ head: `<span class="sw-back" style="padding-right:4px;max-width:none">${ic('chev-left', 'sm')}<span class="sw-av">${glyph('claude', 'sm')}<b class="sw-live" style="background:var(--ac)"></b></span>Checkout page with pay button</span><span class="ph">/</span><span class="mu">src</span><span class="ph">/</span><span class="mu">lib</span><span class="ph">/</span>${pnFileIcon('pay.ts')}<span class="b5">pay.ts</span><span class="grow"></span>${swBtn('columns')}<span style="width:8px"></span>` }) },
+    { key: 'C', name: 'The thread is the first tab', from: 'Cursor’s narrow window, browsers', desc: 'No Back at all: the thread is the first tab, always there, and a file is the next one.', good: 'Nothing new to learn.', cost: 'Going back is less obvious, and it reads as the file’s equal.', mock: swFullCrop((ui) => ({ head: `<div class="grow" style="min-width:0">${ui.bar([{ id: 'chat', kind: 'sub', title: 'Checkout page with pay button', state: 'working' }, swSub, swPay], 2)}</div>` })) },
+    { key: 'D', name: 'Back, and Side | Full', from: 'Xcode’s and Finder’s view switches', desc: 'As A, with both modes named in a switch at the right.', good: 'You always see which mode you’re in.', cost: 'A wider control that you rarely press.', mock: swFullCrop((ui) => ({ head: `${swBack()}<div class="grow sw-noexpand" style="min-width:0">${ui.bar([swSub, swPay], 1)}</div>${swTwo(1)}<span style="width:8px"></span>` })) },
+  ],
+});
+
+const swFilesCrop = (side) => (ui) => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);--sw-side:var(--ed);overflow:hidden">${side(swUi(ui))}</div>`, { w: 290, h: 620 });
+const swThis = `<div class="sw-hd">In this thread</div>${swChangedRow('pay.ts', 'src/lib', 24, 0, true)}${swChangedRow('page.tsx', 'src/app/checkout', 38, 3)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('package.json', '', 26, 1)}`;
+const swOutline = `<div class="sw-hd">In pay.ts</div>${[['PayResult', 'type', 3], ['pay', 'function', 8, true], ['receiptFor', 'function', 24]].map(([n, k, l, on]) => swSideRow(`<span class="mono-font xs" style="width:14px;color:var(--${k === 'type' ? 'ty' : 'tb'})">${k === 'type' ? 'T' : 'ƒ'}</span>`, `<span class="mono-font sm">${n}</span>`, `<span class="ph xs">${l}</span>`, on)).join('')}`;
+TOPICS.push({
+  id: 'full-files', section: 'Side and Full', title: 'Full: the explorer', size: 'narrow', rec: 'B',
+  ask: 'What stands in the agent panel’s place while a file is open. Search is at the top of each.',
+  now: 'The explorer already takes over the agent panel, but the file then opens elsewhere.',
+  options: [
+    { key: 'A', name: 'The whole project', from: 'Zed’s project panel', desc: 'The tree as it is today, opened to the file you’re in.', good: 'Familiar.', cost: 'What the agent touched is spread over folders.', mock: swFilesCrop(swExplorer) },
+    { key: 'B', name: 'This thread’s files, then the project', from: 'GitHub’s file list; Cursor’s changed files', desc: 'The files this thread changed or named come first with what changed, then the whole tree.', good: 'The next file you want is usually one of these.', cost: 'The tree starts lower.', mock: swFilesCrop(() => swSideCol(swSearch + swThis + `<div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:6px">All files</div>` + swTree())) },
+    { key: 'C', name: 'The project, then what’s in the file', from: 'VS Code’s and Xcode’s outline', desc: 'The tree above, and below it the open file’s functions and types; a click goes to one.', good: 'Quick ways around a long file.', cost: 'Has to read each language, so it’s the most to build.', mock: swFilesCrop(() => swSideCol(`${swSearch}<div class="col" style="height:400px;flex:none;overflow:hidden">${swTree()}</div><div style="border-top:1px solid ${PN_HAIR}">${swOutline}</div>`)) },
+  ],
+});
+
+const swThree = (sideOf) => (ui) => {
+  const u = swUi(ui);
+  const one = (label, item) => `<div class="none"><div class="xs mu" style="padding:0 2px 6px">${label}</div><div class="col" style="height:330px;border:1px solid var(--b);border-radius:9px;overflow:hidden;background:var(--ed)">${swFullHtml({ items: [item], active: 0, agent: 270, w: 1100 }, u, { side: sideOf(item) })}</div></div>`;
+  return frame(`<div class="col" style="width:100%;height:100%;gap:16px;background:#22252b;padding:16px;overflow:hidden">${one('A subthread', swSub)}${one('Changes', swChanges)}${one('A terminal', swTerm)}</div>`, { w: 1140, h: 1130 });
+};
+TOPICS.push({
+  id: 'full-others', section: 'Side and Full', title: 'Full, for everything else', size: 'wide', rec: 'A',
+  ask: 'The same mode for a subthread, the changes and a terminal. What stands in the agent panel’s place?',
+  now: 'Each full view has its own look, and the agent panel hides.',
+  options: [
+    { key: 'A', name: 'Each brings its own list', from: 'macOS Mail and Notes', desc: 'A subthread has its own agent panel with its siblings, Changes the changed files, a terminal the other terminals.', good: 'One rule: the thing in the middle, its neighbours at the right.', cost: 'The right side changes with what you open.', mock: swThree(() => null) },
+    { key: 'B', name: 'The thread’s agent panel stays', from: 'agentZ today, in Side', desc: 'Only a file swaps it for the explorer. For the rest the thread’s own agent panel stays as it is.', good: 'Branch, subthreads and usage never move.', cost: 'Files are the exception, and Changes has no list to jump by.', mock: swThree(() => swDetails()) },
+  ],
+});
+
+const swFlow = (steps, note) => () => frame(`<div class="col" style="width:100%;height:100%;background:#22252b;padding:20px 22px;gap:14px"><div class="col g15">${steps.map(([what, where, key]) => `<div class="card row g2" style="padding:9px 12px;font-size:13px"><span class="grow">${what}</span>${key ? `<kbd>${key}</kbd>` : ''}<span class="row g1" style="width:96px;height:26px;align-items:stretch">${(where === 'Full' ? [['var(--sel)', 1], ['rgba(116,173,232,.55)', 4], ['#59606e', 1]] : [['var(--sel)', 1], ['#59606e', 2.4], ['#59606e', .8], ['rgba(116,173,232,.55)', 2]]).map(([c, f]) => `<i style="flex:${f};border-radius:3px;background:${c}"></i>`).join('')}</span><span class="b5" style="width:30px">${where}</span></div>`).join('')}</div><div class="sm mu" style="line-height:19px">${note}</div></div>`, { w: 560, h: 270 });
+TOPICS.push({
+  id: 'opens', section: 'Side and Full', title: 'Which mode a click uses', size: 'medium', rec: 'A',
+  ask: 'Both modes work on every screen; ⌘-click always uses the other one, and a button or ⌘⇧↩ moves what’s open between them.',
+  now: 'Files always open in the panel. Subthreads follow a setting (Tab or Main view).',
+  options: [
+    { key: 'A', name: 'The one you used last', from: 'Notion’s “open pages in”', desc: 'Starts at Full. Move something to Side and the next one opens there too. Kept apart for small and wide windows.', good: 'Learns your way with no setting.', cost: 'A click can do something else than yesterday.', mock: swFlow([['Click <span class="mono-font sm">pay.ts</span>', 'Full', ''], ['You move it to Side', 'Side', '⌘⇧↩'], ['Click <span class="mono-font sm">page.tsx</span>', 'Side', '']], 'On your monitor it may be Side while the MacBook stays at Full.') },
+    { key: 'B', name: 'Always Full', from: 'Zed, iPhone', desc: 'A click opens Full on every screen. Side is only ever something you ask for.', good: 'The same thing every time.', cost: 'On a big monitor you’ll ask for Side a lot.', mock: swFlow([['Click <span class="mono-font sm">pay.ts</span>', 'Full', ''], ['Click “Port the icon picker”', 'Full', ''], ['⌘-click either', 'Side', '']], 'One rule for every kind of thing and every window.') },
+    { key: 'C', name: 'By what it is', from: 'macOS’ apps and inspectors', desc: 'Files and Changes open Full, to be read. Subthreads and terminals open in Side, to be watched.', good: 'Each opens the way it’s mostly used.', cost: 'Two rules to know.', mock: swFlow([['Click <span class="mono-font sm">pay.ts</span> or Changes', 'Full', ''], ['Click “Port the icon picker”', 'Side', ''], ['Open a terminal', 'Side', '⌘J']], 'The same on the MacBook and the monitor.') },
+    { key: 'D', name: 'By the window’s width', from: 'iPadOS, t3code below 980 px', desc: 'Full in a small window, Side in a wide one.', good: 'Fits the screen without a thought.', cost: 'The same click differs between your two screens.', mock: swFlow([['Click <span class="mono-font sm">pay.ts</span> on the MacBook', 'Full', ''], ['The same click on the monitor', 'Side', '']], 'Change it for one thing with ⌘-click or the button.') },
+  ],
+});
+
+const swOpenBlock = `<div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Open</div>${swSideRow(pnFileIcon('pay.ts'), 'pay.ts <span class="ph sm">src/lib</span>')}${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>')}`;
+const swKept = (side, end, over = '') => (ui) => { const u = swUi(ui); return frame(`<div class="col" style="width:100%;height:100%;position:relative;overflow:hidden;background:var(--ed)">${u.unit({ head: `${swThreadHead}<span class="grow"></span>${end}`, main: swMain(swTalk(), swComposer()), side, w: 280 })}${over}</div>`, { w: 1170, h: 640 }); };
+const swWithOpen = () => swDetails().replace('<span class="grow"></span><div class="pn-meter"', `${swOpenBlock}<span class="grow"></span><div class="pn-meter"`);
 const swMiniCard = (item, lines, right, bottom) => `<div class="sw-mini" style="position:absolute;right:${right}px;bottom:${bottom}px;width:252px;--sw-under:var(--panel);z-index:5"><div class="h">${swIcon(item)}<span class="grow trunc">${item.title}</span>${swBtn('expand2')}${swBtn('x')}</div><div class="b">${lines}</div></div>`;
-const swKept = ({ shelf = '', over = '', strip = '', end = `${swBtn('panel-right')}${swBtn('panel-bottom')}` }) => frame(`<div class="row" style="width:100%;height:100%;align-items:stretch"><div class="col grow" style="position:relative;min-width:0">${swThread({ shelf, end })}${over}</div>${strip}</div>`, { w: 1170, h: 720 });
+const swEnds = `${swBtn('panel-right')}${swBtn('panel-bottom')}`;
 TOPICS.push({
-  id: 'kept', section: 'Small and wide', title: 'What’s open but out of sight', size: 'wide', rec: 'B',
-  ask: 'The panel is closed, but a subthread works, another waits for you, and a server runs.',
-  now: 'Nothing. A hidden panel leaves no trace: you open it again to see what’s in it.',
+  id: 'kept', section: 'Side and Full', title: 'What’s open once you’re back', size: 'wide', rec: 'A',
+  ask: 'You went back to the thread. The file is still open and a server still runs.',
+  now: 'Nothing shows it. You open the panel again to see what’s in it.',
   options: [
-    { key: 'A', name: 'Small live cards', from: 'Claude Desktop’s Minimize; t3code’s mini player', desc: 'What still runs becomes a small card in the thread’s corner with its last lines, live. Drag it to another corner; Expand brings it back.', good: 'Watch a subthread or a server while you chat.', cost: 'Two cards cover the end of the conversation on a narrow window.', mock: () => swKept({ over: `${swMiniCard(swSub, 'Edited IconPicker.tsx <span class="okc">+118</span>\nRunning cargo test -p icons\n<span class="okc">test grid_moves ... ok</span>', 16, 234)}${swMiniCard(swTerm, '10:42:19 hmr /src/lib/pay.ts\n10:43:02 POST /api/orders <span class="okc">200</span>', 16, 136)}` }) },
-    { key: 'B', name: 'A shelf over the composer', from: 'new; the macOS Dock, Codex’s agent count', desc: 'A row of small chips right where you type: what’s open, what each does, and which needs you. A click brings it back; × lets it go.', good: 'Always at your eyes, covers nothing, works at every width.', cost: 'One 36 px row while something is open.', mock: () => swKept({ shelf: swShelfChips }) },
-    { key: 'C', name: 'A strip at the edge', from: 'VS Code’s activity bar; Slack’s and Teams’ edge strips', desc: 'The closed panel leaves 44 px at the right with a mark for each thing and its state. Hover names it.', good: 'The panel’s place never disappears.', cost: 'Marks alone don’t say much, and it’s there for good.', mock: () => swKept({ strip: `<div class="sw-rail" style="width:44px;flex:none;border-left:1px solid var(--b);--sw-under:var(--panel)">${[swSub2, swSub, swPay, swTerm].map((item) => `<span class="it" style="width:32px;height:32px">${swIcon(item)}</span>`).join('')}<span class="grow"></span>${ibtn('panel-right')}</div>`, end: swBtn('panel-bottom') }) },
-    { key: 'D', name: 'Only the button knows', from: 'Codex’s indicator; browsers’ tab count', desc: 'The panel’s button in the header counts what’s inside and takes the color of what needs you.', good: 'No new row anywhere.', cost: 'A number to notice, and no names.', mock: () => swKept({ end: `<span class="sw-chip" style="height:24px;padding:0 8px;border-color:rgba(222,193,132,.5)">${ic('panel-right', 'sm warnc')}4<span class="warnc">1 needs you</span></span>${swBtn('panel-bottom')}` }) },
+    { key: 'A', name: 'In the agent panel', from: 'Zed’s open files; new here', desc: 'A block named Open lists the files and terminals you have, under the subthreads. A click returns to one.', good: 'The agent panel becomes the one list of all that belongs to the thread.', cost: 'One more block there, only while something is open.', mock: swKept(swWithOpen(), swEnds) },
+    { key: 'B', name: 'A number on the button', from: 'browsers’ tab count', desc: 'The header’s button counts what’s open and opens it as you left it.', good: 'Nothing new to look at.', cost: 'A number and no names.', mock: swKept(swDetails(), `<span class="sw-chip" style="height:24px;padding:0 8px">${ic('panel-right', 'sm mu')}2</span>${swBtn('panel-bottom')}`) },
+    { key: 'C', name: 'A small live card', from: 'Claude Desktop’s Minimize; picture in picture', desc: 'What still runs becomes a small card in the corner with its last lines, live.', good: 'Watch a server while you chat.', cost: 'Covers a corner of the agent panel.', mock: swKept(swDetails(), swEnds, swMiniCard(swTerm, '10:42:19 hmr /src/lib/pay.ts\n10:43:02 POST /api/orders <span class="okc">200</span>', 16, 70)) },
   ],
 });
 
-const swDetailsIn = { w: 1170, h: 640 };
-const swBranchLine = `<span class="sw-chip" style="height:24px;background:none">${ic('branch', 'xs mu')}main<span class="okc">+266</span><span class="delc">−5</span></span>`;
+// How Full comes in: the sidebar stays still, only the thread's place changes.
+const swMotion = (kind) => (ui) => {
+  const w = 1440, h = 900, u = swUi(ui), [side, full] = swLayout({ mode: 'full' }, w, h, [swPay]), [, unit] = swLayout({}, w, h, []);
+  const click = { x: 905, y: 430 }, at = `left:${full.x}px;width:${full.w}px;`;
+  return swWindow(`<div class="sw-pane" style="${swPaneStyle({ ...side, z: 4 })}">${swPaneHtml(side, u)}</div><div class="sw-pane ${kind === 'push' ? 'sw-a aside' : ''}" style="${at}">${swPaneHtml(unit, u)}</div>
+    <div class="sw-pane sw-a ${kind}" style="${at}z-index:3;--gx:${click.x - full.x}px;--gy:${click.y}px;--gs:.08">${swPaneHtml(full, u)}</div><span class="sw-click" style="left:${click.x}px;top:${click.y}px"></span>`, { w, h });
+};
 TOPICS.push({
-  id: 'details', section: 'Small and wide', title: 'The thread’s details on a small window', size: 'wide', rec: 'B',
-  ask: 'The machine, branch, Commit, Changes, Files, the subthreads and your usage. On a wide monitor they have a column.',
-  now: 'A column that goes away as the panel opens, or a floating card from the header’s button.',
-  nowImg: '../side-and-full/img/now-details-card.png',
+  id: 'motion', section: 'Side and Full', title: 'How it opens', size: 'medium', rec: 'A',
+  ask: 'These play in a loop, slowed; in the app they take about a fifth of a second. In Side the panel glides in from the right with any pick.',
+  now: 'At once: everything jumps on the next frame.',
   options: [
-    { key: 'A', name: 'The panel’s first tab', from: 'Xcode’s inspector; t3code’s right panel', desc: 'Details is a tab like the others: always first, only its mark, never closes.', good: 'One place at the right for everything.', cost: 'You see the details or the file, not both.', mock: (ui) => frame(`<div class="row" style="width:100%;height:100%;align-items:stretch"><div class="col grow" style="min-width:0">${swThread()}</div><div class="col none" style="width:480px;border-left:1px solid var(--b)"><div class="row" style="align-items:stretch;background:var(--ed)"><span class="ibtn on" style="align-self:center;margin-left:8px;width:30px;height:28px;border-radius:7px">${ic('list', 'sm')}</span><div class="grow">${ui.bar([swSub, swPay], 9)}</div></div><div class="grow" style="min-height:0">${swDetails()}</div></div></div>`, swDetailsIn) },
-    { key: 'B', name: 'In the header, open from there', from: 'Conductor’s and GitHub Desktop’s branch button', desc: 'The header always says the branch and what changed. A click opens the details as a card under it; Esc or a click away closes it.', good: 'The two facts you check most are always there, and it costs no width.', cost: 'The subthreads are a click away, unless the shelf shows them.', mock: () => frame(`<div class="col" style="width:100%;height:100%;position:relative">${swThread({ end: `${swBranchLine.replace('background:none', 'background:var(--sel)')}${swBtn('panel-right')}${swBtn('panel-bottom')}` })}<div class="sw-mini" style="position:absolute;right:66px;top:42px;width:290px;height:420px">${swDetails()}</div></div>`, swDetailsIn) },
-    { key: 'C', name: 'In the sidebar, under the thread', from: 'VS Code’s and Zed’s side panels; new here', desc: 'The open thread’s card in the sidebar unfolds: branch, changes, files and its subthreads, right under its title.', good: 'No right column at all, at any width.', cost: 'Pushes your other threads down, and hides with the sidebar.', mock: () => frame(`<div class="row" style="width:100%;height:100%;align-items:stretch"><div class="col none" style="width:270px;border-right:1px solid var(--b);background:var(--panel);--sw-under:var(--sel)"><div class="sb-head">${ic('search', 'sm')}<span class="grow sm">Search…</span>${ibtn('plus')}</div><div style="background:var(--sel);border-radius:8px;margin:4px;padding-bottom:6px">${pnThreadCard(PN_THREADS[0]).replace('margin:', 'x:')}<div style="border-top:1px solid ${PN_HAIR};margin:0 8px 4px"></div>${[['branch', 'main', ''], ['file-diff', 'Changes', '<span class="okc xs">+266</span>&nbsp;<span class="delc xs">−5</span>'], ['folder', 'Files', '']].map(([i, l, e]) => `<div class="sw-drow" style="height:26px;font-size:12px">${ic(i, 'sm mu')}<span class="grow">${l}</span>${e}</div>`).join('')}${[swSub2, swSub].map((item) => `<div class="sw-drow" style="height:26px;font-size:12px">${swIcon(item)}<span class="grow trunc">${item.title}</span><span class="xs" style="color:var(--${item.state === 'pending' ? 'warn' : 'ph'})">${item.state === 'pending' ? 'Needs you' : item.time}</span></div>`).join('')}</div>${pnThreadCard(PN_THREADS[1])}${pnThreadCard(PN_THREADS[2])}</div><div class="col grow" style="min-width:0">${swThread()}</div></div>`, swDetailsIn) },
-  ],
-});
-
-// How something opens. The two states are the layout's own, so the motion is the real one.
-function swMotion(kind) {
-  return (ui) => {
-    const w = 1440, h = 900, u = swUi(ui), before = swLayout('A', w, h, []), after = swLayout('A', w, h, [swPay]);
-    const at = (list, id) => list.find((pane) => pane.id === id);
-    const move = kind === 'glide' ? 'glide' : 'jump';
-    const vars = (a, b) => `--x0:${a.x}px;--w0:${a.w}px;--x1:${b.x}px;--w1:${b.w}px;`;
-    const side = [at(before, 'sidebar'), at(after, 'sidebar')], thread = [at(before, 'thread'), at(after, 'thread')], file = at(after, 'file');
-    const click = { x: 905, y: 420 };
-    const fileStyle = kind === 'glide' ? `${vars({ x: w, w: file.w }, file)}` : `left:${file.x}px;width:${file.w}px;--gx:${click.x - file.x}px;--gy:${click.y}px;--gs:.08;`;
-    const body = `<div class="sw-pane sw-a ${move}" style="${vars(...side)}">${`<div style="width:270px;height:100%">${swSidebar()}</div>`}<div class="sw-a fade" style="position:absolute;inset:0;width:56px">${swRail()}</div></div>
-      <div class="sw-pane sw-a ${move}" style="${vars(...thread)}">${swThread({ end: swBtn('panel-right') })}</div>
-      <div class="sw-pane line sw-a ${kind === 'glide' ? 'glide' : kind}" style="${fileStyle}z-index:3">${swPaneHtml(file, u)}</div><span class="sw-click" style="left:${click.x}px;top:${click.y}px"></span>`;
-    return swWindow(body, { w, h });
-  };
-}
-TOPICS.push({
-  id: 'motion', section: 'Small and wide', title: 'How something opens', size: 'medium', rec: 'A',
-  ask: 'These play in a loop. All take about a fifth of a second in the app; here they’re slowed.',
-  now: 'At once: the panel is there on the next frame and the thread jumps to its new width.',
-  options: [
-    { key: 'A', name: 'It glides in and the thread moves over', from: 'macOS, Linear, Arc', desc: 'The panel comes from the right as the thread slides and narrows with it, one movement. Closing runs it backward.', good: 'Your eye keeps its place in the text.', cost: 'The thread’s text reflows as it moves; on a slow machine that has to be done once, at the end.', mock: swMotion('glide') },
-    { key: 'B', name: 'It grows out of what you clicked', from: 'Quick Look, iOS’ app opening', desc: 'The file grows from its name in the message into its place, and shrinks back there when you close it.', good: 'You see where it came from. The most delightful.', cost: 'The thread still has to jump, and from a far click it’s a lot of movement.', mock: swMotion('grow') },
-    { key: 'C', name: 'It fades in, in place', from: 'Things, Stripe’s dashboard', desc: 'The room is made at once and the panel fades into it.', good: 'Calm, and nothing reflows on the way.', cost: 'The thread jumps.', mock: swMotion('fade') },
+    { key: 'A', name: 'It slides over, and back', from: 'iPhone’s and Finder’s Back', desc: 'The file comes from the right over the thread, which moves aside a little. Back runs it backward.', good: 'You feel that the thread is behind it.', cost: 'The most movement of a large area.', mock: swMotion('push') },
+    { key: 'B', name: 'It grows from what you clicked', from: 'Quick Look', desc: 'The file grows out of its name in the message, and shrinks into it on Back.', good: 'You see where it came from.', cost: 'Nothing to grow from when you use the keyboard.', mock: swMotion('grow') },
+    { key: 'C', name: 'It fades in', from: 'Things, Stripe’s dashboard', desc: 'The thread fades into the file in place.', good: 'Calm, and nothing moves.', cost: 'Says nothing about the way back.', mock: swMotion('fade') },
   ],
 });
 
 const swMentionTalk = (chip, tail = '', over = '') => swCrop(`<div class="col" style="padding:22px 26px;gap:14px"><div class="pn-md"><p style="line-height:23px">The page builds and its tests pass. The request is in ${chip('pay.ts', '8')}, and the page in ${chip('page.tsx')} calls it once.</p><p style="line-height:23px">I left ${chip('cart.ts')} as it was.</p></div>${tail}</div>${over}`, 560, 300);
 const swLinkWord = (name, line = '') => `<span class="mono-font sm ac" style="text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(116,173,232,.4)">src/lib/${name}${line ? `:${line}` : ''}</span>`;
 TOPICS.push({
-  id: 'mention', section: 'Small and wide', title: 'A file named in a message', size: 'narrow', rec: 'B',
-  ask: 'These are now the only files that open in the panel. What a tool call touched unfolds under its row.',
+  id: 'mention', section: 'Side and Full', title: 'A file named in a message', size: 'narrow', rec: 'B',
+  ask: 'These are now the only files that open. What a tool call touched unfolds under its row.',
   now: 'A link in the text, with the path as the agent wrote it.',
   options: [
     { key: 'A', name: 'A small chip', from: 'Cursor, Notion’s mentions', desc: 'The file’s icon and name, and the line if the agent gave one. The folder shows on hover; a click opens the file there.', good: 'Easy to spot and to hit.', cost: 'Many in one paragraph look busy.', mock: () => swMentionTalk(swChip) },

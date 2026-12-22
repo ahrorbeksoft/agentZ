@@ -2,7 +2,7 @@
 
 Picked on the design board (`design/small-and-wide/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
 
-**Status: open.** 4 of 11 topics settled; still open: On a 13-inch MacBook, On a wide monitor, What decides between them, What’s open but out of sight, The thread’s details on a small window, How something opens, A file named in a message.
+**Status: open.** 4 of 31 topics settled; still open: The agent panel, part of the thread, A call that isn’t a file or a command, What an MCP call opens to, A subthread’s state, everywhere, Side, on a 13-inch MacBook, Side, on a wide monitor, Full: a file in the thread’s place, Full, on a wide monitor, Full: the top line and the way back, Full: the explorer, Full, for everything else, Which mode a click uses, What’s open once you’re back, How it opens, A file named in a message, What the small calls open to, While a call runs, Calls that say nothing to you, Web searches and pages, In the sidebar, In the conversation, Subthreads at work, in the conversation, What a subthread brings back, The agent’s own subagents, The list in the panel, An open subthread, and its result, Many at once.
 
 ## 1. Tabs: A. Soft tabs
 
@@ -44,44 +44,164 @@ Picked on the design board (`design/small-and-wide/`, served by `design-board`).
 
 **Provides:** `ui.term`. Build these once and reuse them everywhere below.
 
-## 5. On a 13-inch MacBook: Not decided yet
+## 5. The agent panel, part of the thread: Not decided yet
 
-*Small and wide*
+*Side and Full · component, used by the topics after it*
 
-**Today:** Sidebar, thread, details and panel don’t fit at 1,440 px. Opening one thing hides the details, and the panel gets a 360 px strip.
+**Today:** A column in another color with a line before it. What you open goes between the thread and it, or hides it.
 
-## 6. On a wide monitor: Not decided yet
+## 6. A call that isn’t a file or a command: Not decided yet
 
-*Small and wide*
+*Tool calls · component, used by the topics after it*
 
-**Today:** The same panel, up to about half the window; the thread keeps its 736 px in the middle of what’s left, with empty space on both sides.
+**Today:** The tool’s raw name and a wrench: “ToolSearch”, “TaskStop”, “cloudflare-mcp: execute”. Files, commands and agentZ’s own tools already read as sentences.
 
-## 7. What decides between them: Not decided yet
+## 7. What an MCP call opens to: Not decided yet
 
-*Small and wide*
+*Tool calls · component, used by the topics after it*
 
-**Today:** You do, by dragging edges and picking Zoom or Full Screen. One width is kept for every window size.
+**Today:** Only the answer, as the server printed it: usually raw JSON. What the agent asked for isn’t there; it’s in “What the agent sent”, in the row’s menu.
 
-## 8. What’s open but out of sight: Not decided yet
+## 8. A subthread’s state, everywhere: Not decided yet
 
-*Small and wide*
+*Subthreads · component, used by the topics after it*
 
-**Today:** Nothing. A hidden panel leaves no trace: you open it again to see what’s in it.
+**Today:** The agent’s logo has a blue dot while it runs, in the panel and on its tab. Waiting for you is the same blue dot; done, failed and stopped have none. In the conversation there’s a spinner, a warning sign, a check or a cross beside the logo instead.
 
-## 9. The thread’s details on a small window: Not decided yet
+## 9. Side, on a 13-inch MacBook: Not decided yet
 
-*Small and wide*
+*Side and Full*
 
-**Today:** A column that goes away as the panel opens, or a floating card from the header’s button.
+**Today:** The agent panel hides and what you opened gets a 360 px strip.
 
-## 10. How something opens: Not decided yet
+## 10. Side, on a wide monitor: Not decided yet
 
-*Small and wide*
+*Side and Full*
 
-**Today:** At once: the panel is there on the next frame and the thread jumps to its new width.
+**Today:** One panel up to about half the window, and empty space on both sides of the thread.
 
-## 11. A file named in a message: Not decided yet
+## 11. Full: a file in the thread’s place: Not decided yet
 
-*Small and wide*
+*Side and Full*
+
+**Today:** Zoom and Full Screen make the panel bigger, with the thread gone and no file list beside it.
+
+## 12. Full, on a wide monitor: Not decided yet
+
+*Side and Full*
+
+**Today:** 
+
+## 13. Full: the top line and the way back: Not decided yet
+
+*Side and Full*
+
+**Today:** 
+
+## 14. Full: the explorer: Not decided yet
+
+*Side and Full*
+
+**Today:** The explorer already takes over the agent panel, but the file then opens elsewhere.
+
+## 15. Full, for everything else: Not decided yet
+
+*Side and Full*
+
+**Today:** Each full view has its own look, and the agent panel hides.
+
+## 16. Which mode a click uses: Not decided yet
+
+*Side and Full*
+
+**Today:** Files always open in the panel. Subthreads follow a setting (Tab or Main view).
+
+## 17. What’s open once you’re back: Not decided yet
+
+*Side and Full*
+
+**Today:** Nothing shows it. You open the panel again to see what’s in it.
+
+## 18. How it opens: Not decided yet
+
+*Side and Full*
+
+**Today:** At once: everything jumps on the next frame.
+
+## 19. A file named in a message: Not decided yet
+
+*Side and Full*
 
 **Today:** A link in the text, with the path as the agent wrote it.
+
+## 20. What the small calls open to: Not decided yet
+
+*Tool calls*
+
+**Today:** The answer as sent: TaskStop and SendMessage open to one line of JSON, Monitor to instructions written for the agent, ToolSearch to “Tool: SendMessage”, a skill to “Launching skill: …” or nothing.
+
+## 21. While a call runs: Not decided yet
+
+*Tool calls*
+
+**Today:** The row says “Running …” with a small spinner at its end. In a turn that’s still going, the last step is one line whose words shine. No time anywhere; a command’s output and its Stop show once you open it. What’s left running after a turn has its own line at the end, with a time and Stop.
+
+## 22. Calls that say nothing to you: Not decided yet
+
+*Tool calls*
+
+**Today:** Each is a row like any other: “ToolSearch”, “Run manage_task”, “Listed MCP tools for linear”. Devin’s “Read shell” already joins its command’s row (tool-calls-3), and hooks that ran fine are hidden.
+
+## 23. Web searches and pages: Not decided yet
+
+*Tool calls*
+
+**Today:** A search opens to its results as one block of text: names with long addresses in brackets. A page opens to the text the agent got, first a line about how it was fetched. Devin sends only “Found 6 results”, or nothing.
+
+## 24. In the sidebar: Not decided yet
+
+*A failed turn*
+
+**Today:** A turn that ended with an error says “Completed”, in green.
+
+## 25. In the conversation: Not decided yet
+
+*A failed turn*
+
+**Today:** Your message says “Not sent · Retry” although the agent had started to answer it, and a red callout over the composer says “The agent stopped with an error”, with a second Retry.
+
+## 26. Subthreads at work, in the conversation: Not decided yet
+
+*Subthreads*
+
+**Today:** agentZ’s subthreads share a card with a row each: state, title, model, its latest line, how long, Stop and Open. The agent’s own subagents are cards of their own beside it. A question from any of them is another card, at the end of the conversation.
+
+## 27. What a subthread brings back: Not decided yet
+
+*Subthreads*
+
+**Today:** A thin grey row, “Subthread finished: Write checkout tests … 2m 30s Open”, then the agent’s own reply. A click opens the result under it. Several that end together are one row, “4 subthreads finished”.
+
+## 28. The agent’s own subagents: Not decided yet
+
+*Subthreads*
+
+**Today:** Different things: while one runs it’s a card with its steps; once it ends, a thin row with a robot. The panel lists it only while it runs, marked “Subagent”, then drops it. agentZ’s subthreads keep their row in both places. Opened, one of its own says at its foot that it takes no messages.
+
+## 29. The list in the panel: Not decided yet
+
+*Subthreads*
+
+**Today:** “Lineage · 2 running”, then Running, Queued, and everything that ended folded under “Previous agents”. Two lines a row: the title, its latest line, how long.
+
+## 30. An open subthread, and its result: Not decided yet
+
+*Subthreads*
+
+**Today:** As a tab in the panel it’s only its conversation, opened at the end: no state, no time, and Stop only in the composer. The task is a card at the very top. The result is its last message, and what it changed isn’t shown.
+
+## 31. Many at once: Not decided yet
+
+*Subthreads*
+
+**Today:** Nothing. The list in the panel is the only place that has them all.

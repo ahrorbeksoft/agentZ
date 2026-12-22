@@ -85,3 +85,19 @@
 @keyframes sw-grow { 0%, 22% { transform: translate(var(--gx), var(--gy)) scale(var(--gs)); opacity: 0; } 24% { opacity: 1; } 34%, 82% { transform: none; opacity: 1; } 92% { opacity: 1; } 94%, 100% { transform: translate(var(--gx), var(--gy)) scale(var(--gs)); opacity: 0; } }
 .m .sw-click { position: absolute; z-index: 9; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: rgba(116,173,232,.35); border: 1.5px solid var(--ac); animation: sw-click 5s infinite; }
 @keyframes sw-click { 0%, 12% { opacity: 0; transform: scale(1.6); } 19% { opacity: 1; transform: scale(1); } 24%, 100% { opacity: 0; transform: scale(.7); } }
+
+/* The thread and its agent panel, one unit; the same frame holds what's open in Full */
+.m .sw-unit { flex: 1; min-height: 0; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.m .sw-unit > .sw-uh { height: 40px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; font-size: 13px; white-space: nowrap; background: var(--ed); }
+.m .sw-unit > .sw-uh.full { padding: 0 0 0 6px; }
+.m .sw-unit > .sw-ub { flex: 1; min-height: 0; display: flex; }
+.m .sw-unit .sw-um { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.m .sw-unit .sw-us { flex: none; min-height: 0; overflow: hidden; }
+.m .sw-back { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px 0 5px; border-radius: 7px; color: var(--mu); flex: none; max-width: 200px; }
+.m .sw-back + .grow { border-left: 1px solid var(--b); margin-left: 4px; }
+.m .sw-tree { flex: 1; min-height: 0; overflow: hidden; } .m .sw-tree .pn-tree { background: none; }
+.m .sw-pane.over { border-top: 1px solid var(--b); }
+.m .sw-two { cursor: pointer; }
+.m .sw-a.push { animation-name: sw-push; } @keyframes sw-push { 0%, 22% { transform: translateX(100%); } 34%, 82% { transform: none; } 94%, 100% { transform: translateX(100%); } }
+.m .sw-a.aside { animation-name: sw-aside; } @keyframes sw-aside { 0%, 22% { transform: none; opacity: 1; } 34%, 82% { transform: translateX(-24%); opacity: .4; } 94%, 100% { transform: none; opacity: 1; } }
+.m .sw-noexpand .sw-end .ibtn:nth-child(2) { display: none; }
