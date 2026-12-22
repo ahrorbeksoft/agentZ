@@ -44,6 +44,8 @@ impl SubthreadState {
             None if task.is_queued() => Self::Queued,
             None => Self::Working,
             Some(_) if works_again(store, thread) => Self::Working,
+            // Sent more once it was done, its last turn failed.
+            Some(TaskEnd::Completed) if thread.failure.is_some() => Self::Failed,
             Some(end) => Self::ended(end),
         })
     }
@@ -68,6 +70,15 @@ impl SubthreadState {
         }
     }
 
+    /// Its word where it stands for one subthread: a failed one says what went wrong, as
+    /// everywhere else a thread's state shows.
+    pub(crate) fn words(self, thread: &projects::Thread) -> &'static str {
+        match self {
+            Self::Failed => thread.failure_words(),
+            state => state.word(),
+        }
+    }
+
     pub(crate) fn color(self) -> Color {
         match self {
             Self::Working => Color::Accent,
@@ -87,8 +98,9 @@ impl SubthreadState {
         matches!(self, Self::Working | Self::NeedsYou)
     }
 
-    /// The word at a row's end: a time says enough while nothing is wrong.
-    pub(crate) fn row_word(self, time: Option<String>) -> RowWord {
+    /// What a row says at its end, its `words` or its time: a time says enough while nothing
+    /// is wrong.
+    pub(crate) fn row_word(self, words: &'static str, time: Option<String>) -> RowWord {
         match (self, time) {
             (Self::Working | Self::Done, Some(time)) => RowWord {
                 text: time.into(),
@@ -96,7 +108,7 @@ impl SubthreadState {
                 stands_out: false,
             },
             _ => RowWord {
-                text: self.word().into(),
+                text: words.into(),
                 color: match self {
                     Self::NeedsYou | Self::Failed => self.color(),
                     _ => Color::Placeholder,
@@ -277,7 +289,11 @@ impl RenderOnce for SubthreadMark {
 }
 
 /// The state in full with its time, as a breadcrumb's line ends: "Working 1m 4s", "Needs you".
-pub(crate) fn render_state_words(state: SubthreadState, time: Option<String>) -> impl IntoElement {
+pub(crate) fn render_state_words(
+    state: SubthreadState,
+    words: &'static str,
+    time: Option<String>,
+) -> impl IntoElement {
     let color = match state {
         SubthreadState::Queued | SubthreadState::Stopped => Color::Muted,
         _ => state.color(),
@@ -293,7 +309,7 @@ pub(crate) fn render_state_words(state: SubthreadState, time: Option<String>) ->
         .flex_none()
         .gap_1()
         .child(
-            Label::new(state.word())
+            Label::new(words)
                 .size(LabelSize::Small)
                 .weight(gpui::FontWeight::MEDIUM)
                 .color(color)

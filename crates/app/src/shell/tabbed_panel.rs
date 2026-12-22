@@ -298,7 +298,21 @@ impl Shell {
                 .set_diff_open(shows_changes == Some(*key), cx);
             if let ThreadView::Agent(view) = &open_thread.view {
                 let tabbed_panel = (can_show == Some(*key)).then_some(shown == Some(*key));
-                view.update(cx, |view, cx| view.set_tabbed_panel(tabbed_panel, cx));
+                let open_beside = open
+                    .filter(|(host, _)| host == key)
+                    .map(|(_, tabs)| {
+                        tabs.shown_tabs()
+                            .into_iter()
+                            .filter_map(PanelTab::thread_key)
+                            .filter(|thread| thread.machine == key.machine)
+                            .map(|thread| thread.thread)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                view.update(cx, |view, cx| {
+                    view.set_tabbed_panel(tabbed_panel, cx);
+                    view.set_open_beside(open_beside, cx);
+                });
             }
         }
         cx.notify();

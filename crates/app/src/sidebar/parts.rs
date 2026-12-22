@@ -165,7 +165,7 @@ pub(super) fn listed_subthreads(
 }
 
 /// The thread's subthreads, and how many of them still run their task. The agent's own
-/// subagents count only while they run, as the inspector's Lineage lists them.
+/// subagents count only while they run, though they stay listed in the panel.
 pub(super) fn subthread_counts(
     store: &projects::ProjectStore,
     thread: projects::ThreadId,

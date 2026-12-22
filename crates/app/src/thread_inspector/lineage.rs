@@ -1,6 +1,5 @@
-//! The thread's lineage, as t3code's: its parent, its subthreads in Running, Queued and
-//! Previous agents groups (`lineage_tree.rs`) and its subchats, each a row with a card beside
-//! it on hover.
+//! The thread's lineage, as t3code's: its parent, its subthreads as a tree
+//! (`lineage_tree.rs`) and its subchats, each a row with a card beside it on hover.
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
@@ -14,6 +13,7 @@ use crate::agent_view::confirm_delete_thread;
 use crate::project_store::ThreadStatus;
 use crate::sidebar::{DETAILS_DELAY, details_card};
 use crate::subthread_rows::wants_other_place;
+use crate::subthread_state::SubthreadState;
 
 impl ThreadInspector {
     /// A subchat (t3code's side chat): a conversation beside this thread, which opens full
@@ -56,8 +56,8 @@ impl ThreadInspector {
     }
 
     /// t3code's lineage (`ThreadRelationshipsControl`): the parent, which a click goes back
-    /// to, and the subchats, which have a block of their own, "Chats". The subthreads' groups
-    /// are in `lineage_tree.rs`.
+    /// to, and the subchats, which have a block of their own, "Chats". The subthreads' tree is
+    /// in `lineage_tree.rs`.
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let project_store = self.store.read(cx);
         let store = project_store;
@@ -95,33 +95,22 @@ impl ThreadInspector {
         LineageRows { related, chats }
     }
 
-    /// The lineage's block: "Lineage · 4 running · 1 queued" over the parent, then the
-    /// subthreads at work under Running, the ones waiting their turn under Queued with their
-    /// places, and the finished folded under "Previous agents" (`design/planned-ui`, topic
-    /// 3 A, with `design/composer-subthreads`' rows).
+    /// The lineage's block: the parent under "Lineage", inside a subthread or a subchat, then
+    /// the subthreads' tree under its counts (`design/small-and-wide`, topic 41 B).
     pub(crate) fn render_lineage_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let related = self.lineage_rows(cx).related;
-        let groups = self.subthread_groups(cx);
-        if related.is_empty()
-            && groups.running.is_empty()
-            && groups.queued.is_empty()
-            && groups.previous.is_empty()
-        {
+        let tree = self.render_subthread_tree(cx);
+        if related.is_empty() && tree.is_none() {
             return None;
         }
-        let shows_running = !groups.running.is_empty();
-        let shows_queued = !groups.queued.is_empty();
-        let heading = counted_heading("Lineage", groups.running.len(), groups.queued.len());
         Some(
             v_flex()
                 .debug_selector(|| "inspector-lineage".into())
-                .child(lineage_heading(heading))
+                .when(!related.is_empty(), |block| {
+                    block.child(lineage_heading("Lineage"))
+                })
                 .children(self.render_lineage_group(LineageGroup::Related, related, cx))
-                .children(shows_running.then(|| lineage_heading("Running")))
-                .children(self.render_tree_group(LineageGroup::Running, groups.running, cx))
-                .children(shows_queued.then(|| lineage_heading("Queued")))
-                .children(self.render_tree_group(LineageGroup::Queued, groups.queued, cx))
-                .children(self.render_previous_group(groups.previous, cx))
+                .children(tree)
                 .into_any_element(),
         )
     }
@@ -141,7 +130,7 @@ impl ThreadInspector {
             v_flex()
                 .debug_selector(|| "inspector-chats".into())
                 .when(!chats.is_empty(), |block| {
-                    block.child(lineage_heading(counted_heading("Chats", running, 0)))
+                    block.child(lineage_heading(counted_heading("Chats", running)))
                 })
                 .children(self.render_lineage_group(LineageGroup::Chats, chats, cx))
                 .children(error.map(|error| {
@@ -156,23 +145,12 @@ impl ThreadInspector {
     }
 
     /// A group's rows: the first six, then "Show 12 more" (t3code's `ThreadLineageRowList`).
-    /// They scroll with the panel's agents and chats, which take the room left.
+    /// They scroll with the panel's agents and chats, which take the room left. Only the rows
+    /// that show are rendered.
     fn render_lineage_group(
         &self,
         group: LineageGroup,
         rows: Vec<LineageRow>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.render_lineage_page(group, rows, |row, cx| self.render_lineage_row(row, cx), cx)
-    }
-
-    /// A group's rows, paged as t3code's lineage lists are. Only the rows that show are
-    /// rendered.
-    pub(super) fn render_lineage_page<Row>(
-        &self,
-        group: LineageGroup,
-        rows: Vec<Row>,
-        mut render_row: impl FnMut(Row, &mut Context<Self>) -> AnyElement,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if rows.is_empty() {
@@ -187,7 +165,7 @@ impl ThreadInspector {
         let rows: Vec<_> = rows
             .into_iter()
             .take(shown)
-            .map(|row| render_row(row, cx))
+            .map(|row| self.render_lineage_row(row, cx))
             .collect();
         Some(
             v_flex()
@@ -289,10 +267,10 @@ impl ThreadInspector {
             LineageKind::Subchat => Icon::new(IconName::MessagesSquare),
         };
         let dot = match state {
-            LineageState::Running | LineageState::Queued | LineageState::Waiting => status.info,
+            LineageState::Running | LineageState::Waiting => status.info,
             LineageState::Done => status.success,
             LineageState::Failed => status.error,
-            LineageState::Stopped | LineageState::Idle => colors.text_muted.opacity(0.45),
+            LineageState::Idle => colors.text_muted.opacity(0.45),
         };
         // t3code's `relationshipHint`: what a click does.
         let (selector, hint): (String, &str) = match kind {
@@ -421,16 +399,13 @@ struct LineageRows {
     chats: Vec<LineageRow>,
 }
 
-/// A heading with how many of its threads are running and queued: "Lineage · 4 running · 2
-/// queued".
-fn counted_heading(label: &str, running: usize, queued: usize) -> SharedString {
-    let mut heading = label.to_string();
-    for (count, state) in [(running, "running"), (queued, "queued")] {
-        if count > 0 {
-            heading.push_str(&format!(" · {count} {state}"));
-        }
+/// A heading with how many of its threads are running: "Chats · 2 running".
+fn counted_heading(label: &str, running: usize) -> SharedString {
+    if running > 0 {
+        format!("{label} · {running} running").into()
+    } else {
+        label.to_string().into()
     }
-    heading.into()
 }
 
 /// A group's heading.
@@ -459,17 +434,18 @@ struct LineageRow {
 }
 
 /// t3code's `SubagentTooltipContent`: the title, the agent and model, how it stands with its
-/// full time, and the first line of its result.
+/// full time, and what it does now or the first line of its result.
 #[derive(Clone)]
 pub(super) struct SubthreadCard {
     pub(super) title: SharedString,
     pub(super) icon: Option<AgentLogo>,
     pub(super) detail: SharedString,
-    pub(super) state: LineageState,
-    /// The state in words ([`state_label`]).
-    pub(super) label: &'static str,
+    pub(super) state: SubthreadState,
+    /// The state in words.
+    pub(super) words: &'static str,
     pub(super) elapsed: Option<String>,
-    pub(super) summary: Option<SharedString>,
+    /// What it does now, or its result's first line once it ended.
+    pub(super) line: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -479,20 +455,20 @@ enum LineageKind {
 }
 
 /// A subthread's card (t3code's `SubagentTooltipContent`), in the sidebar's details card:
-/// its title over the agent and model, how it stands with its full time, and its result's
-/// first line.
+/// its title over the agent and model, how it stands with its full time, and what it does now
+/// or its result's first line.
 pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElement {
-    let (icon, color) = match card.state {
-        LineageState::Done => (IconName::Check, Color::Success),
-        LineageState::Failed => (IconName::XCircle, Color::Error),
-        LineageState::Running | LineageState::Waiting => (IconName::LoadCircle, Color::Accent),
-        LineageState::Queued | LineageState::Stopped | LineageState::Idle => {
-            (IconName::Circle, Color::Muted)
-        }
+    let color = match card.state {
+        SubthreadState::Queued | SubthreadState::Stopped => Color::Muted,
+        state => state.color(),
     };
-    let state_label = match card.state {
-        LineageState::Done => "Completed",
-        _ => card.label,
+    let icon = match card.state {
+        SubthreadState::Done => IconName::Check,
+        SubthreadState::Failed => IconName::XCircle,
+        SubthreadState::Working => IconName::LoadCircle,
+        SubthreadState::NeedsYou => IconName::Warning,
+        SubthreadState::Queued => IconName::Clock,
+        SubthreadState::Stopped => IconName::Circle,
     };
     let mut rows = Vec::new();
     if !card.detail.is_empty() {
@@ -522,7 +498,7 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
             .child(
                 div()
                     .flex_1()
-                    .child(Label::new(state_label).size(LabelSize::Small).color(color)),
+                    .child(Label::new(card.words).size(LabelSize::Small).color(color)),
             )
             .children(card.elapsed.clone().map(|elapsed| {
                 Label::new(elapsed)
@@ -531,7 +507,7 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
             }))
             .into_any_element(),
     );
-    rows.extend(card.summary.clone().map(|summary| {
+    rows.extend(card.line.clone().map(|line| {
         h_flex()
             .gap_1p5()
             .child(
@@ -541,7 +517,7 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
             )
             .child(
                 div().min_w_0().child(
-                    Label::new(summary)
+                    Label::new(line)
                         .size(LabelSize::Small)
                         .color(Color::Muted)
                         .truncate(),
@@ -580,9 +556,6 @@ pub(super) fn render_card_beside(card: AnyElement) -> AnyElement {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LineageGroup {
     Related,
-    Running,
-    Queued,
-    Previous,
     Chats,
 }
 
@@ -590,23 +563,18 @@ impl LineageGroup {
     fn show_more_id(self) -> &'static str {
         match self {
             Self::Related => "inspector-related-more",
-            Self::Running => "inspector-running-more",
-            Self::Queued => "inspector-queued-more",
-            Self::Previous => "inspector-previous-more",
             Self::Chats => "inspector-chats-more",
         }
     }
 }
 
-/// How a lineage row's thread stands, t3code's statuses: its dot and words.
+/// How the parent or a subchat stands, t3code's statuses: its dot and words.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LineageState {
     Running,
-    Queued,
     Waiting,
     Done,
     Failed,
-    Stopped,
     Idle,
 }
 
@@ -615,11 +583,9 @@ impl LineageState {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Running => "Running",
-            Self::Queued => "Queued",
             Self::Waiting => "Waiting",
             Self::Done => "Done",
             Self::Failed => "Failed",
-            Self::Stopped => "Stopped",
             Self::Idle => "Idle",
         }
     }

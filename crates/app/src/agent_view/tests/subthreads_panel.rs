@@ -1,6 +1,7 @@
 //! Tests of where subthreads open and how their family shows (`design/composer-subthreads`,
 //! topics 7 A and 8 A; `design/panels`, topic 7 A): a tab beside the parent, the panel's
-//! lineage groups, and the latest line of a subthread at work.
+//! tree of subthreads (`design/small-and-wide`, topic 41 B), and the latest line of one at
+//! work.
 
 use super::*;
 
@@ -8,7 +9,7 @@ use super::*;
 /// 17, four levels down; 11 done; 18 waiting its turn; and 19, the agent's own subagent at work.
 fn family_snapshot() -> ProjectsSnapshot {
     let mut snapshot = subthreads_snapshot(&[10]);
-    // The finished one's parent still works, so it starts at Previous agents' top level.
+    // The finished one's parent still works: it stays under it.
     if let Some(task) = snapshot
         .threads
         .iter_mut()
@@ -44,36 +45,31 @@ fn family_snapshot() -> ProjectsSnapshot {
     snapshot
 }
 
-/// The subthreads at work are Running, the ones waiting their turn Queued with their places,
-/// and the finished fold under Previous agents. Within a group each child indents under its parent, up to three
-/// levels; each row keeps its time or state, the latest line of one at work, Subagent on the
-/// agent's own, and a dot on the one open.
-#[gpui::test]
-fn the_lineage_groups_running_and_finished_subthreads(cx: &mut TestAppContext) {
-    let (view, cx) = open_parent(family_snapshot(), cx);
-    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
-    cx.run_until_parked();
-    // Six Running rows show, then Queued's one; the finished one waits in the fold.
-    assert!(cx.debug_bounds("inspector-subthread-18").is_some());
-    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
-    assert!(cx.debug_bounds("inspector-previous").is_some());
+/// The top of a subthread's row in the panel's tree.
+fn row_top(id: u64, cx: &mut VisualTestContext) -> gpui::Pixels {
+    cx.debug_bounds(format!("inspector-subthread-{id}").leak())
+        .unwrap_or_else(|| panic!("{id} is shown"))
+        .top()
+}
 
+/// The panel lists the subthreads as a tree, in the order they started, whatever became of
+/// them: one line each, a child under its parent, up to three levels in; the state is only in
+/// the mark and the word. One of the agent's own says Subagent.
+#[gpui::test]
+fn the_panel_lists_subthreads_as_a_tree(cx: &mut TestAppContext) {
+    let (view, cx) = open_parent(family_snapshot(), cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+    cx.run_until_parked();
     assert!(
-        cx.debug_bounds("inspector-heading-Lineage · 6 running · 1 queued")
-            .is_some()
+        cx.debug_bounds("inspector-heading-8 subthreads").is_some(),
+        "the heading counts them all"
     );
-    assert!(cx.debug_bounds("inspector-heading-Running").is_some());
-    assert!(cx.debug_bounds("inspector-heading-Queued").is_some());
-    let top = |id: u64, cx: &mut VisualTestContext| {
-        cx.debug_bounds(format!("inspector-subthread-{id}").leak())
-            .unwrap_or_else(|| panic!("{id} is shown"))
-            .top()
-    };
-    let order: Vec<_> = [10, 14, 15, 16, 17, 19, 18]
-        .into_iter()
-        .map(|id| top(id, cx))
-        .collect();
-    assert!(order.is_sorted(), "{order:?}");
+    let ids = [10, 11, 14, 15, 16, 17, 18, 19];
+    let tops: Vec<_> = ids.into_iter().map(|id| row_top(id, cx)).collect();
+    assert!(
+        tops.windows(2).all(|pair| pair[1] - pair[0] == px(28.)),
+        "one line each: {tops:?}"
+    );
     let left = |id: u64, cx: &mut VisualTestContext| {
         cx.debug_bounds(format!("inspector-title-{id}").leak())
             .unwrap_or_else(|| panic!("{id}'s title is shown"))
@@ -84,134 +80,123 @@ fn the_lineage_groups_running_and_finished_subthreads(cx: &mut TestAppContext) {
         .map(|id| left(id, cx))
         .collect();
     assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
+    assert_eq!(
+        left(11, cx),
+        left(14, cx),
+        "the ended one is under its parent"
+    );
     // Deeper than three levels, it indents no further.
     assert_eq!(left(17, cx), left(16, cx));
-    for selector in ["inspector-trailing-18-Next", "inspector-subagent-19"] {
+    for selector in ["inspector-trailing-18-Queued", "inspector-subagent-19"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
     assert!(cx.debug_bounds("inspector-subagent-10").is_none());
 
-    // Previous agents is folded until it's opened; there a finished child of a running parent
-    // starts at the group's top level.
-    click_on("inspector-previous", cx);
-    assert!(cx.debug_bounds("inspector-trailing-11-Done · 2m").is_some());
-    assert_eq!(left(11, cx), left(10, cx));
-
-    // One at work shows its latest line.
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    let subthread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(15), cx));
-    subthread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![
-                Entry::UserMessage("Look into it".into()),
-                Entry::AgentMessage("Measuring.\n\nRunning source-map-explorer".into()),
-            ],
-            cx,
-        )
-    });
+    // As they start and end, no row moves.
+    let mut later = family_snapshot();
+    for thread in &mut later.threads {
+        let Some(task) = thread.task.as_mut() else {
+            continue;
+        };
+        match thread.id.0 {
+            10 | 19 => {
+                task.outcome = Some(projects::TaskOutcome {
+                    summary_cut: false,
+                    end: TaskEnd::Failed,
+                    summary: None,
+                    ended_at: crate::clock::now(),
+                })
+            }
+            18 => task.queued = None,
+            _ => {}
+        }
+    }
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.set_snapshot(later, cx));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("inspector-line-15").is_some());
+    let after: Vec<_> = ids.into_iter().map(|id| row_top(id, cx)).collect();
+    assert_eq!(after, tops);
+    assert!(cx.debug_bounds("inspector-trailing-10-Failed").is_some());
+
+    // One that started others folds, and says how many it hides.
+    click_on("inspector-fold-10", cx);
+    assert!(cx.debug_bounds("inspector-subthread-14").is_none());
+    assert!(cx.debug_bounds("inspector-folded-10").is_some());
+    assert_eq!(row_top(10, cx), tops[0]);
+    click_on("inspector-fold-10", cx);
+    let after: Vec<_> = ids.into_iter().map(|id| row_top(id, cx)).collect();
+    assert_eq!(after, tops);
 }
 
-/// An ended subthread the user messaged works again, and its row shows its latest line, as
-/// one that never ended does.
+/// A row's Stop takes the time's place with the pointer on it, and the row stays as it is.
 #[gpui::test]
-fn a_subthread_at_work_again_shows_its_latest_line(cx: &mut TestAppContext) {
+fn a_tree_rows_stop_shows_on_hover(cx: &mut TestAppContext) {
+    let (view, cx) = open_parent(family_snapshot(), cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
+    cx.run_until_parked();
+    let requests = record_requests(&view, cx);
+    let row = cx.debug_bounds("inspector-subthread-14");
+    hover("inspector-subthread-14", cx);
+    assert_eq!(cx.debug_bounds("inspector-subthread-14"), row);
+    click_on("inspector-subthread-stop-14", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+                ThreadId(14)
+            )))
+    );
+    // One of the agent's own only when its agent lets it be stopped.
+    assert!(cx.debug_bounds("inspector-subthread-stop-19").is_none());
+}
+
+/// A long tree starts at its last rows, with the earlier ones in whole pages behind "Show
+/// earlier"; one at work shows among them, in its place.
+#[gpui::test]
+fn a_long_tree_shows_its_last_rows(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[10]);
+    let done = snapshot
+        .threads
+        .iter()
+        .find(|thread| thread.id == ThreadId(11))
+        .cloned()
+        .expect("subthread 11");
+    for id in 12..=39 {
+        let mut copy = done.clone();
+        copy.id = ThreadId(id);
+        snapshot.threads.push(copy);
+    }
+    let (_view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1440.), px(1200.)));
+    cx.run_until_parked();
+    // 30 of them: 12 earlier ones are held back, but for the one at work.
+    assert!(cx.debug_bounds("inspector-subthread-10").is_some());
+    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+    assert!(row_top(10, cx) < row_top(22, cx));
+    click_on("inspector-subthreads-earlier", cx);
+    assert!(row_top(10, cx) < row_top(11, cx));
+    assert!(cx.debug_bounds("inspector-subthreads-earlier").is_none());
+}
+
+/// The hover card says the latest line of an ended subthread that works again, as of one that
+/// never ended.
+#[gpui::test]
+fn a_subthread_at_work_again_is_working(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[]);
     snapshot.working_threads.push(ThreadId(10));
     let (view, cx) = open_parent(snapshot, cx);
     cx.simulate_resize(gpui::size(px(1300.), px(800.)));
     cx.run_until_parked();
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    let subthread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(10), cx));
-    subthread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![
-                Entry::UserMessage("Go on".into()),
-                Entry::AgentMessage("Reading the relay".into()),
-            ],
-            cx,
-        )
-    });
-    cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-subthread-10").is_some());
-    assert!(cx.debug_bounds("inspector-line-10").is_some());
-}
-
-/// Running keeps the order the subthreads started, oldest first; Queued follows it in the
-/// order they'll start, each marked with its place; the finished ones fold under Previous
-/// agents (`design/planned-ui/decisions.md`, topic 3 A).
-#[gpui::test]
-fn running_is_in_start_order_before_the_queued(cx: &mut TestAppContext) {
-    let now = crate::clock::now();
-    let minutes_ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
-    let mut snapshot = subthreads_snapshot(&[10]);
-    let running = snapshot
-        .threads
-        .iter()
-        .find(|thread| thread.id == ThreadId(10))
-        .cloned()
-        .expect("subthread 10");
-    for thread in &mut snapshot.threads {
-        if thread.id == ThreadId(10) {
-            thread.created_at = Some(minutes_ago(10));
-        }
-    }
-    // 14 was delegated first; 15 before 10 too, but it waited its turn and started 2
-    // minutes ago; 16 and 17 wait theirs.
-    for (id, created, started, queued) in [
-        (14, 20, None, false),
-        (15, 30, Some(2), false),
-        (16, 1, None, true),
-        (17, 1, None, true),
-    ] {
-        let mut copy = running.clone();
-        copy.id = ThreadId(id);
-        copy.created_at = Some(minutes_ago(created));
-        if let Some(task) = copy.task.as_mut() {
-            task.started_at = started.map(minutes_ago);
-            task.queued = queued.then(projects::QueuedStart::default);
-        }
-        snapshot.threads.push(copy);
-    }
-    let (_view, cx) = open_parent(snapshot, cx);
-    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
-    cx.run_until_parked();
-
-    let top = |selector: String, cx: &mut VisualTestContext| {
-        cx.debug_bounds(selector.clone().leak())
-            .unwrap_or_else(|| panic!("{selector} is shown"))
-            .top()
-    };
-    assert!(
-        cx.debug_bounds("inspector-heading-Lineage · 3 running · 2 queued")
-            .is_some()
-    );
-    let order: Vec<_> = [
-        "inspector-heading-Running".to_string(),
-        "inspector-subthread-14".into(),
-        "inspector-subthread-10".into(),
-        "inspector-subthread-15".into(),
-        "inspector-heading-Queued".into(),
-        "inspector-subthread-16".into(),
-        "inspector-subthread-17".into(),
-        "inspector-previous".into(),
-    ]
-    .into_iter()
-    .map(|selector| top(selector, cx))
-    .collect();
-    assert!(order.is_sorted(), "{order:?}");
-    for trailing in [
-        "inspector-trailing-14-20m",
-        "inspector-trailing-10-10m",
-        // From when it started, not when it was delegated.
-        "inspector-trailing-15-2m",
-        "inspector-trailing-16-Next",
-        "inspector-trailing-17-#2",
-    ] {
-        assert!(cx.debug_bounds(trailing).is_some(), "{trailing} is shown");
-    }
-    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+    assert!(cx.debug_bounds("subthread-count-1-Working").is_some());
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.read_with(cx, |store, _| {
+        let thread = store.thread(ThreadId(10)).expect("the subthread");
+        assert_eq!(
+            crate::subthread_state::SubthreadState::of(store, thread),
+            Some(crate::subthread_state::SubthreadState::Working)
+        );
+    });
 }
 
 /// A subthread open full screen lists its parent, then only its own subthreads: not itself,
@@ -221,10 +206,7 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
     let (_view, cx) = open_in(family_snapshot(), 15, false, cx);
     cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
     cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("inspector-heading-Lineage · 2 running")
-            .is_some()
-    );
+    assert!(cx.debug_bounds("inspector-heading-2 subthreads").is_some());
     let top = |selector: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is shown"))
@@ -243,7 +225,6 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
         "inspector-subthread-15",
         "inspector-subthread-18",
         "inspector-subthread-19",
-        "inspector-previous",
     ] {
         assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");
     }
@@ -259,9 +240,6 @@ fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     let opened = opened_threads(&view, cx);
     let in_panel = opened_in_panel(&view, cx);
 
-    if cx.debug_bounds("inspector-subthread-11").is_none() {
-        click_on("inspector-previous", cx);
-    }
     click_on("inspector-subthread-11", cx);
     assert!(opened.borrow().is_empty());
     assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
@@ -271,8 +249,8 @@ fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 }
 
-/// The card of subthreads started together shows the latest line of one at work, under its
-/// title (`design/composer-subthreads`, topic 8 A).
+/// The card of subthreads started together says what one at work does now, on its line
+/// (`design/small-and-wide`, topic 38 A).
 #[gpui::test]
 fn a_cards_row_shows_its_latest_line(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
@@ -292,7 +270,6 @@ fn a_cards_row_shows_its_latest_line(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subthread-batch-line-10").is_none());
     let client = view.read_with(cx, |view, _| view.client.clone());
     let subthread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(10), cx));
     subthread.update(cx, |thread, cx| {
@@ -312,6 +289,7 @@ fn a_cards_row_shows_its_latest_line(cx: &mut TestAppContext) {
         .debug_bounds("subthread-batch-line-10")
         .expect("its latest line");
     assert!(row.contains(&line.center()));
+    assert_eq!(row.size.height, px(36.));
 }
 
 /// Clicking a hovered lineage row (subthread or parent) or leaving a kept view clears its

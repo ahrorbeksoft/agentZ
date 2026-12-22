@@ -1,79 +1,65 @@
-//! The lineage's subthreads in Running, Queued and Previous agents groups, with the rows of
-//! t3code's `ThreadSubagentsPanel` (`SubagentRowLayout`; `design/composer-subthreads`,
-//! topic 7 A): the shown thread's own subthreads, each row its agent's logo (a dot while
-//! it runs), its title, its time or state and its latest line under it. Within a group, a
-//! subthread whose parent is there too stays indented under it with a corner line, up to
-//! three levels. Hovering a row shows its card, with the model and result.
+//! The lineage's subthreads as a tree that never moves (`design/small-and-wide`, topic 41 B):
+//! one line each, in the order they were started, for good, an agent's own subagents among
+//! them (topic 40 A). A subthread's own are under it, joined by a corner line, and fold; how
+//! each stands is only in its mark and the word at its end. Hovering a row shows its card, with
+//! the model, what it does now and its result.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, SystemTime};
 
-use gpui::{AnyElement, Context, Entity, Pixels, Subscription, px, relative};
-use projects::{TaskEnd, ThreadId};
+use gpui::{AnyElement, App, Context, Entity, Pixels, Subscription, px};
+use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
-use super::lineage::{
-    LineageGroup, LineageState, SubthreadCard, render_card_beside, render_subthread_card,
-    state_label,
-};
-use super::{ThreadInspector, ThreadInspectorEvent, rows};
+use super::lineage::{SubthreadCard, render_card_beside, render_subthread_card};
+use super::{LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_view::format_elapsed;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{
-    latest_line, render_agent_avatar, result_line, subthread_ran, thread_agent_icon,
-    wants_other_place, working_thread,
+    latest_line, result_line, thread_agent_icon, wants_other_place, working_thread,
+};
+use crate::subthread_state::{
+    RowWord, SubthreadMark, SubthreadState, render_state_counts, state_time,
 };
 use crate::thread_entity::AgentThread;
 
-/// How far each level indents, t3code's `1.25rem` less the panel's tighter rows.
-const TREE_INDENT: Pixels = px(18.);
+const TREE_ROW_HEIGHT: Pixels = px(28.);
+/// How far each level indents.
+const TREE_INDENT: Pixels = px(30.);
 /// The deepest level that indents further (t3code's `Math.min(depth, 3)`).
 const MAX_TREE_DEPTH: usize = 3;
-/// t3code's two-line rows: the title and the latest line.
-const TREE_ROW_HEIGHT: Pixels = px(44.);
-/// The middle of a row's 16 px logo, where its children's corner lines start.
-const LOGO_MIDDLE: Pixels = px(8.);
+/// The mark is wider than the panel's 16 px icons: its padding centers it over theirs, and its
+/// gap starts the title where their labels do.
+const MARK_PADDING: Pixels = px(7.);
+/// From a row's edge to the middle of its 22 px mark, where its children's corner lines start.
+const MARK_MIDDLE: Pixels = px(18.);
 
 /// The subthreads followed for their latest line while they run, by thread.
 pub(super) type FollowedSubthreads = HashMap<ThreadId, (Entity<AgentThread>, Subscription)>;
 
-/// A subthread's row in its lineage group.
-pub(super) struct TreeRow {
+/// A subthread's row in the tree.
+struct TreeRow {
     id: ThreadId,
-    /// The thread whose agent delegated it.
-    parent: ThreadId,
     depth: usize,
-    /// When it started work, for Running's order.
-    started_at: Option<SystemTime>,
-    /// When it ended, for Previous agents' order.
-    ended_at: Option<SystemTime>,
     title: SharedString,
-    icon: Icon,
-    state: LineageState,
-    /// Its time or state: "6m", "Done · 4m", "Queued", "Connection lost".
-    trailing: Option<String>,
-    /// Its latest line while it works, or its result once it ended.
-    line: Option<SharedString>,
-    /// One of the agent's own subagents, marked Subagent (`design/composer-subthreads`, topic
-    /// 10 A); agentZ's own are subthreads.
+    logo: Icon,
+    state: SubthreadState,
+    /// "8m" while it works, "2m 30s" once it's done.
+    word: RowWord,
+    /// One of the agent's own subagents, marked Subagent; agentZ's own are subthreads.
     is_agents_own: bool,
     can_stop: bool,
+    /// The subthreads under it, at any depth.
+    descendants: usize,
+    /// Folded, whether one of them waits for the user.
+    hides_waiting: bool,
     card: SubthreadCard,
 }
 
-/// The lineage's subthreads: the running ones, the queued ones in the order they'll start,
-/// and the finished ones.
-pub(super) struct SubthreadGroups {
-    pub(super) running: Vec<TreeRow>,
-    pub(super) queued: Vec<TreeRow>,
-    pub(super) previous: Vec<TreeRow>,
-}
-
 impl ThreadInspector {
-    /// The shown thread's own subthreads, each after its parent with its depth. Inside a
+    /// The shown thread's own subthreads, each after its parent with its depth, in the order
+    /// they were started: their ids', which a wait in the queue doesn't change. Inside a
     /// subthread these are only its descendants: not its siblings or its parent's other
-    /// children. The groups order them; this walk only keeps the parent-child shape.
+    /// children.
     fn tree_threads(&self, store: &ProjectStore) -> Vec<(ThreadId, usize)> {
         let mut threads = Vec::new();
         let mut stack = vec![(self.thread_id, 0)];
@@ -90,7 +76,7 @@ impl ThreadInspector {
             let mut children: Vec<&projects::Thread> = store
                 .subthreads(parent)
                 .into_iter()
-                .filter(|thread| thread.task.as_ref().is_some_and(|task| task.is_listed()))
+                .filter(|thread| thread.task.is_some())
                 .collect();
             children.sort_by_key(|thread| thread.id);
             // Reversed onto the stack, so the first comes off first.
@@ -135,266 +121,224 @@ impl ThreadInspector {
         }
     }
 
-    /// The rows, before they are grouped and ordered.
-    fn tree_rows(&self, cx: &mut Context<Self>) -> Vec<TreeRow> {
+    /// The tree under its counts: "8 subthreads", and how many need the user or work.
+    pub(super) fn render_subthread_tree(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let project_store = self.store.read(cx);
-        let now = crate::clock::now();
-        self.tree_threads(project_store)
-            .into_iter()
-            .filter_map(|(id, depth)| {
-                let thread = project_store.thread(id)?;
-                let task = thread.task.as_ref()?;
-                // An ended task the user messaged works again, as t3code's `currentSubagent`
-                // has a newer run; it keeps its first result.
-                let works_again = task.outcome.is_some()
-                    && project_store.thread_status(id) == Some(ThreadStatus::Working);
-                let outcome = task.outcome.as_ref().filter(|_| !works_again);
-                let started_at = task.started_at(thread.created_at);
-                let ended_at = outcome.map(|outcome| outcome.ended_at);
-                let state = match outcome.map(|outcome| outcome.end) {
-                    None if task.is_queued() => LineageState::Queued,
-                    None => LineageState::Running,
-                    Some(TaskEnd::Completed) => LineageState::Done,
-                    Some(TaskEnd::Failed) => LineageState::Failed,
-                    Some(TaskEnd::Cancelled | TaskEnd::Interrupted) => LineageState::Stopped,
-                };
-                let ran = subthread_ran(thread, now).filter(|_| !works_again);
-                let compact = ran.map(|ran| super::compact_elapsed(ran.as_secs()));
-                let trailing = match state {
-                    LineageState::Queued => Some("Queued".to_string()),
-                    LineageState::Failed => Some(state_label(state, thread).to_string()),
-                    LineageState::Running if works_again => Some(state.label().to_string()),
-                    LineageState::Running => compact,
-                    _ => Some(match compact {
-                        Some(compact) => format!("{} · {compact}", state.label()),
-                        None => state.label().to_string(),
-                    }),
-                };
-                let line = match state {
-                    LineageState::Running => self
-                        .followed
-                        .get(&id)
-                        .and_then(|(thread, _)| latest_line(thread.read(cx).entries())),
-                    LineageState::Queued => None,
-                    _ => result_line(task),
-                };
-                let icon = thread_agent_icon(thread, cx);
-                let card = SubthreadCard {
-                    title: thread.title.clone().into(),
-                    icon: thread.agent_id.as_ref().and_then(|agent| {
-                        crate::agent_icons::agent_logo(
-                            &agentz_protocol::agents::AgentId::new(agent.clone()),
-                            cx,
-                        )
-                    }),
-                    detail: thread.model.clone().unwrap_or_default().into(),
-                    state,
-                    label: state_label(state, thread),
-                    elapsed: ran.map(|ran| format_elapsed(ran.max(Duration::from_secs(1)))),
-                    summary: outcome.and_then(|_| result_line(task)),
-                };
-                Some(TreeRow {
-                    id,
-                    parent: task.parent,
-                    depth,
-                    started_at,
-                    ended_at,
-                    title: thread.title.clone().into(),
-                    icon,
-                    state,
-                    trailing,
-                    line,
-                    is_agents_own: task.is_agents_own(),
-                    can_stop: task.can_stop() && task.outcome.is_none(),
-                    card,
-                })
-            })
-            .collect()
-    }
-
-    /// The rows in their lineage groups. Running keeps the order they started, so rows don't
-    /// jump; Queued keeps the order the server starts them, each marked with its place; and
-    /// Previous agents is newest first. A child whose parent is in another group starts at the
-    /// group's top level.
-    pub(super) fn subthread_groups(&self, cx: &mut Context<Self>) -> SubthreadGroups {
-        let mut running = Vec::new();
-        let mut queued = Vec::new();
-        let mut previous = Vec::new();
-        for row in self.tree_rows(cx) {
-            match row.state {
-                LineageState::Running => running.push(row),
-                LineageState::Queued => queued.push(row),
-                _ => previous.push(row),
-            }
-        }
-        let mut queued = arrange_forest(queued, compare_queued);
-        for (place, row) in queued.iter_mut().enumerate() {
-            row.trailing = Some(match place {
-                0 => "Next".to_string(),
-                place => format!("#{}", place + 1),
-            });
-        }
-        SubthreadGroups {
-            running: arrange_forest(running, compare_working),
-            queued,
-            previous: arrange_forest(previous, compare_previous),
-        }
-    }
-
-    /// A lineage group's subthread rows, paged as the other lineage groups are.
-    pub(super) fn render_tree_group(
-        &self,
-        group: LineageGroup,
-        rows: Vec<TreeRow>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.render_lineage_page(group, rows, |row, cx| self.render_tree_row(row, cx), cx)
-    }
-
-    /// t3code's "Previous agents": the finished subthreads under a row that folds them, with
-    /// how many failed, and how many there are while folded.
-    pub(super) fn render_previous_group(
-        &self,
-        rows: Vec<TreeRow>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if rows.is_empty() {
+        let threads = self.tree_threads(project_store);
+        if threads.is_empty() {
             return None;
         }
-        let expanded = self.previous_expanded;
-        let failed = rows
+        let states: Vec<Option<SubthreadState>> = threads
             .iter()
-            .filter(|row| row.state == LineageState::Failed)
-            .count();
-        let count = rows.len();
+            .map(|(id, _)| SubthreadState::of(project_store, project_store.thread(*id)?))
+            .collect();
+        let count_of = |wanted: SubthreadState| {
+            states
+                .iter()
+                .filter(|state| **state == Some(wanted))
+                .count()
+        };
+        let (waiting, working) = (
+            count_of(SubthreadState::NeedsYou),
+            count_of(SubthreadState::Working),
+        );
+        let heading = render_tree_heading(threads.len(), waiting, working);
+
+        let shown = self.shown_tree_rows(&threads, &states);
+        let hidden_earlier = self.earlier_rows(threads.len());
+        let guides = tree_guides(&threads, &shown);
+        let mut elements = Vec::with_capacity(shown.len());
+        for (index, guides) in shown.into_iter().zip(guides) {
+            let (id, depth) = threads[index];
+            let descendants = descendant_count(&threads, index);
+            let hides_waiting = self.folded_subthreads.contains(&id)
+                && states[index + 1..=index + descendants]
+                    .contains(&Some(SubthreadState::NeedsYou));
+            if let Some(state) = states[index]
+                && let Some(row) = self.tree_row(id, depth, state, descendants, hides_waiting, cx)
+            {
+                elements.push(self.render_tree_row(row, &guides, cx));
+            }
+        }
         Some(
             v_flex()
-                .child(
-                    Self::render_row("inspector-previous", cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.previous_expanded = !this.previous_expanded;
-                            cx.notify();
-                        }))
-                        .child(rows::row_icon(IconName::Bot))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(rows::row_label("Previous agents", cx).truncate()),
-                        )
-                        .when(failed > 0, |row| {
-                            row.child(
-                                Label::new(format!("{failed} failed"))
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Error),
-                            )
-                        })
-                        .when(!expanded, |row| {
-                            row.child(
-                                Label::new(count.to_string())
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                        })
-                        .child(rows::row_chevron(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })),
-                )
-                .when(expanded, |group| {
-                    group.children(self.render_tree_group(LineageGroup::Previous, rows, cx))
+                .child(heading)
+                .when(hidden_earlier > 0, |tree| {
+                    tree.child(
+                        Self::render_row("inspector-subthreads-earlier", cx)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.earlier_subthreads += LINEAGE_PAGE_ROWS;
+                                cx.notify();
+                            }))
+                            .child(rows::row_chevron(IconName::ChevronUp))
+                            .child(
+                                rows::row_label(
+                                    format!(
+                                        "Show {} earlier",
+                                        hidden_earlier.min(LINEAGE_PAGE_ROWS)
+                                    ),
+                                    cx,
+                                )
+                                .color(Color::Muted),
+                            ),
+                    )
                 })
+                .child(v_flex().id("inspector-subthread-tree").children(elements))
                 .into_any_element(),
         )
     }
 
-    /// t3code's `SubagentRowLayout`: the logo, the title with its marks and its time or state,
-    /// the latest line under them; a running one's Stop takes the time's place on hover. A
-    /// click opens it where the setting says, ⌘-click or a middle click in the other place.
-    fn render_tree_row(&self, row: TreeRow, cx: &mut Context<Self>) -> AnyElement {
+    /// How many of a long tree's first rows wait behind "Show 12 earlier": whole pages, so
+    /// that a new subthread seldom moves the rows over it.
+    fn earlier_rows(&self, count: usize) -> usize {
+        (count.saturating_sub(LINEAGE_PAGE_ROWS) / LINEAGE_PAGE_ROWS * LINEAGE_PAGE_ROWS)
+            .saturating_sub(self.earlier_subthreads)
+    }
+
+    /// The rows that show, by their places in `threads`: not those under a folded one, nor the
+    /// earlier ones of a long tree, unless they're live or open, and then with those they're
+    /// under.
+    fn shown_tree_rows(
+        &self,
+        threads: &[(ThreadId, usize)],
+        states: &[Option<SubthreadState>],
+    ) -> Vec<usize> {
+        let earlier = self.earlier_rows(threads.len());
+        let mut shown = vec![false; threads.len()];
+        let mut above: Vec<usize> = Vec::new();
+        let mut folded_depth = None;
+        for (index, (id, depth)) in threads.iter().enumerate() {
+            if folded_depth.is_some_and(|folded| *depth > folded) {
+                continue;
+            }
+            folded_depth = self.folded_subthreads.contains(id).then_some(*depth);
+            above.truncate(*depth);
+            let is_live = states[index].is_some_and(SubthreadState::is_live);
+            if index >= earlier || is_live || self.open_beside.contains(id) {
+                shown[index] = true;
+                for parent in &above {
+                    shown[*parent] = true;
+                }
+            }
+            above.push(index);
+        }
+        (0..threads.len()).filter(|index| shown[*index]).collect()
+    }
+
+    fn tree_row(
+        &self,
+        id: ThreadId,
+        depth: usize,
+        state: SubthreadState,
+        descendants: usize,
+        hides_waiting: bool,
+        cx: &App,
+    ) -> Option<TreeRow> {
+        let thread = self.store.read(cx).thread(id)?;
+        let task = thread.task.as_ref()?;
+        let ran = state_time(state, thread);
+        let time = ran.map(|ran| {
+            if state.has_ended() {
+                format_elapsed(ran)
+            } else {
+                super::compact_elapsed(ran.as_secs())
+            }
+        });
+        let latest = self
+            .followed
+            .get(&id)
+            .filter(|_| !state.has_ended())
+            .and_then(|(thread, _)| latest_line(thread.read(cx).entries()));
+        let card = SubthreadCard {
+            title: thread.title.clone().into(),
+            icon: thread.agent_id.as_ref().and_then(|agent| {
+                crate::agent_icons::agent_logo(
+                    &agentz_protocol::agents::AgentId::new(agent.clone()),
+                    cx,
+                )
+            }),
+            detail: thread.model.clone().unwrap_or_default().into(),
+            state,
+            words: state.words(thread),
+            elapsed: ran.map(format_elapsed),
+            line: if state.has_ended() {
+                result_line(task)
+            } else {
+                latest
+            },
+        };
+        Some(TreeRow {
+            id,
+            depth,
+            title: thread.title.clone().into(),
+            logo: thread_agent_icon(thread, cx),
+            state,
+            word: state.row_word(state.words(thread), time),
+            is_agents_own: task.is_agents_own(),
+            can_stop: task.can_stop() && task.outcome.is_none(),
+            descendants,
+            hides_waiting,
+            card,
+        })
+    }
+
+    /// One line: the mark, the title and its marks, and its time or state; a running one's Stop
+    /// takes the time's place on hover. A click opens it where the setting says, ⌘-click or a
+    /// middle click in the other place.
+    fn render_tree_row(
+        &self,
+        row: TreeRow,
+        guides: &[usize],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let TreeRow {
             id,
             depth,
             title,
-            icon,
+            logo,
             state,
-            trailing,
-            line,
+            word,
             is_agents_own,
             can_stop,
+            descendants,
+            hides_waiting,
             card,
-            ..
         } = row;
         let colors = cx.theme().colors();
+        let (border, selected) = (colors.border, colors.element_selected);
         let hover = rows::row_hover(cx);
-        let indent = depth.min(MAX_TREE_DEPTH);
-        let group: SharedString = format!("lineage-row-{}", id.0).into();
-        let avatar = if state == LineageState::Queued {
-            div().flex_none().child(rows::row_icon(IconName::Clock))
+        let is_open = self.open_beside.contains(&id);
+        let background = if is_open {
+            colors.panel_background.blend(selected)
         } else {
-            render_agent_avatar(icon, state == LineageState::Running, IconSize::Medium, cx)
+            colors.panel_background
         };
+        let indent = TREE_INDENT * depth.min(MAX_TREE_DEPTH) as f32;
+        let group: SharedString = format!("lineage-row-{}", id.0).into();
         let card = (self.card_row == Some(id)).then(|| render_subthread_card(&card, cx));
         let kind = if is_agents_own {
             "Subagent"
         } else {
             "Subthread"
         };
-        let title_line = h_flex()
-            .min_w_0()
-            .gap_1p5()
-            .child(
-                div()
-                    .debug_selector(move || format!("inspector-title-{}", id.0))
-                    .min_w_0()
-                    .child(rows::row_label(title, cx).truncate()),
-            )
-            .when(is_agents_own, |line| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("inspector-subagent-{}", id.0))
-                        .flex_none()
-                        .child(
-                            Label::new("Subagent")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                )
-            })
-            .child(div().flex_1())
-            .children(trailing.map(|trailing| {
-                let selector = format!("inspector-trailing-{}-{trailing}", id.0);
-                div()
-                    .debug_selector(move || selector)
-                    .flex_none()
-                    .when(can_stop, |label| {
-                        label.group_hover(group.clone(), |style| style.invisible())
-                    })
-                    .child(Label::new(trailing).size(LabelSize::XSmall).color(
-                        if state == LineageState::Failed {
-                            Color::Error
-                        } else {
-                            Color::Muted
-                        },
-                    ))
-            }));
-        h_flex()
+        let word_selector = format!("inspector-trailing-{}-{}", id.0, word.text);
+        let label = rows::row_label(title, cx).weight(gpui::FontWeight::NORMAL);
+        let line = h_flex()
             .id(("inspector-lineage-row", id.0))
             .debug_selector(move || format!("inspector-subthread-{}", id.0))
             .group(group.clone())
             .relative()
-            .min_h(TREE_ROW_HEIGHT)
-            .flex_none()
+            .flex_1()
             .min_w_0()
-            .py_1()
-            .pl(rows::ROW_PADDING + TREE_INDENT * indent as f32)
+            .h(TREE_ROW_HEIGHT)
+            .pl(MARK_PADDING)
             .pr(rows::ROW_PADDING)
-            .gap(rows::ROW_PADDING)
-            .rounded_lg()
+            .gap(MARK_PADDING)
+            .rounded_md()
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
+            .when(is_open, |row| row.bg(selected))
+            .hover(move |style| style.bg(if is_open { selected } else { hover }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.hover_lineage_row(id, *hovered, cx)
             }))
@@ -415,42 +359,51 @@ impl ThreadInspector {
                 }
             }))
             .children(card.map(render_card_beside))
-            // t3code's corner line, from the parent's logo down to this row's middle.
-            .when(indent > 0, |row| {
-                row.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .h(relative(0.5))
-                        .left(rows::ROW_PADDING + TREE_INDENT * (indent - 1) as f32 + LOGO_MIDDLE)
-                        .w(TREE_INDENT - LOGO_MIDDLE)
-                        .border_l_1()
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .rounded_bl(px(4.)),
-                )
-            })
-            .child(avatar)
             .child(
-                v_flex()
+                SubthreadMark::new(state, logo, background)
+                    .when(!is_open, |mark| mark.hovered(group.clone(), hover)),
+            )
+            .child(
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(title_line)
-                    .children(line.map(|line| {
+                    .gap_1p5()
+                    .child(
                         div()
-                            .debug_selector(move || format!("inspector-line-{}", id.0))
+                            .debug_selector(move || format!("inspector-title-{}", id.0))
                             .min_w_0()
                             .child(
-                                Label::new(line)
-                                    .size(LabelSize::XSmall)
-                                    .color(if state == LineageState::Failed {
-                                        Color::Error
-                                    } else {
-                                        Color::Placeholder
+                                label
+                                    .when(state == SubthreadState::Stopped, |label| {
+                                        label.color(Color::Muted)
                                     })
                                     .truncate(),
-                            )
-                    })),
+                            ),
+                    )
+                    .when(is_agents_own, |line| {
+                        line.child(
+                            div()
+                                .debug_selector(move || format!("inspector-subagent-{}", id.0))
+                                .flex_none()
+                                .child(
+                                    Label::new("Subagent")
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Placeholder),
+                                ),
+                        )
+                    })
+                    .when(descendants > 0, |line| {
+                        line.child(self.render_fold(id, descendants, hides_waiting, cx))
+                    }),
+            )
+            .child(
+                div()
+                    .debug_selector(move || word_selector)
+                    .flex_none()
+                    .when(can_stop, |word| {
+                        word.group_hover(group.clone(), |style| style.invisible())
+                    })
+                    .child(word.render()),
             )
             .when(can_stop, |row| {
                 row.child(
@@ -471,59 +424,162 @@ impl ThreadInspector {
                                 })),
                         ),
                 )
+            });
+        h_flex()
+            .relative()
+            .flex_none()
+            .w_full()
+            .min_w_0()
+            .pl(indent)
+            // The lines that go on down to later rows of the same parents.
+            .children(guides.iter().map(|level| {
+                div()
+                    .absolute()
+                    .top(px(-2.))
+                    .bottom_0()
+                    .left(TREE_INDENT * (*level - 1) as f32 + MARK_MIDDLE)
+                    .w(px(1.))
+                    .bg(border)
+            }))
+            // The corner line from the parent's mark down to this row's, stopping short of it.
+            .when(depth > 0, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(-2.))
+                        .h(TREE_ROW_HEIGHT / 2. + px(3.))
+                        .left(indent - TREE_INDENT + MARK_MIDDLE)
+                        .w(px(13.))
+                        .border_l_1()
+                        .border_b_1()
+                        .border_color(border)
+                        .rounded_bl(px(5.)),
+                )
             })
+            .child(line)
             .into_any_element()
     }
-}
 
-/// Oldest start first, so running rows don't jump.
-fn compare_working(a: &TreeRow, b: &TreeRow) -> Ordering {
-    a.started_at
-        .cmp(&b.started_at)
-        .then_with(|| a.id.cmp(&b.id))
-}
+    /// The chevron of a subthread that started others, which folds them; folded, how many
+    /// there are, in the warning's color while one of them waits for the user.
+    fn render_fold(
+        &self,
+        id: ThreadId,
+        descendants: usize,
+        hides_waiting: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_folded = self.folded_subthreads.contains(&id);
+        let hover = rows::row_hover(cx);
+        h_flex()
+            .id(("inspector-fold", id.0))
+            .debug_selector(move || format!("inspector-fold-{}", id.0))
+            .flex_none()
+            .h(px(18.))
+            .px_0p5()
+            .gap_0p5()
+            .rounded_sm()
+            .hover(move |style| style.bg(hover))
+            .child(
+                Icon::new(if is_folded {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .size(IconSize::XSmall)
+                .color(Color::Muted),
+            )
+            .when(is_folded, |fold| {
+                fold.child(
+                    div()
+                        .debug_selector(move || format!("inspector-folded-{}", id.0))
+                        .child(
+                            Label::new(descendants.to_string())
+                                .size(LabelSize::XSmall)
+                                .color(if hides_waiting {
+                                    Color::Warning
+                                } else {
+                                    Color::Muted
+                                }),
+                        ),
+                )
+            })
+            .tooltip(Tooltip::text(if is_folded {
+                "Show Its Subthreads"
+            } else {
+                "Hide Its Subthreads"
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The row behind it opens the subthread.
+                cx.stop_propagation();
+                this.clear_hover_card(cx);
+                if !this.folded_subthreads.remove(&id) {
+                    this.folded_subthreads.insert(id);
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
 
-/// The queued ones in the order the server starts them.
-fn compare_queued(a: &TreeRow, b: &TreeRow) -> Ordering {
-    a.id.cmp(&b.id)
-}
-
-/// The finished ones, newest first.
-fn compare_previous(a: &TreeRow, b: &TreeRow) -> Ordering {
-    b.ended_at.cmp(&a.ended_at).then_with(|| b.id.cmp(&a.id))
-}
-
-/// The group's rows in the order `compare` gives, keeping a subthread indented under its
-/// parent only while the parent is in the group too. A parent in another group (a running
-/// one whose child finished, say) doesn't indent it there.
-fn arrange_forest(rows: Vec<TreeRow>, compare: fn(&TreeRow, &TreeRow) -> Ordering) -> Vec<TreeRow> {
-    let ids: HashSet<ThreadId> = rows.iter().map(|row| row.id).collect();
-    let mut roots = Vec::new();
-    let mut children: HashMap<ThreadId, Vec<TreeRow>> = HashMap::new();
-    for row in rows {
-        if row.parent != row.id && ids.contains(&row.parent) {
-            children.entry(row.parent).or_default().push(row);
-        } else {
-            roots.push(row);
+    /// The threads open beside this one, as tabs that show: their rows are lit.
+    pub(crate) fn set_open_beside(&mut self, threads: HashSet<ThreadId>, cx: &mut Context<Self>) {
+        if self.open_beside != threads {
+            self.open_beside = threads;
+            cx.notify();
         }
     }
-    roots.sort_by(compare);
+}
 
-    let mut arranged = Vec::new();
-    let mut stack: Vec<(TreeRow, usize)> = roots.into_iter().rev().map(|row| (row, 0)).collect();
-    while let Some((mut row, depth)) = stack.pop() {
-        row.depth = depth;
-        let mut child_rows = children.remove(&row.id).unwrap_or_default();
-        child_rows.sort_by(compare);
-        arranged.push(row);
-        stack.extend(child_rows.into_iter().rev().map(|child| (child, depth + 1)));
-    }
-    // A cycle in a broken state file is no reason to drop rows.
-    let mut cycles: Vec<TreeRow> = children.into_values().flatten().collect();
-    cycles.sort_by(compare);
-    for mut row in cycles {
-        row.depth = 0;
-        arranged.push(row);
-    }
-    arranged
+/// For each row shown, the levels whose corner line goes on past it, to a later row under the
+/// same parent.
+fn tree_guides(threads: &[(ThreadId, usize)], shown: &[usize]) -> Vec<Vec<usize>> {
+    let mut continues = [false; MAX_TREE_DEPTH + 1];
+    let mut guides: Vec<Vec<usize>> = shown
+        .iter()
+        .rev()
+        .map(|index| {
+            let depth = threads[*index].1.min(MAX_TREE_DEPTH);
+            let levels = (1..=depth).filter(|level| continues[*level]).collect();
+            continues[depth] = true;
+            continues[depth + 1..].fill(false);
+            levels
+        })
+        .collect();
+    guides.reverse();
+    guides
+}
+
+/// How many of the rows after `index` are under it.
+fn descendant_count(threads: &[(ThreadId, usize)], index: usize) -> usize {
+    let depth = threads[index].1;
+    threads[index + 1..]
+        .iter()
+        .take_while(|(_, below)| *below > depth)
+        .count()
+}
+
+/// "8 subthreads", and at the right "1 needs you · 3 working".
+fn render_tree_heading(count: usize, waiting: usize, working: usize) -> impl IntoElement {
+    let title = if count == 1 {
+        "1 subthread".to_string()
+    } else {
+        format!("{count} subthreads")
+    };
+    let selector = format!("inspector-heading-{title}");
+    h_flex()
+        .debug_selector(move || selector)
+        .h(px(28.))
+        .px(rows::ROW_PADDING)
+        .gap_1p5()
+        .child(
+            Label::new(title)
+                .size(LabelSize::XSmall)
+                .weight(gpui::FontWeight::MEDIUM)
+                .color(Color::Muted),
+        )
+        .child(div().flex_1())
+        .child(render_state_counts(&[
+            (waiting, SubthreadState::NeedsYou),
+            (working, SubthreadState::Working),
+        ]))
 }

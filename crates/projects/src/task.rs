@@ -99,7 +99,7 @@ impl Task {
         self.agent_session.is_some()
     }
 
-    /// Listed with the parent's subthreads: the agent's own subagents only while they run.
+    /// Counted with the parent's subthreads in the sidebar: the agent's own only while they run.
     pub fn is_listed(&self) -> bool {
         !self.is_agents_own() || self.outcome.is_none()
     }

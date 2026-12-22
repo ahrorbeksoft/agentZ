@@ -65,11 +65,6 @@ pub(crate) fn subthread_ran(thread: &projects::Thread, now: SystemTime) -> Optio
     Some(ran.max(Duration::from_secs(1)))
 }
 
-/// Whether a subthread is at work: delegated and neither queued nor ended.
-pub(crate) fn is_running(task: &projects::Task) -> bool {
-    task.outcome.is_none() && !task.is_queued()
-}
-
 /// The thread's agent's logo, in its own color where agentZ ships one (the agent's, not the
 /// account's: these rows show which agent runs the work).
 pub(crate) fn thread_agent_icon(thread: &projects::Thread, cx: &App) -> Icon {

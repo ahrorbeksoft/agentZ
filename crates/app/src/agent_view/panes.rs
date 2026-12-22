@@ -2,6 +2,7 @@
 //! drawer, the diff panel, and files, folders and links opened in an editor or browser.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -272,6 +273,18 @@ impl AgentView {
         if self.tabbed_panel != tabbed_panel {
             self.tabbed_panel = tabbed_panel;
             cx.notify();
+        }
+    }
+
+    /// The threads that show beside this one in the tabbed panel: their rows in the thread
+    /// panel are lit.
+    pub(crate) fn set_open_beside(
+        &mut self,
+        threads: HashSet<projects::ThreadId>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(inspector) = &self.inspector {
+            inspector.update(cx, |inspector, cx| inspector.set_open_beside(threads, cx));
         }
     }
 
