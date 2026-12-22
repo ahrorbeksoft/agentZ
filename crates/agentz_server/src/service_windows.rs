@@ -10,7 +10,7 @@ use agentz_protocol::server_status::{Problem, ServiceManager, ServiceStatus};
 use anyhow::{Context as _, Result, bail};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
+pub const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ENTRY: &str = "agentZ Server";
 const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";

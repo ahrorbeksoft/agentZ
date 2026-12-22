@@ -435,6 +435,17 @@ impl Server {
                 }
             }
         });
+        server.trim_log();
+        let inputs = server.inputs.clone();
+        server.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(storage_reads::LOG_CHECK_INTERVAL).await;
+                let trim = Input::Run(Box::new(|server: &mut Server| server.trim_log()));
+                if inputs.unbounded_send(trim).is_err() {
+                    break;
+                }
+            }
+        });
         server.sweep_secret_files();
         let inputs = server.inputs.clone();
         server.runtime.spawn(async move {

@@ -3,6 +3,7 @@
 //! seconds, and walked through again every few minutes, since agents and builds fill
 //! worktrees without a word to the server.
 
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ use agentz_protocol::Response;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::storage::StorageCache;
 use anyhow::{Context as _, Result, anyhow};
+use util::ResultExt as _;
 
 use super::terminal_requests::home_relative;
 use super::{ClientId, Server};
@@ -24,6 +26,10 @@ const MEASURE_INTERVAL: Duration = Duration::from_secs(5);
 const FULL_MEASURE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// How often whether one is due is looked at, without a change to the threads.
 pub(super) const STORAGE_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// How often the server's log is looked at for having grown too large.
+pub(super) const LOG_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// How much of the end of a log that grew too large is kept.
+const KEPT_LOG_SIZE: u64 = 2 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct StorageReads {
@@ -241,6 +247,15 @@ impl Server {
         }
     }
 
+    /// Cuts a log that has grown too large to its end. `service::open_log` only looks as a server
+    /// starts, and one that hands itself off to each update keeps writing for weeks.
+    pub(super) fn trim_log(&mut self) {
+        let log = server_log(&self.data_dir);
+        self.runtime.spawn_blocking(move || {
+            trim_log(&log, crate::service::MAX_LOG_SIZE, KEPT_LOG_SIZE).log_err();
+        });
+    }
+
     /// Forgets deleted threads' sizes at once, rather than at the next measurement.
     pub(super) fn forget_thread_storage(&mut self) {
         let projects = &self.projects;
@@ -254,6 +269,41 @@ fn server_log(data_dir: &Path) -> PathBuf {
     data_dir.join("logs").join("server.log")
 }
 
+/// Leaves the last `kept` bytes, from a line's start, of a log over `limit`. The server appends
+/// to it, so it's cut in place, and the end is appended after whatever the server wrote since.
+fn trim_log(path: &Path, limit: u64, kept: u64) -> Result<()> {
+    let mut log = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+    {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("opening {}", path.display())),
+    };
+    let size = log
+        .metadata()
+        .with_context(|| format!("measuring {}", path.display()))?
+        .len();
+    if size <= limit {
+        return Ok(());
+    }
+    let mut end = Vec::new();
+    log.seek(SeekFrom::Start(size.saturating_sub(kept)))
+        .and_then(|_| log.read_to_end(&mut end))
+        .with_context(|| format!("reading {}", path.display()))?;
+    let line = end
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(0, |newline| newline + 1);
+    empty_log(path)?;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|mut log| log.write_all(&end[line..]))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
 /// The server appends to it, so it's emptied in place.
 fn empty_log(path: &Path) -> Result<()> {
     match std::fs::OpenOptions::new().write(true).open(path) {
@@ -262,5 +312,34 @@ fn empty_log(path: &Path) -> Result<()> {
             .with_context(|| format!("emptying {}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error).with_context(|| format!("opening {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_log_keeps_its_last_lines_while_it_is_written() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("server.log");
+        trim_log(&path, 10, 5).expect("no log yet");
+
+        // As the running server holds it.
+        let mut server = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .expect("the log");
+        server.write_all(b"one\ntwo\nthree\n").expect("written");
+        trim_log(&path, 14, 9).expect("small enough");
+        let read = || std::fs::read_to_string(&path).expect("the log");
+        assert_eq!(read(), "one\ntwo\nthree\n");
+
+        // The last 9 bytes start inside "two", so its rest goes too.
+        trim_log(&path, 13, 9).expect("trimmed");
+        assert_eq!(read(), "three\n");
+        server.write_all(b"four\n").expect("written");
+        assert_eq!(read(), "three\nfour\n");
     }
 }

@@ -23,8 +23,9 @@ const DATA_DIR_ENV_VAR: &str = "AGENTZ_DATA_DIR";
 const STOP_MARKER: &str = ".service-stopping";
 /// Where the running launcher notes itself, for `status` and the server's welcome.
 const LAUNCHER_FILE: &str = "launcher.json";
-/// A log over this size is cleared when the server next starts in the background.
-const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
+/// A log over this size is cleared when the server next starts in the background, and cut to its
+/// end while it runs (`Server::trim_log`).
+pub const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
 /// How long the server gets to stop its agents and save before the launcher gives up on it.
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(80);
 
