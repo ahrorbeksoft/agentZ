@@ -921,8 +921,10 @@ fn render_line(
 
 /// "Wants to run `npm audit`", "Wants to edit .env": the call a request asks for, or its title.
 fn wanted_line(tool_call: Option<&ToolCall>, title: &str) -> Vec<LinePart> {
-    if let Some(tool_call) = tool_call.filter(|tool_call| tool_call.kind == acp::ToolKind::Execute)
-    {
+    // An MCP server's tool that its agent reports as a command is named by the request's title.
+    if let Some(tool_call) = tool_call.filter(|tool_call| {
+        tool_call.kind == acp::ToolKind::Execute && !crate::tool_calls::is_mcp_command(tool_call)
+    }) {
         let command = one_line(&command_text(tool_call));
         let command = command
             .strip_prefix("Run ")
