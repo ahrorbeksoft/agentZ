@@ -163,7 +163,8 @@ impl AgentView {
                     .child(
                         div()
                             .debug_selector(|| "new-thread-project".into())
-                            .ml_2()
+                            // With the trigger's own padding, about a space.
+                            .ml_1()
                             .child(self.render_headline_project_menu(&project, offers_chat, cx)),
                     )
                     .child(

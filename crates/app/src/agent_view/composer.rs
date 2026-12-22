@@ -539,11 +539,11 @@ pub(super) fn static_chip(
 ) -> gpui::Stateful<Div> {
     match style {
         ChipStyle::Strip => chip_content(icon, label).id(id).h(px(22.)).px_1p5(),
-        // As wide inside as a picker row, whose button pads its content too.
+        // As far in as a picker row, whose button pads its content too.
         ChipStyle::PanelRow => panel_row_content(icon, label)
             .id(id)
             .h(crate::thread_inspector::rows::ROW_HEIGHT)
-            .px_1p5(),
+            .px(crate::thread_inspector::rows::ROW_PADDING),
     }
 }
 

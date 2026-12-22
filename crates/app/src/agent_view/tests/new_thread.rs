@@ -2,6 +2,7 @@
 //! and the agent and account it's made with.
 
 use super::*;
+use crate::thread_inspector::rows;
 
 #[gpui::test]
 fn a_thread_without_messages_opens_on_the_new_thread_screen(cx: &mut TestAppContext) {
@@ -56,6 +57,11 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
     assert!(cx.debug_bounds("inspector-branch-menu").is_some());
     // Its rows are as wide as the panel's, not chips.
     assert!(checkout.size.width > panel.size.width * 0.8);
+    // A row that opens a picker and one that doesn't are as far in as the others: the
+    // padding, a 16 px icon and the gap, which is the padding's size.
+    let label = open_in.left() + rows::ROW_PADDING * 2. + px(16.);
+    assert_eq!(bounds("panel-row-label-This Mac", cx).left(), label);
+    assert_eq!(bounds("panel-row-label-Local", cx).left(), label);
 }
 
 /// In a small pane (one of nine in the Workspaces view) the new thread screen shrinks its

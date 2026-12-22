@@ -566,17 +566,22 @@ impl AgentView {
     }
 }
 
-/// A panel row's icon and label, as `ThreadInspector::render_row`'s rows have them.
+/// A panel row's icon and label, as `ThreadInspector::render_row`'s rows have them. Its padding
+/// is what a picker's button leaves of [`rows::ROW_PADDING`]; a row without one sets its own.
 pub(super) fn panel_row_content(icon: impl Into<AgentIcon>, label: SharedString) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
-        // With the button's own padding, as far in as the rows' content.
-        .px_1()
+        // With the button's own 4 px, as far in as the rows' content.
+        .px(rows::ROW_PADDING - px(4.))
         .gap(rows::ROW_PADDING)
         .child(icon.into().size(IconSize::Medium).color(Color::Muted))
         .child(
             div()
+                .debug_selector({
+                    let label = label.clone();
+                    move || format!("panel-row-label-{label}")
+                })
                 .flex_1()
                 .min_w_0()
                 .text_left()
