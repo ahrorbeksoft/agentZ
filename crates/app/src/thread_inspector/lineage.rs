@@ -249,8 +249,8 @@ impl ThreadInspector {
 
     /// The parent or a subchat, as t3code's lineage rows: its kind's icon with a dot for how
     /// it stands, its title, and at its end how it stands. A click opens the parent full
-    /// screen, and a subchat where the setting says (⌘-click or a middle click the other
-    /// place).
+    /// screen, and a subchat where the layout mode says (⌘-click or a middle click in the
+    /// thread's place).
     fn render_lineage_row(&self, row: LineageRow, cx: &mut Context<Self>) -> AnyElement {
         let LineageRow {
             id,

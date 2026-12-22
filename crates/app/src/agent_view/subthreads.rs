@@ -609,6 +609,7 @@ impl AgentView {
                     .flex_shrink_0()
                     .justify_end()
                     .pl_1()
+                    .pr_2()
                     .child(status)
             }))
             .into_any_element()

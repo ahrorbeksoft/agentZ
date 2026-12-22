@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Entry, PermissionRequest, ToolCall};
-use gpui::{AnyElement, App, ClickEvent, Context, Entity};
+use gpui::{AnyElement, App, ClickEvent, Context, Entity, HighlightStyle, StyledText};
 use projects::ThreadId;
 use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
 
@@ -30,6 +30,11 @@ use super::{AgentView, AllowOnce, RejectOnce};
 const ROW_HEIGHT: f32 = 36.;
 const HEADER_HEIGHT: f32 = 32.;
 const TITLE_SIZE: f32 = 13.;
+/// The card's corners inside its border, for what is filled up to them: nothing clips it.
+const INNER_RADIUS: Pixels = px(7.);
+/// In a conversation narrower than this, what a subthread asks is under its title, or its
+/// answers would leave no room to read it.
+const NARROW_WIDTH: Pixels = px(600.);
 
 /// A subthread's line in the card.
 struct StartedRow {
@@ -193,11 +198,16 @@ impl AgentView {
             .copied()
             .unwrap_or(SUBTHREADS_INITIAL_COUNT)
             .max(last_waiting);
-        let hidden = rows.len().saturating_sub(shown);
+        let count = rows.len();
+        let hidden = count.saturating_sub(shown);
         let rows: Vec<AnyElement> = rows
             .into_iter()
             .take(shown)
-            .map(|row| self.render_started_subthread(start, row, cx))
+            .enumerate()
+            .map(|(place, row)| {
+                let is_last = hidden == 0 && place + 1 == count;
+                self.render_started_subthread(start, row, is_last, cx)
+            })
             .collect();
         let show_more = (hidden > 0).then(|| {
             h_flex()
@@ -208,6 +218,7 @@ impl AgentView {
                 .gap_2()
                 .border_t_1()
                 .border_color(border)
+                .rounded_b(INNER_RADIUS)
                 .cursor_pointer()
                 .hover(|style| style.bg(hover))
                 .child(
@@ -242,6 +253,7 @@ impl AgentView {
                             .px_3()
                             .gap_2()
                             .bg(panel)
+                            .rounded_t(INNER_RADIUS)
                             .child(
                                 Label::new(title)
                                     .size(LabelSize::Custom(rems_from_px(TITLE_SIZE)))
@@ -445,6 +457,7 @@ impl AgentView {
         &self,
         start: usize,
         row: StartedRow,
+        is_last: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let StartedRow {
@@ -494,6 +507,7 @@ impl AgentView {
                         })),
                 )
         });
+        let is_stacked = ask.is_some() && self.conversation_width < NARROW_WIDTH;
         let has_answers =
             ask.is_some() && !self.is_phone() || matches!(&ask, Some(Ask::Question(_)));
         let end = if has_answers && let Some(ask) = ask {
@@ -557,6 +571,29 @@ impl AgentView {
         } else {
             Color::Placeholder
         };
+        let title = div()
+            .id(("subthread-batch-title", id))
+            .debug_selector(move || format!("subthread-batch-title-{id}"))
+            .min_w_0()
+            .child(
+                Label::new(title)
+                    .size(LabelSize::Custom(rems_from_px(TITLE_SIZE)))
+                    .weight(gpui::FontWeight::MEDIUM)
+                    .truncate(),
+            )
+            .when_some(about, |title, about| title.tooltip(Tooltip::text(about)));
+        let kind_mark = is_agents_own.then(|| {
+            div()
+                .debug_selector(move || format!("subthread-batch-subagent-{id}"))
+                .flex_none()
+                .child(
+                    Label::new("Subagent")
+                        .size(LabelSize::XSmall)
+                        .color(Color::Placeholder),
+                )
+        });
+        // Cut short, what it asks for is read whole in a tooltip.
+        let line = render_line(id, line, line_color, has_answers, cx);
         let line = h_flex()
             .debug_selector(move || format!("subthread-batch-row-{id}"))
             .id(("subthread-batch-row", id))
@@ -566,6 +603,9 @@ impl AgentView {
             .px_3()
             .gap(px(9.))
             .cursor_pointer()
+            .when(is_last && open_question.is_none(), |row| {
+                row.rounded_b(INNER_RADIUS)
+            })
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 let other_place = wants_other_place(event, cx);
@@ -577,32 +617,21 @@ impl AgentView {
                 }
             }))
             .child(SubthreadMark::new(state, logo, background).hovered(group, hover))
-            .child(
-                div()
-                    .id(("subthread-batch-title", id))
-                    .debug_selector(move || format!("subthread-batch-title-{id}"))
-                    .min_w_0()
-                    .child(
-                        Label::new(title)
-                            .size(LabelSize::Custom(rems_from_px(TITLE_SIZE)))
-                            .weight(gpui::FontWeight::MEDIUM)
-                            .truncate(),
+            .map(|row| {
+                if is_stacked {
+                    row.child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            // The two lines are no taller than the one of a wide row.
+                            .line_height(px(18.))
+                            .child(h_flex().gap(px(9.)).child(title).children(kind_mark))
+                            .child(h_flex().child(line)),
                     )
-                    .when_some(about, |title, about| title.tooltip(Tooltip::text(about))),
-            )
-            .when(is_agents_own, |row| {
-                row.child(
-                    div()
-                        .debug_selector(move || format!("subthread-batch-subagent-{id}"))
-                        .flex_none()
-                        .child(
-                            Label::new("Subagent")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        ),
-                )
+                } else {
+                    row.child(title).children(kind_mark).child(line)
+                }
             })
-            .child(render_line(id, line, line_color, cx))
             .child(end);
         v_flex()
             .border_t_1()
@@ -618,7 +647,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// Open, which a click takes where the setting says.
+    /// Open, which a click takes where the layout mode says.
     pub(super) fn render_open_subthread(
         &self,
         selector: String,
@@ -830,42 +859,58 @@ impl AgentView {
     }
 }
 
-/// What a line says, cut short where it ends.
-fn render_line(id: usize, parts: Vec<LinePart>, color: Color, cx: &App) -> impl IntoElement {
-    let muted = cx.theme().colors().text_muted;
-    let has_code = parts.iter().any(|part| part.is_code);
-    let is_empty = parts.is_empty();
-    h_flex()
-        .when(!is_empty, |line| {
+/// What a line says, cut short where it ends, and whole in a tooltip if `has_tooltip`.
+fn render_line(
+    id: usize,
+    parts: Vec<LinePart>,
+    color: Color,
+    has_tooltip: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let mut text = String::new();
+    let mut code = Vec::new();
+    let mut words = Vec::new();
+    for part in parts {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let start = text.len();
+        text.push_str(&part.text);
+        let range = start..text.len();
+        if part.is_code {
+            code.push(range);
+        } else {
+            words.push(range);
+        }
+    }
+    let has_code = !code.is_empty();
+    let code_style = HighlightStyle::color(cx.theme().colors().text_muted);
+    let words_font = theme::theme_settings(cx).ui_font(cx).family.clone();
+    let text = SharedString::from(text);
+    div()
+        .id(("subthread-batch-line", id))
+        .when(!text.is_empty(), |line| {
             line.debug_selector(move || format!("subthread-batch-line-{id}"))
         })
         .flex_1()
         .min_w_0()
-        .overflow_hidden()
-        .gap_1()
+        .truncate()
         .text_size(rems_from_px(12_f32))
+        .line_height(px(17.))
         .text_color(color.color(cx))
-        .children(parts.into_iter().map(|part| {
-            if part.is_code {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_buffer(cx)
-                    .text_color(muted)
-                    .child(part.text)
-            } else {
-                // Beside a command, which is what gets cut short, the words stay whole.
-                div()
-                    .map(|words| {
-                        if has_code {
-                            words.flex_none()
-                        } else {
-                            words.min_w_0().truncate()
-                        }
-                    })
-                    .child(part.text)
-            }
-        }))
+        .when(has_tooltip && !text.is_empty(), |line| {
+            line.tooltip(Tooltip::text(text.clone()))
+        })
+        // One text, so that it's cut short once, at its end. Where to is measured in the
+        // line's own font: a command's, the wider, or its end would be past the line's.
+        .when(has_code, |line| line.font_buffer(cx))
+        .child(
+            StyledText::new(text)
+                .with_highlights(code.into_iter().map(|range| (range, code_style)))
+                .with_font_family_overrides(
+                    words.into_iter().map(|range| (range, words_font.clone())),
+                ),
+        )
 }
 
 /// "Wants to run `npm audit`", "Wants to edit .env": the call a request asks for, or its title.

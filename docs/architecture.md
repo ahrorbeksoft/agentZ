@@ -5389,7 +5389,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   has worked; Stop, while it can be stopped, and Open show at its end on hover. One that needs
   the user says what for, and is answered in its line (`subthread_ask`, `render_answers`): Allow
   Once and Deny, with the other answers in a menu, or Answer for its agent's question, whose
-  form opens under the line. Only the requests of subthreads with no line here, a subthread's
+  form opens under the line. In a conversation under 600 px what it asks is under its title, in a
+  row no taller, and its tooltip has the whole of it. Only the requests of subthreads with no line here, a subthread's
   own say, are cards at the conversation's end, and secrets still are (`secret_requests.rs`).
   On a phone, permissions are answered in the dock. A click on a line opens it where the
   layout mode says, as from the lineage. The first 6 lines show, then "Show 12 more" (`shown_subthreads`), and one that needs the user always

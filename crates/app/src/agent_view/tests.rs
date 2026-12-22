@@ -450,6 +450,19 @@ fn hover(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// The view in a column of a wide window, as a panel's tab is: a window this narrow by itself
+/// is a phone's.
+struct Column {
+    view: Entity<AgentView>,
+    width: f32,
+}
+
+impl Render for Column {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().h_full().w(px(self.width)).child(self.view.clone())
+    }
+}
+
 /// Answers the view's requests with [`Response::Ok`], and keeps them.
 fn record_requests(
     view: &Entity<AgentView>,

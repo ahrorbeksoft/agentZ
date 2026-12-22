@@ -48,19 +48,6 @@ fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<gp
         .unwrap_or_else(|| panic!("{selector} is shown"))
 }
 
-/// The view in a column of a wide window, as a panel's tab is: a window this narrow by itself
-/// is a phone's.
-struct Column {
-    view: Entity<AgentView>,
-    width: f32,
-}
-
-impl Render for Column {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().h_full().w(px(self.width)).child(self.view.clone())
-    }
-}
-
 /// The task is one line under the header, in plain text, that opens to the whole task, and no
 /// message of the conversation's.
 #[gpui::test]

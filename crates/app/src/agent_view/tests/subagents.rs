@@ -156,6 +156,18 @@ fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("subthread-batch-line-12").is_some());
     hover("subthread-batch-row-10", cx);
     assert!(cx.debug_bounds("subthread-batch-ran-12").is_some());
+
+    // In a narrow column what it asks is under its title, and its row is as tall as ever.
+    ask(cx);
+    cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width: 460. }));
+    cx.run_until_parked();
+    let mut bounds = |selector: &'static str| cx.debug_bounds(selector).expect(selector);
+    let title = bounds("subthread-batch-title-12");
+    let line = bounds("subthread-batch-line-12");
+    assert!(title.bottom() <= line.top());
+    assert!(line.size.width >= px(150.));
+    assert!(line.right() <= bounds("subthread-batch-answers-12").left());
+    assert_eq!(bounds("subthread-batch-row-12").size.height, px(36.));
 }
 
 /// A request of a subagent with no line in a card here still shows at the thread's end.

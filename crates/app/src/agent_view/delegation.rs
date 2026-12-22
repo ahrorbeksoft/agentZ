@@ -21,6 +21,7 @@ use super::{AgentView, summary_part};
 
 /// The strip in the state's color down a result's side.
 const RESULT_STRIP_WIDTH: Pixels = px(3.);
+const RESULT_RADIUS: Pixels = px(8.);
 
 impl AgentView {
     /// Where this thread heard its subthreads ended, in place of the notice its agent got: a
@@ -211,19 +212,32 @@ impl AgentView {
             })),
         );
         Some(
-            h_flex()
+            div()
                 .debug_selector(selector_of("card"))
-                .items_stretch()
-                .rounded_lg()
-                .border_1()
-                .border_color(border)
-                .bg(background)
-                .overflow_hidden()
-                .child(div().w(RESULT_STRIP_WIDTH).flex_none().bg(strip))
+                .relative()
+                .pl(RESULT_STRIP_WIDTH)
+                // The strip follows the card's corners: it goes on under the card, whose own
+                // corners are inside it.
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(RESULT_RADIUS * 2.)
+                        .rounded_l(RESULT_RADIUS)
+                        .bg(strip),
+                )
                 .child(
                     v_flex()
-                        .flex_1()
+                        .relative()
                         .min_w_0()
+                        .border_1()
+                        .border_l_0()
+                        .border_color(border)
+                        .rounded_r(RESULT_RADIUS)
+                        .rounded_l(RESULT_RADIUS - RESULT_STRIP_WIDTH)
+                        .bg(background)
                         .child(
                             v_flex()
                                 .id(gpui::ElementId::Name(selector.clone().into()))
@@ -234,6 +248,7 @@ impl AgentView {
                                 .group(group)
                                 .px_3()
                                 .py_2()
+                                .rounded(RESULT_RADIUS - RESULT_STRIP_WIDTH)
                                 .when(is_told, |card| {
                                     card.cursor_pointer()
                                         .hover(move |style| style.bg(hover))
