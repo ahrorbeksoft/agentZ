@@ -78,6 +78,16 @@ impl SetWidths {
         let changes = self.changes.filter(|_| !self.is_full_screen);
         fit(self.window, self.sidebar, changes, self.agent_panel)
     }
+
+    /// Whether the tabbed panel fits beside the thread once the panels have given way. Full
+    /// screen, the sidebar gives nothing for it, so what it leaves there doesn't say.
+    pub(super) fn panel_fits_beside(self) -> bool {
+        let beside = SetWidths {
+            is_full_screen: false,
+            ..self
+        };
+        self.window - beside.fit().sidebar >= MIN_THREAD_WIDTH + MIN_DIFF_PANEL_WIDTH
+    }
 }
 
 impl Shell {

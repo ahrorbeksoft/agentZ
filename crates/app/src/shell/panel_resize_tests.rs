@@ -1,5 +1,5 @@
 //! Tests of panels resized where room is short (`design/panels`, topics 3 to 5): an edge moves
-//! only its own panel and keeps only what shows.
+//! only its own panel and keeps only what shows, and full screen can be left again.
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
@@ -8,7 +8,7 @@ use super::panel_tests::{drag, open, open_shell, width};
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::PanelWidths;
-use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, ThreadPanel};
+use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, DEFAULT_TABBED_PANEL_WIDTH, ThreadPanel};
 use crate::tabbed_panel::PanelTab;
 
 fn resize(width: f32, cx: &mut VisualTestContext) {
@@ -124,4 +124,26 @@ fn dragging_a_thread_panel_leaves_the_thread_in_a_tab_alone(cx: &mut TestAppCont
     cx.run_until_parked();
     drag("thread-panel-resize-edge", -60., cx);
     assert_eq!(width("thread-inspector", cx), Some(px(340.)));
+}
+
+/// Full Screen's button stays while the tabbed panel fills the thread's area, though the
+/// sidebar takes its width back there: it's the way out.
+#[gpui::test]
+fn full_screen_can_be_left_in_a_small_window(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    click("thread-header-details", cx);
+    cx.dispatch_action(ToggleDiff);
+    resize(950., cx);
+    let beside = width("tabbed-panel", cx);
+    assert_eq!(beside, Some(px(360.)));
+
+    click("panel-full-screen-1", cx);
+    assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
+    assert_eq!(
+        width("tabbed-panel", cx),
+        Some(px(950.) - DEFAULT_SIDEBAR_WIDTH)
+    );
+    click("panel-full-screen-1", cx);
+    assert_eq!(width("tabbed-panel", cx), beside);
 }

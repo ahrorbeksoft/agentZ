@@ -96,7 +96,6 @@ mod thread_drop_tests;
 mod title_bar;
 mod updates;
 
-use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use attention::thread_from_notification_tag;
 use sheets::UsageSheet;
 use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
@@ -742,8 +741,7 @@ impl Render for Shell {
         let fitted = widths.fit();
         let sidebar_width = fitted.sidebar;
         let content_width = widths.window - sidebar_width;
-        let panel_fits_beside =
-            !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_TABBED_PANEL_WIDTH;
+        let panel_fits_beside = !shows_workspaces && widths.panel_fits_beside();
         let undo_revert_available = self
             .diff_panel
             .as_ref()
