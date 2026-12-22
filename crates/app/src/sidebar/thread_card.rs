@@ -516,7 +516,7 @@ impl Sidebar {
                     .on_drag(DraggedThread::new(thread_id), {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
-                            let pointer = window.mouse_position().y;
+                            let pointer = window.mouse_position();
                             let rem = window.rem_size();
                             this.update(cx, |this, cx| {
                                 this.start_thread_drag(dragged, pointer, None, rem, cx)

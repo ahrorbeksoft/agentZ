@@ -1042,7 +1042,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the new order at once (`ProjectStore` applies it before the server answers). Latest
   activity first, the rest keep that order, so a card dragged among them only unpins or
   unarchives. An agent CLI card moves only among the rest. Archiving unpins and drops a
-  thread's keys. Agents pin and unpin with `agentz_thread_organize`.
+  thread's keys. Agents pin and unpin with `agentz_thread_organize`. The sidebar has the
+  thread only while the pointer is over it, or up to 24 px past its edge (`DRAG_SLACK`) with
+  no composer or panel there that takes it (`DraggedThread::held_over`). Farther out it says
+  and scrolls nothing, the cards, the held one too, are back where they were as the drag
+  started (`ThreadDrag::put_back`), and letting go changes nothing; back inside, the drag goes
+  on. A drag also ends, changing nothing, once its thread is archived, pinned, snoozed or
+  deleted meanwhile, a search replaces the list, or the button came up unheard
+  (`Sidebar::forget_lost_drag`, `on_thread_drag_move`). The list keeps how far it's scrolled
+  as the labels open and close above the view (`sync_dragged_list`), so a card let go in place
+  stays there.
 - **Working group** (`Sidebar::render_threads`, `AppSettings::working_group`; t3code's Working
   shelf, off by default, Settings › Threads › Group working threads): the cards of
   threads whose agents are working and need nothing from the user (`ThreadStatus::Working`:
@@ -1051,8 +1060,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Archived's (open or closed in this window alone). Pinned cards stay put. While a card is
   dragged the group keeps the threads it had as the drag started, whatever their agents do
   meanwhile (`ThreadDrag::working`), so no card comes or goes under it; the drag measures each
-  card by its own row, and one dragged from the group comes in at the end of the rest, as an
-  archived row does. The shelves rest at the list's foot on a spacer row the list's end
+  card by its own row. One dragged from the group keeps its place there, under the header,
+  until it's above where the header was, and letting go before then changes nothing
+  (`ThreadDrag::over_own_shelf`); then its place opens at the end of the rest, as an archived
+  row's does. The shelves rest at the list's foot on a spacer row the list's end
   measures (`thread_list_rows.rs`); as the sidebar resizes, the spacer shrinks only by the
   height the list lost (`spacing_after_resize`), so the group doesn't jump to the top and back.
 - **Auto-archive** (Settings › Threads › Auto-archive threads: Never, After a day, After 3 days,
@@ -2113,7 +2124,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   emits `OpenInPanel`; a new `/btw` subchat too), any thread whose sidebar card is dropped
   on it, and Terminal (topic 6 F): the thread's drawer moves into the panel as a tab
   (`AgentView::set_terminal_in_panel`), ⌘J then shows or hides its tab, and once the tab
-  closes the drawer is under the conversation again. While a card is held (`SidebarEvent::ThreadHeld`) the panel washes accent and says
+  closes the drawer is under the conversation again. While a card is held (`Sidebar::held_thread`), except the
+  shown thread's own, which can't open beside itself (`Shell::takes_held_thread`), the panel washes accent and says
   "Open beside", or, closed, a 240 px outline at the window's right edge does; it covers what's
   under it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
@@ -2815,7 +2827,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   from the sidebar (a card or a shelf's row) and let go on a composer is mentioned at its
   cursor, as picking it from the @ menu does; the composer shows the drop target's color while
   it's held there, as Zed's agent panel does for files (`sidebar::DraggedThread`, which the
-  composer takes so the sidebar doesn't also move it). Pasting an image, or pasting or
+  composer takes so the sidebar doesn't also move it). Its own thread is offered nothing there,
+  and does nothing. Pasting an image, or pasting or
   dropping an image file (one copied in Finder too), makes an Image chip, for agents that take
   images (ACP's prompt capabilities): the image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads

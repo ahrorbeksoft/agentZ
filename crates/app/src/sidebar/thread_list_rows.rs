@@ -66,6 +66,8 @@ enum ThreadListRow {
         tone: Option<HeaderTone>,
     },
     ArchivedRowPlaceholder,
+    /// The place in the Working shelf of a card dragged from it, as tall as the card.
+    WorkingCardPlaceholder(Pixels),
     ShowMoreArchived {
         hidden: usize,
     },
@@ -95,6 +97,7 @@ pub(super) enum ThreadListRowKey {
     WorkspacesHeader,
     ArchivedHeader,
     ArchivedRowPlaceholder,
+    WorkingCardPlaceholder,
     ShowMoreArchived,
     ShelfSpacing,
     ShelfGap,
@@ -128,6 +131,7 @@ impl ThreadListRow {
             Self::WorkspacesHeader { .. } => ThreadListRowKey::WorkspacesHeader,
             Self::ArchivedHeader { .. } => ThreadListRowKey::ArchivedHeader,
             Self::ArchivedRowPlaceholder => ThreadListRowKey::ArchivedRowPlaceholder,
+            Self::WorkingCardPlaceholder(_) => ThreadListRowKey::WorkingCardPlaceholder,
             Self::ShowMoreArchived { .. } => ThreadListRowKey::ShowMoreArchived,
             Self::ShelfSpacing => ThreadListRowKey::ShelfSpacing,
             Self::ShelfGap => ThreadListRowKey::ShelfGap,
@@ -205,10 +209,18 @@ impl Sidebar {
             let spacing = self.estimated_shelf_spacing(&rows, window, cx);
             // Before the list forgets where it drew each row.
             self.plan_card_motion(&row_keys, spacing, window, cx);
-            sync_list_count(&self.thread_list, rows.len(), window.rem_size());
+            let is_dragged = |rows: &[ThreadListRowKey]| {
+                rows.iter()
+                    .any(|row| matches!(row, ThreadListRowKey::DragLabel(_)))
+            };
+            if is_dragged(&row_keys) || is_dragged(&self.thread_list_row_keys) {
+                self.sync_dragged_list(&row_keys, spacing, window, cx);
+            } else {
+                sync_list_count(&self.thread_list, rows.len(), window.rem_size());
+                self.thread_list.remeasure();
+            }
             self.thread_list_row_keys = row_keys;
             self.shelf_spacing.set(spacing);
-            self.thread_list.remeasure();
         } else {
             sync_list_count(&self.thread_list, rows.len(), window.rem_size());
         }
@@ -248,11 +260,7 @@ impl Sidebar {
             .flex_1()
             .min_h_0()
             .relative()
-            .on_drag_move(
-                cx.listener(|this, event: &gpui::DragMoveEvent<DraggedThread>, _, cx| {
-                    this.drag_thread(event.event.position.y, cx)
-                }),
-            )
+            .on_drag_move::<DraggedThread>(cx.listener(Self::on_thread_drag_move))
             .child(
                 canvas(
                     move |bounds, _, cx| {
@@ -337,6 +345,10 @@ impl Sidebar {
                 .thread_drag
                 .as_ref()
                 .map_or(px(0.), |drag| drag.slide.length(DragItem::Thread(key))),
+            ThreadListRowKey::WorkingCardPlaceholder => self
+                .thread_drag
+                .as_ref()
+                .map_or(card_height, |drag| drag.height),
             ThreadListRowKey::WorkingHeader
             | ThreadListRowKey::SnoozedHeader
             | ThreadListRowKey::ShellsHeader
@@ -479,7 +491,7 @@ impl Sidebar {
         // While a thread that can be archived is held, Archived reads at full strength, even
         // with nothing in it, and takes the accent with the thread over it.
         let archive_tone = match self.thread_drag.as_ref().filter(|drag| !drag.is_agent_cli) {
-            Some(drag) if drag.target() == DragSection::Archived => Some(HeaderTone::Accent),
+            Some(drag) if drag.target() == Some(DragSection::Archived) => Some(HeaderTone::Accent),
             Some(_) => Some(HeaderTone::Emphasized),
             None => None,
         };
@@ -499,6 +511,15 @@ impl Sidebar {
             });
             if self.working_expanded {
                 for (key, store, thread, status) in working {
+                    // A dragged card's place stays open while it's over the shelf, and moves
+                    // among the cards with it.
+                    if let Some(drag) = self.thread_drag.as_ref().filter(|drag| drag.thread == key)
+                    {
+                        if drag.over_own_shelf {
+                            rows.push(ThreadListRow::WorkingCardPlaceholder(drag.height));
+                        }
+                        continue;
+                    }
                     rows.push(ThreadListRow::Card {
                         key,
                         store,
@@ -780,6 +801,11 @@ impl Sidebar {
             ThreadListRow::ArchivedRowPlaceholder => {
                 div().flex_none().h(ARCHIVED_ROW_HEIGHT).into_any_element()
             }
+            ThreadListRow::WorkingCardPlaceholder(height) => div()
+                .debug_selector(|| "working-card-place".into())
+                .flex_none()
+                .h(*height)
+                .into_any_element(),
             ThreadListRow::ShowMoreArchived { hidden } => {
                 self.render_show_more_archived(*hidden, cx)
             }
@@ -829,8 +855,12 @@ impl Sidebar {
         };
         let target = drag.target();
         let row = match item {
-            DragItem::PinnedLabel => render_drag_label("Pinned", target == DragSection::Pinned, cx),
-            DragItem::ActiveLabel => render_drag_label("Active", target == DragSection::Active, cx),
+            DragItem::PinnedLabel => {
+                render_drag_label("Pinned", target == Some(DragSection::Pinned), cx)
+            }
+            DragItem::ActiveLabel => {
+                render_drag_label("Active", target == Some(DragSection::Active), cx)
+            }
             DragItem::Thread(key) if key == drag.thread => div()
                 .debug_selector(|| "dragged-thread-place".into())
                 .flex_none()
