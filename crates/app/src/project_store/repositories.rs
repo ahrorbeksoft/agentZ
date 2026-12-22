@@ -1,6 +1,7 @@
 //! What was last read of each folder's repository (New Thread's branches and checkouts), of
-//! each thread's changes against its base and of a terminal thread's changes. A view opened later starts with them, asking again
-//! meanwhile, instead of drawing what it doesn't know yet and changing it a moment later.
+//! each thread's changes against its base and of a terminal thread's changes. A view opened
+//! later starts with them, asking again meanwhile, instead of drawing what it doesn't know yet
+//! and changing it a moment later.
 
 use std::path::{Path, PathBuf};
 
