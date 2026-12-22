@@ -239,6 +239,11 @@ async fn ended_terminals_let_go_of_their_event_loops() {
 #[tokio::test]
 async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    // Typed before the prompt, it's echoed first, and the prompt then leads the output's line.
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with('$')
+    })
+    .await;
     terminal.input(TerminalInput::Bytes(b"echo started; sleep 1000\n".to_vec()));
     wait_for(&mut terminal, &mut inbox, |terminal| {
         terminal.screen_text().contains("\nstarted")
