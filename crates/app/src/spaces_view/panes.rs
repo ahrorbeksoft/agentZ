@@ -153,15 +153,6 @@ impl SpacesView {
                         | AgentViewEvent::OpenInPanel(other) => {
                             cx.emit(SpacesViewEvent::OpenThread(*other))
                         }
-                        AgentViewEvent::OpenDiffFile(path) => {
-                            cx.emit(SpacesViewEvent::OpenDiffFile {
-                                thread: ThreadKey {
-                                    machine,
-                                    thread: thread_id,
-                                },
-                                path: path.clone(),
-                            })
-                        }
                         AgentViewEvent::Confirm(request) => {
                             cx.emit(SpacesViewEvent::Confirm(request.clone()))
                         }

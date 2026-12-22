@@ -12,16 +12,16 @@ use crate::tool_calls;
 use super::format::diff_stat;
 use super::rendered_markdown::prose_style;
 use super::work_groups::work_row_color;
-use super::{AgentView, AgentViewEvent, with_scrollbar};
+use super::{AgentView, with_scrollbar};
 
 /// Unchanged lines shown around an edit, like a diff editor's context.
 const DIFF_CONTEXT_LINES: usize = 3;
 
 impl AgentView {
     /// One file's change in an edit: a header with its icon, its path, the lines it added and
-    /// removed, and Open, which shows the file in the diff panel; then the diff, with the new
-    /// file's line numbers in a gutter, as Zed's editor shows a diff. Long lines scroll sideways.
-    /// An edit of one file has no header: its row says the same and has the Open.
+    /// removed; then the diff, with the new file's line numbers in a gutter, as Zed's editor
+    /// shows a diff. Long lines scroll sideways. An edit of one file has no header: its row
+    /// says the same.
     pub(super) fn render_file_diff(
         &self,
         diff: &FileDiff,
@@ -45,7 +45,6 @@ impl AgentView {
             Some(icon_path) => Icon::from_path(icon_path),
             None => Icon::new(IconName::File),
         };
-        let path = diff.path.clone();
         let header = h_flex()
             .debug_selector(move || format!("tool-diff-header-{entry}-{part}"))
             .h(px(28.))
@@ -72,30 +71,7 @@ impl AgentView {
                         folder,
                     )),
             )
-            .child(div().flex_none().child(diff_stat(added, removed)))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex_none()
-                    .debug_selector(move || format!("tool-diff-open-{entry}-{part}"))
-                    .child(
-                        Button::new(
-                            SharedString::from(format!("tool-diff-open-{entry}-{part}")),
-                            "Open",
-                        )
-                        .label_size(LabelSize::Small)
-                        .color(Color::Accent)
-                        .end_icon(
-                            Icon::new(IconName::ArrowUpRight)
-                                .size(IconSize::XSmall)
-                                .color(Color::Accent),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            cx.emit(AgentViewEvent::OpenDiffFile(path.clone()));
-                        })),
-                    ),
-            );
+            .child(div().flex_none().child(diff_stat(added, removed)));
         let widest = hunk
             .iter()
             .filter_map(|(_, number, _)| *number)

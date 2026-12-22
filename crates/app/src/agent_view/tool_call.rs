@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{FileDiff, ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, Context, Entity, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{CommonAnimationExt as _, ScrollAxes, Tooltip, prelude::*};
+use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
 use crate::terminal_entity::Terminal;
@@ -23,7 +23,7 @@ use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
 use super::tool_call_block::{self, LaterUse};
 use super::work_groups::{row_time, work_row_color};
-use super::{AgentView, AgentViewEvent, with_scrollbar};
+use super::{AgentView, AgentViewEvent, read_lines, with_scrollbar};
 
 impl AgentView {
     /// A tool call's row (`design/tool-calls-2/decisions.md`): what it did, in the same words for
@@ -102,8 +102,7 @@ impl AgentView {
                 .and_then(|code| i32::try_from(code).ok())
                 .or_else(|| commands::exit_code(tool_call))
         });
-        let is_read = matches!(tool_call.kind, acp::ToolKind::Read)
-            || commands::read_lines(tool_call).is_some();
+        let shows_lines = read_lines::opens_to_lines(tool_call, folder.as_deref());
         let has_output = tool_call
             .text
             .iter()
@@ -124,12 +123,10 @@ impl AgentView {
             }
             _ => false,
         };
-        // Reads don't open, only an image does; a call with nothing to show has no chevron
-        // (design/tool-calls-4, topics 6 and 7).
+        // A call with nothing to show has no chevron (design/tool-calls-4, topic 7).
         let has_content = shows_sent
-            || if is_read {
-                !tool_call.images.is_empty() || (failed && !tool_call.text.is_empty())
-            } else if let Some(command) = &command {
+            || shows_lines
+            || if let Some(command) = &command {
                 is_running
                     || has_output
                     || has_terminal
@@ -143,10 +140,6 @@ impl AgentView {
                     || !tool_call.links.is_empty()
             };
         let is_openable = has_content && !needs_confirmation;
-        // A read that doesn't open opens its file at the line it started at.
-        let read_target = (is_read && !is_openable)
-            .then(|| read_target(tool_call, folder.as_deref()))
-            .flatten();
         let is_open = needs_confirmation || self.toggled_tool_calls.contains(&tool_call.id);
         let motion_key = tool_call_motion_key(&tool_call.id);
         // Closing, its details stay while they shrink away.
@@ -180,6 +173,8 @@ impl AgentView {
             Vec::new()
         } else if body_pending {
             vec![self.render_body_loading(index)]
+        } else if shows_lines {
+            vec![self.render_opened_read(index, tool_call, window, cx)]
         } else if let Some(command) = &command {
             self.render_command_block(
                 index, tool_call, command, &later, &terminals, exit, window, cx,
@@ -205,6 +200,7 @@ impl AgentView {
                 if !closing {
                     this.toggled_tool_calls.insert(tool_call_id.clone());
                     this.fetch_tool_call_bodies(index, cx);
+                    this.open_read(index, cx);
                 }
                 this.note_toggle(motion_key.clone(), closing, Some(index), cx);
                 cx.notify();
@@ -261,10 +257,6 @@ impl AgentView {
                 .iter()
                 .any(|mark| matches!(mark, tool_call_block::Mark::Failed(_)));
         let marks = self.render_marks(index, &marks);
-        let diff_open = is_open
-            .then(|| single_diff_in_row(tool_call, &kind))
-            .flatten()
-            .map(|diff| diff.path.clone());
         let colors = cx.theme().colors();
         let row = h_flex()
             .id(("tool-call-row", index))
@@ -279,17 +271,6 @@ impl AgentView {
                 this.cursor_pointer()
                     .hover(|style| style.bg(colors.ghost_element_hover))
                     .on_click(toggle)
-            })
-            .when_some(read_target, |this, (path, line)| {
-                this.cursor_pointer()
-                    .hover(|style| style.bg(colors.ghost_element_hover))
-                    .tooltip(Tooltip::text("Open File"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(AgentViewEvent::OpenFile {
-                            path: path.clone(),
-                            line,
-                        });
-                    }))
             })
             .child(
                 h_flex()
@@ -373,28 +354,6 @@ impl AgentView {
                                     cx.emit(AgentViewEvent::OpenSettingsPlace(place.clone()));
                                 },
                             )),
-                        ),
-                )
-            })
-            .when_some(diff_open, |this, path| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("tool-diff-open-{index}-0"))
-                        .child(
-                            Button::new(("tool-diff-open", index), "Open")
-                                .label_size(LabelSize::Small)
-                                .color(Color::Accent)
-                                .end_icon(
-                                    Icon::new(IconName::ArrowUpRight)
-                                        .size(IconSize::XSmall)
-                                        .color(Color::Accent),
-                                )
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    // The row behind it opens and closes on a click.
-                                    cx.stop_propagation();
-                                    cx.emit(AgentViewEvent::OpenDiffFile(path.clone()));
-                                })),
                         ),
                 )
             })
@@ -755,30 +714,13 @@ pub(super) fn tool_output_style(
 }
 
 /// The one file an edit changed, when its card shows that diff without a header of its own:
-/// the row already says the path and the lines, and has the Open (`design/tool-calls-2`,
+/// the row already says the path and the lines (`design/tool-calls-2`,
 /// topic 2D, for several files each gets a header).
 fn single_diff_in_row<'a>(tool_call: &'a ToolCall, kind: &ToolCallKind) -> Option<&'a FileDiff> {
     match (tool_call.diffs.as_slice(), kind) {
         ([diff], kind) if !matches!(kind, ToolCallKind::Own { .. }) => Some(diff),
         _ => None,
     }
-}
-
-/// The file a read is of and the line it started at, for its row to open: its one place,
-/// the path in its input, or Devin's sed read's, from the thread's folder.
-fn read_target(
-    tool_call: &ToolCall,
-    folder: Option<&Path>,
-) -> Option<(std::path::PathBuf, Option<u32>)> {
-    let path = tool_calls::file_path(tool_call)
-        .or_else(|| commands::read_lines(tool_call).map(|(path, _)| path.into()))?;
-    let path = match (path.is_relative(), tool_call.folder.as_deref(), folder) {
-        (true, Some(cwd), _) => Path::new(cwd).join(path),
-        (true, None, Some(folder)) => folder.join(path),
-        _ => path,
-    };
-    let line = tool_call.location_lines.first().copied().flatten();
-    Some((path, line))
 }
 
 /// A plan the agent asks to approve, as Claude Agent's ExitPlanMode is: a change of mode

@@ -229,7 +229,12 @@ fn agentzs_tools_say_what_came_back_in_words(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tool-call-sent-1").is_none());
 }
 
-fn completed_call(id: &str, title: &str, kind: acp::ToolKind, output: Option<&str>) -> ToolCall {
+pub(super) fn completed_call(
+    id: &str,
+    title: &str,
+    kind: acp::ToolKind,
+    output: Option<&str>,
+) -> ToolCall {
     ToolCall {
         text: output.into_iter().map(str::to_string).collect(),
         ..ToolCall::new(
@@ -242,8 +247,7 @@ fn completed_call(id: &str, title: &str, kind: acp::ToolKind, output: Option<&st
 }
 
 /// An edit opens to its diffs (`design/tool-calls-2`): an edit of several files has a
-/// header per file, whose Open shows the file in the diff panel; one file's row has the
-/// Open instead, with no header over its diff.
+/// header per file; one file's row says it already, with no header over its diff.
 #[gpui::test]
 fn an_edit_opens_to_its_diffs(cx: &mut TestAppContext) {
     use acp::ToolKind::Edit;
@@ -280,42 +284,14 @@ fn an_edit_opens_to_its_diffs(cx: &mut TestAppContext) {
     thread.update(cx, |thread, cx| thread.set_entries_for_test(entries, cx));
     cx.run_until_parked();
     open_work(&view, cx);
-    let opened_files: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
-    cx.update(|_, cx| {
-        let opened_files = opened_files.clone();
-        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
-            if let AgentViewEvent::OpenDiffFile(path) = event {
-                opened_files.borrow_mut().push(path.clone());
-            }
-        })
-        .detach();
-    });
-
     click("tool-call-row-1", cx);
     assert!(cx.debug_bounds("tool-diff-header-1-0").is_some());
-    click("tool-diff-open-1-1", cx);
-    assert_eq!(
-        *opened_files.borrow(),
-        vec![PathBuf::from("/tmp/demo/round.ts")]
-    );
-    assert!(
-        cx.debug_bounds("tool-call-card-1").is_some(),
-        "Open leaves the card open"
-    );
     click("tool-call-row-1", cx);
 
-    // An edit of one file has one header: its row, which has the Open.
-    opened_files.borrow_mut().clear();
+    // An edit of one file has one header: its row.
     click("tool-call-row-3", cx);
     assert!(cx.debug_bounds("tool-diff-3-0").is_some());
     assert!(cx.debug_bounds("tool-diff-header-3-0").is_none());
-    click("tool-diff-open-3-0", cx);
-    assert_eq!(
-        *opened_files.borrow(),
-        vec![PathBuf::from("/tmp/demo/only.ts")]
-    );
-    click("tool-call-row-3", cx);
-    assert!(cx.debug_bounds("tool-diff-open-3-0").is_none());
 }
 
 /// A diff's long lines scroll sideways inside the card (`design/mobile-view`, topic 7):

@@ -17,7 +17,7 @@ use crate::tool_calls::commands::{self, Command, Joined};
 use super::format::one_line;
 use super::tool_call::tool_output_style;
 use super::tool_call_details::{GUTTER_PADDING, gutter_width};
-use super::{AgentView, AgentViewEvent, SENT_PART};
+use super::{AgentView, SENT_PART};
 
 /// What a command left running gave later: the output read from it, what was typed into it,
 /// and whether the agent stopped it. Their calls make no rows of their own.
@@ -303,8 +303,7 @@ impl AgentView {
     }
 
     /// The files and pages a tool gave back, a line each after a thin rule, as Zed draws
-    /// them: a file by its path (opening in the viewer), anything else by its address (opening
-    /// in the browser).
+    /// them: a file by its path, anything else by its address, which opens in the browser.
     pub(super) fn render_links(
         &self,
         index: usize,
@@ -334,8 +333,6 @@ impl AgentView {
                 .h(px(22.))
                 .px_1()
                 .rounded_xs()
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.element_hover))
                 .child(
                     Icon::new(if file.is_some() {
                         IconName::File
@@ -354,13 +351,14 @@ impl AgentView {
                         .text_color(colors.text_muted)
                         .child(one_line(&label)),
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    match file_of(&uri) {
-                        Some(path) => cx.emit(AgentViewEvent::OpenFile { path, line: None }),
-                        None => cx.open_url(&uri),
-                    }
-                }))
+                .when(file.is_none(), |this| {
+                    this.cursor_pointer()
+                        .hover(|style| style.bg(colors.element_hover))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(&uri);
+                        })
+                })
         });
         Some(
             v_flex()
@@ -458,6 +456,7 @@ impl AgentView {
         }
         self.shown_sent.insert(tool_call_id.clone());
         self.fetch_tool_call_bodies(index, cx);
+        self.open_read(index, cx);
         if self.toggled_tool_calls.insert(tool_call_id.clone()) {
             self.note_toggle(
                 super::tool_call::tool_call_motion_key(&tool_call_id),

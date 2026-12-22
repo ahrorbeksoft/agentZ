@@ -394,16 +394,21 @@ fn is_markdown(path: &Path) -> bool {
 
 /// The file's lines, or that it isn't text: a NUL early on, or bytes that aren't UTF-8.
 fn decode(data: &str) -> anyhow::Result<Content> {
+    Ok(match file_text(data)? {
+        Some(text) => Content::Text(split_lines(&text)),
+        None => Content::Binary,
+    })
+}
+
+/// A file's text as the server sent it, or `None` when it isn't text.
+pub(crate) fn file_text(data: &str) -> anyhow::Result<Option<String>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .context("decoding the file")?;
     if bytes[..bytes.len().min(8000)].contains(&0) {
-        return Ok(Content::Binary);
+        return Ok(None);
     }
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(Content::Binary);
-    };
-    Ok(Content::Text(split_lines(&text)))
+    Ok(String::from_utf8(bytes).ok())
 }
 
 fn split_lines(text: &str) -> Vec<SharedString> {

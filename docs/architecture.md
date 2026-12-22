@@ -2150,7 +2150,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   ⌃G goes to a line, and the toolbar has Read-only, Find and Open in the preferred editor at
   the line in view. A Markdown file opens as its preview (the chat's markdown), which ⇧⌘V or
   the eye button turns to its lines; a file that isn't text offers Open in Default App. A
-  file link in the conversation (`AgentView::open_link` emits `OpenFile` with its line) and a
+  file link in a message (`AgentView::open_link` emits `OpenFile` with its line) and a
   Changes file header's View File open the file as a tab too; a workspace pane, which has no
   panel, opens links as before, and a phone opens them with the system.
 
@@ -3003,11 +3003,15 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
 - **Opening a tool call** (`agent_view/tool_call.rs`'s `render_tool_call`, `render_tool_output`,
   `agent_view/tool_call_details.rs`; picked in
   `design/tool-calls-2/`): a row opens to its content as ACP gives it: text in the code font,
-  the agent's terminals and images. An edit of one file opens to its
-  diff, and its row, which already has the path and +2 −2, has Open once opened
-  (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path,
-  +2 −2 and Open) over each diff. Open shows the file in the diff panel
-  (`AgentViewEvent::OpenDiffFile`, `DiffPanel::reveal_file`). Diffs have the new file's line
+  the agent's terminals and images. Everything opens in place: no tool call opens a file in the
+  tabbed panel, only a file named in a message does (the user's word of December 22, 2026). A
+  read opens to its file's lines with their numbers (`agent_view/read_lines.rs`), taken out of
+  whatever each agent sent (`tool_calls/reads.rs`: Claude Agent's `cat -n`, Antigravity's
+  "Showing lines…", bare text); when it sent only how much it read, as Devin does, the lines
+  asked for are read from the file as the row opens, which its foot says. An edit of one file
+  opens to its diff, its row having the path and +2 −2 already
+  (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path
+  and +2 −2) over each diff. Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
   its locations). A command opens to `$ command` (a script numbered in a gutter), its output
   without the agent's fences and "Exit code" lines, what later calls read from it or typed

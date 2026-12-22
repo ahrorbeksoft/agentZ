@@ -17,6 +17,7 @@ use util::paths::PathExt as _;
 pub mod commands;
 mod json_words;
 mod own_results;
+pub mod reads;
 mod row_parts;
 mod sentence;
 mod titles;

@@ -296,9 +296,6 @@ impl Shell {
                 window,
                 |this, _, event, window, cx| match event {
                     SpacesViewEvent::OpenThread(thread) => this.open_thread(*thread, window, cx),
-                    SpacesViewEvent::OpenDiffFile { thread, path } => {
-                        this.open_diff_file(*thread, path.clone(), window, cx)
-                    }
                     SpacesViewEvent::NewThreadInPane { pane, folder } => {
                         this.start_pane_draft(*pane, folder.clone(), window, cx)
                     }

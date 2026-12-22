@@ -67,6 +67,7 @@ pub(crate) use phone_sheet::PhoneSheet;
 mod open_subthread;
 mod prompt_history;
 mod prompt_suggestion;
+mod read_lines;
 mod rendered_markdown;
 mod reply_footer;
 mod secret_requests;
@@ -394,9 +395,6 @@ pub enum AgentViewEvent {
     OpenThreadOn(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
-    /// A tool call's file header's Open: show this thread's changes to the file in the diff
-    /// panel.
-    OpenDiffFile(PathBuf),
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
@@ -414,8 +412,8 @@ pub enum AgentViewEvent {
     },
     /// A subthread or subchat opened as a tab: show it in the tabbed panel beside the thread.
     OpenInPanel(ThreadKey),
-    /// A file picked in the explorer, or a link to one: show it as a tab of the tabbed panel,
-    /// at `line` (from 1).
+    /// A file picked in the explorer, or a link to one in a message: show it as a tab of the
+    /// tabbed panel, at `line` (from 1). Tool calls never do: they open to it in place.
     OpenFile {
         path: PathBuf,
         line: Option<u32>,
@@ -529,6 +527,9 @@ pub struct AgentView {
     /// Tool calls the user opened or closed, relative to their default (those with images
     /// open, others closed).
     toggled_tool_calls: HashSet<acp::ToolCallId>,
+    /// The lines of the reads opened, and those still waiting for their bodies.
+    opened_reads: HashMap<acp::ToolCallId, read_lines::OpenedRead>,
+    waiting_reads: HashSet<acp::ToolCallId>,
     /// Images drawn while they were still loading, by their entry and place in it: their rows
     /// are measured again once they're there, since their size wasn't known. Markdown draws
     /// its images after the view has rendered, so it's shared with it.
@@ -812,6 +813,7 @@ impl AgentView {
                 }
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
+                this.load_waiting_reads(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
                 this.sync_setup_cards(cx);
                 this.sync_secret_cards(cx);
@@ -951,6 +953,8 @@ impl AgentView {
             laid_out_first_loaded: 0,
             turn_to_reveal: None,
             toggled_tool_calls: HashSet::default(),
+            opened_reads: HashMap::default(),
+            waiting_reads: HashSet::default(),
             loading_images: Rc::default(),
             shown_sent: HashSet::default(),
             rows: Vec::new(),

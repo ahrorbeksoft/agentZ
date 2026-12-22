@@ -429,9 +429,6 @@ impl Shell {
                 AgentViewEvent::TerminalTabClosed => {
                     this.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
                 }
-                AgentViewEvent::OpenDiffFile(path) => {
-                    this.open_diff_file(key, path.clone(), window, cx)
-                }
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)
                 }

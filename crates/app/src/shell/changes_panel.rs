@@ -1,8 +1,6 @@
 //! The Changes tab of the tabbed panel: the one `DiffPanel` kept for the active thread while its
 //! tab is open, and what opens it at a file or at the changes against the base branch.
 
-use std::path::PathBuf;
-
 use agentz_protocol::diff::DiffScope;
 use gpui::{AppContext as _, Context, Window};
 
@@ -48,20 +46,6 @@ impl Shell {
             ]
         });
         self.diff_panel = panel;
-    }
-
-    /// Shows the thread with its Changes tab open at the file's changes.
-    pub(super) fn open_diff_file(
-        &mut self,
-        thread: ThreadKey,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_changes_of(thread, window, cx);
-        if let Some(panel) = &self.diff_panel {
-            panel.update(cx, |panel, cx| panel.reveal_file(path, cx));
-        }
     }
 
     /// Shows the thread with its Changes tab open at its changes against the base branch, from

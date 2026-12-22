@@ -25,7 +25,6 @@ mod review;
 mod rows;
 mod undo;
 
-use actions::PendingReveal;
 use rows::{Row, build_rows, content_hash, render_row};
 use undo::UndoNotice;
 
@@ -99,8 +98,6 @@ pub struct DiffPanel {
     working: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
-    /// A file asked for by a tool call's Open, until a scope with its changes has loaded.
-    pending_reveal: Option<PendingReveal>,
     _load: Task<()>,
     /// Asks again every few seconds while a scope shows the folder as it is.
     _live_refresh: Option<Task<()>>,
@@ -152,7 +149,6 @@ impl DiffPanel {
             working,
             rows: Rc::new(Vec::new()),
             list_state: ListState::new(0, ListAlignment::Top, px(400.)),
-            pending_reveal: None,
             _load: Task::ready(()),
             _live_refresh: None,
             _subscriptions: subscriptions,
@@ -193,7 +189,6 @@ impl DiffPanel {
                     Ok(Response::ThreadDiff(diff)) => {
                         this.error = None;
                         this.set_diff(diff);
-                        this.reveal_pending(cx);
                     }
                     Ok(response) => {
                         log::error!("expected a diff, got {response:?}");
