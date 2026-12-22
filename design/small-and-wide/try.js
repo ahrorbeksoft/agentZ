@@ -9,7 +9,7 @@ const FITS = {
 };
 const HINTS = { full: 'Click a file, Changes or a subthread. Esc goes back. Threads drop on the message box only.', side: 'Drag a thread to the right edge or the message box.', workspace: 'Drag threads or a pane’s title, also onto the tabs. ⌘-click opens beside. Drag the borders.' };
 const start = new URLSearchParams(location.search);
-const fresh = () => ({ mode: 'full', w: 1440, small: 'A', wide: 'B', panel: 'status', back: 'A', head: 'A', name: 'B', click: 'here', tabs: 'off', zoom: null, menu: false, thread: 0, open: [], wtabs: [{ tree: wsRow(wsLeaf('t0'), wsLeaf('file'), .54), focus: null }, { tree: wsLeaf('t1'), focus: null }, { tree: wsRow(wsLeaf('t3'), wsLeaf('term')), focus: null }], at: 0, face: 'threads', card: false, project: true, notes: {} });
+const fresh = () => ({ mode: 'full', w: 1440, small: 'A', wide: 'B', panel: 'status', back: 'A', head: 'A', name: 'B', click: 'tab', tabs: 'off', zoom: null, menu: false, thread: 0, open: [], wtabs: [{ tree: wsRow(wsLeaf('t0'), wsLeaf('file'), .54), focus: null }, { tree: wsLeaf('t1'), focus: null }, { tree: wsRow(wsLeaf('t3'), wsLeaf('term')), focus: null }], at: 0, face: 'threads', card: false, project: true, notes: {} });
 const state = fresh();
 // The tab at the top you're in: its panes, and the one with the focus.
 for (const part of ['tree', 'focus']) Object.defineProperty(state, part, { get: () => state.wtabs[state.at][part], set: (value) => { state.wtabs[state.at][part] = value; } });
