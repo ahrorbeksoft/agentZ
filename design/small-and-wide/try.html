@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Small and Wide · Try it</title>
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../panels/mock-panels.css">
+<link rel="stylesheet" href="../side-and-full/kit.css">
+<link rel="stylesheet" href="stage.css">
+<style>
+  body { margin: 0; background: #17191d; color: #dce0e5; font: 13px/1.4 -apple-system, sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid #2c3037; }
+  header .set { display: flex; gap: 2px; background: #23262c; border-radius: 8px; padding: 2px; }
+  button { font: inherit; color: #a9afbc; background: none; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { color: #fff; } button.on { background: #3b4048; color: #fff; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #74ade8; outline-offset: 1px; }
+  .say { color: #878a98; } output { font-variant-numeric: tabular-nums; min-width: 62px; }
+  input[type=range] { width: 260px; accent-color: #74ade8; }
+  #room { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  #stage { position: absolute; left: 50%; top: 50%; }
+  #stage .sw-pane { transition: left .3s cubic-bezier(.32,.72,0,1), width .3s cubic-bezier(.32,.72,0,1), top .3s cubic-bezier(.32,.72,0,1), opacity .18s; }
+  #stage.drag .sw-pane { transition: none; }
+  #stage [data-pane]:not([data-pane=sidebar]):not([data-pane=details]) { cursor: default; }
+  .m .sw-tab, .m .sw-end .ibtn { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="set" id="ideas"></div>
+  <label>Width <input type="range" id="width" min="1100" max="3440" step="10" value="1440"></label><output id="out"></output>
+  <div class="set" id="sizes"><button data-w="1440">MacBook 13″</button><button data-w="1920">1920</button><button data-w="2560">2560</button><button data-w="3440">Ultrawide</button></div>
+  <span class="say">Open:</span><div class="set" id="things"></div>
+  <span class="say">1–5 idea · ← → width · Esc closes the last</span>
+</header>
+<div id="room"><div id="stage" class="m sw-win"></div></div>
+<script src="../board/mock.js"></script>
+<script>const TOPICS = [];</script>
+<script src="../panels/mock-panels.js"></script>
+<script src="../side-and-full/kit.js"></script>
+<script src="stage.js"></script>
+<script src="topics-1-parts.js"></script>
+<script src="topics-2-layout.js"></script>
+<script>
+const THINGS = [[swSub, 'Subthread'], [swPay, 'File'], [swTerm, 'Terminal'], [swChanges, 'Changes']];
+const start = new URLSearchParams(location.search);
+const state = { idea: start.get('idea') || 'A', w: Number(start.get('w')) || 1440, open: (start.get('open') ?? 'sub,file').split(',').filter(Boolean) };
+const stage = document.querySelector('#stage'), room = document.querySelector('#room');
+stage.innerHTML = `${swTitlebar()}<div class="sw-body"></div>`;
+const body = stage.querySelector('.sw-body');
+const itemOf = (id) => THINGS.map(([item]) => item).find((item) => item.id === id);
+function draw() {
+  const h = Math.max(820, Math.round(Math.min(1400, state.w * .6)));
+  stage.style.width = `${state.w}px`; stage.style.height = `${h}px`;
+  stage.style.transform = `translate(-50%, -50%) scale(${Math.min(1, (room.clientWidth - 32) / state.w, (room.clientHeight - 24) / h)})`;
+  const panes = swLayout(state.idea, state.w, h, state.open.map(itemOf));
+  const seen = new Set();
+  for (const pane of panes) {
+    seen.add(pane.id);
+    let el = body.querySelector(`[data-pane="${pane.id}"]`);
+    const fresh = !el || el.dataset.gone;
+    if (!el) { el = document.createElement('div'); el.dataset.pane = pane.id; body.append(el); }
+    delete el.dataset.gone;
+    const html = swPaneHtml(pane, swDefaults);
+    if (el.html !== html) { el.innerHTML = html; el.html = html; }
+    el.className = swPaneClass(pane);
+    if (fresh) { el.style.cssText = `${swPaneStyle({ ...pane, x: state.w })}opacity:0`; el.getBoundingClientRect(); }
+    el.style.cssText = swPaneStyle(pane);
+  }
+  for (const el of body.querySelectorAll('[data-pane]')) if (!seen.has(el.dataset.pane) && !el.dataset.gone) {
+    el.dataset.gone = '1'; el.style.left = `${state.w}px`; el.style.opacity = '0';
+    setTimeout(() => el.dataset.gone && el.remove(), 300);
+  }
+  document.querySelector('#out').textContent = `${state.w} px`;
+  document.querySelector('#width').value = state.w;
+  document.querySelectorAll('#ideas button').forEach((b) => b.classList.toggle('on', b.dataset.idea === state.idea));
+  document.querySelectorAll('#sizes button').forEach((b) => b.classList.toggle('on', Number(b.dataset.w) === state.w));
+  document.querySelectorAll('#things button').forEach((b) => b.classList.toggle('on', state.open.includes(b.dataset.id)));
+}
+const toggle = (id) => { state.open = state.open.includes(id) ? state.open.filter((x) => x !== id) : [...state.open, id]; draw(); };
+document.querySelector('#ideas').innerHTML = Object.entries(SW_IDEAS).map(([key, idea]) => `<button data-idea="${key}">${key} ${idea.name}</button>`).join('');
+document.querySelector('#things').innerHTML = THINGS.map(([item, name]) => `<button data-id="${item.id}">${name}</button>`).join('');
+document.querySelector('#ideas').onclick = (e) => { const b = e.target.closest('button'); if (b) { state.idea = b.dataset.idea; draw(); } };
+document.querySelector('#sizes').onclick = (e) => { const b = e.target.closest('button'); if (b) { state.w = Number(b.dataset.w); draw(); } };
+document.querySelector('#things').onclick = (e) => { const b = e.target.closest('button'); if (b) toggle(b.dataset.id); };
+const width = document.querySelector('#width');
+width.oninput = () => { stage.classList.add('drag'); state.w = Number(width.value); draw(); };
+width.onchange = () => stage.classList.remove('drag');
+// In the window: a tab comes to the front, × closes it, a file's name in the chat opens it.
+stage.onclick = (e) => {
+  const pane = e.target.closest('[data-pane]');
+  if (!pane) return;
+  if (e.target.closest('.sw-scrim')) { state.open = []; return draw(); }
+  if (e.target.closest('.sw-file') && !state.open.includes('file')) return toggle('file');
+  const tab = e.target.closest('.sw-tab'), end = e.target.closest('.sw-end .ibtn');
+  const items = swLayout(state.idea, state.w, 900, state.open.map(itemOf)).find((p) => p.id === pane.dataset.pane)?.items || [];
+  if (tab) {
+    const item = items[[...tab.parentElement.querySelectorAll('.sw-tab')].indexOf(tab)];
+    if (!item || item.id === 'chat') { state.open = []; return draw(); }
+    if (e.target.closest('.x')) return toggle(item.id);
+    state.open = [...state.open.filter((id) => id !== item.id), item.id]; draw();
+  } else if (end && end === end.parentElement.lastElementChild) {
+    state.open = state.open.filter((id) => !items.some((item) => item.id === id)); draw();
+  }
+};
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^[1-5]$/.test(e.key)) state.idea = 'ABCDE'[e.key - 1];
+  else if (e.key === 'ArrowLeft' && e.target !== width) state.w = Math.max(1100, state.w - 100);
+  else if (e.key === 'ArrowRight' && e.target !== width) state.w = Math.min(3440, state.w + 100);
+  else if (e.key === 'Escape') state.open = state.open.slice(0, -1);
+  else return;
+  draw();
+});
+addEventListener('resize', draw);
+draw();
+</script>
+</body>
+</html>

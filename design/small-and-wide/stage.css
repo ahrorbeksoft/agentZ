@@ -1,0 +1,87 @@
+/* Small and Wide round: the window drawn by stage.js. Everything is scoped to .m. */
+.m .sw-body { flex: 1; min-height: 0; position: relative; overflow: hidden; background: var(--ed); }
+.m .sw-pane { position: absolute; top: 0; bottom: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--ed); }
+.m .sw-pane.line { border-left: 1px solid var(--b); }
+.m .sw-pane.card { border: 1px solid var(--b); border-radius: 10px; }
+.m .sw-pane.float { border: 1px solid #535968; border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.35); background: var(--ed); }
+.m .sw-scrim { position: absolute; inset: 0; background: rgba(20,22,27,.5); z-index: 3; }
+.m .sw-head { height: 36px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--b); background: var(--title); font-size: 13px; white-space: nowrap; }
+.m .sw-line { height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; font-size: 12px; white-space: nowrap; border-bottom: 1px solid var(--bv); }
+.m .sw-fill { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.m .sw-conv { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.m .sw-conv > div { width: min(736px, 100%); margin: 0 auto; padding: 14px 20px 14px; display: flex; flex-direction: column; gap: 14px; }
+.m .sw-foot { width: min(736px, 100%); margin: 0 auto; padding: 0 14px 14px; flex: none; }
+.m .sw-foot .pn-composer { margin: 0; min-height: 84px; }
+.m .sw-file { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 4px; border-radius: 5px; background: rgba(169,175,188,.13); font: 12px/20px "IBM Plex Mono", monospace; color: var(--t); vertical-align: -4px; white-space: nowrap; }
+.m .sw-file svg { width: 13px; height: 13px; }
+.m .sw-file i { font-style: normal; color: var(--ph); }
+.m .sw-file.hov { background: rgba(116,173,232,.2); color: #cfe3f8; }
+.m .sw-steps { display: flex; flex-direction: column; font-size: 13px; color: var(--mu); }
+.m .sw-steps > div { height: 24px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+.m .sw-conv .pn-md p { margin: 0 0 8px; } .m .sw-conv .pn-md > :last-child { margin-bottom: 0; }
+
+/* Tabs */
+.m .sw-bar { flex: none; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.m .sw-tab { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--mu); flex: 0 1 auto; }
+.m .sw-tab .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m .sw-tab .x { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; flex: none; color: var(--ph); }
+.m .sw-tab.on { color: var(--t); }
+.m .sw-pills { height: 40px; gap: 4px; padding: 0 8px; background: var(--ed); }
+.m .sw-pills .sw-tab { height: 28px; padding: 0 10px; border-radius: 7px; max-width: 220px; min-width: 40px; }
+.m .sw-pills .sw-tab.on { background: var(--sel); flex-shrink: .4; padding-right: 6px; }
+.m .sw-lined { height: 36px; background: var(--panel); border-bottom: 1px solid var(--b); align-items: stretch; }
+.m .sw-lined .sw-tab { padding: 0 12px; border-right: 1px solid var(--b); max-width: 220px; min-width: 44px; position: relative; }
+.m .sw-lined .sw-tab.on { background: var(--ed); box-shadow: 0 1px 0 var(--ed); padding-right: 8px; flex-shrink: .4; }
+.m .sw-icons .sw-tab:not(.on) { width: 30px; min-width: 30px; padding: 0; justify-content: center; flex: none; }
+.m .sw-end { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; padding-left: 6px; }
+.m .sw-av { position: relative; width: 16px; height: 16px; display: inline-grid; place-items: center; flex: none; }
+.m .sw-av > b { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--sw-under, var(--ed)); }
+.m .on > .sw-av > b { border-color: var(--sel); }
+.m .sw-lined .sw-tab > .sw-av > b { border-color: var(--panel); } .m .sw-lined .sw-tab.on > .sw-av > b { border-color: var(--ed); }
+.m .sw-live { animation: sw-pulse 1.6s ease-in-out infinite; }
+@keyframes sw-pulse { 50% { opacity: .35; } }
+
+/* Code */
+.m .sw-code { flex: 1; min-height: 0; overflow: hidden; font: 12.5px/21px "IBM Plex Mono", monospace; color: #c8ccd4; padding: 10px 0; }
+.m .sw-ln { display: flex; min-height: 21px; position: relative; }
+.m .sw-ln > b { width: 46px; flex: none; text-align: right; padding-right: 16px; color: #6d7280; font-weight: 400; }
+.m .sw-ln > span { white-space: pre-wrap; min-width: 0; padding-right: 20px; text-indent: -2ch; padding-left: 2ch; }
+.m .sw-ln.new::before, .m .sw-ln.chg::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--ok); }
+.m .sw-ln.chg::before { background: var(--warn); }
+.m .sw-ln.sel { background: rgba(116,173,232,.13); }
+.m .sw-ln.add { background: rgba(161,193,129,.11); } .m .sw-ln.del { background: rgba(208,114,119,.12); }
+.m .sw-fold { height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 28px; font-size: 12px; color: var(--ph); background: rgba(169,175,188,.06); margin: 6px 0; }
+.m .sw-term { flex: 1; min-height: 0; overflow: hidden; font: 12.5px/20px "IBM Plex Mono", monospace; color: #c8ccd4; white-space: pre-wrap; padding: 10px 16px; }
+.m .sw-block { padding: 8px 16px 10px; border-top: 1px solid var(--bv); font: 12.5px/20px "IBM Plex Mono", monospace; white-space: pre-wrap; color: #c8ccd4; position: relative; }
+.m .sw-block:first-child { border-top: 0; }
+.m .sw-block .cmd { color: var(--t); font-weight: 500; }
+.m .sw-block .meta { position: absolute; right: 14px; top: 8px; font: 11px/20px "IBM Plex Sans", sans-serif; color: var(--ph); }
+.m .sw-cursor { display: inline-block; width: 7px; height: 15px; background: var(--t); vertical-align: -3px; }
+
+/* Lists of what's open */
+.m .sw-rail { width: 100%; height: 100%; background: var(--panel); display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 6px; }
+.m .sw-rail .it { width: 40px; height: 40px; border-radius: 9px; display: grid; place-items: center; position: relative; }
+.m .sw-rail .it.on { background: var(--sel); }
+.m .sw-rail .mono { width: 24px; height: 24px; border-radius: 6px; font-size: 10px; }
+.m .sw-rail .it > b { position: absolute; right: 4px; top: 4px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--panel); }
+.m .sw-chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--b); background: var(--panel); font-size: 12px; color: var(--t); white-space: nowrap; min-width: 0; }
+.m .sw-mini { border: 1px solid #535968; border-radius: 10px; background: var(--panel); overflow: hidden; box-shadow: 0 10px 28px rgba(0,0,0,.4); }
+.m .sw-mini .h { height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 10px; font-size: 12px; font-weight: 500; }
+.m .sw-mini .b { padding: 0 10px 9px; font: 11px/16px "IBM Plex Mono", monospace; color: var(--mu); white-space: pre; overflow: hidden; }
+.m .sw-drow { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 13px; color: rgba(220,224,229,.86); min-width: 0; }
+.m .sw-hd { font-size: 11px; color: var(--ph); padding: 10px 12px 4px; }
+.m.sw-win { border: 1px solid #1e2127; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+
+/* How something opens, looped: 0 to 1 and back */
+.m .sw-a { animation: 5s cubic-bezier(.32,.72,0,1) infinite; }
+.m .sw-a.glide { animation-name: sw-glide; }
+@keyframes sw-glide { 0%, 22% { left: var(--x0); width: var(--w0); } 32%, 84% { left: var(--x1); width: var(--w1); } 94%, 100% { left: var(--x0); width: var(--w0); } }
+.m .sw-a.jump { animation-name: sw-jump; animation-timing-function: steps(1, end); }
+@keyframes sw-jump { 0% { left: var(--x0); width: var(--w0); } 25% { left: var(--x1); width: var(--w1); } 90%, 100% { left: var(--x0); width: var(--w0); } }
+.m .sw-a.fade { animation-name: sw-fade; }
+@keyframes sw-fade { 0%, 25% { opacity: 0; } 33%, 86% { opacity: 1; } 91%, 100% { opacity: 0; } }
+.m .sw-a.grow { animation-name: sw-grow; transform-origin: 0 0; }
+@keyframes sw-grow { 0%, 22% { transform: translate(var(--gx), var(--gy)) scale(var(--gs)); opacity: 0; } 24% { opacity: 1; } 34%, 82% { transform: none; opacity: 1; } 92% { opacity: 1; } 94%, 100% { transform: translate(var(--gx), var(--gy)) scale(var(--gs)); opacity: 0; } }
+.m .sw-click { position: absolute; z-index: 9; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: rgba(116,173,232,.35); border: 1.5px solid var(--ac); animation: sw-click 5s infinite; }
+@keyframes sw-click { 0%, 12% { opacity: 0; transform: scale(1.6); } 19% { opacity: 1; transform: scale(1); } 24%, 100% { opacity: 0; transform: scale(.7); } }

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small and Wide · Design Board</title>
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../panels/mock-panels.css">
+<link rel="stylesheet" href="../side-and-full/kit.css">
+<link rel="stylesheet" href="stage.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="small-and-wide" data-title="Small and Wide" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>From you, December 22, 2026: “a smooth experience, and great UI for both people with small screens like me and people who use big monitors … combining all these open chats in the same mode … better UI for the whole thread too”.</p>
+<p><b>The one idea behind it:</b> your sidebar, the chat and whatever you open share one row, and the window’s width decides how much of it you see. Topics 5 and 6 give five ways to do that, each on a 13-inch MacBook and on a wide monitor.</p>
+<p><b>Try them live:</b> <a href="try.html" target="_blank">drag the window’s width</a> and open and close things.</p>
+<p>This replaces the Side and Full round. Already decided and built: what a tool call touched unfolds under its row, and only files named in messages open in the panel.</p>`;
+// window.ROUND_SOURCES = 'Options say which reference they borrow from (<b>Linear</b>, <b>Stripe</b>, …) or <b>new</b>.';
+</script>
+<script src="../panels/mock-panels.js"></script>
+<script src="../side-and-full/kit.js"></script>
+<script src="stage.js"></script>
+<script src="topics-1-parts.js"></script>
+<script src="topics-2-layout.js"></script>
+<script>
+// Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a
+// request when many come at once, and that mock is then drawn without styles. Inline them once.
+// (design-board's own check runs this page's scripts without a document.)
+if (typeof document !== 'undefined') document.querySelectorAll('link[rel="stylesheet"]:not([href$="board.css"])').forEach((link) => {
+  const style = document.createElement('style');
+  style.textContent = [...link.sheet.cssRules].map((rule) => rule.cssText).join('\n');
+  link.replaceWith(style);
+});
+</script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>
