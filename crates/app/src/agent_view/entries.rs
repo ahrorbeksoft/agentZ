@@ -90,6 +90,7 @@ impl AgentView {
     pub(super) fn lay_out_rows(&mut self, changed: &[usize], cx: &mut Context<Self>) {
         let timeline = self.timeline(&self.opened_turns, cx);
         self.laid_out_thinking = self.thinks(cx);
+        self.note_shown_failure(cx);
         // Older entries fetched while the top is in view come in above it: what was the
         // first entry stays where it was rather than the oldest fetched taking its place.
         let first_loaded = self.thread.read(cx).first_loaded();
@@ -221,6 +222,7 @@ impl AgentView {
             opened_turns,
             opened_groups: &self.opened_groups,
             turn_ends: &turn_ends,
+            failed_turns: &self.shown_failures(app),
             agent_updates: &agent_updates,
             made_skill_marks: &made_skill_marks,
             mcp_sign_ins: &mcp_sign_ins,
@@ -252,10 +254,10 @@ impl AgentView {
         }
     }
 
-    /// Lays the rows out again when the thinking row comes or goes with the subthreads, which
-    /// the thread doesn't hear of.
+    /// Lays the rows out again when the thinking row comes or goes with the subthreads, or a
+    /// failed turn's box with the limit notice, which the thread doesn't hear of.
     pub(super) fn sync_thinking(&mut self, cx: &mut Context<Self>) {
-        if self.thinks(cx) != self.laid_out_thinking {
+        if self.failure_changed(cx) || self.thinks(cx) != self.laid_out_thinking {
             self.lay_out_rows(&[], cx);
         }
     }

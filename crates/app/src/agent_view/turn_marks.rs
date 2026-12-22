@@ -1,6 +1,6 @@
 //! Rows the conversation keeps for what happened between messages: how a turn ended when the
-//! agent refused or stopped at its output limit (`design/planned-ui`, topic 11 B), and where
-//! its agent was updated (topic 12 D).
+//! agent refused or stopped at its output limit (`design/planned-ui`, topic 11 B; a failure's
+//! box is in `failed_turns.rs`), and where its agent was updated (topic 12 D).
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::TurnOutcome;
@@ -13,12 +13,15 @@ use super::AgentView;
 
 impl AgentView {
     /// A line at the end of a turn the agent refused, with Zed's description on hover, or
-    /// one it stopped at its output limit.
+    /// one it stopped at its output limit; the box of one that failed.
     pub(super) fn render_turn_end(&self, record: usize, cx: &mut Context<Self>) -> AnyElement {
         let thread = self.thread.read(cx);
         let Some(turn) = thread.state.finished_turns.get(record) else {
             return div().into_any_element();
         };
+        if let Some(failure) = turn.failure.clone() {
+            return self.render_failed_turn(record, &failure, cx);
+        }
         let (icon, color, label, description) = match turn.outcome {
             TurnOutcome::Refused => {
                 let agent = turn

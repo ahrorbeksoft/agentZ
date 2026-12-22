@@ -262,8 +262,7 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
-        thread.set_status_for_test(ConnectionStatus::Ready, cx);
-        thread.set_turn_error_for_test("API Error: Connection error.", cx);
+        thread.set_status_for_test(ConnectionStatus::Failed("No such file".into()), cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("copy-error").is_some());
@@ -271,7 +270,7 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
 
     click_on("copy-error", cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied.as_deref(), Some("API Error: Connection error."));
+    assert_eq!(copied.as_deref(), Some("No such file"));
     cx.executor().advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
 
@@ -280,7 +279,7 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("dismiss-error").is_none());
 
     thread.update(cx, |thread, cx| {
-        thread.set_turn_error_for_test("API Error: Rate limited.", cx)
+        thread.set_status_for_test(ConnectionStatus::Failed("Permission denied".into()), cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("copy-error").is_some());
@@ -327,7 +326,7 @@ fn a_long_error_is_cut_until_opened(cx: &mut TestAppContext) {
         line
     );
 
-    click_on("copy-error", cx);
+    click_on("copy-failure-0", cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some(error));
     cx.executor().advance_clock(Duration::from_secs(3));
@@ -337,12 +336,12 @@ fn a_long_error_is_cut_until_opened(cx: &mut TestAppContext) {
         thread.set_turn_error_for_test("API Error: Connection error.", cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("error-text").is_some());
+    assert!(cx.debug_bounds("failed-turn-error-1").is_some());
     assert!(cx.debug_bounds("toggle-full-error").is_none());
 }
 
 /// A message the agent wanted a login for is marked "Not sent" under it, with Retry, which
-/// works once the agent is ready. A failed turn's message has it too.
+/// works once the agent is ready. A message whose turn failed before any reply has it too.
 #[gpui::test]
 fn failed_messages_have_retry(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -382,9 +381,13 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
             |state| {
-                state.failed_message = Some(FailedMessage::TurnFailed);
-                state.turn_error = Some("API Error: Connection error.".into());
+                state.failed_message = None;
             },
+            cx,
+        );
+        thread.fail_turn_for_test(
+            projects::TurnFailure::ConnectionLost,
+            "API Error: Connection error.",
             cx,
         );
     });
@@ -393,16 +396,6 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
     cx.simulate_click(retry.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(retries(cx), 2);
-
-    // The failed turn's callout retries it too.
-    let callout = cx
-        .debug_bounds("composer-error")
-        .expect("the turn's error callout");
-    let retry = cx.debug_bounds("retry-turn").expect("Retry in the callout");
-    assert!(callout.contains(&retry.center()));
-    cx.simulate_click(retry.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(retries(cx), 3);
 
     // An error with nothing to send again has no Retry.
     thread.update(cx, |thread, cx| {
@@ -424,22 +417,31 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
 }
 
 /// An Antigravity `VALIDATION_REQUIRED` turn failure shows a "Verify Google Account" button
-/// alongside Retry in the error banner.
+/// in its box, and the message keeps its Retry.
 #[gpui::test]
 fn verification_error_shows_verify_google_account_action(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(vec![Entry::UserMessage("Continue".into())], cx);
+        thread.fail_turn_for_test(
+            projects::TurnFailure::VerificationNeeded,
+            "Verify your Google account, then retry this turn.",
+            cx,
+        );
         thread.update_state_for_test(
             |state| {
                 state.status = ConnectionStatus::Ready;
-                state.failed_message = Some(FailedMessage::TurnFailed);
-                state.turn_error = Some("Verify your Google account, then retry this turn.".into());
-                state.verification_url = Some(
-                    "https://accounts.google.com/v3/signin/continue?dsh=S123&flowName=GlifWebSignIn"
-                        .into(),
-                );
+                let url =
+                    "https://accounts.google.com/v3/signin/continue?dsh=S123&flowName=GlifWebSignIn";
+                state.verification_url = Some(url.into());
+                if let Some(failure) = state
+                    .finished_turns
+                    .last_mut()
+                    .and_then(|turn| turn.failure.as_mut())
+                {
+                    failure.verification_url = Some(url.into());
+                }
             },
             cx,
         );

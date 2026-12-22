@@ -950,7 +950,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`parts::status_color`, everywhere the pill or dot is drawn): Working the theme's info
   blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
-  agentZ has no Failed or Limited status on a card. Project icons (slim rows too) and the
+  A turn that failed says what went wrong in the error color where Completed would be, until
+  the user retries or sends something (Failed turns, under Attention states), and doesn't
+  recede. Project icons (slim rows too) and the
   agent's icon keep their colors at rest. Shelf headers read label, count, chevron (down
   open, right closed) the same open or closed, with no rule, as t3code's
   `CollapsibleSectionHeader` with a count; a snoozed row's wake time has an alarm clock, in
@@ -2953,7 +2955,8 @@ loses neither. Each thread's tabs are saved there too.
   description on hover ("… refused to respond to this prompt. This can happen when …"), or a
   warning and "Stopped at the output limit". It's the turn's record (`TurnOutcome::Refused`,
   `OutputLimit`, from `AgentThread::note_stop_reason`), so it stays with the turn after
-  reopening; a handoff marks such a reply `status="refused"` or `"truncated"`. Thoughts
+  reopening. A turn that failed ends in a red box right where its reply stopped (Failed
+  turns, below); a handoff marks such a reply `status="refused"` or `"truncated"`. Thoughts
   show only with Settings › Threads' "Show thinking" (off by default; off, the timeline treats
   them as the plan's marker, drawing no row). A thought is then a row as a tool call's: the
   brain and "Thought" ("Thinking" while it thinks), opening to the whole thought. Tool calls get t3code's
@@ -3220,17 +3223,33 @@ loses neither. Each thread's tabs are saved there too.
   login, and one waiting for a session that asks for one fail so
   (`FailedMessage::NeedsLogin`), and Retry works once the agent is ready, after the login;
   logging in doesn't send it by itself. A turn that ends with an error
-  (`FailedMessage::TurnFailed`, its callout "The agent stopped with an error") has the mark too:
-  Claude Agent and Codex retry a lost connection themselves, and the prompt fails once they
-  give up. The failed message stays across a reload of the agent, but not its error, which
+  (`FailedMessage::TurnFailed`) has the mark too if the message got no reply at all; one that
+  got any has its Retry in the box ending it instead (Failed turns). Claude Agent and Codex
+  retry a lost connection themselves, and the prompt fails once they
+  give up. An agent that stopped in the middle of the turn is started again by Retry, which
+  then sends it the message. The failed message stays across a reload of the agent, but not its error, which
   was the old agent's (Zed's reload starts the thread view over), and a new message takes its
   place. The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
+- **Failed turns** (`agent_view/failed_turns.rs`, `agent_thread/src/failures.rs`;
+  `design/small-and-wide`, topic 37 A): a turn's record keeps what it failed with
+  (`TurnTime::failure`, a `FailedTurn`: its `projects::TurnFailure`, the agent's own words and
+  a page to verify a Google account on), and the conversation shows it as a red box right under
+  what the turn left, over the reply's footer (`Row::TurnEnd`): the failure in two words, the
+  error, Retry (`Request::RetryMessage`) and Copy. No callout over the composer says it too,
+  and nothing under the user's message, but for a message with no reply at all: that one is
+  "Not sent · Retry", and the box under it only says why. A long or JSON error is cut there as
+  in the callout (Errors). A Retry's reply goes on below the box, which stays without its
+  button and folds away with what it ended once that turn is over. What another notice says has
+  no box: a usage limit while its notice stands (the box waits up to 5 seconds for the read of
+  the account that brings it, and shows once the notice is closed or the limit has reset), and
+  a login or an agent that didn't start before any reply. After a restart of the server the
+  box stays, without Retry: the message isn't kept.
 - **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
   `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
-  couldn't start, its turn failed, a switch or attachment didn't work) is the composer card's
+  couldn't start, a switch or attachment didn't work; a failed turn has its box, Failed turns) is the composer card's
   top section (`design/thread-callouts`, 1 C): Zed's error callout drawn edge to edge inside
   the card's outline, red-tinted, with a rule under it, its buttons on the title's line as
   Zed's are (Filled, 22 px, 12 px labels; 2 A) before Copy, which copies the whole text, and
@@ -3640,14 +3659,14 @@ loses neither. Each thread's tabs are saved there too.
   t3code's `ThreadErrorBanner` as Zed's warning `Callout`, accounts topic 14): agents word a
   used-up limit each their own way, so agentZ goes by its reads instead. When a turn ends with
   an error while the last read of the thread's account has a window used up that hasn't reset
-  (of several, the last to reset), a notice over the composer takes the error's place: whose
+  (of several, the last to reset), a notice over the composer takes the failed turn's box's place: whose
   limit ran out ("Your account" with one account listed, else its name), and when it resets,
   with the agent's error in the body's tooltip. To go on with another account, the user picks
   it in the agent picker's accounts (Switching agents), whose new session is told the
   conversation, the stopped turn included (`design/agent-switching/`, 9 B). "Continue at
   16:10" waits for the reset (below), and once the thread waits, the body says
   so and Don't Continue cancels it. Usage ↗ opens the agent's usage page. Closed, it stays
-  closed until the next turn. For an account with pools, the title names the pool ("… limit
+  closed until the next turn, and the box says it instead. For an account with pools, the title names the pool ("… limit
   on standard models"). An account with limit resets gets Use Reset, which asks
   as the card's does, then sends the last message again too.
 - **Continue at reset** (`server/limit_waits.rs`, `Thread::continues_at`,
@@ -4680,8 +4699,21 @@ Designed in `design/sounds/` and `design/notifications/`.
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
-  player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, Completed. Agent control's tools report
-  `waiting_for_input`.
+  player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, what
+  a failed turn says (error), Waiting, Completed. `ThreadStatus::label` names each, for every
+  view that does. Agent control's tools report `waiting_for_input`.
+- **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
+  36 D): what went wrong, in two words: "Connection lost", "Limit reached", "Login needed",
+  "Verification needed", "Service busy", "Agent stopped" (it exited in the middle of a turn),
+  "Couldn't start", "Not sent" (the conversation didn't load), or "Turn failed" for the rest.
+  ACP has a code for a quota and a login only, so the rest is read from the error's words
+  (`agent_thread/src/failures.rs`), and a read of the account that finds a window used up
+  makes it a limit whatever the agent said (`Server::stopped_at_limit`). It's kept with the
+  thread, seen or not, until its next turn starts by the user's Retry or message or
+  agentZ's Continue at Reset; work of the agent's own doesn't clear it. A turn the user
+  stopped, one refused and one at its output limit aren't failures. The sidebar's pill, the
+  phone's rows (in small letters), the Workspaces view, notifications and a subthread's card,
+  Lineage row and line in its parent say it; Go To shows no states.
 - "Displayed" is Zed's `agent_status_visible`: window active, settings closed, thread open.
 - **Sounds** (`sound.rs`, played with `NSSound`): t3code's completion sound as a thread finishes,
   t3code's input sound as it waits for a permission or an answer. Settings › Notifications
@@ -4702,7 +4734,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
 - **Notifications** (`Shell::notify_attention`): "Waiting for tool confirmation", "Waiting for
-  your input" or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
+  your input", what a failed turn says, or "Finished", only while agentZ isn't the active app (t3code's rule; Settings ›
   Notifications › System notifications turns them off, or Finished alone with Only when a
   thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).

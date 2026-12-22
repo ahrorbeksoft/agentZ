@@ -322,8 +322,8 @@ impl AgentView {
             }
             Entry::AgentMessage(text) => {
                 let style = self.message_style(reply_style(window, cx), false);
-                let has_footer =
-                    self.has_reply_footer(index, cx) && !self.reply_footer_follows_turn(index);
+                let footer_follows = self.reply_footer_follows_turn(index);
+                let has_footer = self.has_reply_footer(index, cx) && !footer_follows;
                 let group = SharedString::from(format!("agent-message-{index}"));
                 let pieces = message_pieces(text);
                 let has_images = pieces.len() > 1;
@@ -365,7 +365,9 @@ impl AgentView {
                             .px_5()
                             .py_1p5()
                             .when(has_images, |this| this.gap_2())
-                            .when(is_last && !has_footer, |this| this.pb_4())
+                            .when(is_last && !has_footer && !footer_follows, |this| {
+                                this.pb_4()
+                            })
                             .w_full()
                             .when(!self.is_phone(), |this| this.text_ui(cx))
                             .when(self.is_phone(), |this| {
