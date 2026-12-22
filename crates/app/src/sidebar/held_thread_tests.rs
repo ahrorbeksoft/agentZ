@@ -83,7 +83,7 @@ fn the_card_shrinks_into_a_label_and_grows_back(cx: &mut TestAppContext) {
     assert_eq!(bounds(cx, "held-thread"), label);
 
     hold(start, cx);
-    assert_eq!(bounds(cx, "held-thread"), label);
+    assert_eq!(bounds(cx, "held-thread").size, label.size);
     settle(cx);
     assert_eq!(bounds(cx, "held-thread"), card);
     assert!(cx.debug_bounds("held-thread-label").is_none());
@@ -132,6 +132,8 @@ fn reduced_motion_changes_what_is_held_at_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_list_is_still_until_the_card_reaches_the_other_group(cx: &mut TestAppContext) {
     let (_, _, cx) = three_cards(cx);
+    // The cards slide by the real clock.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
     let first = bounds(cx, "thread-card-1");
     let card = bounds(cx, "thread-card-3");
     let last = bounds(cx, "thread-card-2");

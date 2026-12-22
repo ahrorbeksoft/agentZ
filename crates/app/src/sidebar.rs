@@ -74,7 +74,7 @@ pub(crate) use details::{
 };
 pub(crate) use drag::CarriedThread;
 use drag::ThreadDrag;
-use drag_rows::LetGo;
+use drag_rows::{LetGo, ShelvesSlide};
 pub(crate) use held_thread::DraggedThread;
 use held_thread::FadingLabel;
 pub(crate) use parts::{
@@ -236,12 +236,7 @@ pub struct Sidebar {
     fading_label: Option<FadingLabel>,
     /// Where the cards were as a drag ended, until the list draws them where they landed.
     let_go: Option<LetGo>,
-    /// The shelves' rows sliding as a drag's labels and places open or close above them: how far
-    /// from its place each started, and when.
-    shelves_slide: Option<(
-        collections::HashMap<ThreadListRowKey, Pixels>,
-        web_time::Instant,
-    )>,
+    shelves_slide: Option<ShelvesSlide>,
     /// The sidebar in the window, as last drawn, which a dragged thread can leave.
     bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the Archived header is in the window, as last drawn, for dragging onto it.

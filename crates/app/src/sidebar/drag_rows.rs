@@ -15,7 +15,7 @@ use super::shelves::HeaderTone;
 use super::thread_list_rows::ThreadListRowKey;
 use super::{Shelf, Sidebar};
 use crate::machines::{Scope, ThreadKey};
-use crate::slide_drag::slide_offset;
+use crate::slide_drag::{eased_progress, slide_offset};
 
 /// Where the cards were drawn as a drag ended, in the list scrolled to its top, for them to
 /// slide from there to where they land.
@@ -23,6 +23,16 @@ pub(super) struct LetGo {
     tops: HashMap<ThreadKey, Pixels>,
     /// The card held in the list, which fades where it was if it left the cards.
     held: Option<(ThreadKey, Bounds<Pixels>)>,
+}
+
+/// The shelves' rows as a drag's labels and places open or close above them, on their way to
+/// where they rest.
+pub(super) struct ShelvesSlide {
+    /// How far from its place each row started.
+    from: HashMap<ThreadListRowKey, Pixels>,
+    /// When Archived came up for the drag, where the shelf above it is only moving away.
+    archived_since: Option<Instant>,
+    started: Instant,
 }
 
 /// Whether rows are a drag's.
@@ -140,6 +150,7 @@ impl Sidebar {
         let mut card_tops = Vec::new();
         let mut is_shelf = false;
         let mut shelf_slides = HashMap::default();
+        let mut last_slide = px(0.);
         // The list's padding, where its first row starts.
         let first_top = list.viewport_bounds().top() + rem * 0.25;
         for (index, (row, height)) in rows.iter().zip(heights).enumerate() {
@@ -157,11 +168,17 @@ impl Sidebar {
                 ThreadListRowKey::ListEnd => is_shelf = false,
                 _ => {}
             }
-            if is_shelf && let Some(old_top) = old_tops.get(row) {
-                let from = *old_top - (first_top + top);
+            if is_shelf {
+                let from = match old_tops.get(row) {
+                    Some(old_top) => *old_top - (first_top + top),
+                    // The held card's place opens under its shelf's header, and goes with it.
+                    None if *row == ThreadListRowKey::WorkingCardPlaceholder => last_slide,
+                    None => px(0.),
+                };
                 if from.abs() > px(0.5) {
                     shelf_slides.insert(*row, from);
                 }
+                last_slide = from;
             }
             top += height;
         }
@@ -171,7 +188,20 @@ impl Sidebar {
         }));
 
         let slides = !cx.reduce_motion();
-        self.shelves_slide = (slides && !shelf_slides.is_empty()).then_some((shelf_slides, now));
+        let has_archived =
+            |rows: &[ThreadListRowKey]| rows.contains(&ThreadListRowKey::ArchivedHeader);
+        let archived_since = if has_archived(&self.thread_list_row_keys) {
+            self.shelves_slide
+                .take()
+                .and_then(|slide| slide.archived_since)
+        } else {
+            has_archived(rows).then_some(now)
+        };
+        self.shelves_slide = slides.then_some(ShelvesSlide {
+            from: shelf_slides,
+            archived_since,
+            started: now,
+        });
         if !is_dragged(rows)
             && let Some(let_go) = self.let_go.take()
             && slides
@@ -210,8 +240,19 @@ impl Sidebar {
         let now = cx.background_executor().now();
         self.shelves_slide
             .as_ref()
-            .and_then(|(from, started)| Some(slide_offset(*from.get(row)?, *started, now)))
+            .and_then(|slide| Some(slide_offset(*slide.from.get(row)?, slide.started, now)))
             .unwrap_or_default()
+    }
+
+    /// How opaque a shelf's row is: Archived fades in as it comes up for a drag.
+    pub(super) fn shelf_opacity(&self, row: &ThreadListRowKey, cx: &App) -> f32 {
+        self.shelves_slide
+            .as_ref()
+            .filter(|_| *row == ThreadListRowKey::ArchivedHeader)
+            .and_then(|slide| slide.archived_since)
+            .map_or(1., |since| {
+                eased_progress(since, cx.background_executor().now())
+            })
     }
 
     pub(super) fn render_drag_row(

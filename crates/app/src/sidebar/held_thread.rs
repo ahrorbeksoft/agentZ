@@ -126,6 +126,12 @@ fn label_origin(
 /// What's held is raised: opaque in the selected row's color, outlined, with a shadow.
 fn render_raised_surface(radius: Pixels, opacity: f32, cx: &App) -> gpui::Div {
     let colors = cx.theme().colors();
+    // Lighter on a light theme, as the ui crate's elevations are.
+    let shadow = if cx.theme().appearance().is_light() {
+        0.16
+    } else {
+        0.45
+    };
     div()
         .debug_selector(|| "held-thread".into())
         .size_full()
@@ -133,7 +139,7 @@ fn render_raised_surface(radius: Pixels, opacity: f32, cx: &App) -> gpui::Div {
         .rounded(radius)
         .bg(colors.panel_background)
         .shadow(vec![
-            BoxShadow::new(px(0.), px(10.), gpui::black().opacity(0.45)).blur_radius(px(26.)),
+            BoxShadow::new(px(0.), px(10.), gpui::black().opacity(shadow)).blur_radius(px(26.)),
         ])
         .child(
             div()

@@ -249,15 +249,22 @@ impl Sidebar {
                 || div().into_any_element(),
                 |row| this.render_thread_list_row(row, window, cx),
             );
-            let offset = this
+            let (offset, opacity) = this
                 .thread_list_row_keys
                 .get(index)
-                .map_or(px(0.), |key| this.shelf_offset(key, cx));
-            if offset == px(0.) {
+                .map_or((px(0.), 1.), |key| {
+                    (this.shelf_offset(key, cx), this.shelf_opacity(key, cx))
+                });
+            if offset == px(0.) && opacity >= 1. {
                 return row;
             }
             window.request_animation_frame();
-            div().relative().top(offset).child(row).into_any_element()
+            div()
+                .relative()
+                .top(offset)
+                .opacity(opacity)
+                .child(row)
+                .into_any_element()
         });
         let frame = self.thread_list_frame.clone();
         let spacing = self.shelf_spacing.clone();
