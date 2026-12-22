@@ -25,6 +25,6 @@ picks), and what's built.
 - [x] 27 to 31: dragging threads
 - [x] 36, 37: failed turns
 - [x] 5 to 8, 17, 26: files, tabs, pictures and terminals
-- [ ] 9, 10, 32 to 35: tool calls
+- [x] 9, 10, 32 to 35: tool calls
 - [ ] 11, 38 to 42: subthreads
 - [ ] 2 to 4, 18 to 23: Workspace mode, which takes over the Workspaces view

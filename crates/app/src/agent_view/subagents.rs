@@ -14,7 +14,7 @@ use crate::tool_calls::ToolCallKind;
 
 use super::delegation::SubthreadCard;
 use super::format::{format_duration, one_line};
-use super::tool_call::tool_call_icon;
+use super::tool_call_label::LabelLook;
 use super::work_groups::work_row_color;
 use super::{AgentView, AgentViewEvent};
 
@@ -405,9 +405,16 @@ impl AgentView {
                     .w(px(24.))
                     .flex_none()
                     .justify_center()
-                    .child(tool_call_icon(step, &kind, cx)),
+                    .child(self.row_icon(step, &kind, cx)),
             )
-            .child(self.render_tool_call_label(None, step, &kind, sentence.as_ref(), cx))
+            .child(div().flex_1().min_w_0().child(self.render_tool_call_label(
+                None,
+                step,
+                &kind,
+                sentence.as_ref(),
+                LabelLook::Plain,
+                cx,
+            )))
             .when(is_running, |this| {
                 this.child(
                     Icon::new(IconName::LoadCircle)

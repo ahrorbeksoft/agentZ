@@ -42,6 +42,14 @@ impl AgentView {
         cx: &Context<Self>,
     ) -> Option<MarkdownElement> {
         let markdown = self.markdowns.get(&key)?;
+        // A file named in what a tool gave back never opens (the user's word of December 22,
+        // 2026: only one mentioned in a message does), so it's neither a link nor a chip there.
+        // A plan and a subagent's report are written to the user, as messages are.
+        let is_tool_answer = matches!(
+            self.thread.read(cx).entries().get(key.0),
+            Some(Entry::ToolCall(tool_call))
+                if !super::tool_call::is_plan(tool_call) && tool_call.subthread.is_none()
+        );
         // An image's or a secret's link draws as the chip the composer draws for it, and a
         // file's as its own.
         let mut style = style;
@@ -49,8 +57,21 @@ impl AgentView {
         style.link_chip = Some(Rc::new(move |url, text, cx| {
             image_chip(url)
                 .or_else(|| crate::message_secret::secret_chip(url))
-                .or_else(|| file_chip(url, text, folder.as_deref(), cx))
+                .or_else(|| {
+                    (!is_tool_answer)
+                        .then(|| file_chip(url, text, folder.as_deref(), cx))
+                        .flatten()
+                })
         }));
+        if is_tool_answer {
+            style.link_callback = Some(Rc::new(|url, cx| {
+                (!opens_in_browser(url)).then(|| gpui::TextStyleRefinement {
+                    color: Some(cx.theme().colors().text_muted),
+                    underline: None,
+                    ..Default::default()
+                })
+            }));
+        }
         let hovered = cx.weak_entity();
         let clicked = cx.weak_entity();
         let viewer = cx.weak_entity();
@@ -63,6 +84,9 @@ impl AgentView {
             MarkdownElement::new(markdown.clone(), style)
                 .image_resolver(move |dest_url, _| {
                     Some(match classify_markdown_image(dest_url)? {
+                        // A page a tool read is its text: its pictures would each be a request
+                        // to its site.
+                        MarkdownImageSource::Web(_) if is_tool_answer => return None,
                         MarkdownImageSource::Web(uri) => web_image(uri),
                         MarkdownImageSource::Attachment(id) => AttachmentImage {
                             machine,
@@ -100,7 +124,7 @@ impl AgentView {
                     let position = window.mouse_position();
                     hovered
                         .update(cx, |this, cx| {
-                            let file = url.filter(|_| id.is_none());
+                            let file = url.filter(|_| id.is_none() && !is_tool_answer);
                             this.hover_file_link(key, file, position, cx);
                             this.hover_image_link(key, id, position, cx)
                         })
@@ -135,6 +159,11 @@ impl AgentView {
                                 this.view_images(images, index, cx);
                             })
                             .ok();
+                    }
+                    None if is_tool_answer => {
+                        if opens_in_browser(&url) {
+                            cx.open_url(&url);
+                        }
                     }
                     None => {
                         clicked
@@ -182,6 +211,13 @@ impl AgentView {
             }
         }
     }
+}
+
+/// Whether a link goes to a page or a mail, rather than to a file.
+fn opens_in_browser(url: &str) -> bool {
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
 }
 
 /// An image in a message's markdown as t3code draws one: at its own size up to 30rem, in a

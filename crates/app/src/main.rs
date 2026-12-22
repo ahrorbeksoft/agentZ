@@ -33,6 +33,7 @@ mod elicitation_card;
 mod file_explorer;
 mod file_urls;
 mod file_viewer;
+mod fixed_rows;
 mod followed_tab;
 mod form_fields;
 mod go_to_picker;

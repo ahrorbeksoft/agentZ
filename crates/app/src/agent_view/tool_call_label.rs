@@ -18,7 +18,7 @@ use super::AgentView;
 use super::find::{found_text, scroll_bounds_at_top};
 use super::format::one_line;
 use super::tool_call::command_text;
-use super::work_groups::work_row_color;
+use super::work_groups::{ShimmerPart, shimmering_piece, work_row_color};
 
 impl AgentView {
     /// What the tool call is, and for one of agentZ's tools, what it did, naming the threads it
@@ -55,23 +55,30 @@ impl AgentView {
     /// agentZ's own tools as what they did ("Started a subthread:" and its title); otherwise
     /// the agent's own ACP title, as Zed shows it.
     /// Paths in the thread's folder read relative to it. Find's matches in the line of the
-    /// conversation's `entry` are painted in it.
+    /// conversation's `entry` are painted in it. While the call runs its words shine.
     pub(super) fn render_tool_call_label(
         &self,
         entry: Option<usize>,
         tool_call: &ToolCall,
         kind: &ToolCallKind,
         sentence: Option<&Sentence>,
+        look: LabelLook,
         cx: &App,
     ) -> AnyElement {
         // One dim gray for the whole row, so rows read apart from the agent's messages; the
-        // command keeps the code font.
+        // command keeps the code font. What the row says of the call follows its words, so the
+        // label is as wide as they are.
         let label = h_flex()
-            .flex_1()
             .min_w_0()
             .gap_1()
-            .text_size(self.work_text_size())
-            .text_color(work_row_color(cx));
+            .text_size(match look {
+                LabelLook::Quiet => rems_from_px(12_f32),
+                _ => self.work_text_size(),
+            })
+            .text_color(match look {
+                LabelLook::Quiet => cx.theme().colors().text_placeholder,
+                _ => work_row_color(cx),
+            });
         let line = self.tool_call_line(tool_call, kind, sentence, cx);
         let find = entry.and(self.find.as_ref());
         let found = |piece: usize| match (entry, find) {
@@ -105,7 +112,7 @@ impl AgentView {
             ),
             None => label,
         };
-        render_action_label(label, line, &found, cx)
+        render_action_label(label, line, look, &found, cx)
     }
 
     /// The words of a tool call's line, as [`Self::render_tool_call_label`] draws them and find
@@ -140,6 +147,9 @@ impl AgentView {
         described: bool,
         cx: &App,
     ) -> ActionLabel {
+        if let Some(call) = self.described_call(tool_call, cx) {
+            return call.label.clone();
+        }
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         let line = match (kind, sentence) {
             (ToolCallKind::Own { .. }, Some(sentence)) => {
@@ -256,10 +266,7 @@ impl AgentView {
             && tool_call.text.is_empty()
             && tool_call.locations.len() <= 1
         {
-            line.detail = Some(match line.detail.take() {
-                Some(detail) => format!("{detail} · results not sent"),
-                None => "results not sent".to_string(),
-            });
+            line.outcome = Some("results not sent".to_string());
         }
         // As drawn: names, paths and titles on one line.
         ActionLabel {
@@ -274,7 +281,7 @@ impl AgentView {
                 })
                 .collect(),
             detail: line.detail,
-            outcome: None,
+            outcome: line.outcome,
         }
     }
 }
@@ -380,60 +387,113 @@ fn strip_dot_slash(text: &str) -> String {
     }
 }
 
+/// How a row's words are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LabelLook {
+    Plain,
+    /// A call that says nothing to the user: smaller and dimmer (design/small-and-wide,
+    /// topic 34 B).
+    Quiet,
+    /// While its call runs, a light goes over the words. Keyed by the row's entry.
+    Shining(usize),
+}
+
 /// A row's words from `tool_calls::ActionLabel`: words that never shrink, names cut short
-/// with "…", paths and patterns in the code font, links that open in the browser, and dim
-/// words after them. `found` gives find's matches in each piece, by its place in the line.
-fn render_action_label(
+/// with "…", paths and patterns in the code font, links that open in the browser, dim words
+/// after them, and what came of the call after a dot. `found` gives find's matches in each
+/// piece, by its place in the line.
+pub(super) fn render_action_label(
     label: Div,
     action_label: ActionLabel,
+    look: LabelLook,
     found: &dyn Fn(usize) -> Vec<(Range<usize>, bool)>,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors();
+    let color = work_row_color(cx);
+    let pieces = line_pieces(&action_label);
+    let sweep = pieces.iter().map(|piece| piece.chars().count() + 1).sum();
+    let mut before = 0;
+    let mut text = |piece: usize, color: gpui::Hsla| -> AnyElement {
+        let words = pieces[piece].clone();
+        let offset = before;
+        before += words.chars().count() + 1;
+        let found = found(piece);
+        match look {
+            LabelLook::Shining(row) if found.is_empty() => shimmering_piece(
+                (SharedString::from(format!("live-label-{row}")), piece),
+                words,
+                color,
+                ShimmerPart {
+                    offset,
+                    total: sweep,
+                },
+                cx,
+            )
+            .into_any_element(),
+            _ => found_text(words, found, cx).into_any_element(),
+        }
+    };
+    let code_size = rems_from_px(if look == LabelLook::Quiet {
+        11_f32
+    } else {
+        12_f32
+    });
     let piece_count = action_label.parts.len();
     let parts = action_label
         .parts
-        .into_iter()
+        .iter()
         .enumerate()
         .map(|(piece, part)| match part {
-            LabelPart::Words(text) => div()
-                .flex_none()
-                .child(found_text(text, found(piece), cx))
-                .into_any_element(),
-            LabelPart::Name(text) => div()
-                .min_w_0()
-                .truncate()
-                .child(found_text(one_line(&text), found(piece), cx))
-                .into_any_element(),
-            LabelPart::Code(text) => div()
+            LabelPart::Words(_) => div().flex_none().child(text(piece, color)),
+            LabelPart::Name(_) => div().min_w_0().truncate().child(text(piece, color)),
+            LabelPart::Code(_) => div()
                 .min_w_0()
                 .truncate()
                 .font_buffer(cx)
-                .text_size(rems_from_px(12_f32))
-                .child(found_text(one_line(&text), found(piece), cx))
-                .into_any_element(),
-            LabelPart::Title(text) => div()
-                .min_w_0()
-                .truncate()
-                .text_color(colors.text_muted)
-                .child(found_text(one_line(&text), found(piece), cx))
-                .into_any_element(),
+                .text_size(code_size)
+                .child(text(piece, color)),
+            LabelPart::Title(_) => {
+                let element = div().min_w_0().truncate();
+                match look {
+                    LabelLook::Quiet => element,
+                    _ => element.text_color(colors.text_muted),
+                }
+                .child(text(piece, colors.text_muted))
+            }
         })
         .collect::<Vec<_>>();
-    label
-        .children(parts)
-        .children(action_label.detail.map(|detail| {
+    let mut label = label.children(parts);
+    let mut piece = piece_count;
+    if action_label.detail.is_some() {
+        label = label.child(
             div()
                 .flex_none()
                 .text_size(rems_from_px(12_f32))
                 .text_color(colors.text_placeholder)
-                .child(found_text(detail, found(piece_count), cx))
-        }))
-        .into_any_element()
+                .child(text(piece, colors.text_placeholder)),
+        );
+        piece += 1;
+    }
+    if action_label.outcome.is_some() {
+        label = label.child(
+            div()
+                .flex_none()
+                .max_w(px(OUTCOME_WIDTH))
+                .truncate()
+                .text_size(rems_from_px(12_f32))
+                .text_color(colors.text_placeholder)
+                .child(text(piece, colors.text_placeholder)),
+        );
+    }
+    label.into_any_element()
 }
 
-/// The text of each piece of a tool call's line as it's drawn, its parts and then the dim
-/// words after them, for find.
+/// The widest an outcome is, so a long reason for a failure leaves the row its words.
+const OUTCOME_WIDTH: f32 = 260.;
+
+/// The text of each piece of a tool call's line as it's drawn, its parts, then the dim words
+/// after them and what came of it, for find.
 pub(super) fn line_pieces(line: &ActionLabel) -> Vec<String> {
     line.parts
         .iter()
@@ -444,5 +504,10 @@ pub(super) fn line_pieces(line: &ActionLabel) -> Vec<String> {
             }
         })
         .chain(line.detail.clone())
+        .chain(
+            line.outcome
+                .as_ref()
+                .map(|outcome| format!("· {}", one_line(outcome))),
+        )
         .collect()
 }

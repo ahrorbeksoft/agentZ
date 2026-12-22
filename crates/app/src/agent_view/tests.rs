@@ -10,6 +10,7 @@ mod conversation;
 mod conversation_images;
 mod delegation;
 mod delivery;
+mod described_calls;
 mod dictation;
 mod elicitations;
 mod failed_turns;

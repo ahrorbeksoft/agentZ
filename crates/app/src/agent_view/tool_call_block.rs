@@ -469,8 +469,15 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A tool call's menu, at the pointer: Copy Command for a command, and What the Agent
-    /// Sent.
+    fn copy_answer(&self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Entry::ToolCall(tool_call)) = self.thread.read(cx).entries().get(index) {
+            let answer = tool_call.text.join("\n\n");
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer));
+        }
+    }
+
+    /// A tool call's menu, at the pointer: Copy Command for a command, Copy Answer for a call
+    /// whose answer is shown in words, and What the Agent Sent.
     pub(super) fn deploy_tool_call_menu(
         &mut self,
         index: usize,
@@ -482,10 +489,29 @@ impl AgentView {
     ) {
         let showing = self.shown_sent.contains(&tool_call_id);
         let view = cx.weak_entity();
+        // A long answer's body may still be with the server, so it comes with the menu.
+        let has_answer = match self.thread.read(cx).entries().get(index) {
+            Some(Entry::ToolCall(tool_call)) => {
+                !tool_call.text.is_empty() && self.described_call(tool_call, cx).is_some()
+            }
+            _ => false,
+        };
+        if has_answer {
+            self.thread
+                .update(cx, |thread, cx| thread.fetch_bodies(vec![index], cx));
+        }
+        let answers = view.clone();
         let menu = ContextMenu::build(window, cx, move |menu, _, _| {
             let menu = menu.when_some(command, |menu, command| {
                 menu.item(ContextMenuEntry::new("Copy Command").handler(move |_, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.clone()));
+                }))
+            });
+            let menu = menu.when(has_answer, |menu| {
+                menu.item(ContextMenuEntry::new("Copy Answer").handler(move |_, cx| {
+                    answers
+                        .update(cx, |this, cx| this.copy_answer(index, cx))
+                        .ok();
                 }))
             });
             menu.item(

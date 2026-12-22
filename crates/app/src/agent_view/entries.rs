@@ -16,7 +16,7 @@ use crate::attachment_image::{MessagePiece, message_pieces};
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
-use crate::tool_calls::ToolCallKind;
+use crate::tool_calls::{Block, ToolCallKind};
 
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::tool_call::is_plan;
@@ -53,6 +53,7 @@ impl AgentView {
                 })
                 .collect();
             self.tool_diff_stats.retain(|id, _| live_calls.contains(id));
+            self.keep_described_calls(&live_calls);
         }
         let mut changed = Vec::new();
         for (index, revision) in revisions.iter().enumerate() {
@@ -79,6 +80,8 @@ impl AgentView {
         self.synced_revisions = revisions;
         self.drop_stale_edit(cx);
         if !changed.is_empty() {
+            self.forget_described_call(None);
+            self.sync_live_lines(cx);
             self.sync_delegated_summaries(cx);
         }
         self.lay_out_rows(&changed, cx);
@@ -321,6 +324,7 @@ impl AgentView {
                     sync_markdown!((index, 0), text);
                 }
                 Entry::ToolCall(tool_call) => {
+                    self.forget_described_call(Some(&tool_call.id));
                     // A diff whose text a window left out has its counts with it.
                     let elided_lines = self
                         .thread
@@ -368,8 +372,21 @@ impl AgentView {
                         tool_call.kind,
                         agent_client_protocol::v1::schema::ToolKind::Execute
                     ) && !is_markdown
+                        && !crate::tool_calls::is_mcp_command(tool_call)
                         && crate::tool_calls::commands::read_lines(tool_call).is_none();
+                    let described = self.described_call(tool_call, cx);
+                    let is_drawn = |part: usize| {
+                        described.as_ref().is_some_and(|call| {
+                            call.blocks.iter().any(
+                                |block| matches!(block, Block::Markdown(drawn) if *drawn == part),
+                            )
+                        })
+                    };
                     for (part, text) in tool_call.text.iter().enumerate() {
+                        if is_drawn(part) {
+                            keys.push((index, part + 1));
+                            continue;
+                        }
                         let cleaned;
                         let text = if is_command {
                             cleaned = crate::tool_calls::commands::output(text);
@@ -386,6 +403,7 @@ impl AgentView {
                         };
                         sync_markdown!((index, part + 1), &text);
                     }
+                    self.sync_described_markdown(index, tool_call, cx);
                     if let Some(raw_input) = &tool_call.raw_input {
                         sync_markdown!((index, RAW_INPUT_PART), raw_input);
                     }

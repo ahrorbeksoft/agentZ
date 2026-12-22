@@ -17,7 +17,8 @@ use crate::tool_calls::{self, OwnTool, ToolCallKind};
 use super::AgentView;
 use super::format::{day_aware_time, one_line};
 use super::timeline::{Group, HeadKind, TurnHead};
-use super::tool_call::{did_fail, tool_call_icon};
+use super::tool_call::did_fail;
+use super::tool_call_label::{LabelLook, render_action_label};
 
 impl AgentView {
     /// A thought's or a tool call's own row; the plan's marker draws none.
@@ -302,25 +303,46 @@ impl AgentView {
                 }
                 _ => None,
             });
+        // The line under it follows whichever call the words name, and goes with the last.
+        let mut calls: Vec<&acp::ToolCallId> = thread.entries()[group.entries.clone()]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::ToolCall(tool_call)
+                    if !running.is_some_and(|call| call.id == tool_call.id) =>
+                {
+                    Some(&tool_call.id)
+                }
+                _ => None,
+            })
+            .collect();
+        calls.extend(running.map(|call| &call.id));
+        let last_line =
+            self.render_live_last_line("work-live-last-line", start, &calls, running.is_some(), cx);
+        let row_group = SharedString::from(format!("work-live-{start}"));
         let color = work_row_color(cx);
         let muted = cx.theme().colors().text_muted;
         let line = if let Some(tool_call) = running {
             let (kind, sentence) = self.tool_call_kind(tool_call, cx);
-            let words = self
-                .tool_call_live_line(tool_call, &kind, sentence.as_ref(), cx)
-                .plain_text();
-            let label = shimmering_label(("live-step", start), words, color, cx);
+            let line = self.tool_call_live_line(tool_call, &kind, sentence.as_ref(), cx);
+            let label = render_action_label(
+                h_flex()
+                    .debug_selector(move || format!("work-live-step-{start}"))
+                    .min_w_0()
+                    .gap_1(),
+                line,
+                LabelLook::Shining(start),
+                &|_| Vec::new(),
+                cx,
+            );
+            let icon = self.row_icon(tool_call, &kind, cx);
+            let tool_call = tool_call.clone();
+            let marks = self.render_live_marks(start, &tool_call, row_group.clone(), cx);
             h_flex()
                 .min_h(self.work_row_height())
                 .gap_1p5()
-                .child(
-                    h_flex()
-                        .w(px(24.))
-                        .flex_none()
-                        .justify_center()
-                        .child(tool_call_icon(tool_call, &kind, cx)),
-                )
-                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(h_flex().w(px(24.)).flex_none().justify_center().child(icon))
+                .child(label)
+                .children(marks)
                 .into_any_element()
         } else {
             let subthreads = self
@@ -357,6 +379,7 @@ impl AgentView {
         v_flex()
             .id(("work-live", start))
             .debug_selector(move || format!("work-live-{start}"))
+            .group(row_group)
             .mx_5()
             .px_0p5()
             .rounded_md()
@@ -366,6 +389,7 @@ impl AgentView {
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
             .child(line)
+            .children(last_line)
             .into_any_element()
     }
 
@@ -529,15 +553,35 @@ pub(super) fn shimmering_label(
     cx: &App,
 ) -> impl IntoElement {
     let text = text.into();
+    let total = text.chars().count();
+    shimmering_piece(id, text, color, ShimmerPart { offset: 0, total }, cx)
+}
+
+/// Where a piece of a line is in it, in characters, so one light goes over the line's pieces,
+/// each in a font of its own.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ShimmerPart {
+    pub offset: usize,
+    pub total: usize,
+}
+
+pub(super) fn shimmering_piece(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    color: Hsla,
+    part: ShimmerPart,
+    cx: &App,
+) -> impl IntoElement {
+    let text = text.into();
     let bright = cx.theme().colors().text;
-    let (distance, period) = shimmer_sweep(text.chars().count());
+    let (distance, period) = shimmer_sweep(part.total);
     div().with_animation(
         id,
         Animation::new(period)
             .repeat()
             .with_max_fps(LOOPING_ANIMATION_FPS),
         move |label, delta| {
-            let center = -SHIMMER_HALF_BAND + delta * distance;
+            let center = -SHIMMER_HALF_BAND + delta * distance - part.offset as f32;
             let mut highlights = Vec::new();
             for (position, (byte, character)) in text.char_indices().enumerate() {
                 let distance = (position as f32 + 0.5 - center).abs();
@@ -744,6 +788,7 @@ impl WorkAction {
         match tool_call.kind {
             acp::ToolKind::Read => Self::Read,
             acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move => Self::Edit,
+            acp::ToolKind::Execute if tool_calls::is_mcp_command(tool_call) => Self::Other,
             acp::ToolKind::Execute => Self::Command,
             acp::ToolKind::Search => Self::CodeSearch,
             acp::ToolKind::Fetch => Self::Web,

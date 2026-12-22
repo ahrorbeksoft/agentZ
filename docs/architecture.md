@@ -3107,9 +3107,31 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   stopping or typing into a running command (Devin's get_output, kill_shell, write_shell)
   joins the last command's block instead of a row of its own; hooks show only when they
   failed, and calls dropped before they ran don't show. Devin's sed read is "Read path"
-  with its lines. A read doesn't open (only an image or a failed read's error does): a click
-  opens the file at its line. Links a tool gave back (`resource_link`) are lines under its
-  output, as Zed draws them.
+  with its lines. Links a tool gave back (`resource_link`) are lines under its output, as Zed
+  draws them.
+  Every other call is a sentence too (`design/small-and-wide` topics 9, 32, 34 and 35;
+  `tool_calls::describe` in `tool_calls/described.rs`): what it did, what it acted on, then
+  dimmer its MCP server and, after a dot, what came of it. The line's words are together at
+  the left, what the row says of the call and its chevron right after them, and the time it
+  started at the far right on hover. An MCP call (`tool_calls/mcp.rs` finds the server and
+  tool in each agent's way of naming them: Claude's `mcp__linear__create_issue`, Codex's
+  `{server, tool, arguments}` and Antigravity's `call_mcp_tool`, both reported as commands,
+  Devin's "Called create_issue from linear", "linear: create_issue", OpenCode's
+  `linear_create_issue`) has its tool's name in words (`tool_calls/tool_words.rs`: "Created
+  issue", "Creating issue" while it runs, "Create issue" when it failed, and "Used …" for a
+  name with no verb it knows). A web search counts its results and a page reads as its address
+  (`tool_calls/web.rs`; a long answer cut for a window keeps the results,
+  `agentz_protocol::thread::web_results`). An agent's own small tools (TaskStop, SendMessage,
+  Monitor, skills, ToolSearch; `tool_calls/small_calls.rs`) name the command, subagent or
+  skill they're about, looked up in the conversation (`AgentView::referred` in
+  `agent_view/described_calls.rs`), and those that say nothing to the user (loading or listing
+  tools, checking on a task) are a smaller, dimmer line without an icon. Describing a long
+  answer costs, so each call's words are kept until it changes (`DescribedCalls`).
+  While a call runs (`agent_view/tool_call_live.rs`, topic 33) its words shine and, from its
+  first second, it says how long it has run, with Stop on hover where it can be stopped by
+  itself (Ctrl-C in agentZ's terminal, or the agent's own cancel); one dim line under it has
+  the last thing it printed, read again every second and as output comes. The line comes and
+  goes by its height, and a folded run's live line has the same.
   agentZ's own tools (`ToolCallKind::Own`) are known by a title that is one of their names, or
   that names the `agentz` server with one (`tool_calls::titles::own_tool_in_title`: `agentz___…`,
   `mcp__agentz__…`, "agentz/…", "(agentz MCP Server)", `agentz_…`), and get the agentZ mark and
@@ -3134,8 +3156,17 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
 - **Opening a tool call** (`agent_view/tool_call.rs`'s `render_tool_call`, `render_tool_output`,
   `agent_view/tool_call_details.rs`; picked in
   `design/tool-calls-2/`): a row opens to its content as ACP gives it: text in the code font,
-  the agent's terminals and images. Everything opens in place: no tool call opens a file in the
-  tabbed panel, only a file named in a message does (the user's word of December 22, 2026). A
+  the agent's terminals and images. A call that's no file or command opens to its answer in
+  words instead (`tool_calls/answer.rs`, `agent_view/tool_call_body.rs`; `design/small-and-wide`
+  topics 10, 32 and 35): an object's fields as lines of a dim name and its value, a list one
+  item a line (only those in view are drawn, `fixed_rows.rs`), text as Markdown when it's
+  written in it (up to 40 KB, then Show All), a search's results a line each with a globe,
+  the title and the site, which open in the browser, and what an MCP call asked for folded
+  under Request at the foot. No site's icon is fetched, which would tell the site or someone
+  else what was searched for, nor are a page's pictures. Copy Answer on the row's menu has the
+  answer as it was sent. Everything opens in place: no tool call opens a file in the
+  tabbed panel, only a file named in a message does (the user's word of December 22, 2026), so
+  a file's link in what a tool gave back does nothing. A
   read opens to its file's lines with their numbers (`agent_view/read_lines.rs`), taken out of
   whatever each agent sent (`tool_calls/reads.rs`: Claude Agent's `cat -n`, Antigravity's
   "Showing lines…", bare text); when it sent only how much it read, as Devin does, the lines
@@ -3160,8 +3191,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
   likewise holds a 16:9 slot as tall as its thumbnails while it loads, and is a placeholder
   when it can't. A tool call the agent lets the client cancel
-  on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2);
-  its Stop in the row is for a design round.
+  on ACP v2 (`ToolCall::can_cancel`) is cancelled with `Request::CancelToolCall` (see ACP v2),
+  by Stop in its row.
 - **Opening and closing** (`animated_height.rs`, `agent_view/motion.rs`; t3code's
   `AnimatedHeight`, `design/next-ideas` topic 10 A): what opens or closes in the conversation
   (a turn's work folded under "Worked for …", a run's steps, a tool call's details, a

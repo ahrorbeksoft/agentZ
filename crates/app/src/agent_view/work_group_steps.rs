@@ -198,6 +198,7 @@ impl AgentView {
         match entry {
             Entry::ToolCall(tool_call) => {
                 self.toggled_tool_calls.contains(&tool_call.id)
+                    || self.has_live_line(&tool_call.id)
                     || self
                         .moving_contents
                         .contains_key(&tool_call_motion_key(&tool_call.id))

@@ -15,13 +15,15 @@ use crate::animated_height::{Motion, animated_height};
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::commands;
 use crate::tool_calls::{
-    self, CallState, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState, ToolCallKind,
+    self, CallState, Described, OwnPart, OwnResult, OwnTool, SpanStyle, ThreadLine, ThreadState,
+    ToolCallKind,
 };
 
 use super::format::{diff_stat, format_duration, one_line};
 use super::messages::render_mode_switch;
 use super::permissions::render_answer_line;
 use super::tool_call_block::{self, LaterUse};
+use super::tool_call_label::LabelLook;
 use super::work_groups::{row_time, work_row_color};
 use super::{AgentView, AgentViewEvent, read_lines, with_scrollbar};
 
@@ -82,6 +84,10 @@ impl AgentView {
             tool_call.stopped && !matches!(tool_call.status, acp::ToolCallStatus::Completed);
         let failed = did_fail(tool_call);
         let (kind, sentence) = self.tool_call_kind(tool_call, cx);
+        let described = self.described_call(tool_call, cx);
+        let is_quiet = described.as_ref().is_some_and(|call| call.is_quiet) && !needs_confirmation;
+        // What waits for an answer isn't running yet.
+        let is_live = is_running && !needs_confirmation;
         let folder = self.store.read(cx).thread_folder(self.thread_id);
         let command = commands::command(tool_call, folder.as_deref());
         let later = if command.is_some() {
@@ -126,7 +132,15 @@ impl AgentView {
         // A call with nothing to show has no chevron (design/tool-calls-4, topic 7).
         let has_content = shows_sent
             || shows_lines
-            || if let Some(command) = &command {
+            || if let Some(call) = &described {
+                !call.blocks.is_empty()
+                    || !call.request.is_empty()
+                    || !tool_call.images.is_empty()
+                    || !tool_call.links.is_empty()
+                    || !tool_call.diffs.is_empty()
+                    || has_terminal
+                    || needs_confirmation && !tool_call.text.is_empty()
+            } else if let Some(command) = &command {
                 is_running
                     || has_output
                     || has_terminal
@@ -180,12 +194,24 @@ impl AgentView {
                 index, tool_call, command, &later, &terminals, exit, window, cx,
             )
         } else {
-            self.render_tool_output(index, tool_call, &kind, window, cx)
+            self.render_tool_output(index, tool_call, &kind, described.as_deref(), window, cx)
         };
+        // A search's links are its results, shown already.
+        let lists_pages = described.as_ref().is_some_and(|call| {
+            call.blocks
+                .iter()
+                .any(|block| matches!(block, tool_calls::Block::Pages(_)))
+        });
         if shows_details && !is_plan {
-            output.extend(self.render_links(index, &tool_call.links, folder.as_deref(), cx));
+            if !lists_pages {
+                output.extend(self.render_links(index, &tool_call.links, folder.as_deref(), cx));
+            }
             output.extend(self.render_sent(index, tool_call, window, cx));
         }
+        let request = described
+            .as_deref()
+            .filter(|_| shows_details && !body_pending)
+            .and_then(|call| self.render_request(index, tool_call, call, cx));
         let plan = (is_plan && shows_details)
             .then(|| self.render_plan_card(index, tool_call, window, cx))
             .flatten();
@@ -257,12 +283,24 @@ impl AgentView {
                 .iter()
                 .any(|mark| matches!(mark, tool_call_block::Mark::Failed(_)));
         let marks = self.render_marks(index, &marks);
+        let row_height = if is_quiet && !self.is_touch() {
+            px(20.)
+        } else {
+            self.work_row_height()
+        };
+        let live_marks = if is_live {
+            self.render_live_marks(index, tool_call, row_group.clone(), cx)
+        } else {
+            Vec::new()
+        };
+        let last_line =
+            self.render_live_last_line("tool-call-last-line", index, &[&tool_call.id], is_live, cx);
         let colors = cx.theme().colors();
         let row = h_flex()
             .id(("tool-call-row", index))
             .debug_selector(|| format!("tool-call-row-{index}"))
             .group(row_group.clone())
-            .min_h(self.work_row_height())
+            .min_h(row_height)
             .gap_1p5()
             .px_0p5()
             .rounded_md()
@@ -277,12 +315,14 @@ impl AgentView {
                     .w(px(24.))
                     .flex_none()
                     .justify_center()
-                    .child(if names_questions {
-                        Icon::new(IconName::CircleHelp)
-                            .size(IconSize::Small)
-                            .color(Color::Custom(work_row_color(cx)))
-                    } else {
-                        tool_call_icon(tool_call, &kind, cx)
+                    .when(!is_quiet, |this| {
+                        this.child(if names_questions {
+                            Icon::new(IconName::CircleHelp)
+                                .size(IconSize::Small)
+                                .color(Color::Custom(work_row_color(cx)))
+                        } else {
+                            self.row_icon(tool_call, &kind, cx)
+                        })
                     }),
             )
             .child(self.render_tool_call_label(
@@ -290,8 +330,16 @@ impl AgentView {
                 tool_call,
                 &kind,
                 sentence.as_ref(),
+                if is_live {
+                    LabelLook::Shining(index)
+                } else if is_quiet {
+                    LabelLook::Quiet
+                } else {
+                    LabelLook::Plain
+                },
                 cx,
             ))
+            .children(live_marks)
             .children(stat.map(|stat| div().flex_none().child(stat)))
             .when_some(result, |this, result| {
                 let element = div()
@@ -303,7 +351,7 @@ impl AgentView {
                         .truncate()
                         .text_size(rems_from_px(12_f32))
                         .text_color(colors.text_placeholder)
-                        .child(one_line(&words)),
+                        .child(format!("· {}", one_line(&words))),
                     OwnResult::Changes { added, removed } => {
                         element.child(diff_stat(added as usize, removed as usize))
                     }
@@ -357,7 +405,7 @@ impl AgentView {
                         ),
                 )
             })
-            .when(is_running, |this| {
+            .when(is_running && !is_live, |this| {
                 this.child(
                     Icon::new(IconName::LoadCircle)
                         .size(IconSize::XSmall)
@@ -374,12 +422,6 @@ impl AgentView {
                 )
             })
             .children(marks)
-            .children(
-                (!self.is_touch())
-                    .then_some(tool_call.started_at)
-                    .flatten()
-                    .map(|time| row_time(time, row_group.clone())),
-            )
             .when(is_openable, |this| {
                 // Touch can't hover: the chevron is always there.
                 this.child(
@@ -387,7 +429,7 @@ impl AgentView {
                         .flex_none()
                         .debug_selector(move || format!("tool-call-chevron-{index}"))
                         .when(!self.is_touch(), |chevron| {
-                            chevron.visible_on_hover(row_group)
+                            chevron.visible_on_hover(row_group.clone())
                         })
                         .child(
                             Icon::new(if is_open {
@@ -399,7 +441,13 @@ impl AgentView {
                             .color(Color::Muted),
                         ),
                 )
-            });
+            })
+            .children(
+                (!self.is_touch())
+                    .then_some(tool_call.started_at)
+                    .flatten()
+                    .map(|time| row_time(time, row_group.clone())),
+            );
         let answer_line = tool_call
             .answer
             .as_ref()
@@ -415,40 +463,46 @@ impl AgentView {
 
         // The row stays a row; what it opens to is a block of its own under it, at its words
         // (design/tool-calls-4, topic 3 C). A failed command's block is edged in red.
-        let block = (!output.is_empty()).then(|| {
+        let block = (!output.is_empty() || request.is_some()).then(|| {
             // Images are as tall as they may be already, so their block shows them whole.
             let has_images = !tool_call.images.is_empty();
             let border = Self::tool_card_border_color(cx);
             let colors = cx.theme().colors();
-            with_scrollbar(
-                v_flex()
-                    .id(("tool-call-output", index))
-                    .debug_selector(|| format!("tool-call-output-{index}"))
-                    .when(!has_images, |this| this.max_h(rems(24.)))
-                    .overflow_y_scroll()
-                    .children(output),
-                div()
-                    .debug_selector(|| format!("tool-call-card-{index}"))
-                    .mt_0p5()
-                    .mb_1()
-                    .when(!self.is_phone(), |this| this.rounded_md())
-                    .when(self.is_phone(), |this| this.rounded(px(10.)))
-                    .border_1()
-                    .border_color(if failed_block {
-                        cx.theme().status().error.opacity(0.45)
-                    } else {
-                        border
-                    })
-                    .bg(colors.editor_background)
-                    .overflow_hidden(),
-                format!("tool-call-output-{}", tool_call.id),
-                ScrollAxes::Vertical,
-                window,
-                cx,
-            )
+            let card = div()
+                .debug_selector(|| format!("tool-call-card-{index}"))
+                .mt_0p5()
+                .mb_1()
+                .when(!self.is_phone(), |this| this.rounded_md())
+                .when(self.is_phone(), |this| this.rounded(px(10.)))
+                .border_1()
+                .border_color(if failed_block {
+                    cx.theme().status().error.opacity(0.45)
+                } else {
+                    border
+                })
+                .bg(colors.editor_background)
+                .overflow_hidden();
+            let scrolled = (!output.is_empty()).then(|| {
+                with_scrollbar(
+                    v_flex()
+                        .id(("tool-call-output", index))
+                        .debug_selector(|| format!("tool-call-output-{index}"))
+                        .when(!has_images, |this| this.max_h(rems(24.)))
+                        .overflow_y_scroll()
+                        .children(output),
+                    div(),
+                    format!("tool-call-output-{}", tool_call.id),
+                    ScrollAxes::Vertical,
+                    window,
+                    cx,
+                )
+            });
+            // The request stays at the card's foot while the answer over it scrolls.
+            card.children(scrolled).children(request)
         });
         let content = v_flex()
             .child(row)
+            .children(last_line)
             .children(answer_line)
             .child(animated_height(
                 ("tool-call-motion", index),
@@ -489,11 +543,22 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// A call's icon in its row: of what it did for one put in words, else [`tool_call_icon`].
+    pub(super) fn row_icon(&self, tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
+        match self.described_call(tool_call, cx) {
+            Some(call) => Icon::new(call.icon)
+                .size(IconSize::Small)
+                .color(Color::Custom(work_row_color(cx))),
+            None => tool_call_icon(tool_call, kind, cx),
+        }
+    }
+
     fn render_tool_output(
         &self,
         index: usize,
         tool_call: &ToolCall,
         kind: &ToolCallKind,
+        described: Option<&Described>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -541,7 +606,19 @@ impl AgentView {
                         );
                     }
                 }
-                for part in 0..tool_call.text.len() {
+                let described =
+                    described.filter(|call| !call.blocks.is_empty() || !call.request.is_empty());
+                output.extend(
+                    described
+                        .into_iter()
+                        .flat_map(|call| self.render_described(index, tool_call, call, window, cx)),
+                );
+                let undescribed = if described.is_some() {
+                    0
+                } else {
+                    tool_call.text.len()
+                };
+                for part in 0..undescribed {
                     let element = self
                         .markdown(
                             (index, part + 1),
@@ -734,7 +811,7 @@ pub(super) fn is_plan(tool_call: &ToolCall) -> bool {
 /// A tool call's icon: a read's or an edit's file's own type's icon, as Zed's edit cards show;
 /// otherwise t3code's by its ACP kind (an eye for a read, a pen on a square for an edit), and
 /// the agentZ mark for agentZ's tools.
-pub(super) fn tool_call_icon(tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
+fn tool_call_icon(tool_call: &ToolCall, kind: &ToolCallKind, cx: &App) -> Icon {
     // t3code's icons by what a call did (`workEntryIconName`).
     let icon = match kind {
         ToolCallKind::Own {

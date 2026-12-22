@@ -31,6 +31,7 @@ mod composer;
 mod conversation;
 mod delegation;
 mod delivery;
+mod described_calls;
 mod dictation;
 mod drafts;
 mod entries;
@@ -83,8 +84,10 @@ mod thread_panel;
 mod timeline;
 mod tool_call;
 mod tool_call_block;
+mod tool_call_body;
 mod tool_call_details;
 mod tool_call_label;
+mod tool_call_live;
 mod turn_marks;
 mod turn_rail;
 mod usage;
@@ -547,6 +550,7 @@ pub struct AgentView {
     loading_images: Rc<RefCell<HashMap<(usize, ImagePlace), ImageSource>>>,
     /// The tool calls showing what their agent sent (their row's menu).
     shown_sent: HashSet<acp::ToolCallId>,
+    described_calls: described_calls::DescribedCalls,
     /// The conversation's rows ([`timeline::lay_out`]), which the list draws.
     rows: Vec<Row>,
     /// The row each entry is drawn in, or folded under.
@@ -921,6 +925,7 @@ impl AgentView {
                         || !thread.state.background_tasks.is_empty()
                         || this.subthreads_at_work(cx).is_some()
                     {
+                        this.sync_live_lines(cx);
                         cx.notify();
                     }
                 });
@@ -978,6 +983,7 @@ impl AgentView {
             waiting_reads: HashSet::default(),
             loading_images: Rc::default(),
             shown_sent: HashSet::default(),
+            described_calls: Default::default(),
             rows: Vec::new(),
             entry_rows: Vec::new(),
             opened_turns: HashSet::default(),

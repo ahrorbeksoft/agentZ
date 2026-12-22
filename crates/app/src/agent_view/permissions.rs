@@ -11,6 +11,7 @@ use crate::thread_entity::AgentThread;
 
 use super::format::one_line;
 use super::tool_call::tool_call_motion_key;
+use super::tool_call_label::LabelLook;
 use super::{AgentView, AllowAlways, AllowOnce, RejectOnce};
 
 impl AgentView {
@@ -242,13 +243,14 @@ impl AgentView {
                                         .child(format!("{} ·", one_line(asker))),
                                 )
                             })
-                            .child(self.render_tool_call_label(
+                            .child(div().flex_1().min_w_0().child(self.render_tool_call_label(
                                 None,
                                 &tool_call,
                                 &kind,
                                 sentence.as_ref(),
+                                LabelLook::Plain,
                                 cx,
-                            )),
+                            ))),
                     ),
                 )
                 .child(buttons),
