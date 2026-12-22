@@ -188,24 +188,21 @@ fn a_tab_dragged_to_an_edge_makes_a_group_there(cx: &mut TestAppContext) {
     );
 }
 
-/// A thread's card held over the closed panel's outline, at the window's right, opens there as
-/// a tab when let go, and isn't moved in the sidebar.
+/// A thread's card held at the window's right, with the panel closed, opens there as a tab
+/// when let go, and isn't moved in the sidebar.
 #[gpui::test]
 fn a_held_thread_opens_beside(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open(&shell, 5, cx);
-    assert!(cx.debug_bounds("closed-panel-drop").is_none());
+    assert!(cx.debug_bounds("side-drop").is_none());
     let card = cx.debug_bounds("thread-card-6").expect("6's card");
     let window = cx.debug_bounds("sidebar").expect("the sidebar");
     let right = point(px(1950.), window.center().y);
     drag_to(card.center(), right, false, cx);
-    assert!(
-        cx.debug_bounds("closed-panel-drop").is_some(),
-        "the closed panel's outline shows"
-    );
+    assert!(cx.debug_bounds("side-room").is_some(), "room opens for it");
     cx.simulate_mouse_up(right, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("closed-panel-drop").is_none());
+    assert!(cx.debug_bounds("side-room").is_none());
     assert!(cx.debug_bounds("panel-tab-local-6").is_some());
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.active_thread),

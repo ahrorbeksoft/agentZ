@@ -2,7 +2,6 @@
 //! GPUI's list make elements only for the rows in view, including the shelves at the bottom.
 
 use std::rc::Rc;
-use web_time::Instant;
 
 use collections::HashMap;
 use gpui::{AnyElement, App, Bounds, Context, Entity, ListState, Pixels, Window, canvas, list};
@@ -10,7 +9,9 @@ use projects::Thread;
 use ui::{WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
-use super::drag::{DragItem, DragSection, DraggedThread, render_drag_label};
+use super::drag::{DragItem, DragSection};
+use super::drag_rows::is_dragged;
+use super::held_thread::DraggedThread;
 use super::shelves::HeaderTone;
 use super::{ARCHIVED_ROW_HEIGHT, CARD_HEIGHT, Shelf, Sidebar};
 use crate::app_settings::AppSettingsStore;
@@ -209,16 +210,13 @@ impl Sidebar {
             let spacing = self.estimated_shelf_spacing(&rows, window, cx);
             // Before the list forgets where it drew each row.
             self.plan_card_motion(&row_keys, spacing, window, cx);
-            let is_dragged = |rows: &[ThreadListRowKey]| {
-                rows.iter()
-                    .any(|row| matches!(row, ThreadListRowKey::DragLabel(_)))
-            };
-            if is_dragged(&row_keys) || is_dragged(&self.thread_list_row_keys) {
-                self.sync_dragged_list(&row_keys, spacing, window, cx);
+            let spacing = if is_dragged(&row_keys) || is_dragged(&self.thread_list_row_keys) {
+                self.sync_dragged_list(&row_keys, spacing, window, cx)
             } else {
                 sync_list_count(&self.thread_list, rows.len(), window.rem_size());
                 self.thread_list.remeasure();
-            }
+                spacing
+            };
             self.thread_list_row_keys = row_keys;
             self.shelf_spacing.set(spacing);
         } else {
@@ -247,10 +245,26 @@ impl Sidebar {
 
         let rows = Rc::new(rows);
         let render_rows = cx.processor(move |this, index, window, cx| {
-            rows.get(index).map_or_else(
+            let row = rows.get(index).map_or_else(
                 || div().into_any_element(),
                 |row| this.render_thread_list_row(row, window, cx),
-            )
+            );
+            let (offset, opacity) = this
+                .thread_list_row_keys
+                .get(index)
+                .map_or((px(0.), 1.), |key| {
+                    (this.shelf_offset(key, cx), this.shelf_opacity(key, cx))
+                });
+            if offset == px(0.) && opacity >= 1. {
+                return row;
+            }
+            window.request_animation_frame();
+            div()
+                .relative()
+                .top(offset)
+                .opacity(opacity)
+                .child(row)
+                .into_any_element()
         });
         let frame = self.thread_list_frame.clone();
         let spacing = self.shelf_spacing.clone();
@@ -465,6 +479,8 @@ impl Sidebar {
                     .collect();
                 for item in &drag.slide.order {
                     match item {
+                        DragItem::PinnedLabel | DragItem::ActiveLabel
+                            if !drag.labels_are_open() => {}
                         DragItem::PinnedLabel | DragItem::ActiveLabel => {
                             rows.push(ThreadListRow::DragLabel(*item));
                         }
@@ -488,9 +504,13 @@ impl Sidebar {
         let shells = machines.shell_threads(cx);
         let workspaces_threads = machines.workspaces_threads(cx);
         let workspaces_expanded = machines.workspaces_expanded(cx);
-        // While a thread that can be archived is held, Archived reads at full strength, even
-        // with nothing in it, and takes the accent with the thread over it.
-        let archive_tone = match self.thread_drag.as_ref().filter(|drag| !drag.is_agent_cli) {
+        // While a thread that can be archived is held in the sidebar, Archived reads at full
+        // strength, even with nothing in it, and takes the accent with the thread over it.
+        let archive_tone = match self
+            .thread_drag
+            .as_ref()
+            .filter(|drag| !drag.is_agent_cli && !drag.is_outside)
+        {
             Some(drag) if drag.target() == Some(DragSection::Archived) => Some(HeaderTone::Accent),
             Some(_) => Some(HeaderTone::Emphasized),
             None => None,
@@ -730,11 +750,19 @@ impl Sidebar {
                 cx,
             ),
             ThreadListRow::Slim {
+                key,
                 store,
                 thread,
                 shelf,
-                ..
-            } => self.render_slim_row(store, thread.clone(), *shelf, None, cx),
+            } => {
+                let opacity = self.returning_opacity(*key, cx);
+                let row = self.render_slim_row(store, thread.clone(), *shelf, None, cx);
+                if opacity < 1. {
+                    div().opacity(opacity).child(row).into_any_element()
+                } else {
+                    row
+                }
+            }
             ThreadListRow::ShellsHeader { count } => Self::render_shelf_header(
                 "shells-shelf-toggle",
                 "Shells",
@@ -798,13 +826,24 @@ impl Sidebar {
                     )
                     .into_any_element()
             }
-            ThreadListRow::ArchivedRowPlaceholder => {
-                div().flex_none().h(ARCHIVED_ROW_HEIGHT).into_any_element()
-            }
+            ThreadListRow::ArchivedRowPlaceholder => div()
+                .flex_none()
+                .h(ARCHIVED_ROW_HEIGHT)
+                .children(
+                    self.thread_drag
+                        .as_ref()
+                        .and_then(|drag| self.render_ghost(drag, window, cx)),
+                )
+                .into_any_element(),
             ThreadListRow::WorkingCardPlaceholder(height) => div()
                 .debug_selector(|| "working-card-place".into())
                 .flex_none()
                 .h(*height)
+                .children(
+                    self.thread_drag
+                        .as_ref()
+                        .and_then(|drag| self.render_ghost(drag, window, cx)),
+                )
                 .into_any_element(),
             ThreadListRow::ShowMoreArchived { hidden } => {
                 self.render_show_more_archived(*hidden, cx)
@@ -841,37 +880,5 @@ impl Sidebar {
                 .into_any_element()
             }
         }
-    }
-
-    fn render_drag_row(
-        &self,
-        item: DragItem,
-        row: AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(drag) = self.thread_drag.as_ref() else {
-            return row;
-        };
-        let target = drag.target();
-        let row = match item {
-            DragItem::PinnedLabel => {
-                render_drag_label("Pinned", target == Some(DragSection::Pinned), cx)
-            }
-            DragItem::ActiveLabel => {
-                render_drag_label("Active", target == Some(DragSection::Active), cx)
-            }
-            DragItem::Thread(key) if key == drag.thread => div()
-                .debug_selector(|| "dragged-thread-place".into())
-                .flex_none()
-                .h(drag.slide.length(item))
-                .into_any_element(),
-            DragItem::Thread(_) => row,
-        };
-        let offset = drag.slide.offset(item, Instant::now(), cx);
-        if offset != px(0.) {
-            window.request_animation_frame();
-        }
-        div().relative().top(offset).child(row).into_any_element()
     }
 }

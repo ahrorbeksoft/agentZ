@@ -167,7 +167,6 @@ impl AgentView {
                             .text_size(px(16.))
                             .line_height(px(22.)),
                     )
-                    .child(self.render_thread_drop_target(cx))
                     .child(
                         h_flex()
                             .debug_selector(|| "phone-composer-footer".into())

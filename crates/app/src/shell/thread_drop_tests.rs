@@ -212,7 +212,7 @@ fn a_thread_let_go_over_the_conversation_is_not_archived(cx: &mut TestAppContext
     let_go(over_conversation, cx);
     assert_eq!(moves(cx), []);
     assert!(cx.debug_bounds("thread-card-6").is_some());
-    assert!(cx.debug_bounds("closed-panel-drop").is_none());
+    assert!(cx.debug_bounds("side-drop").is_none());
 }
 
 /// A panel filling the thread's area starts at the sidebar's edge, within the slack: there the
@@ -249,8 +249,10 @@ fn the_open_thread_is_offered_no_place_of_its_own(cx: &mut TestAppContext) {
     let right = point(px(1950.), px(400.));
     for at in [composer, right] {
         hold_card("thread-card-5", at, cx);
+        assert!(cx.debug_bounds("composer-drop").is_none());
         assert!(cx.debug_bounds("composer-drop-highlight").is_none());
-        assert!(cx.debug_bounds("closed-panel-drop").is_none());
+        assert!(cx.debug_bounds("side-drop").is_none());
+        assert!(cx.debug_bounds("side-room").is_none());
         assert!(cx.debug_bounds("drop-badge-Archive").is_none());
         let_go(at, cx);
         assert_eq!(prompt(&shell, 5, cx), []);
@@ -328,7 +330,8 @@ fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContex
         hold_card("thread-card-6", start, cx);
         let at = center("archived-shelf-toggle", cx);
         cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-        assert!(cx.debug_bounds("closed-panel-drop").is_some());
+        // Still in the sidebar: nothing outside is offered.
+        assert!(cx.debug_bounds("side-drop").is_none());
         if away == "hidden" {
             hide_sidebar(cx);
         } else {
@@ -336,16 +339,200 @@ fn a_drag_ended_with_the_sidebar_away_leaves_nothing_held(cx: &mut TestAppContex
         }
         assert!(cx.debug_bounds("sidebar").is_none());
         let_go(at, cx);
-        assert!(cx.debug_bounds("closed-panel-drop").is_none(), "{away}");
+        assert!(cx.debug_bounds("side-drop").is_none(), "{away}");
         if away == "hidden" {
             hide_sidebar(cx);
         } else {
             set_view(MainView::Agents, cx);
         }
         assert!(cx.debug_bounds("sidebar").is_some());
-        assert!(cx.debug_bounds("closed-panel-drop").is_none(), "{away}");
+        assert!(cx.debug_bounds("side-drop").is_none(), "{away}");
         assert!(cx.debug_bounds("drag-label-Pinned").is_none(), "{away}");
-        assert!(cx.debug_bounds("raised-rows").is_none(), "{away}");
+        assert!(cx.debug_bounds("held-thread").is_none(), "{away}");
         assert_eq!(moves(cx), [], "{away}");
+    }
+}
+
+/// The slides and fades over, as a frame drawn after them shows it.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(crate::slide_drag::SLIDE_DURATION);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}
+
+fn hold(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+}
+
+/// A MacBook's window and an ultrawide's.
+const WINDOWS: [f32; 2] = [1440., 3440.];
+
+fn resize(width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(width), px(900.)));
+    cx.run_until_parked();
+    settle(cx);
+}
+
+/// In the sidebar nothing outside is offered. Out of it both places get their outline, with
+/// the window as it was, and the label names the one it's over.
+#[gpui::test]
+fn the_places_come_up_as_the_thread_leaves_the_sidebar(cx: &mut TestAppContext) {
+    let (_, cx) = open_five(cx);
+    for width in WINDOWS {
+        resize(width, cx);
+        let start = center("thread-card-6", cx);
+        let composer = cx.debug_bounds("composer").expect("the composer");
+        let sidebar = cx.debug_bounds("sidebar").expect("the sidebar");
+        hold_card("thread-card-6", start, cx);
+        assert!(cx.debug_bounds("composer-drop").is_none());
+        assert!(cx.debug_bounds("side-drop").is_none());
+        assert!(cx.debug_bounds("held-thread-label").is_none());
+
+        let nowhere = point(sidebar.right() + px(60.), px(300.));
+        hold(nowhere, cx);
+        settle(cx);
+        assert!(cx.debug_bounds("composer-drop").is_some());
+        let side = cx.debug_bounds("side-drop").expect("the right side");
+        assert_eq!(side.right(), px(width - 8.));
+        assert_eq!(cx.debug_bounds("composer"), Some(composer));
+        let label = cx.debug_bounds("held-thread-label").expect("the label");
+        assert_eq!(label.origin, nowhere + point(px(16.), px(16.)));
+        assert!(cx.debug_bounds("held-thread-does-Mention").is_none());
+
+        hold(composer.center(), cx);
+        assert!(cx.debug_bounds("composer-drop-highlight").is_some());
+        assert!(cx.debug_bounds("held-thread-does-Mention").is_some());
+        assert!(cx.debug_bounds("side-drop").is_some());
+        hold(nowhere, cx);
+        let_go(nowhere, cx);
+        settle(cx);
+        assert_eq!(moves(cx), []);
+        assert!(cx.debug_bounds("held-thread").is_none());
+        assert!(cx.debug_bounds("composer-drop").is_none());
+    }
+}
+
+/// Held at the window's right edge, a column opens after the thread as wide as the panel that
+/// will be there, the label staying in the window. Once open, the pointer leaves it only past
+/// its own edge, so nothing flickers at the outline's.
+#[gpui::test]
+fn room_opens_where_the_thread_will_be(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    for width in WINDOWS {
+        resize(width, cx);
+        let composer = cx.debug_bounds("composer").expect("the composer");
+        let edge = point(px(width - 4.), px(400.));
+        hold_card("thread-card-6", edge, cx);
+        // It grows from nothing rather than jumping open.
+        let opening = cx.debug_bounds("side-room").expect("the room");
+        assert!(opening.size.width < px(100.), "{opening:?}");
+        settle(cx);
+        let room = cx.debug_bounds("side-room").expect("the room");
+        assert!(room.size.width >= px(360.));
+        assert_eq!(room.right(), px(width));
+        assert!(cx.debug_bounds("side-drop").is_none());
+        assert!(cx.debug_bounds("held-thread-does-Open in Side").is_some());
+        let label = cx.debug_bounds("held-thread-label").expect("the label");
+        assert!(label.right() <= px(width - 8.));
+        let narrowed = cx.debug_bounds("composer").expect("the composer");
+        assert!(narrowed.right() <= room.left());
+
+        // Back and forth over where the outline was, it stays as it is.
+        for x in [width - 80., width - 100., width - 90., width - 350.] {
+            hold(point(px(x), px(400.)), cx);
+            settle(cx);
+            assert_eq!(cx.debug_bounds("side-room"), Some(room), "at {x}");
+        }
+        // Past the room's edge it closes, and the outline there doesn't open it again.
+        for by in [1., 2.] {
+            hold(point(room.left() - px(by), px(400.)), cx);
+            settle(cx);
+            assert!(cx.debug_bounds("side-room").is_none());
+            assert!(cx.debug_bounds("side-drop").is_some());
+        }
+        assert_eq!(cx.debug_bounds("composer"), Some(composer));
+
+        // Let go there, the panel takes the room's place, to the pixel.
+        hold(edge, cx);
+        settle(cx);
+        assert_eq!(cx.debug_bounds("side-room"), Some(room));
+        let_go(edge, cx);
+        assert!(cx.debug_bounds("side-room").is_none());
+        assert_eq!(cx.debug_bounds("tabbed-panel"), Some(room));
+        assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+        assert_eq!(moves(cx), []);
+        shell.update(cx, |shell, cx| {
+            shell.update_panel(|tabs| tabs.remove(&PanelTab::thread(key(6))), cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// Held over the message box's end at the window's right, the room that opens moves the box
+/// away; back out of the room, the box is under the pointer again, and has the thread once
+/// it's drawn there, with no move of the mouse.
+#[gpui::test]
+fn the_message_box_takes_the_thread_as_the_room_closes_under_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    resize(1440., cx);
+    // Without the agent panel, the message box is wide enough to reach where the room opens.
+    let composer = cx.debug_bounds("composer").expect("the composer");
+    let edge = point(px(1436.), composer.center().y);
+    hold_card("thread-card-6", edge, cx);
+    settle(cx);
+    let room = cx.debug_bounds("side-room").expect("the room");
+    let beside = point(room.left() - px(4.), composer.center().y);
+    hold(beside, cx);
+    settle(cx);
+    assert!(cx.debug_bounds("side-room").is_none());
+    let mentions = composer.contains(&beside);
+    assert_eq!(
+        cx.debug_bounds("held-thread-does-Mention").is_some(),
+        mentions
+    );
+    let_go(beside, cx);
+    assert_eq!(
+        prompt(&shell, 5, cx).contains(&PromptPart::Thread(ThreadId(6))),
+        mentions
+    );
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
+}
+
+/// With the panel open, it's the right side: outlined, and over it, it says what lands there.
+/// The message box still takes a mention.
+#[gpui::test]
+fn an_open_panel_is_the_right_side(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    for width in WINDOWS {
+        resize(width, cx);
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_in_panel(PanelTab::Changes, window, cx)
+        });
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("tabbed-panel").expect("the panel");
+        let composer = center("composer", cx);
+        hold_card("thread-card-6", composer, cx);
+        assert!(cx.debug_bounds("panel-thread-drop").is_some());
+        assert!(cx.debug_bounds("side-landing").is_none());
+        assert!(cx.debug_bounds("composer-drop-highlight").is_some());
+        hold(panel.center(), cx);
+        settle(cx);
+        assert!(cx.debug_bounds("side-landing").is_some());
+        assert_eq!(
+            cx.debug_bounds("tabbed-panel"),
+            Some(panel),
+            "nothing moves"
+        );
+        let_go(panel.center(), cx);
+        assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+        shell.update(cx, |shell, cx| {
+            shell.update_panel(|tabs| tabs.remove(&PanelTab::thread(key(6))), cx);
+        });
+        cx.run_until_parked();
     }
 }

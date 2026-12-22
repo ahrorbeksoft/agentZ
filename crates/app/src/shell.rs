@@ -95,6 +95,7 @@ mod tabbed_panel_tests;
 mod tests;
 #[cfg(test)]
 mod thread_drop_tests;
+mod thread_places;
 mod title_bar;
 mod updates;
 
@@ -275,6 +276,8 @@ pub struct Shell {
     left_panel_tabs: Vec<(u64, Option<crate::tabbed_panel::PanelTab>)>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
+    /// Where a thread held from the sidebar can go (`thread_places.rs`).
+    thread_places: thread_places::ThreadPlaces,
     /// A tab just opened, which takes focus once its view is made.
     focus_panel_tab: Option<crate::tabbed_panel::PanelTab>,
     /// A tab's view closed, or the panel hid, and focus goes back to the thread if it was
@@ -506,6 +509,9 @@ impl Shell {
                 }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
                 SidebarEvent::Refresh => this.mobile_refresh_all(cx),
+                SidebarEvent::LetGoOutside(carried) => {
+                    this.drop_carried_thread(*carried, window, cx)
+                }
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {
@@ -593,6 +599,7 @@ impl Shell {
             panel_group_focus: HashMap::default(),
             left_panel_tabs: Vec::new(),
             panel_tab_drag: None,
+            thread_places: Default::default(),
             focus_panel_tab: None,
             refocus_after_panel_close: false,
             panel_focus: cx.focus_handle(),
@@ -744,7 +751,7 @@ impl Render for Shell {
         // The panels shrink toward their minimums before anything hides (`design/panels`,
         // topic 4 B).
         let widths = self.set_widths(window, cx);
-        let fitted = widths.fit();
+        let fitted = self.prepare_thread_places(widths, window, cx);
         let sidebar_width = fitted.sidebar;
         let content_width = widths.window - sidebar_width;
         let panel_fits_beside = !shows_workspaces && widths.panel_fits_beside();
@@ -765,10 +772,6 @@ impl Render for Shell {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
         self.sync_hidden_terminal_threads(shows_workspaces || is_panel_full_screen, cx);
-        let show_panel_outline = self.takes_held_thread(cx)
-            && panel.is_none()
-            && matches!(active_view, Some(ThreadView::Agent(_)))
-            && !shows_workspaces;
         let no_thread =
             (!shows_workspaces && active_view.is_none()).then(|| self.render_no_thread(cx));
         let decorations = window_decorations::frame(window);
@@ -881,6 +884,7 @@ impl Render for Shell {
             // A tab let go of anywhere: where it was aimed, or back in its place.
             .on_drop(cx.listener(|this, _: &DraggedPanelTab, _, cx| this.drop_panel_tab(cx)))
             .on_drag_move(cx.listener(Self::drag_sidebar_edge))
+            .on_drag_move(cx.listener(Self::held_thread_moved))
             .relative()
             .size_full()
             .bg(background)
@@ -929,6 +933,7 @@ impl Render for Shell {
                         .relative()
                         .flex_1()
                         .min_h_0()
+                        .child(self.measure_thread_area())
                         .when(show_inline_sidebar, |row| {
                             row.child(
                                 div()
@@ -960,6 +965,9 @@ impl Render for Shell {
                                     }),
                             )
                         })
+                        .when(panel.is_none(), |row| {
+                            row.children(self.render_closed_side(fitted.changes, cx))
+                        })
                         .when_some(panel, |row, (_, tabs)| {
                             row.child(self.render_tabbed_panel(
                                 &tabs,
@@ -972,10 +980,6 @@ impl Render for Shell {
                                 window,
                                 cx,
                             ))
-                        })
-                        // With the panel closed, its outline takes a held thread.
-                        .when(show_panel_outline, |row| {
-                            row.child(self.render_thread_drop(true, cx))
                         })
                         .when(show_sidebar_drawer, |row| {
                             row.child(crate::sidebar_drawer::render_sidebar_drawer(

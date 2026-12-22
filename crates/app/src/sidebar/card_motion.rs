@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Bounds, Context, Window, px};
 use ui::prelude::*;
 
 use super::Sidebar;
+use super::drag_rows::is_dragged;
 use super::thread_list_rows::ThreadListRowKey;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{Scope, ThreadKey};
@@ -115,6 +116,11 @@ impl CardMotion {
             .map_or(1., |(_, started)| eased_progress(*started, now))
     }
 
+    /// Slides one card to its place from `from` away.
+    pub(super) fn slide(&mut self, key: ThreadKey, from: Pixels, now: Instant) {
+        self.slides.insert(key, (from, now));
+    }
+
     pub(super) fn is_moving(&self) -> bool {
         !self.slides.is_empty() || !self.entering.is_empty() || !self.leaving.is_empty()
     }
@@ -172,20 +178,16 @@ impl Sidebar {
         let context = Some((scope.clone(), grouped));
         let same_scope = std::mem::replace(&mut self.card_motion_scope, context.clone()) == context;
         let old_rows = &self.thread_list_row_keys;
-        let is_dragging = |rows: &[ThreadListRowKey]| {
-            rows.iter()
-                .any(|row| matches!(row, ThreadListRowKey::DragLabel(_)))
-        };
-        // A new list, a scope or a shelf the user changed, a drag starting or ending (whose
-        // cards are where they were let go): the list appears as it is.
+        // A new list, a scope or a shelf the user changed, or a drag starting: the list appears
+        // as it is. After a drag, its cards move from where they were let go (`drag_rows.rs`).
         let had_cards = old_rows
             .iter()
             .any(|row| matches!(row, ThreadListRowKey::Card(_)));
         if cx.reduce_motion()
             || !same_scope
             || !had_cards
-            || is_dragging(old_rows)
-            || is_dragging(new_rows)
+            || is_dragged(old_rows)
+            || is_dragged(new_rows)
         {
             self.card_motion = CardMotion::default();
             return;
@@ -260,7 +262,7 @@ impl Sidebar {
         div()
             .relative()
             .top(self.card_motion.offset(key, now))
-            .opacity(self.card_motion.opacity(key, now))
+            .opacity(self.card_motion.opacity(key, now) * self.returning_opacity(key, cx))
             .child(card)
             .into_any_element()
     }

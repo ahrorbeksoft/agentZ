@@ -16,7 +16,7 @@ use util::ResultExt as _;
 
 use crate::controls::AgentIcon;
 use crate::machines::Machines;
-use crate::sidebar::DraggedThread;
+use crate::thread_place::render_place;
 
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
@@ -161,7 +161,6 @@ impl AgentView {
                     .children(self.render_edit_chip(cx))
                     .children(self.render_handoff_chips(window, cx))
                     .child(self.render_composer_input(cx).pt_1().pr_2p5().text_ui(cx))
-                    .child(self.render_thread_drop_target(cx))
                     // One line in a narrow panel tab: who answers gives up its text while the
                     // settings and buttons keep theirs (`design/thread-narrow`, topic 3 B,
                     // narrowed by the side-panel audit). Narrower still, the controls wrap
@@ -206,7 +205,8 @@ impl AgentView {
                                     .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),
-                    ),
+                    )
+                    .child(self.render_thread_place(cx)),
             )
             .into_any_element()
     }
@@ -281,40 +281,32 @@ impl AgentView {
             }))
     }
 
-    /// Where a thread dragged from the sidebar is let go to mention it, as Zed's agent panel
-    /// takes dropped files: over the whole composer, drawn only while one is held over it. The
-    /// composer's own thread can't be mentioned there: it's offered nothing, and letting it go
-    /// does nothing.
-    pub(super) fn render_thread_drop_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let own_thread = self.thread_key(cx);
+    /// Notes where the composer is for a thread carried from the sidebar, which is mentioned
+    /// where it's let go on it, and shows the composer as its place meanwhile. The shell says
+    /// when (`shell/thread_places.rs`).
+    pub(super) fn render_thread_place(&self, cx: &App) -> impl IntoElement {
+        let bounds = self.composer_bounds.clone();
+        let ground = crate::theme_colors::composer_background(cx);
         div()
-            .debug_selector(|| "composer-drop-target".into())
-            .invisible()
             .absolute()
-            .inset_0()
-            .rounded(COMPOSER_RADIUS)
-            .bg(cx.theme().colors().drop_target_background)
-            .drag_over::<DraggedThread>(move |this, dragged, _, _| {
-                if dragged.thread == own_thread {
-                    this
-                } else {
-                    this.visible()
-                }
-            })
-            .on_drag_move(DraggedThread::held_over)
-            // Drawn only while the highlight shows, for tests to find.
+            // Over the composer's outline.
+            .inset(px(-1.))
             .child(
-                div()
-                    .debug_selector(|| "composer-drop-highlight".into())
-                    .size_full(),
+                gpui::canvas(move |area, _, _| bounds.set(Some(area)), |_, _, _, _| {}).size_full(),
             )
-            .on_drop(cx.listener(|this, dragged: &DraggedThread, window, cx| {
-                dragged.take();
-                if !this.takes_dropped_thread(dragged.thread, cx) {
-                    return;
-                }
-                this.mention_dropped_thread(dragged.thread, cx);
-                window.focus(&this.composer.focus_handle(cx), cx);
+            .children(self.thread_place.map(|look| {
+                render_place("Mention", look, ground, false, cx)
+                    .debug_selector(move || {
+                        if look.is_over {
+                            "composer-drop-highlight".into()
+                        } else {
+                            "composer-drop".into()
+                        }
+                    })
+                    .absolute()
+                    .inset_0()
+                    .rounded(COMPOSER_RADIUS)
+                    .overflow_hidden()
             }))
     }
 

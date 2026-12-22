@@ -5,7 +5,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::artifacts::ArtifactId;
 use agentz_protocol::{PromptPart, Request, Response};
 use collections::HashSet;
-use gpui::{Anchor, AnyElement, App, Context, Focusable, Window};
+use gpui::{Anchor, AnyElement, App, Bounds, Context, Focusable, Window};
 use projects::{ProjectId, Thread, ThreadId};
 use text_input::{ChipId, ChipPreview};
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
@@ -20,6 +20,7 @@ use crate::mention_menu::{
     render_composer_menu_frame, render_mention_menu, target_icon,
 };
 use crate::project_switcher::compact_path;
+use crate::thread_place::PlaceLook;
 
 use super::AgentView;
 use super::attachments::image_format;
@@ -483,9 +484,32 @@ impl AgentView {
         key != self.thread_key(cx)
     }
 
+    /// Where the composer is in the window, as last drawn.
+    pub(crate) fn composer_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.composer_bounds.get()
+    }
+
+    /// How the composer shows that it takes the thread held from the sidebar, if it does.
+    pub(crate) fn set_thread_place(&mut self, look: Option<PlaceLook>) {
+        self.thread_place = look;
+    }
+
+    /// Mentions a thread let go of on the composer, and goes on typing there.
+    pub(crate) fn take_dropped_thread(
+        &mut self,
+        key: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.takes_dropped_thread(key, cx) {
+            self.mention_dropped_thread(key, cx);
+            window.focus(&self.composer.focus_handle(cx), cx);
+        }
+    }
+
     /// A thread dropped on the composer: its mention at the cursor, as picking it from the @
     /// menu gives.
-    pub(super) fn mention_dropped_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
+    fn mention_dropped_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
         let own_machine = self.client.read(cx).machine();
         let Some(title) = Machines::global(cx)
             .read(cx)

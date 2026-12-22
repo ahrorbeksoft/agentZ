@@ -459,6 +459,10 @@ pub struct AgentView {
     /// A tab of the shell's tabbed panel: shown as in a pane, but beside a thread.
     is_panel_tab: bool,
     in_mobile_shell: bool,
+    /// Where the composer is in the window, as last drawn, and how it shows that it takes a
+    /// thread held from the sidebar.
+    composer_bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
+    thread_place: Option<crate::thread_place::PlaceLook>,
     /// Touch-driven layout (a phone, or a coarse pointer), set at the render's top.
     touch_layout: bool,
     /// The phone composer's expanded card: the pill grows once tapped and only collapses
@@ -925,6 +929,8 @@ impl AgentView {
             is_in_pane: false,
             is_panel_tab: false,
             in_mobile_shell: false,
+            composer_bounds: Rc::default(),
+            thread_place: None,
             touch_layout: false,
             phone_composer_open: false,
             phone_sheet: None,

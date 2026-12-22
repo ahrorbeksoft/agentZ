@@ -19,6 +19,7 @@ mod card_motion;
 mod card_motion_tests;
 mod details;
 mod drag;
+mod drag_rows;
 #[cfg(test)]
 mod drag_tests;
 mod emphasis;
@@ -26,6 +27,9 @@ mod emphasis;
 mod emphasis_tests;
 #[cfg(test)]
 mod focus_tests;
+mod held_thread;
+#[cfg(test)]
+mod held_thread_tests;
 #[cfg(test)]
 mod machine_filter_tests;
 #[cfg(test)]
@@ -68,8 +72,11 @@ use card_motion::CardMotion;
 pub(crate) use details::{
     ThreadDetails, details_card, details_row, render_card_popover, render_details_popover,
 };
-pub(crate) use drag::DraggedThread;
+pub(crate) use drag::CarriedThread;
 use drag::ThreadDrag;
+use drag_rows::{LetGo, ShelvesSlide};
+pub(crate) use held_thread::DraggedThread;
+use held_thread::FadingLabel;
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, regenerate_title, render_chat_icon,
     render_folder_icon, render_sidebar_foot, render_status_dot, render_status_pill,
@@ -140,6 +147,8 @@ pub enum SidebarEvent {
     /// The keys go back to what the main area shows, as a rename ends or Escape leaves an
     /// empty search: nothing focused, no shortcut would work.
     FocusMain,
+    /// A thread was let go of out of the sidebar, where a place there may take it.
+    LetGoOutside(CarriedThread),
 }
 
 /// An element id for a thread's row, unique across machines.
@@ -221,6 +230,13 @@ pub struct Sidebar {
     /// The list's frame, for that spacing to measure itself against.
     thread_list_frame: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     thread_drag: Option<ThreadDrag>,
+    /// What letting go of the thread carried outside does there, as its label says.
+    carried_place: Option<&'static str>,
+    /// The label of a thread let go outside, fading there.
+    fading_label: Option<FadingLabel>,
+    /// Where the cards were as a drag ended, until the list draws them where they landed.
+    let_go: Option<LetGo>,
+    shelves_slide: Option<ShelvesSlide>,
     /// The sidebar in the window, as last drawn, which a dragged thread can leave.
     bounds: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     /// Where the Archived header is in the window, as last drawn, for dragging onto it.
@@ -321,6 +337,10 @@ impl Sidebar {
             shelf_spacing: Rc::default(),
             thread_list_frame: Rc::default(),
             thread_drag: None,
+            carried_place: None,
+            fading_label: None,
+            let_go: None,
+            shelves_slide: None,
             bounds: Rc::default(),
             archived_top: Rc::default(),
             card_motion: CardMotion::default(),
@@ -406,11 +426,10 @@ impl Render for Sidebar {
                 .size_full(),
             )
             // A dragged thread let go of past the sidebar's edge is heard here too: a little
-            // past it, it lands where it's shown, and farther out nothing changes.
+            // past it, it lands where it's shown, and farther out in the place it's over.
             .on_drop(cx.listener(|this, _: &DraggedThread, _, cx| this.drop_thread(cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
-                // After the drop's other handlers: a composer it's let go on takes it.
                 cx.listener(|_, _, window, cx| {
                     cx.defer_in(window, |this, _, cx| this.drop_thread(cx))
                 }),
@@ -422,7 +441,7 @@ impl Render for Sidebar {
             } else {
                 self.render_empty_state().into_any_element()
             })
-            .children(self.render_raised_thread(cx))
+            .children(self.render_held_thread(window, cx))
             .children(self.render_snooze_menu())
             .children(self.render_subthreads_menu())
             .children(self.render_undo_notice(cx, false))
