@@ -136,3 +136,18 @@ fn changes_show_only_what_was_read(cx: &mut TestAppContext) {
     // The row itself is as it was.
     assert_eq!(cx.debug_bounds("inspector-changes"), Some(row));
 }
+
+/// A thread whose agent works is drawn at work while its conversation loads, not as an idle
+/// one with Send, nor, before it has a session, as a new thread.
+#[gpui::test]
+fn a_working_thread_opens_at_work(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(None);
+    snapshot.working_threads = vec![ThreadId(1), ThreadId(2)];
+    let (view, cx) = open_in(snapshot, 1, false, cx);
+    for id in [1, 2] {
+        open_anew(&view, id, cx);
+        assert!(cx.debug_bounds("new-thread-headline").is_none(), "{id}");
+        assert!(cx.debug_bounds("stop-generation").is_some(), "{id}");
+        assert!(cx.debug_bounds("send-message").is_none(), "{id}");
+    }
+}
