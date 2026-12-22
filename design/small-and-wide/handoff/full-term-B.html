@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><base href="../">
+<title>The terminal: B. In the thread’s place, like the rest</title>
+<style>*,*::before,*::after{box-sizing:border-box}</style>
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="../panels/mock-panels.css">
+<link rel="stylesheet" href="../side-and-full/kit.css">
+<link rel="stylesheet" href="stage.css">
+<link rel="stylesheet" href="tool-calls.css">
+<link rel="stylesheet" href="subthreads.css">
+<link rel="stylesheet" href="grab.css">
+<link rel="stylesheet" href="workspace.css">
+<style>html,body{margin:0;background:transparent}body{display:flex;align-items:flex-start;width:max-content}body>*{flex:none}</style>
+</head><body>
+<div class="m sw-win" style="width:1440px;height:900px"><div class="titlebar"><span class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></span><svg class="i sm mu" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg><span class="sm" style="color:var(--t)">All projects</span><svg class="i xs mu" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><div class="viewtabs"><span class="on">Threads</span><span class="">Workspaces</span></div><span class="ibtn on" style="margin-left:6px" data-modes><svg class="i sm" viewBox="0 0 24 24"><rect width="18" height="14" x="3" y="5" rx="2"/></svg></span></div><div class="sw-body"><div class="sw-pane    " style="left:0px;width:270px;"><div class="col none" style="width:270px;height:100%;background:var(--panel);border-right:1px solid var(--b)">
+    <div class="sb-head"><svg class="i sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span class="grow sm">Search…</span><span class="ibtn "><svg class="i sm" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span></div>
+    <div class="grow" style="min-height:0;overflow:hidden;padding:2px 0"><div class="pn-thread-card on " >
+    <div class="pn-card-l1"><span class="mono g ">ST</span><span class="trunc">storefront</span><span class="grow"></span><span class="pill working"><span class="dot working"></span>Working</span></div>
+    <div class="pn-card-l2"><span class="trunc">Checkout page with pay button</span></div>
+    <div class="pn-card-l3"><svg class="i sm" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg><span class="trunc">This Mac</span><span class="cnt"><svg class="i xs" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>2</span><span class="grow"></span><span class="glyph sm">✻</span></div>
+  </div><div class="pn-thread-card  " >
+    <div class="pn-card-l1"><span class="mono g ">ST</span><span class="trunc">storefront</span><span class="grow"></span><span class="pill pending"><span class="dot pending"></span>Pending Approval</span></div>
+    <div class="pn-card-l2"><span class="trunc">Upgrade Next.js to 15</span></div>
+    <div class="pn-card-l3"><svg class="i sm" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg><span class="trunc">This Mac</span><span class="grow"></span><span class="glyph sm">◎</span></div>
+  </div><div class="pn-thread-card  " >
+    <div class="pn-card-l1"><span class="mono t ">AP</span><span class="trunc">api</span><span class="grow"></span><span class="pill awaiting"><span class="dot awaiting"></span>Awaiting Input</span></div>
+    <div class="pn-card-l2"><span class="trunc">Fix flaky login test</span></div>
+    <div class="pn-card-l3"><svg class="i sm" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg><span class="trunc">Devbox 1</span><span class="grow"></span><span class="glyph sm">✻</span></div>
+  </div><div class="pn-thread-card  " >
+    <div class="pn-card-l1"><span class="mono t ">AP</span><span class="trunc">api</span><span class="grow"></span><span class="pill done"><span class="dot done"></span>Completed</span></div>
+    <div class="pn-card-l2"><span class="trunc">Rate limiter tests</span></div>
+    <div class="pn-card-l3"><svg class="i sm" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg><span class="trunc">Devbox 1</span><span class="grow"></span><span class="glyph sm">◎</span></div>
+  </div><div class="pn-thread-card  " >
+    <div class="pn-card-l1"><svg class="i sm mu" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="trunc">Chat</span><span class="grow"></span><span class="pill idle"><span class="dot idle"></span>Idle</span></div>
+    <div class="pn-card-l2"><span class="trunc">Release notes for 0.9</span></div>
+    <div class="pn-card-l3"><svg class="i sm" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></svg><span class="trunc">This Mac</span><span class="grow"></span><span class="glyph sm">✻</span></div>
+  </div></div>
+    <div class="sb-foot"><svg class="i sm" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="sm">Settings</span><span class="grow"></span><svg class="i sm" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><span class="sm">Usage</span></div>
+  </div></div><div class="sw-pane    " style="left:270px;width:1170px;"><div class="sw-fill "><div class="sw-unit" style="--sw-side:var(--panel)"><div class="sw-uh full"><span class="sw-back" style="max-width:none;padding-right:4px"><svg class="i sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span class="sw-av"><span class="glyph sm">✻</span><b class="sw-live" style="background:var(--ac)"></b></span>Checkout page with pay button</span><span class="ph">/</span><span class="row g2" style="min-width:0;padding-left:4px"><span class="sw-av"><svg class="i sm" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><b class="sw-live" style="background:var(--ac)"></b></span><span class="b5 trunc">npm run dev</span></span><span class="grow"></span><span class="ibtn sm"><svg class="i sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span><span style="width:6px"></span></div><div class="sw-ub"><div class="sw-um"><div class="sw-fill"><div class="sw-term" style="background:var(--ed)"><span class="ph">~/storefront</span> <span class="purc">main</span> <span class="okc">❯</span> npm run dev
+
+  <span class="okc">VITE v7.1.2</span>  ready in 412 ms
+
+  <span class="okc">➜</span>  Local:   <span style="color:var(--tb)">http://localhost:5173/</span>
+  <span class="okc">➜</span>  Network: use --host to expose
+
+<span class="ph">10:42:07</span> <span style="color:var(--tb)">[vite]</span> <span class="okc">hmr update</span> /src/app/checkout/page.tsx
+<span class="ph">10:42:19</span> <span style="color:var(--tb)">[vite]</span> <span class="okc">hmr update</span> /src/lib/pay.ts
+<span class="ph">10:43:02</span> POST /api/orders <span class="okc">200</span> in 38ms
+<span class="sw-cursor"></span></div></div></div><div class="sw-us" style="width:250px;border-left:1px solid var(--b)"><div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0;overflow:hidden"><div class="sw-return" data-back><svg class="i sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg><span class="sw-av"><span class="glyph sm">✻</span><b class="sw-live" style="background:var(--ac)"></b></span><span class="grow trunc">Checkout page with pay button</span></div><div class="sw-hd">Terminals</div><div class="sw-drow" style="background:var(--sel);border-radius:6px;margin:0 6px;padding:0 6px"><span class="sw-av"><svg class="i sm" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><b class="sw-live" style="background:var(--ac)"></b></span><span class="grow trunc">npm run dev</span><span class="ph xs">:5173</span></div><div class="sw-drow" style=""><svg class="i sm mu" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg><span class="grow trunc">zsh</span><span class="ph xs">storefront</span></div><div class="sw-drow" style=""><svg class="i sm mu" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span class="grow trunc"><span class="mu">New Terminal</span></span></div></div></div></div></div></div></div></div></div>
+</body></html>

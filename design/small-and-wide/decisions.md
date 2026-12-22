@@ -2,7 +2,7 @@
 
 Picked on the design board (`design/small-and-wide/`, served by `design-board`). Each section is the spec for that part: build the picked option as described, with the comments applied. Generated from `choices.json`; don't edit by hand.
 
-**Status: open.** 22 of 43 topics settled; still open: With tabs in the panes turned on, Side, on a 13-inch MacBook, Side, on a wide monitor, A file named in a message, What you hold, Showing where it can go, In Side: opening it beside, Moving it in the list, Letting go, What the small calls open to, While a call runs, Calls that say nothing to you, Web searches and pages, In the sidebar, In the conversation, Subthreads at work, in the conversation, What a subthread brings back, The agent’s own subagents, The list in the panel, An open subthread, and its result, Many at once.
+**Status: open.** 42 of 43 topics settled; still open: Many at once.
 
 ## 1. Back, in the column at the right: A. A line with the thread’s name
 
@@ -226,127 +226,203 @@ Picked on the design board (`design/small-and-wide/`, served by `design-board`).
 
 **Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
 
-## 23. With tabs in the panes turned on: Not decided yet
+## 23. With tabs in the panes turned on: B. The same, with boxed tabs
 
 *2. Workspace*
 
 **Today:** 
 
-## 24. Side, on a 13-inch MacBook: Not decided yet
+**B. The same, with boxed tabs** (from Zed; your pick in Tabs): All as in A, drawn with the tabs you picked for the panel in Side.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 24. Side, on a 13-inch MacBook: C. The agent panel goes to card view
 
 *3. Side*
 
 **Today:** The agent panel hides and what you opened gets a 360 px strip.
 
-## 25. Side, on a wide monitor: Not decided yet
+**C. The agent panel goes to card view** (from agentZ today, in a narrow window): While something is open the agent panel is its card, shown here open: the header’s button brings it over the thread, and a click outside puts it away.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 25. Side, on a wide monitor: A. One panel with tabs + also B. A column for each
 
 *3. Side*
 
 **Today:** One panel up to about half the window, and empty space on both sides of the thread.
 
-## 26. A file named in a message: Not decided yet
+**A. One panel with tabs** (from Cursor, Zed): The same as on the MacBook, only wider.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+**Also take from B. A column for each** (from Are.na, TweetDeck): Each thing gets its own column while there’s room; after that they become tabs in the last one.
+
+## 26. A file named in a message: A. A small chip
 
 *In every mode*
 
 **Today:** A link in the text, with the path as the agent wrote it.
 
-## 27. What you hold: Not decided yet
+**A. A small chip** (from Cursor, Notion’s mentions): The file’s icon and name, and the line if the agent gave one. The folder shows on hover; a click opens the file there.
+
+## 27. What you hold: B. The card in the list, a small label outside
 
 *Grabbing a thread*
 
 **Today:** The card never leaves the sidebar. It only slides up and down there while your hand is somewhere else, so nothing is under the pointer.
 
-## 28. Showing where it can go: Not decided yet
+**B. The card in the list, a small label outside** (from t3code): In the sidebar it’s the raised card. As you leave, it shrinks into a label with the agent and title beside the pointer, and the list goes back to how it was.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 28. Showing where it can go: B. Both, faintly, as you leave the sidebar
 
 *Grabbing a thread*
 
 **Today:** A red outline lies over half of the agent panel the whole time, with “Open beside” on top of your subthreads, even for the thread that’s already open.
 
-## 29. In Side: opening it beside: Not decided yet
+**B. Both, faintly, as you leave the sidebar** (from VS Code, Notion): Both places get a thin dashed outline and a name; the one you’re over fills in.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 29. In Side: opening it beside: A. Room opens where it will be
 
 *Grabbing a thread*
 
 **Today:** A 240 px red box over the agent panel.
 
-## 30. Moving it in the list: Not decided yet
+**A. Room opens where it will be** (from Arc’s split view, niri): The thread and its agent panel move over, and an empty column opens after them with the thread’s name. Move away and it closes.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 30. Moving it in the list: A. Still until you cross
 
 *Grabbing a thread*
 
 **Today:** Picking a card up opens two labels at once, so the whole list jumps before you’ve moved.
 
-## 31. Letting go: Not decided yet
+**A. Still until you cross** (from iOS’ Reminders): Picking up moves nothing; the cards only make room as you pass them. The labels Pinned and Active come up once you reach the other group.
+
+## 31. Letting go: B. It fades where you let go
 
 *Grabbing a thread*
 
 **Today:** It’s gone on the next frame, and the list jumps back.
 
-## 32. What the small calls open to: Not decided yet
+**B. It fades where you let go** (from t3code): The label fades out under your hand, wherever that is.
+
+**Drawn with:** Back, in the column at the right A. A line with the thread’s name, An empty pane A. A short list, A pane, without tabs A. As in Workspaces, The tabs at the top B. What’s in it, and how many more, Tabs B. Tabs on a line, Color in an opened file C. Your theme’s colors, An opened file A. A clean page, A terminal A. Only the terminal, A call that isn’t a file or a command A. A sentence, the server last, What an MCP call opens to A. The answer in words, A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 32. What the small calls open to: C. The same facts sheet for all
 
 *Tool calls*
 
 **Today:** The answer as sent: TaskStop and SendMessage open to one line of JSON, Monitor to instructions written for the agent, ToolSearch to “Tool: SendMessage”, a skill to “Launching skill: …” or nothing.
 
-## 33. While a call runs: Not decided yet
+**C. The same facts sheet for all** (from Raycast’s details; agentZ’s own tools): Every one opens to a short list: a name dim at the left, its value at the right.
+
+**Drawn with:** A call that isn’t a file or a command A. A sentence, the server last.
+
+## 33. While a call runs: B. And its last line under it
 
 *Tool calls*
 
 **Today:** The row says “Running …” with a small spinner at its end. In a turn that’s still going, the last step is one line whose words shine. No time anywhere; a command’s output and its Stop show once you open it. What’s left running after a turn has its own line at the end, with a time and Stop.
 
-## 34. Calls that say nothing to you: Not decided yet
+**B. And its last line under it** (from Claude Code; Codex): As A, with one dim line under the row: the last thing it printed, changing in place. It goes when the call ends.
+
+**Drawn with:** A call that isn’t a file or a command A. A sentence, the server last.
+
+## 34. Calls that say nothing to you: B. A smaller, dimmer line
 
 *Tool calls*
 
 **Today:** Each is a row like any other: “ToolSearch”, “Run manage_task”, “Listed MCP tools for linear”. Devin’s “Read shell” already joins its command’s row (tool-calls-3), and hooks that ran fine are hidden.
 
-## 35. Web searches and pages: Not decided yet
+**B. A smaller, dimmer line** (from Linear’s activity list): Still one line each, but smaller, dimmer and without an icon.
+
+**Drawn with:** A call that isn’t a file or a command A. A sentence, the server last.
+
+## 35. Web searches and pages: A. A list with site icons
 
 *Tool calls*
 
 **Today:** A search opens to its results as one block of text: names with long addresses in brackets. A page opens to the text the agent got, first a line about how it was fetched. Devin sends only “Found 6 results”, or nothing.
 
-## 36. In the sidebar: Not decided yet
+**A. A list with site icons** (from t3code’s links; ChatGPT’s sources): One line a result: the site’s icon, the title, the site. A click opens it in the browser. A page opens to its text, drawn, not printed.
+
+**Drawn with:** A call that isn’t a file or a command A. A sentence, the server last.
+
+## 36. In the sidebar: D. The reason is the state
 
 *A failed turn*
 
 **Today:** A turn that ended with an error says “Completed”, in green.
 
-## 37. In the conversation: Not decided yet
+**D. The reason is the state** (from agentZ’s “Pending Approval”, “Awaiting Input”): The red pill says what went wrong in two words: “Connection lost”, “Limit reached”. It stays until you retry or send something.
+
+## 37. In the conversation: A. The error where the reply stopped
 
 *A failed turn*
 
 **Today:** Your message says “Not sent · Retry” although the agent had started to answer it, and a red callout over the composer says “The agent stopped with an error”, with a second Retry.
 
-## 38. Subthreads at work, in the conversation: Not decided yet
+**A. The error where the reply stopped** (from Zed’s thread error; t3code’s failed turn): A red box ends the reply: what went wrong, Retry and Copy. No callout, and nothing under your message. “Not sent” stays for a message that got no reply at all.
+
+## 38. Subthreads at work, in the conversation: A. One card, a line each
 
 *Subthreads*
 
 **Today:** agentZ’s subthreads share a card with a row each: state, title, model, its latest line, how long, Stop and Open. The agent’s own subagents are cards of their own beside it. A question from any of them is another card, at the end of the conversation.
 
-## 39. What a subthread brings back: Not decided yet
+**A. One card, a line each** (from Zed’s subagent card; GitHub’s checks list): agentZ’s subthreads and the agent’s own share one card. A line says what each does now, and a question is answered in its line. Rows stay in the order they started.
+
+**Drawn with:** A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 39. What a subthread brings back: B. A quoted card
 
 *Subthreads*
 
 **Today:** A thin grey row, “Subthread finished: Write checkout tests … 2m 30s Open”, then the agent’s own reply. A click opens the result under it. Several that end together are one row, “4 subthreads finished”.
 
-## 40. The agent’s own subagents: Not decided yet
+**B. A quoted card** (from a quoted message in Slack; GitHub’s linked pull requests): The result’s first three lines, the files it changed and what you can do next, with the state’s color down the side. Results that come together sit one under another.
+
+**Drawn with:** A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+**Comment on B:** i hope it doesn't get really big if the result is big you know, no change files, a smaller card maybe, only one line result or something, name, one line result, etc
+
+## 40. The agent’s own subagents: A. The same rows, kept for good
 
 *Subthreads*
 
 **Today:** Different things: while one runs it’s a card with its steps; once it ends, a thin row with a robot. The panel lists it only while it runs, marked “Subagent”, then drops it. agentZ’s subthreads keep their row in both places. Opened, one of its own says at its foot that it takes no messages.
 
-## 41. The list in the panel: Not decided yet
+**A. The same rows, kept for good** (from t3code’s subagents panel): Same card, same rows, same list, kept after they end. A row says “Subagent”, and has Stop only when its agent allows it. Opened, its foot says why it takes no messages, as today. Its changes count as the parent’s, so its row has no lines changed.
+
+**Drawn with:** A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 41. The list in the panel: B. A tree that never moves
 
 *Subthreads*
 
 **Today:** “Lineage · 2 running”, then Running, Queued, and everything that ended folded under “Previous agents”. Two lines a row: the title, its latest line, how long.
 
-## 42. An open subthread, and its result: Not decided yet
+**B. A tree that never moves** (from VS Code’s file tree; t3code’s nesting): One line each, in the order they started, for good. One that started others folds. The state is only in the mark and the word.
+
+**Drawn with:** A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 42. An open subthread, and its result: A. Task on a line, then the result
 
 *Subthreads*
 
 **Today:** As a tab in the panel it’s only its conversation, opened at the end: no state, no time, and Stop only in the composer. The task is a card at the very top. The result is its last message, and what it changed isn’t shown.
 
-## 43. Many at once: Not decided yet
+**A. Task on a line, then the result** (from new, from t3code’s subagent card): The breadcrumb’s line also has the state, the time and Stop. Under it the task is one line that opens. Once it’s done, its result comes next with the files it changed, and the work follows below.
+
+**Drawn with:** A subthread’s state, everywhere A. A ring that turns, a sign when it stops.
+
+## 43. Many at once: None of these
 
 *Subthreads*
 

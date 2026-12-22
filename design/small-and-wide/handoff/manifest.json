@@ -1,0 +1,217 @@
+[
+ {
+  "file": "full-back-A",
+  "w": 600,
+  "h": 430
+ },
+ {
+  "file": "ws-empty-A",
+  "w": 1080,
+  "h": 470
+ },
+ {
+  "file": "ws-pane-A",
+  "w": 1300,
+  "h": 700
+ },
+ {
+  "file": "ws-tab-B",
+  "w": 1080,
+  "h": 110
+ },
+ {
+  "file": "bar-B",
+  "w": 640,
+  "h": 270
+ },
+ {
+  "file": "code-C",
+  "w": 560,
+  "h": 466
+ },
+ {
+  "file": "file-A",
+  "w": 700,
+  "h": 560
+ },
+ {
+  "file": "term-A",
+  "w": 700,
+  "h": 500
+ },
+ {
+  "file": "call-names-A",
+  "w": 680,
+  "h": 288
+ },
+ {
+  "file": "call-open-A",
+  "w": 680,
+  "h": 610
+ },
+ {
+  "file": "sub-state-A",
+  "w": 720,
+  "h": 214
+ },
+ {
+  "file": "modes-C",
+  "w": 980,
+  "h": 250
+ },
+ {
+  "file": "full-A",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "full-files-A",
+  "w": 290,
+  "h": 620
+ },
+ {
+  "file": "motion-C",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "full-term-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "media-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "ws-panel-A",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "ws-sidebar-A",
+  "w": 300,
+  "h": 640
+ },
+ {
+  "file": "ws-files-A",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "ws-drop-A",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "ws-open-C",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "ws-tabs-on-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "side-small-C",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "side-wide-A",
+  "w": 2560,
+  "h": 1300
+ },
+ {
+  "file": "side-wide-B",
+  "w": 2560,
+  "h": 1300
+ },
+ {
+  "file": "mention-A",
+  "w": 560,
+  "h": 300
+ },
+ {
+  "file": "grab-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "grab-places-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "grab-side-A",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "grab-list-A",
+  "w": 638,
+  "h": 536
+ },
+ {
+  "file": "grab-drop-B",
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "file": "call-small-open-C",
+  "w": 680,
+  "h": 582
+ },
+ {
+  "file": "call-live-B",
+  "w": 680,
+  "h": 146
+ },
+ {
+  "file": "housekeeping-B",
+  "w": 680,
+  "h": 298
+ },
+ {
+  "file": "search-pages-A",
+  "w": 680,
+  "h": 400
+ },
+ {
+  "file": "failed-sidebar-D",
+  "w": 290,
+  "h": 330
+ },
+ {
+  "file": "failed-thread-A",
+  "w": 640,
+  "h": 380
+ },
+ {
+  "file": "sub-live-A",
+  "w": 720,
+  "h": 330
+ },
+ {
+  "file": "sub-result-B",
+  "w": 720,
+  "h": 346
+ },
+ {
+  "file": "sub-native-A",
+  "w": 960,
+  "h": 518
+ },
+ {
+  "file": "sub-list-B",
+  "w": 300,
+  "h": 264
+ },
+ {
+  "file": "sub-open-A",
+  "w": 1236,
+  "h": 724
+ }
+]
