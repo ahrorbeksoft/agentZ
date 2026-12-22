@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
 use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
@@ -34,6 +37,16 @@ fn open_viewer<'a>(
     text: &'static str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<FileViewer>, &'a mut VisualTestContext) {
+    open_changing_viewer(path, &Rc::new(RefCell::new(text.to_string())), cx)
+}
+
+/// A viewer of a file that reads as `text` is at the time.
+fn open_changing_viewer<'a>(
+    path: &str,
+    text: &Rc<RefCell<String>>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<FileViewer>, &'a mut VisualTestContext) {
+    let text = text.clone();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         let client = ServerClient::new_for_test(
@@ -48,7 +61,8 @@ fn open_viewer<'a>(
                 Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
                     Some(Response::BrowserFiles(BrowserFilesResponse::File {
                         name: path.display().to_string(),
-                        data: base64::engine::general_purpose::STANDARD.encode(text),
+                        data: base64::engine::general_purpose::STANDARD
+                            .encode(text.borrow().as_bytes()),
                     }))
                 }
                 _ => None,
@@ -78,7 +92,7 @@ fn click_line(line: usize, modifiers: Modifiers, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn selected_lines_go_to_the_prompt(cx: &mut TestAppContext) {
     let (viewer, cx) = open_viewer("/tmp/demo/pay.ts", "a\nb\nc\nd\n", cx);
-    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sent = Rc::new(RefCell::new(Vec::new()));
     cx.update(|_, cx| {
         let sent = sent.clone();
         cx.subscribe(&viewer, move |_, event: &FileViewerEvent, _| {
@@ -142,4 +156,109 @@ fn find_steps_through_matches(cx: &mut TestAppContext) {
     assert_eq!(current(&viewer, cx), Some((2, 1)));
     cx.simulate_keystrokes("escape");
     assert!(viewer.read_with(cx, |viewer, _| viewer.find.is_none()));
+}
+
+/// The file read again keeps the match shown, though lines came before it.
+#[gpui::test]
+fn find_stays_at_its_match_as_the_file_is_read_again(cx: &mut TestAppContext) {
+    let text = Rc::new(RefCell::new("pay\npay\npay\n".to_string()));
+    let (viewer, cx) = open_changing_viewer("/tmp/demo/a.txt", &text, cx);
+    cx.simulate_keystrokes(text_input::secondary!("f"));
+    cx.simulate_input("pay");
+    cx.simulate_keystrokes("enter enter");
+    let current = |cx: &mut VisualTestContext| {
+        viewer.read_with(cx, |viewer, _| viewer.find.as_ref()?.current)
+    };
+    assert_eq!(current(cx), Some(2));
+    text.borrow_mut().push_str("more\n");
+    viewer.update(cx, |viewer, cx| viewer.reload(cx));
+    cx.run_until_parked();
+    assert_eq!(current(cx), Some(2));
+}
+
+/// A link to a line the file has only since it was last read lands there.
+#[gpui::test]
+fn a_line_the_file_grew_to_shows(cx: &mut TestAppContext) {
+    let text = Rc::new(RefCell::new("one\n".to_string()));
+    let (viewer, cx) = open_changing_viewer("/tmp/demo/a.txt", &text, cx);
+    text.borrow_mut().push_str("two\nthree\n");
+    viewer.update(cx, |viewer, cx| {
+        viewer.reload(cx);
+        viewer.go_to_line(3, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        viewer.read_with(cx, |viewer, _| viewer.selection().map(|s| s.range())),
+        Some(2..=2)
+    );
+}
+
+/// Read again once its machine is back, and once its tab shows again, but not while hidden.
+#[gpui::test]
+fn it_reads_again_when_it_can_be_seen(cx: &mut TestAppContext) {
+    let text = Rc::new(RefCell::new("one\n".to_string()));
+    let (viewer, cx) = open_changing_viewer("/tmp/demo/a.txt", &text, cx);
+    let client = viewer.read_with(cx, |viewer, _| viewer.client.clone());
+    let reconnect = |cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_status_for_test(crate::server_client::MachineStatus::Connecting, cx)
+        });
+        cx.run_until_parked();
+        client.update(cx, |client, cx| client.set_online_for_test(cx));
+        cx.run_until_parked();
+    };
+    let count = |cx: &mut VisualTestContext| viewer.read_with(cx, |viewer, _| viewer.lines().len());
+
+    text.borrow_mut().push_str("two\n");
+    reconnect(cx);
+    assert_eq!(count(cx), 2);
+
+    text.borrow_mut().push_str("three\n");
+    viewer.update(cx, |viewer, cx| viewer.set_shown(false, cx));
+    reconnect(cx);
+    assert_eq!(count(cx), 2);
+    viewer.update(cx, |viewer, cx| viewer.set_shown(true, cx));
+    cx.run_until_parked();
+    assert_eq!(count(cx), 3);
+}
+
+/// Lines grow with the text size, so larger text isn't cut off between them.
+#[gpui::test]
+fn lines_are_as_tall_as_their_text(cx: &mut TestAppContext) {
+    let (_, cx) = open_viewer("/tmp/demo/a.txt", "one\ntwo\n", cx);
+    let height =
+        |cx: &mut VisualTestContext| cx.debug_bounds("file-line-1").map(|line| line.size.height);
+    assert_eq!(height(cx), Some(px(18.)));
+    cx.update(|window, _| {
+        window.set_rem_size(px(32.));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    assert_eq!(height(cx), Some(px(36.)));
+}
+
+/// A preview scrolled down is still there after another tab showed in its place.
+#[gpui::test]
+fn a_preview_keeps_its_place(cx: &mut TestAppContext) {
+    let paragraphs = "Some text\n\n".repeat(200);
+    let text = Rc::new(RefCell::new(paragraphs));
+    let (viewer, cx) = open_changing_viewer("/tmp/demo/README.md", &text, cx);
+    let place = |cx: &mut VisualTestContext| {
+        viewer.read_with(cx, |viewer, _| viewer.preview_scroll.offset().y)
+    };
+    let middle = cx.debug_bounds("file-viewer").expect("the viewer").center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: middle,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(place(cx), px(-500.));
+    // Its lines take the preview's place for a while.
+    for _ in 0..2 {
+        cx.simulate_keystrokes(text_input::secondary!("shift-v"));
+        cx.run_until_parked();
+    }
+    assert!(viewer.read_with(cx, |viewer, _| viewer.is_preview()));
+    assert_eq!(place(cx), px(-500.));
 }
