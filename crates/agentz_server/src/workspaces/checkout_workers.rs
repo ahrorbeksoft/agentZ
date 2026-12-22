@@ -12,6 +12,9 @@ use crate::git::git;
 /// contend (t3code's `MACOS_DEFAULT_CHECKOUT_WORKERS_CAP`).
 const MACOS_WORKERS_CAP: usize = 6;
 
+/// How often a checkout that stopped at another's unfinished worktree is tried.
+const TRIES: usize = 3;
+
 /// `git worktree add` with `args`, checking out with [`default_workers`] workers when the
 /// repository's config (the user's included) doesn't say how many.
 pub(super) async fn worktree_add(repo: &Path, args: &[&str]) -> Result<String> {
@@ -22,7 +25,36 @@ pub(super) async fn worktree_add(repo: &Path, args: &[&str]) -> Result<String> {
     }
     command.extend(["worktree", "add"]);
     command.extend(args);
-    git(repo, &command, &[]).await
+    let mut tries = 1;
+    loop {
+        match git(repo, &command, &[]).await {
+            Err(error)
+                if tries < TRIES && stopped_at_unfinished_worktree(&format!("{error:#}")) =>
+            {
+                tries += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether git gave up because another `worktree add`, run at the same moment (several
+/// delegated tasks starting at once), had made its `commondir` file but not filled it yet. It
+/// stops before it makes anything, so the same command can run again (t3code's accb1d6e9).
+fn stopped_at_unfinished_worktree(error: &str) -> bool {
+    let message = error
+        .strip_prefix("git worktree failed: ")
+        .unwrap_or(error)
+        .trim();
+    let (before, last) = message.rsplit_once('\n').unwrap_or(("", message));
+    before
+        .lines()
+        .all(|line| line.starts_with("Preparing worktree "))
+        && last
+            .strip_prefix("fatal: failed to read ")
+            .and_then(|rest| rest.split_once("/commondir: "))
+            .and_then(|(folder, _)| folder.rsplit_once('/'))
+            .is_some_and(|(parent, _)| parent == "worktrees" || parent.ends_with("/worktrees"))
 }
 
 /// The `-c` setting a checkout here gets: `None` when git's config has its own.
@@ -61,6 +93,27 @@ mod tests {
         assert_eq!(default_workers(true, 0), 1);
         assert_eq!(default_workers(false, 12), 0);
         assert_eq!(default_workers(false, 2), 0);
+    }
+
+    #[test]
+    fn only_another_worktrees_unfinished_folder_is_tried_again() {
+        for error in [
+            "git worktree failed: fatal: failed to read .git/worktrees/b1-2/commondir: Undefined \
+             error: 0",
+            "git worktree failed: Preparing worktree (new branch 'b')\nfatal: failed to read \
+             /repo/.git/worktrees/b/commondir: Success",
+        ] {
+            assert!(stopped_at_unfinished_worktree(error), "{error}");
+        }
+        for error in [
+            "git worktree failed: fatal: a branch named 'b' already exists",
+            "git worktree failed: fatal: failed to read .git/config: Permission denied",
+            // Something else was printed first, so git may have got further.
+            "git worktree failed: hook ran\nfatal: failed to read .git/worktrees/b/commondir: \
+             Success",
+        ] {
+            assert!(!stopped_at_unfinished_worktree(error), "{error}");
+        }
     }
 
     #[tokio::test]
