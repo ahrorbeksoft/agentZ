@@ -104,6 +104,57 @@ fn the_header_button_shows_and_hides_the_panel(cx: &mut TestAppContext) {
     assert!(tabs.is_some_and(|tabs| tabs.find(&PanelTab::Changes).is_some()));
 }
 
+/// A subthread's tab has the mark of its state in the icon's place, whole in the tab, and no
+/// dot beside it.
+#[gpui::test]
+fn a_subthreads_tab_has_its_mark(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
+    assert!(cx.debug_bounds("subthread-mark-Working").is_none());
+    shell.update(cx, |shell, cx| {
+        let projects = shell
+            .machines
+            .read(cx)
+            .projects(MachineId::Local, cx)
+            .expect("This Mac");
+        projects.update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            let thread = snapshot
+                .threads
+                .iter_mut()
+                .find(|thread| thread.id == ThreadId(6))
+                .expect("thread 6");
+            thread.task = Some(projects::Task {
+                parent: ThreadId(5),
+                prompt: "Look into it".into(),
+                client_request_id: None,
+                outcome: None,
+                delivered: false,
+                agent_session: None,
+                runs_on: None,
+                parent_machine: None,
+                stoppable: false,
+                queued: None,
+                can_delegate: false,
+                changes: None,
+                started_at: None,
+            });
+            store.set_snapshot(snapshot, cx);
+        });
+    });
+    cx.run_until_parked();
+    let tab = cx.debug_bounds("panel-tab-local-6").expect("the tab");
+    let icon = cx.debug_bounds("panel-tab-local-6-icon").expect("its icon");
+    let title = cx
+        .debug_bounds("panel-tab-local-6-title")
+        .expect("its title");
+    assert_eq!(icon.size.width, px(22.));
+    assert!(tab.left() < icon.left() && icon.right() <= title.left());
+    assert!(cx.debug_bounds("panel-tab-local-6-state").is_none());
+    assert!(cx.debug_bounds("subthread-mark-Working").is_some());
+}
+
 /// A thread opens as a tab with its own live view; the tabs are the thread's own, so another
 /// thread has none, and coming back finds them.
 #[gpui::test]

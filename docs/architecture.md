@@ -2209,7 +2209,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
   (`agentz_protocol::layout`'s `TileLayout`): each group has a line of boxed tabs
   (`tab_line.rs`, `design/small-and-wide`, topic 5 B, made to be drawn elsewhere too): a tab's
-  icon with its state as a dot at the corner, its title, and × on the selected one and on
+  icon with its state as a dot at the corner (a subthread's agent in its mark, under Subthreads), its title, and × on the selected one and on
   hover; tabs slide along the bar when dragged, `SlideDrag`. What's opened is a tab of the
   focused group (`PanelTabs::open`, the one place that says), however wide the window is: a tab
   gets a column of its own only by Split Right or by being dragged out (the user's word of
