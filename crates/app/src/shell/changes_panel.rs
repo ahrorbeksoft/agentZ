@@ -101,6 +101,19 @@ impl Shell {
         }
     }
 
+    /// A subthread's result's Changes: everything it changed, beside it in the main view.
+    pub(super) fn open_all_changes(
+        &mut self,
+        thread: ThreadKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_changes_of(thread, window, cx);
+        if let Some(panel) = &self.diff_panel {
+            panel.update(cx, |panel, cx| panel.set_scope(DiffScope::All, cx));
+        }
+    }
+
     fn show_changes_of(&mut self, thread: ThreadKey, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_thread != Some(thread) || self.view(cx) != MainView::Agents {
             self.open_thread(thread, window, cx);

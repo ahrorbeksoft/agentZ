@@ -100,6 +100,8 @@ fn the_panel_lists_subthreads_as_a_tree(cx: &mut TestAppContext) {
         };
         match thread.id.0 {
             10 | 19 => {
+                thread.failure =
+                    (thread.id.0 == 10).then_some(projects::TurnFailure::ConnectionLost);
                 task.outcome = Some(projects::TaskOutcome {
                     summary_cut: false,
                     end: TaskEnd::Failed,
@@ -116,7 +118,12 @@ fn the_panel_lists_subthreads_as_a_tree(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let after: Vec<_> = ids.into_iter().map(|id| row_top(id, cx)).collect();
     assert_eq!(after, tops);
-    assert!(cx.debug_bounds("inspector-trailing-10-Failed").is_some());
+    for selector in [
+        "inspector-trailing-10-Connection lost",
+        "inspector-trailing-19-Turn failed",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
 
     // One that started others folds, and says how many it hides.
     click_on("inspector-fold-10", cx);

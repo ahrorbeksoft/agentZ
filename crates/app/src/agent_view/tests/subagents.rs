@@ -40,24 +40,18 @@ fn subagent_call(id: &str, title: &str, status: acp::ToolCallStatus) -> ToolCall
     )
 }
 
-/// The agent's own subagent works in a subthread (ACP's subagent sessions): while it runs
-/// it's Zed's card, with the step it's on and the strip that opens it full screen, opening
-/// to Zed's preview of its work; once it ends, it's a row with how long it ran, ending in
-/// Open again.
+/// The agent's own subagent has a line in the same card as agentZ's subthreads
+/// (`design/small-and-wide`, topics 38 A and 40 A): what it does now, a request of its answered
+/// in it, and, kept once it ends, what it found.
 #[gpui::test]
-fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
+fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subagent_snapshot(true), 2, false, cx);
-    let opened = opened_threads(&view, cx);
+    let in_panel = opened_in_panel(&view, cx);
+    let requests = record_requests(&view, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
     let subthread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(12), cx));
     cx.run_until_parked();
     subthread.update(cx, |thread, cx| {
-        let mut search = subagent_call(
-            "step-0",
-            "Search for \"render_centered\"",
-            acp::ToolCallStatus::Completed,
-        );
-        search.kind = acp::ToolKind::Search;
         let mut read = subagent_call(
             "step-1",
             "Read crates/app/src/agent_login.rs",
@@ -67,7 +61,6 @@ fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
         thread.set_entries_for_test(
             vec![
                 Entry::UserMessage("Find the code that draws the login view.".into()),
-                Entry::ToolCall(search),
                 Entry::ToolCall(read),
             ],
             cx,
@@ -90,6 +83,11 @@ fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
             thread.set_entries_for_test(
                 vec![
                     Entry::UserMessage("Build it".into()),
+                    mcp_call(
+                        "agentz___delegate_task",
+                        r#"{"task": "Look into it"}"#,
+                        r#"{"taskId": 10, "childThreadId": 10}"#,
+                    ),
                     Entry::ToolCall(claude),
                 ],
                 cx,
@@ -99,93 +97,95 @@ fn subagents_are_rows_of_their_own(cx: &mut TestAppContext) {
     };
     set_entries(claude(acp::ToolCallStatus::InProgress), cx);
 
-    // It's a card: it doesn't fold into a run of work.
-    assert!(cx.debug_bounds("work-group-1").is_none());
-    assert!(cx.debug_bounds("turn-head-1").is_none());
-    for selector in [
-        "subthread-card-1",
-        "subagent-step-1",
-        "subagent-full-screen-1",
-    ] {
+    // One card, a line each, in the order they started.
+    assert!(cx.debug_bounds("subthread-batch-1").is_some());
+    assert!(cx.debug_bounds("subthread-batch-2").is_none());
+    let first = cx
+        .debug_bounds("subthread-batch-row-10")
+        .expect("agentZ's subthread");
+    let row = cx
+        .debug_bounds("subthread-batch-row-12")
+        .expect("the agent's own");
+    assert!(first.top() < row.top());
+    for selector in ["subthread-batch-subagent-12", "subthread-batch-line-12"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
-    // The agent runs it, so it has no Stop.
-    for selector in [
-        "tool-call-row-1",
-        "tool-call-open-1",
-        "subthread-card-stop-1",
-    ] {
-        assert!(cx.debug_bounds(selector).is_none(), "{selector} is hidden");
-    }
+    assert!(cx.debug_bounds("subthread-batch-subagent-10").is_none());
+    // The agent runs it and doesn't let it be stopped.
+    hover("subthread-batch-row-12", cx);
+    assert!(cx.debug_bounds("subthread-batch-stop-12").is_none());
+    click("subthread-batch-title-12", cx);
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(12)]);
 
-    let full_screen = cx
-        .debug_bounds("subagent-full-screen-1")
-        .expect("the strip");
-    cx.simulate_click(full_screen.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert_eq!(*opened.borrow(), vec![ThreadId(12)]);
-
-    let title = cx
-        .debug_bounds("subthread-card-title-1")
-        .expect("the card's title");
-    cx.simulate_click(title.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("subagent-steps-1").is_some());
-    assert!(cx.debug_bounds("subagent-step-1").is_none());
-    assert!(cx.debug_bounds("subagent-full-screen-1").is_some());
-    cx.simulate_click(title.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("subagent-steps-1").is_none());
-
-    // A step that asks for permission asks at the end of the thread, naming the subagent,
-    // and the subagent's card says it waits in place of its step.
+    // A step that asks for permission asks in its line, whose place doesn't change.
+    let ask = |cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_permission_requests_for_test(
+                vec![agentz_protocol::thread::PermissionRequest {
+                    tool_call_id: acp::ToolCallId::new("step-2"),
+                    title: "Edit .env".into(),
+                    options: run_tests_options(),
+                    subagent_card: Some(acp::ToolCallId::new("subagent:subagent-session")),
+                }],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    };
+    ask(cx);
+    assert!(cx.debug_bounds("subthread-count-1-NeedsYou").is_some());
+    assert_eq!(cx.debug_bounds("subthread-batch-row-12"), Some(row));
+    assert!(cx.debug_bounds("subagent-permission-0").is_none());
+    click("subthread-batch-AllowOnce-12", cx);
+    assert!(requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::RespondToPermission { option_id, .. }
+            if *option_id == acp::PermissionOptionId::new("allow-once")
+    )));
     thread.update(cx, |thread, cx| {
+        thread.set_permission_requests_for_test(Vec::new(), cx)
+    });
+
+    // It keeps its line and its place once it ends.
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| {
+        store.set_snapshot(subagent_snapshot(false), cx)
+    });
+    set_entries(claude(acp::ToolCallStatus::Completed), cx);
+    assert_eq!(cx.debug_bounds("subthread-batch-row-12"), Some(row));
+    assert!(cx.debug_bounds("subthread-batch-line-12").is_some());
+    hover("subthread-batch-row-10", cx);
+    assert!(cx.debug_bounds("subthread-batch-ran-12").is_some());
+}
+
+/// A request of a subagent with no line in a card here still shows at the thread's end.
+#[gpui::test]
+fn a_request_without_a_line_shows_at_the_end(cx: &mut TestAppContext) {
+    let (view, cx) = open_parent(subagent_snapshot(true), cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        let mut call = subagent_call(
+            "subagent:unknown",
+            "Find it",
+            acp::ToolCallStatus::InProgress,
+        );
+        call.subthread = None;
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Build it".into()), Entry::ToolCall(call)],
+            cx,
+        );
         thread.set_permission_requests_for_test(
             vec![agentz_protocol::thread::PermissionRequest {
                 tool_call_id: acp::ToolCallId::new("step-2"),
                 title: "Edit .env".into(),
-                options: vec![agentz_protocol::thread::PermissionOption {
-                    id: acp::PermissionOptionId::new("allow"),
-                    name: "Allow once".into(),
-                    kind: acp::PermissionOptionKind::AllowOnce,
-                }],
-                subagent_card: Some(acp::ToolCallId::new("subagent:subagent-session")),
+                options: run_tests_options(),
+                subagent_card: Some(acp::ToolCallId::new("subagent:unknown")),
             }],
             cx,
         )
     });
     cx.run_until_parked();
-    let card = cx.debug_bounds("subthread-card-1").expect("Claude's card");
-    let request = cx
-        .debug_bounds("subagent-permission-0")
-        .expect("the request at the end");
-    assert!(card.bottom() <= request.top());
-    assert!(cx.debug_bounds("permission-buttons-1").is_none());
-    assert!(cx.debug_bounds("permission-buttons-2").is_some());
-    assert!(cx.debug_bounds("subagent-waiting-1").is_some());
-    assert!(cx.debug_bounds("subagent-step-1").is_none());
-    thread.update(cx, |thread, cx| {
-        thread.set_permission_requests_for_test(Vec::new(), cx)
-    });
-
-    // Once it ends, it's the row again, with its time, a check and Open.
-    set_entries(claude(acp::ToolCallStatus::Completed), cx);
-    for selector in ["tool-call-row-1", "tool-call-open-1", "subagent-time-1"] {
-        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
-    }
-    assert!(cx.debug_bounds("subthread-card-1").is_none());
-    // Open opens it where a click opens subthreads, ⌘-click in the main view.
-    click_for_other_place("tool-call-open-1", cx);
-    assert_eq!(*opened.borrow(), vec![ThreadId(12), ThreadId(12)]);
-    let claude_row = cx.debug_bounds("tool-call-row-1").expect("Claude's row");
-    // Its title, away from Open.
-    cx.simulate_click(
-        gpui::point(claude_row.left() + px(40.), claude_row.center().y),
-        gpui::Modifiers::none(),
-    );
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("subagent-preview-1").is_some());
-    assert!(cx.debug_bounds("subagent-report-1").is_some());
+    assert!(cx.debug_bounds("subagent-permission-0").is_some());
 }
 
 #[gpui::test]
@@ -214,21 +214,11 @@ fn the_subthread_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("subthread-stop").is_some());
 }
 
-/// And its card in the parent has Stop while it runs, which asks its server to stop it.
+/// And its line in the parent has Stop while it runs, which asks its server to stop it.
 #[gpui::test]
-fn the_card_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
+fn the_line_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(stoppable_subagent_snapshot(), cx);
-    let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    client.update(cx, |client, _| {
-        let requests = requests.clone();
-        client.answer_for_test(move |request| {
-            requests.borrow_mut().push(request.clone());
-            Some(Response::Ok)
-        });
-    });
+    let requests = record_requests(&view, cx);
     let mut call = subagent_call(
         "subagent:subagent-session",
         "Find where the login view is drawn",
@@ -243,10 +233,8 @@ fn the_card_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subthread-card-1").is_some());
-    let stop = cx.debug_bounds("subthread-card-stop-1").expect("Stop");
-    cx.simulate_click(stop.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
+    hover("subthread-batch-row-12", cx);
+    click("subthread-batch-stop-12", cx);
     assert!(
         requests
             .borrow()

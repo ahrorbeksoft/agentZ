@@ -2,6 +2,7 @@
 //! and blocked states in step with the store, the lineage crumbs, and stopping them. Apart from the
 //! conversation's rows, which only draw what this keeps.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::time::SystemTime;
 
@@ -20,11 +21,12 @@ use crate::machines::{Machines, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
+use crate::subthread_state::SubthreadState;
 use crate::thread_entity::AgentThread;
 
 use super::format::one_line;
 use super::thread_panel::load_change_stat;
-use super::{AgentView, AgentViewEvent, MarkdownKey, OpenParentThread, summary_part};
+use super::{AgentView, AgentViewEvent, MarkdownKey, summary_part};
 
 impl AgentView {
     /// Follows the subthreads that wait for a permission answer, or for a secret
@@ -57,48 +59,25 @@ impl AgentView {
         }
     }
 
-    /// Follows the subthreads whose cards show their steps or their latest line, as Zed's
-    /// subagent cards follow their threads: an agent's own subagent while it runs or its card
-    /// is open, and a subthread in the card of those started together while it runs.
+    /// Follows the subthreads at work with a line in a card, the agent's own subagents among
+    /// them, as Zed's subagent cards follow their threads: the line says what they do now.
     pub(super) fn sync_subagent_threads(&mut self, cx: &mut Context<Self>) {
-        let entries = self.thread.read(cx).entries();
-        let mut shown: Vec<(usize, ThreadId)> = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| match entry {
-                Entry::ToolCall(tool_call)
-                    if tool_call.is_running()
-                        || self.toggled_tool_calls.contains(&tool_call.id) =>
-                {
-                    Some((index, tool_call.subthread?))
-                }
-                _ => None,
+        let store = self.store.read(cx);
+        let shown: HashSet<ThreadId> = self
+            .delegated_subthreads
+            .values()
+            .flatten()
+            .copied()
+            .filter(|thread_id| {
+                store
+                    .thread(*thread_id)
+                    .and_then(|thread| SubthreadState::of(store, thread))
+                    .is_some_and(SubthreadState::is_live)
             })
             .collect();
-        // A started subthread's row at work, in the card at its batch's first call, shows its
-        // latest line.
-        let store = self.store.read(cx);
-        shown.extend(
-            self.delegated_subthreads
-                .iter()
-                .flat_map(|(index, subthreads)| {
-                    let start = self
-                        .delegation_batch(*index)
-                        .map_or(*index, |batch| batch.start);
-                    subthreads
-                        .iter()
-                        .filter(|thread_id| {
-                            store
-                                .thread(**thread_id)
-                                .and_then(|thread| thread.task.as_ref())
-                                .is_some_and(crate::subthread_rows::is_running)
-                        })
-                        .map(move |thread_id| (start, *thread_id))
-                }),
-        );
         self.subagent_threads
-            .retain(|thread_id, _| shown.iter().any(|(_, shown)| shown == thread_id));
-        for (index, thread_id) in shown {
+            .retain(|thread_id, _| shown.contains(thread_id));
+        for thread_id in shown {
             if self.subagent_threads.contains_key(&thread_id) {
                 continue;
             }
@@ -108,11 +87,8 @@ impl AgentView {
                 None => (self.client.clone(), thread_id),
             };
             let thread = AgentThread::shared(&client, working_thread, cx);
-            // Its card's height follows the subagent's steps, also while it's above the view.
-            let subscription = cx.observe(&thread, move |this, _, cx| {
-                this.remeasure_entry(index);
-                cx.notify();
-            });
+            // Its line's height stays, whatever it says.
+            let subscription = cx.observe(&thread, |_, _, cx| cx.notify());
             self.subagent_threads
                 .insert(thread_id, (thread, subscription));
         }
@@ -143,27 +119,22 @@ impl AgentView {
         self.sync_subagent_threads(cx);
     }
 
-    /// The summary of each subthread this thread started, as markdown, once it has ended: for
-    /// its card, by the call's entry, and for its result, by the notice's.
+    /// The summary of each subthread whose end this thread heard of, as markdown, for its
+    /// result, by the notice's entry.
     pub(super) fn sync_delegated_summaries(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let thread = self.thread.read(cx);
-        let subthreads: Vec<(MarkdownKey, ThreadId)> = self
-            .delegated_subthreads
+        let subthreads: Vec<(MarkdownKey, ThreadId)> = thread
+            .state
+            .announced_tasks
             .iter()
-            .map(|(index, subthreads)| (*index, subthreads.as_slice()))
-            .chain(
-                thread
-                    .state
-                    .announced_tasks
-                    .iter()
-                    .map(|(notice, tasks)| (*notice, tasks.as_slice())),
-            )
-            .flat_map(|(index, subthreads)| {
+            .flat_map(|(notice, subthreads)| {
                 subthreads
                     .iter()
                     .enumerate()
-                    .map(move |(position, thread_id)| ((index, summary_part(position)), *thread_id))
+                    .map(move |(position, thread_id)| {
+                        ((*notice, summary_part(position)), *thread_id)
+                    })
             })
             .collect();
         let summaries: Vec<(MarkdownKey, String)> = subthreads
@@ -181,21 +152,34 @@ impl AgentView {
         }
     }
 
-    /// The calls starting subthreads made one after another, whose subthreads share a card,
-    /// drawn at the first: those around the call at `index`.
-    pub(super) fn delegation_batch(&self, index: usize) -> Option<Range<usize>> {
+    /// The calls starting subthreads made one after another, the agent's own subagents' among
+    /// them, whose subthreads share a card, drawn at the first: those around the call at
+    /// `index`. What draws nothing between them (a hidden thought, a plan's marker) doesn't
+    /// part them.
+    pub(super) fn delegation_batch(&self, index: usize, cx: &App) -> Option<Range<usize>> {
         if !self.delegated_subthreads.contains_key(&index) {
             return None;
         }
-        let mut start = index;
-        while start > 0 && self.delegated_subthreads.contains_key(&(start - 1)) {
-            start -= 1;
+        let entries = self.thread.read(cx).entries();
+        let draws_nothing = |index: usize| match entries.get(index) {
+            Some(Entry::Plan) => true,
+            Some(Entry::AgentThought(_)) => !self.shows_thoughts,
+            _ => false,
+        };
+        let mut range = index..index + 1;
+        for (before, _) in self.delegated_subthreads.range(..index).rev() {
+            if !(before + 1..range.start).all(draws_nothing) {
+                break;
+            }
+            range.start = *before;
         }
-        let mut end = index + 1;
-        while self.delegated_subthreads.contains_key(&end) {
-            end += 1;
+        for (after, _) in self.delegated_subthreads.range(index + 1..) {
+            if !(range.end..*after).all(draws_nothing) {
+                break;
+            }
+            range.end = after + 1;
         }
-        Some(start..end)
+        Some(range)
     }
 
     /// Whether this thread works on a task, delegated by a thread here or on another machine.
@@ -261,7 +245,7 @@ impl AgentView {
                 thread
                     .task
                     .as_ref()
-                    .is_some_and(|task| task.is_listed() && !task.is_agents_own())
+                    .is_some_and(|task| !task.is_agents_own())
             })
             .map(|thread| (thread.id, thread.completed_at))
             .collect();
@@ -360,11 +344,15 @@ impl AgentView {
         .detach();
     }
 
-    /// The permission requests of subthreads, answered here for them.
+    /// The permission requests of subthreads with no line in a card here, a subthread's own
+    /// subthreads say, answered here for them.
     pub(super) fn render_subthread_permissions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let store = self.store.clone();
-        let mut subthreads: Vec<(&ThreadId, &(Entity<AgentThread>, Subscription))> =
-            self.blocked_subthreads.iter().collect();
+        let mut subthreads: Vec<(&ThreadId, &(Entity<AgentThread>, Subscription))> = self
+            .blocked_subthreads
+            .iter()
+            .filter(|(thread_id, _)| self.subthread_card_entry(**thread_id, cx).is_none())
+            .collect();
         subthreads.sort_by_key(|(thread_id, _)| **thread_id);
         let first_request = self.first_permission_request(cx);
         let hover = cx.theme().colors().ghost_element_hover;
@@ -452,16 +440,6 @@ impl AgentView {
             }
         }
         cards
-    }
-
-    /// Whether the header shows Stop: only an agent's own subagent (which has no composer)
-    /// when that agent lets agentZ stop it.
-    fn can_stop_own_subagent(&self, cx: &App) -> bool {
-        self.store
-            .read(cx)
-            .thread(self.thread_id)
-            .and_then(|thread| thread.task.as_ref())
-            .is_some_and(|task| task.is_agents_own() && task.can_stop())
     }
 
     /// Whether this is one of its parent's agent's own subagents, which take no messages.
@@ -567,65 +545,35 @@ impl AgentView {
 
     /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,
     /// then its own title marked Subthread, Subagent (an agent's own, `design/composer-subthreads`,
-    /// topic 10 A) or Subchat; an agent's own stoppable subagent (which has no composer) keeps
-    /// Stop while it runs.
+    /// topic 10 A) or Subchat. A subthread's has its mark before its title, and its state, its
+    /// time and Stop at the end (`design/small-and-wide`, topic 42 A).
     pub(super) fn render_lineage_crumbs(
         &self,
         parent: ThreadKey,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors();
-        let hover = colors.ghost_element_hover;
+        let (border, background) = (colors.border, colors.title_bar_background);
         let stored = self.store.read(cx).thread(self.thread_id);
         let kind = match stored.and_then(|thread| thread.task.as_ref()) {
             Some(task) if task.is_agents_own() => "Subagent",
             Some(_) => "Subthread",
             None => "Subchat",
         };
-        let can_stop = self.can_stop_own_subagent(cx);
-        let focus_handle = self.focus_handle.clone();
+        // Narrow, the state has the kind's room; the divider over the work names the kind.
+        let shows_kind = kind == "Subchat" || !self.is_header_compact();
         h_flex()
             .debug_selector(|| "thread-lineage-crumbs".into())
             .w_full()
             .min_w_0()
             .gap_1()
-            .child(
-                h_flex()
-                    .id("thread-header-parent")
-                    .debug_selector(|| "thread-header-parent".into())
-                    .min_w(px(48.))
-                    .max_w(px(240.))
-                    .px_1()
-                    .py_0p5()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .child(
-                        div()
-                            .debug_selector(|| "thread-header-parent-label".into())
-                            .min_w_0()
-                            .child(
-                                Label::new(self.parent_title(cx))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            ),
-                    )
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action_in(
-                            "Open Parent Thread",
-                            &OpenParentThread,
-                            &focus_handle,
-                            cx,
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx))),
-            )
+            .child(self.render_parent_crumb(parent, false, cx))
             .child(
                 div()
                     .debug_selector(|| "thread-header-crumb-slash".into())
                     .child(Label::new("/").size(LabelSize::Small).color(Color::Muted)),
             )
+            .children(self.subthread_mark(background, cx))
             // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
                 div()
@@ -643,29 +591,26 @@ impl AgentView {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .debug_selector(move || format!("thread-header-child-kind-{kind}"))
-                    .flex_none()
-                    .px_1p5()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colors.border)
-                    .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
-            )
-            .when(can_stop, |this| {
-                this.child(
-                    div().debug_selector(|| "subthread-stop".into()).child(
-                        IconButton::new("stop-subthread", IconName::Stop)
-                            .icon_size(IconSize::Small)
-                            .icon_color(Color::Error)
-                            .tooltip(Tooltip::text("Stop Subagent"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.thread.update(cx, |thread, cx| thread.cancel(cx))
-                            })),
-                    ),
+            .when(shows_kind, |crumbs| {
+                crumbs.child(
+                    div()
+                        .debug_selector(move || format!("thread-header-child-kind-{kind}"))
+                        .flex_none()
+                        .px_1p5()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(border)
+                        .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
                 )
             })
+            .children(self.render_subthread_status(cx).map(|status| {
+                h_flex()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .justify_end()
+                    .pl_1()
+                    .child(status)
+            }))
             .into_any_element()
     }
 }

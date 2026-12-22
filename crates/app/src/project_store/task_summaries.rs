@@ -1,6 +1,6 @@
 //! Subthreads' whole results. The server's projects carry only the first line of each
 //! (`projects::Task::make_lean`), which the rows of a subthread show, so its parent's cards
-//! ask for the rest of those they show ([`Request::TaskDetails`]).
+//! ask for the rest of those they show ([`Request::TaskDetails`]), and an open one for its own.
 
 use std::time::SystemTime;
 
@@ -18,6 +18,9 @@ use super::ProjectStore;
 pub(super) struct TaskSummaries {
     fetched: HashMap<(ThreadId, SystemTime), String>,
     asked: HashSet<(ThreadId, SystemTime)>,
+    /// What each subthread was asked to do, for those opened without their first message.
+    prompts: HashMap<ThreadId, String>,
+    asked_prompts: HashSet<ThreadId>,
 }
 
 impl ProjectStore {
@@ -33,6 +36,48 @@ impl ProjectStore {
             .fetched
             .get(&(thread_id, outcome.ended_at))
             .map(String::as_str)
+    }
+
+    /// What a subthread was asked to do, once the server said ([`Self::fetch_task_prompt`]).
+    pub fn task_prompt(&self, thread_id: ThreadId) -> Option<&str> {
+        self.task_summaries
+            .prompts
+            .get(&thread_id)
+            .map(String::as_str)
+    }
+
+    /// Asks the server what a subthread was asked to do, unless it was asked for already: its
+    /// line shows it while the message that brought it isn't fetched.
+    pub fn fetch_task_prompt(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        if !self.task_summaries.asked_prompts.insert(thread_id) {
+            return;
+        }
+        let request = self.request(
+            Request::TaskDetails(vec![thread_id]),
+            |response| match response {
+                Response::TaskDetails(details) => Some(details),
+                _ => None,
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let details = request.await;
+            this.update(cx, |this, cx| {
+                let Some(details) = details.log_err() else {
+                    // Asked again the next time it's shown.
+                    this.task_summaries.asked_prompts.remove(&thread_id);
+                    return;
+                };
+                for (thread_id, details) in details {
+                    this.task_summaries
+                        .prompts
+                        .insert(thread_id, details.prompt);
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
     }
 
     /// Asks the server for the whole results of those subthreads it sent only the start of,

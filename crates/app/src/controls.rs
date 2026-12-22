@@ -30,6 +30,8 @@ pub(crate) enum ActionStyle {
 /// (`design/mobile-view`, topic 16 D's 44 px targets).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActionSize {
+    /// 24 px tall, 12 px text: in a row or a line of a header.
+    Small,
     /// Today's button: 28 px tall, 13 px text.
     Default,
     /// 40 px tall, 15 px text: a sheet header's action.
@@ -128,6 +130,7 @@ impl RenderOnce for ActionButton {
             Color::Muted
         };
         let (height, padding, radius, label_size) = match self.size {
+            ActionSize::Small => (px(24.), px(8.), px(5.), 12.),
             ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
             ActionSize::Touch => (px(40.), px(14.), px(10.), 15.),
             ActionSize::Sheet => (px(44.), px(14.), px(10.), 15.),

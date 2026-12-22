@@ -2,6 +2,7 @@
 //! what's styled in it.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{ToolAnswer, ToolCall};
@@ -124,7 +125,28 @@ impl AgentView {
         sentence: Option<&Sentence>,
         cx: &App,
     ) -> ActionLabel {
-        self.tool_call_line_in(tool_call, kind, sentence, false, cx)
+        if let Some(call) = self.described_call(tool_call, cx) {
+            return call.label.clone();
+        }
+        let folder = self.store.read(cx).thread_folder(self.thread_id);
+        self.tool_call_line_in(folder, tool_call, kind, sentence, false)
+    }
+
+    /// The words of a subthread's step, for its line in this conversation: paths read relative
+    /// to the subthread's folder, and commands in the agent's own words.
+    pub(super) fn subthread_step_line(
+        &self,
+        subthread: ThreadId,
+        tool_call: &ToolCall,
+        cx: &App,
+    ) -> ActionLabel {
+        // Not `described_call`, which keeps this conversation's calls until they change.
+        if let Some(label) = tool_calls::described_label(tool_call) {
+            return label;
+        }
+        let (kind, sentence) = self.tool_call_kind(tool_call, cx);
+        let folder = self.store.read(cx).thread_folder(subthread);
+        self.tool_call_line_in(folder, tool_call, &kind, sentence.as_ref(), true)
     }
 
     /// The words of a running turn's live line: a command in the words the agent described it
@@ -136,21 +158,21 @@ impl AgentView {
         sentence: Option<&Sentence>,
         cx: &App,
     ) -> ActionLabel {
-        self.tool_call_line_in(tool_call, kind, sentence, true, cx)
-    }
-
-    fn tool_call_line_in(
-        &self,
-        tool_call: &ToolCall,
-        kind: &ToolCallKind,
-        sentence: Option<&Sentence>,
-        described: bool,
-        cx: &App,
-    ) -> ActionLabel {
         if let Some(call) = self.described_call(tool_call, cx) {
             return call.label.clone();
         }
         let folder = self.store.read(cx).thread_folder(self.thread_id);
+        self.tool_call_line_in(folder, tool_call, kind, sentence, true)
+    }
+
+    fn tool_call_line_in(
+        &self,
+        folder: Option<PathBuf>,
+        tool_call: &ToolCall,
+        kind: &ToolCallKind,
+        sentence: Option<&Sentence>,
+        described: bool,
+    ) -> ActionLabel {
         let line = match (kind, sentence) {
             (ToolCallKind::Own { .. }, Some(sentence)) => {
                 let Some(subject) = &sentence.subject else {

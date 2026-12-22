@@ -23,7 +23,7 @@ use crate::controls::{ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, li
 use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::thread_entity::AgentThread;
 use fields::one_line;
-use form::{Field, FormState};
+use form::{Field, FormState, property_description};
 
 const KEY_CONTEXT: &str = "ElicitationForm";
 const MIN_URL_DISPLAY_SEGMENT_CHARS: usize = 16;
@@ -140,6 +140,25 @@ impl ElicitationCard {
         self.is_waiting()
             && self.questions.is_some()
             && self.elicitation.tool_call_id() == Some(tool_call_id)
+    }
+
+    /// What it asks, in a line: its message, or of several questions the first, which is its
+    /// field's description.
+    pub fn asked(&self) -> SharedString {
+        let first_question = self
+            .questions
+            .as_ref()
+            .filter(|questions| questions.len() > 1)
+            .and_then(|questions| {
+                let acp::ElicitationMode::Form(mode) = &self.elicitation.request.mode else {
+                    return None;
+                };
+                let (field, _) = questions.first()?;
+                property_description(mode.requested_schema.properties.get(field)?)
+            });
+        let text =
+            first_question.unwrap_or_else(|| self.elicitation.request.message.clone().into());
+        one_line(&text).into()
     }
 
     /// Whether it belongs to a request rather than the conversation: a login asking for a

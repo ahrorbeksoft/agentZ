@@ -32,6 +32,7 @@ mod models;
 mod motion;
 mod new_thread;
 mod notices;
+mod open_subthread;
 mod opening_choices;
 mod panel_blocks;
 mod panel_card;
@@ -438,6 +439,32 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     settle_motion(cx);
+}
+
+/// Puts the pointer on the element.
+fn hover(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Answers the view's requests with [`Response::Ok`], and keeps them.
+fn record_requests(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<std::cell::RefCell<Vec<Request>>> {
+    let requests: Rc<std::cell::RefCell<Vec<Request>>> = Rc::default();
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        let requests = requests.clone();
+        client.answer_for_test(move |request| {
+            requests.borrow_mut().push(request.clone());
+            Some(Response::Ok)
+        });
+    });
+    requests
 }
 
 /// ⌘-clicks (Ctrl-clicks off macOS) the element: a subthread opens in the thread's place rather

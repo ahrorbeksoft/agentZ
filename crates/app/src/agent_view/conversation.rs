@@ -132,7 +132,11 @@ impl AgentView {
         let moving_row = (!self.fold_motions.is_empty()).then(|| row.clone());
         let content = match row {
             Row::Head => match self.render_parent_divider(cx) {
-                Some(divider) => divider,
+                Some(divider) => v_flex()
+                    .w_full()
+                    .children(self.render_open_result(window, cx))
+                    .child(divider)
+                    .into_any_element(),
                 None => div().pt_2().into_any_element(),
             },
             Row::Older => self.render_older_row(cx),
@@ -252,7 +256,8 @@ impl AgentView {
                 rows.push(element);
             }
         }
-        // The agent's own subagents ask here too, each card naming the subagent that asks.
+        // One of the agent's own subagents asks in its line of the card that has it, and here
+        // when none does, naming the subagent.
         let subagent_requests: Vec<(acp::ToolCallId, String, String)> = {
             let thread = self.thread.read(cx);
             thread
@@ -261,6 +266,9 @@ impl AgentView {
                 .iter()
                 .filter_map(|request| {
                     let card = request.subagent_card.as_ref()?;
+                    if self.subagent_card_entry(card, cx).is_some() {
+                        return None;
+                    }
                     let description = thread.entries().iter().find_map(|entry| match entry {
                         Entry::ToolCall(tool_call) if &tool_call.id == card => {
                             match ToolCallKind::of(tool_call) {
@@ -389,29 +397,43 @@ impl AgentView {
     }
 
     /// The row of the first request in the conversation waiting on the user: a permission's
-    /// tool call, or the tail, where the other requests show.
+    /// tool call, a subthread's card, or the tail, where the other requests show.
     fn waiting_row(&self, cx: &App) -> Option<usize> {
         let thread = self.thread.read(cx);
         let entries = thread.entries();
         let tail = self.rows.len().saturating_sub(1);
         let permissions = thread.state.permission_requests.iter().map(|request| {
-            entries
-                .iter()
-                .position(|entry| {
-                    request.subagent_card.is_none()
-                        && matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == request.tool_call_id)
-                })
-                .map_or(tail, |index| self.entry_row(index))
+            let entry = match &request.subagent_card {
+                Some(card) => self.subagent_card_entry(card, cx),
+                None => entries.iter().position(|entry| {
+                    matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == request.tool_call_id)
+                }),
+            };
+            entry.map_or(tail, |entry| self.entry_row(entry))
         });
-        let elsewhere = (!self.blocked_subthreads.is_empty()
-            || self.has_open_setup_card()
+        // A subthread asks in its line, or at the end when it has none here.
+        let subthreads = self
+            .blocked_subthreads
+            .iter()
+            .filter(|(_, (thread, _))| !thread.read(cx).state.permission_requests.is_empty())
+            .map(|(thread_id, _)| *thread_id)
+            .map(|thread_id| {
+                self.subthread_card_entry(thread_id, cx)
+                    .map_or(tail, |entry| self.entry_row(entry))
+            })
+            .chain(
+                self.questioning_subthreads(cx)
+                    .filter_map(|thread_id| self.subthread_card_entry(thread_id, cx))
+                    .map(|entry| self.entry_row(entry)),
+            );
+        let elsewhere = (self.has_open_setup_card()
             || self.has_waiting_secret_card(cx)
             || self.elicitation_cards.iter().any(|card| {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()
             }))
         .then_some(tail);
-        permissions.chain(elsewhere).min()
+        permissions.chain(subthreads).chain(elsewhere).min()
     }
 
     /// Whether the conversation's first request waiting on the user is out of view: above it,
@@ -599,7 +621,7 @@ impl AgentView {
                 {
                     window.defer(cx, move |_, cx| {
                         view.update(cx, |view, cx| {
-                            view.conversation_width = width;
+                            view.set_conversation_width(width);
                             view.drawn_at_end = is_at_end;
                             cx.notify();
                         })

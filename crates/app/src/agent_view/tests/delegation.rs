@@ -4,11 +4,10 @@
 use super::*;
 
 /// The subthreads a thread started together share a card where it started them
-/// (`design/subthreads-machines/decisions.md`, topic 4): "Started 2 subthreads · 1
-/// running", then a row each with the agent's logo, its latest line or its result under the
-/// title, how long it ran, Stop while it runs, and Open (`design/composer-subthreads`, topic
-/// 8 A). A click opens it as a tab beside the parent, ⌘-click in the main view
-/// (`design/panels`, topic 7 A).
+/// (`design/small-and-wide`, topic 38 A): how many and how they stand, then a line each with
+/// its mark, its title, what it does now or what came of it, and how long it ran; Stop while
+/// it runs and Open show with the pointer on it. A click opens it as a tab beside the parent,
+/// ⌘-click in the main view (`design/panels`, topic 7 A).
 #[gpui::test]
 fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -61,7 +60,17 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
         .debug_bounds("subthread-batch-row-11")
         .expect("the second row");
     assert!(first.top() < second.top());
-    // The one still at work has Stop; the one that ended doesn't.
+    assert_eq!(first.size.height, px(36.));
+    for selector in ["subthread-count-1-Working", "subthread-count-1-Done"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
+    }
+    // The ended one shows its result's first line, as plain text.
+    assert!(cx.debug_bounds("subthread-batch-line-11").is_some());
+    assert!(cx.debug_bounds("subthread-batch-ran-10").is_some());
+    // The one still at work has Stop; the one that ended doesn't. With the pointer on the row
+    // its line keeps its height and place.
+    hover("subthread-batch-row-10", cx);
+    assert_eq!(cx.debug_bounds("subthread-batch-row-10"), Some(first));
     assert!(cx.debug_bounds("subthread-batch-stop-11").is_none());
     click("subthread-batch-stop-10", cx);
     assert!(
@@ -72,9 +81,6 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
             )))
     );
     assert!(opened.borrow().is_empty());
-    // The ended one shows its result's first line, as plain text.
-    assert!(cx.debug_bounds("subthread-batch-line-11").is_some());
-    assert!(cx.debug_bounds("subthread-batch-ran-10").is_some());
 
     view.update(cx, |view, cx| {
         view.subthread_changes.insert(
@@ -89,74 +95,12 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("subthread-batch-changes-11").is_some());
-    click("subthread-batch-row-11", cx);
+    click("subthread-batch-title-11", cx);
     assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
     assert!(opened.borrow().is_empty());
+    hover("subthread-batch-row-11", cx);
     click_for_other_place("subthread-batch-open-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
-}
-
-/// A row's "· model" sits on its title's baseline: both are one size, as the subthread card's
-/// header has them, so centering them together doesn't lift the smaller one.
-#[gpui::test]
-fn a_subthread_rows_model_sits_on_its_titles_baseline(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
-    thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![
-                Entry::UserMessage("Delegate it".into()),
-                mcp_call(
-                    "agentz___delegate_tasks",
-                    r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
-                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
-                            {"taskId": 11, "childThreadId": 11}]}"#,
-                ),
-            ],
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    for id in [10, 11] {
-        let title = cx
-            .debug_bounds(format!("subthread-batch-title-{id}").leak())
-            .expect("the title");
-        let model = cx
-            .debug_bounds(format!("subthread-batch-model-{id}").leak())
-            .expect("the model");
-        assert_eq!(model.top(), title.top(), "row {id}");
-        assert_eq!(model.size.height, title.size.height, "row {id}");
-    }
-}
-
-/// The card's header "· 1 running" sits on its title's baseline, as its rows' models do.
-#[gpui::test]
-fn a_delegation_headers_counts_sit_on_its_titles_baseline(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
-    thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![
-                Entry::UserMessage("Delegate it".into()),
-                mcp_call(
-                    "agentz___delegate_tasks",
-                    r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
-                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
-                            {"taskId": 11, "childThreadId": 11}]}"#,
-                ),
-            ],
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    let title = cx
-        .debug_bounds("subthread-batch-1-title")
-        .expect("the title");
-    let running = cx
-        .debug_bounds("subthread-batch-1-1-running")
-        .expect("the running count");
-    assert_eq!(running.top(), title.top());
-    assert_eq!(running.size.height, title.size.height);
 }
 
 /// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
@@ -179,7 +123,7 @@ fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnap
 
 /// A card of 9 keeps the agent's start order for good (`design/planned-ui/decisions.md`,
 /// topic 4 A): its first 6, then "Show 3 more", each row's state changing in place, and the
-/// header counts "· 7 running · 1 queued".
+/// header counts "7 working · 1 queued · 1 done".
 #[gpui::test]
 fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     let with_states = |running_10: bool| {
@@ -240,11 +184,13 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     for row in ["subthread-batch-row-16", "subthread-batch-row-18"] {
         assert!(cx.debug_bounds(row).is_none(), "{row} is hidden");
     }
-    assert!(cx.debug_bounds("subthread-batch-1-7-running").is_some());
-    assert!(cx.debug_bounds("subthread-batch-1-1-queued").is_some());
-    assert!(cx.debug_bounds("subthread-batch-stop-10").is_some());
+    assert!(cx.debug_bounds("subthread-count-7-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-1-Queued").is_some());
     assert!(cx.debug_bounds("subthread-batch-ran-11").is_some());
+    hover("subthread-batch-row-13", cx);
     assert!(cx.debug_bounds("subthread-batch-stop-13").is_none());
+    hover("subthread-batch-row-10", cx);
+    assert!(cx.debug_bounds("subthread-batch-stop-10").is_some());
 
     // 10 fails: it stays first, its Stop giving way to how it ended.
     let store = view.read_with(cx, |view, _| view.store.clone());
@@ -252,18 +198,17 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tops(cx, &first_six), before);
     assert!(cx.debug_bounds("subthread-batch-stop-10").is_none());
-    assert!(cx.debug_bounds("subthread-batch-ran-10").is_some());
-    assert!(cx.debug_bounds("subthread-batch-1-6-running").is_some());
+    assert!(cx.debug_bounds("subthread-count-6-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-1-Failed").is_some());
 
     click("subthread-batch-show-more-1", cx);
     assert!(cx.debug_bounds("subthread-batch-show-more-1").is_none());
     assert!(tops(cx, &ids).is_sorted());
 }
 
-/// `design/subthreads-3/decisions.md`, topic 3: a row of 8 results opens to 6, then
-/// "Show 2 more".
+/// 8 results that came together are 6 cards one under another, then "Show 2 more".
 #[gpui::test]
-fn many_results_open_to_6_then_more(cx: &mut TestAppContext) {
+fn many_results_show_6_then_more(cx: &mut TestAppContext) {
     let (view, cx) = open_in(many_subthreads_snapshot(12..=17), 2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -286,7 +231,6 @@ fn many_results_open_to_6_then_more(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
-    click("task-results-1", cx);
     assert!(cx.debug_bounds("task-result-1-15").is_some());
     assert!(cx.debug_bounds("task-result-1-16").is_none());
     click("task-results-show-more-1", cx);
@@ -330,8 +274,8 @@ fn calls_one_after_another_share_a_card(cx: &mut TestAppContext) {
 }
 
 /// Where a thread heard its subthreads ended, their results show
-/// (`design/subthreads-machines/decisions.md`, topic 5): one result as its own row,
-/// opening to its summary, and several that came together as one row opening to theirs.
+/// (`design/small-and-wide`, topic 39 B), a small card each, one under another: never taller,
+/// however long the result, until a click unfolds it.
 #[gpui::test]
 fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[]);
@@ -341,7 +285,12 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
         };
         match thread.id {
             ThreadId(10) => outcome.end = TaskEnd::Failed,
-            _ => outcome.summary = Some("All **green**.".into()),
+            _ => {
+                outcome.summary = Some(format!(
+                    "All **green**. {}\n\n- One\n- Two\n- Three",
+                    "The run took a while. ".repeat(40)
+                ))
+            }
         }
     }
     let (view, cx) = open_in(snapshot, 2, false, cx);
@@ -381,11 +330,17 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     click_for_other_place("task-result-1-11-open", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
 
-    assert!(cx.debug_bounds("task-result-3-10").is_none());
-    click("task-results-3", cx);
+    // One without a message is as tall as one with a long one.
     let failed = cx.debug_bounds("task-result-3-10").expect("the failed one");
     let done = cx.debug_bounds("task-result-3-11").expect("the done one");
     assert!(failed.top() < done.top());
+    assert_eq!(failed.size.height, done.size.height);
+    assert!(done.size.height < px(64.), "{done:?}");
+    // At any width.
+    cx.simulate_resize(gpui::size(px(620.), px(900.)));
+    cx.run_until_parked();
+    let narrow = cx.debug_bounds("task-result-3-11").expect("the done one");
+    assert_eq!(narrow.size.height, done.size.height);
 }
 
 /// A result's row says how its subthread had ended when the notice came, as the notice told
@@ -430,12 +385,11 @@ fn a_result_shows_how_its_subthread_ended_then(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("task-result-1-10-failed").is_some());
-    assert!(cx.debug_bounds("task-result-1-10-finished").is_none());
-    click("task-results-3", cx);
-    assert!(cx.debug_bounds("task-result-3-10-stopped").is_some());
+    assert!(cx.debug_bounds("task-result-1-10-Failed").is_some());
+    assert!(cx.debug_bounds("task-result-1-10-Done").is_none());
+    assert!(cx.debug_bounds("task-result-3-10-Stopped").is_some());
     // The notice says how it ended then, not how it ended last.
-    assert!(cx.debug_bounds("task-result-3-11-failed").is_some());
+    assert!(cx.debug_bounds("task-result-3-11-Failed").is_some());
 }
 
 /// A thread whose turn ended while its subthreads work goes on saying it's working
@@ -487,7 +441,7 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
 /// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
 /// project, the parent, then the subthread, marked, with the model, how long it works and
 /// Stop), "Subthread of · parent" at the top of the conversation, which opens the parent,
-/// its task folded to a line naming the parent, and a composer, as the user can message
+/// its task on a line under the header, and a composer, as the user can message
 /// it. The agent's own subagents are read-only: their conversation runs to the bottom.
 #[gpui::test]
 fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
@@ -514,7 +468,9 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         "thread-header-parent",
         "thread-header-child-title",
         "parent-divider",
-        "folded-message-0",
+        "subthread-task-line",
+        "subthread-status",
+        "subthread-stop",
         "composer",
         "thread-header-child-kind-Subthread",
     ] {
@@ -522,9 +478,9 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     }
     for selector in [
         "read-only-bar",
-        "subthread-status",
-        "subthread-stop",
-        "subthread-done",
+        // The line over the conversation has the task.
+        "folded-message-0",
+        "subthread-crumb-line",
     ] {
         assert!(
             cx.debug_bounds(selector).is_none(),
@@ -539,12 +495,15 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         cx.debug_bounds("parent-divider-label-Subagent-of")
             .is_none()
     );
-    // The divider is above the task, and opens the parent.
+    // The task is over the divider, which opens the parent.
     assert!(
-        cx.debug_bounds("parent-divider")
-            .expect("the divider")
+        cx.debug_bounds("subthread-task")
+            .expect("the task")
             .bottom()
-            <= cx.debug_bounds("folded-message-0").expect("the task").top()
+            <= cx
+                .debug_bounds("parent-divider")
+                .expect("the divider")
+                .top()
     );
     let opened = opened_threads(&view, cx);
     click_on("parent-divider-pill", cx);
@@ -605,59 +564,7 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     assert_eq!(opened.borrow().last(), Some(&ThreadId(2)));
 }
 
-/// A subthread's task folds to one line, its parent's title and the task's first line, as
-/// t3code folds messages from agents, without its Markdown; a click opens the whole task and
-/// another folds it.
-#[gpui::test]
-fn a_task_folds_to_one_line(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
-    let rules: Vec<String> = (1..=12).map(|rule| format!("Rule {rule}.")).collect();
-    let thread = view.read_with(cx, |view, _| view.thread.clone());
-    thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(
-            vec![Entry::UserMessage(format!(
-                "\n## **Goal**: fix `login`\n\n{}",
-                rules.join("\n\n")
-            ))],
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    // Its line is plain text, without the Markdown (t3code's `markdownText`).
-    assert_eq!(
-        view.read_with(cx, |view, cx| view.folded_summary(0, cx)),
-        "Goal: fix login"
-    );
-    let folded = cx.debug_bounds("folded-message-0").expect("the task");
-    assert!(cx.debug_bounds("folded-message-body-0").is_none());
-
-    // The header answers the pointer over its whole click target.
-    let header = cx
-        .debug_bounds("folded-message-header-0")
-        .expect("the folded header");
-    cx.simulate_mouse_move(
-        gpui::point(px(-10.), px(-10.)),
-        None,
-        gpui::Modifiers::none(),
-    );
-    cx.run_until_parked();
-    let before = painted_hovers(cx, "folded-message-header-0");
-    cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert!(painted_hovers(cx, "folded-message-header-0") > before);
-
-    click_on("folded-message-header-0", cx);
-    let opened = cx.debug_bounds("folded-message-0").expect("the task");
-    assert!(cx.debug_bounds("folded-message-body-0").is_some());
-    assert!(
-        folded.size.height * 2. < opened.size.height,
-        "{folded:?} folds {opened:?}"
-    );
-    click_on("folded-message-header-0", cx);
-    assert!(cx.debug_bounds("folded-message-body-0").is_none());
-}
-
-/// A permission asked inside a subthread is a card in its parent; the header that opens the
+/// A permission asked inside a subthread with no line here is a card in its parent; the header that opens the
 /// subthread answers the pointer as the conversation's other clickable rows do.
 #[gpui::test]
 fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {

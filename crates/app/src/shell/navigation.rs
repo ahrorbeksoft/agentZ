@@ -441,6 +441,7 @@ impl Shell {
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)
                 }
+                AgentViewEvent::OpenChanges => this.open_all_changes(key, window, cx),
                 AgentViewEvent::Confirm(request) => {
                     this.open_confirm_dialog(request.clone(), window, cx)
                 }

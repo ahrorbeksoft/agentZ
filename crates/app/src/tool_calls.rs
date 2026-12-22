@@ -29,7 +29,7 @@ mod tool_words;
 mod web;
 
 pub use answer::{Block, Fact, FactValue, Item, Page, without_scheme};
-pub use described::{Described, describe, markdown_source, reference};
+pub use described::{Described, describe, described_label, markdown_source, reference};
 pub use mcp::RequestLine;
 pub use row_parts::{
     ActionLabel, CallState, LabelPart, OwnPart, OwnResult, Sentence, Span, SpanStyle, Subject,
@@ -96,7 +96,8 @@ impl ToolCallKind {
     }
 
     /// The subthreads a `delegate_task` or `delegate_tasks` call started, in order, once it
-    /// has. A task on another machine has a thread here too, which its id is.
+    /// has, or the one its agent's own subagent works in. A task on another machine has a
+    /// thread here too, which its id is.
     pub fn delegated_subthreads(&self) -> Vec<ThreadId> {
         let started = |output: &Value| {
             thread_id_in(output.get("childThreadId")).or_else(|| thread_id_in(output.get("taskId")))
@@ -118,6 +119,7 @@ impl ToolCallKind {
                 .flatten()
                 .filter_map(started)
                 .collect(),
+            Self::Subagent(subagent) => vec![subagent.subthread],
             _ => Vec::new(),
         }
     }

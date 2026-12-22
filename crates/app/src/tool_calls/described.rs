@@ -123,6 +123,21 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
     })
 }
 
+/// Only the call's words, for a line that opens to nothing and knows no other entry.
+pub fn described_label(tool_call: &ToolCall) -> Option<ActionLabel> {
+    Some(match Kind::of(tool_call)? {
+        Kind::Mcp(call) => call.label(tool_call),
+        Kind::Web(call) => {
+            let pages = match call {
+                WebCall::Search(_) => web::pages(tool_call).len(),
+                _ => 0,
+            };
+            call.label(tool_call, pages)
+        }
+        Kind::Small(call) => call.label(tool_call, &Referred::default()),
+    })
+}
+
 /// A search's pages, then what the agent's tool wrote of them. One that says only how many it
 /// found has nothing to open to, since its row says that.
 fn search_blocks(tool_call: &ToolCall, pages: Vec<super::answer::Page>) -> Vec<Block> {

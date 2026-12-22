@@ -135,6 +135,7 @@ fn a_task_on_another_machine_is_stopped_there(cx: &mut TestAppContext) {
             });
         });
     }
+    hover("subthread-batch-row-10", cx);
     let stop = cx.debug_bounds("subthread-batch-stop-10").expect("Stop");
     cx.simulate_click(stop.center(), gpui::Modifiers::none());
     cx.run_until_parked();

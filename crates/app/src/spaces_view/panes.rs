@@ -168,6 +168,7 @@ impl SpacesView {
                         // A pane has no details card, no drawer to put in a panel, and no
                         // panel for files: its links open them as before.
                         AgentViewEvent::OpenChangesAgainstBase
+                        | AgentViewEvent::OpenChanges
                         | AgentViewEvent::OpenFile { .. }
                         | AgentViewEvent::ToggleTerminalTab
                         | AgentViewEvent::TogglePanel

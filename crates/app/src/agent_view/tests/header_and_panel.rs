@@ -855,7 +855,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         "inspector-lineage",
         "inspector-subthread-10",
         "inspector-subthread-stop-10",
-        "inspector-previous",
+        "inspector-subthread-11",
         "inspector-chats",
         "inspector-subchat-12",
     ] {
@@ -880,10 +880,8 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
             <= foot.top()
     );
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
-    // The finished subthread is folded under "Previous agents" until it's opened; the subchat
-    // is in Chats, a section of its own.
-    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
-    click_on("inspector-previous", cx);
+    // The subthreads are in the order they started; the subchat is in Chats, a section of its
+    // own.
     assert!(
         cx.debug_bounds("inspector-subthread-10")
             .expect("the running one")

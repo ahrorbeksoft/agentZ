@@ -77,7 +77,8 @@ mod secret_requests;
 mod send_button;
 mod sending;
 mod setup_cards;
-mod subagents;
+mod subthread_card;
+mod subthread_head;
 pub(crate) mod subthreads;
 mod thread_media;
 mod thread_panel;
@@ -382,15 +383,15 @@ enum ImagePlace {
 }
 /// The [`MarkdownKey`] part holding a tool call's raw input.
 const RAW_INPUT_PART: usize = usize::MAX;
-/// The [`MarkdownKey`] part holding the summary of the first subthread a `delegate_task` or
-/// `delegate_tasks` call started, or a task notice announced ([`summary_part`]).
+/// The [`MarkdownKey`] part holding the summary of the first subthread a task notice announced
+/// ([`summary_part`]).
 const SUMMARY_PART: usize = usize::MAX - 1;
 /// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
 /// to see it.
 const SENT_PART: usize = usize::MAX - 2;
 
-/// The [`MarkdownKey`] part holding the summary of a call's or a notice's subthread, by its
-/// place among them.
+/// The [`MarkdownKey`] part holding the summary of a notice's subthread, by its place among
+/// them.
 fn summary_part(position: usize) -> usize {
     SUMMARY_PART - position
 }
@@ -403,6 +404,8 @@ pub enum AgentViewEvent {
     OpenThreadOn(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
+    /// An open subthread's result: show everything the thread changed.
+    OpenChanges,
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
@@ -659,16 +662,20 @@ pub struct AgentView {
     _subthread_change_loads: HashMap<ThreadId, Task<()>>,
     /// Subthreads at any depth waiting for a permission answer, which is given here (t3code).
     blocked_subthreads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
-    /// The subthreads whose cards show their steps or latest line, the agent's own subagents'
-    /// and those `delegate_task` started: those still running, and those opened.
+    /// The subthreads at work with a line in a card, which says what they do now: the agent's
+    /// own subagents and those `delegate_task` started.
     subagent_threads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
-    /// The subthreads each `delegate_task` or `delegate_tasks` call started, by the call's
-    /// entry, in order.
+    /// The subthreads each `delegate_task` or `delegate_tasks` call started, and each card of
+    /// the agent's own subagents, by the call's entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
-    /// The rows of subthreads' results that are open: a row of several results by its notice's
-    /// entry, and a result's own row, to its summary, by that entry and its subthread.
-    opened_results: HashSet<(usize, Option<ThreadId>)>,
-    /// How many rows the card of started subthreads, or the row of several results, shows, by
+    /// The subthreads' results unfolded to the whole of them, by their notice's entry and
+    /// subthread.
+    opened_results: HashSet<(usize, ThreadId)>,
+    /// The subthreads whose question is open under their line in the card, to be answered.
+    answering_subthreads: HashSet<ThreadId>,
+    /// An open subthread's task line and result, over its work.
+    subthread_head: subthread_head::SubthreadHead,
+    /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
     /// The thread's terminals (t3code's drawer). Kept while hidden, so its layout stays.
@@ -852,6 +859,7 @@ impl AgentView {
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
+                this.sync_subthread_head(cx);
                 this.follow_discarded_unsent_text(cx);
                 cx.notify();
             }),
@@ -1047,6 +1055,8 @@ impl AgentView {
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
             opened_results: HashSet::default(),
+            answering_subthreads: HashSet::default(),
+            subthread_head: Default::default(),
             shown_subthreads: HashMap::default(),
             drawer: None,
             is_drawer_open: false,
@@ -1137,6 +1147,7 @@ impl AgentView {
         this.sync_secret_cards(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
+        this.sync_subthread_head(cx);
         this
     }
 

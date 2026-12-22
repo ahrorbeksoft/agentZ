@@ -19,6 +19,7 @@ use crate::terminal_view::TerminalView;
 use crate::tool_calls::{Block, ToolCallKind};
 
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
+use super::subthread_head::is_head_markdown;
 use super::tool_call::is_plan;
 use super::{AgentView, MarkdownKey, PendingMarkdownAppend, RAW_INPUT_PART, timeline};
 
@@ -70,6 +71,7 @@ impl AgentView {
             .markdown_keys_by_entry
             .values()
             .flatten()
+            .chain(self.markdowns.keys().filter(|key| is_head_markdown(key)))
             .copied()
             .collect();
         self.markdowns.retain(|key, _| live_markdowns.contains(key));
@@ -85,6 +87,7 @@ impl AgentView {
             self.sync_delegated_summaries(cx);
         }
         self.lay_out_rows(&changed, cx);
+        self.sync_subthread_head(cx);
     }
 
     /// Lays the conversation's rows out again, as the thread or what the user opened changed,
@@ -100,6 +103,7 @@ impl AgentView {
         let was_first = self.laid_out_first_loaded;
         let keep_in_view = (first_loaded < was_first
             && !self.list_state.is_following_tail()
+            && !self.is_at_result()
             && self.list_state.logical_scroll_top().item_ix <= self.entry_row(was_first))
         .then_some(was_first);
         self.laid_out_first_loaded = first_loaded;
@@ -157,6 +161,7 @@ impl AgentView {
         self.list_state.remeasure_items(0..1);
         self.remeasure_tail();
         self.sync_subagent_threads(cx);
+        self.place_opened_subthread(cx);
     }
 
     /// The conversation's rows with `opened_turns` open.
@@ -359,7 +364,7 @@ impl AgentView {
                     if !subthreads.is_empty() {
                         self.delegated_subthreads.insert(index, subthreads);
                         // A call right after another's joins its card, drawn at the first.
-                        if let Some(batch) = self.delegation_batch(index) {
+                        if let Some(batch) = self.delegation_batch(index, cx) {
                             for entry in batch {
                                 self.remeasure_entry(entry);
                             }

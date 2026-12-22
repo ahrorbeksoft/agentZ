@@ -1,21 +1,25 @@
 //! Secret requests in the conversation (design/secrets): the cards of the thread's own pending
 //! requests and its subthreads' (topic 12 B, as their permissions show here), the tool call's
-//! row hidden while its card waits, and the line under it once answered (topic 5 B).
+//! row hidden while its card waits, and the line under it once answered (topic 5 B). The
+//! subthreads' questions are kept with their cards, which open under their lines
+//! (`subthread_card.rs`).
 
 use agentz_protocol::thread::ToolCall;
 use gpui::{AnyElement, App, Context, Entity, Subscription};
 use projects::ThreadId;
 use ui::prelude::*;
 
+use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
 use crate::secret_card::{SecretCard, render_secret_outcome, sync_secret_cards};
 use crate::thread_entity::AgentThread;
 
 use super::AgentView;
 
-/// A subthread whose secret requests are answered here too.
+/// A subthread whose secret requests and questions are answered here too.
 pub(super) struct SecretSubthread {
     thread: Entity<AgentThread>,
     cards: Vec<Entity<SecretCard>>,
+    questions: Vec<Entity<ElicitationCard>>,
     _subscription: Subscription,
 }
 
@@ -40,6 +44,8 @@ impl AgentView {
             .collect();
         self.secret_subthreads
             .retain(|thread_id, _| asking.contains(thread_id));
+        self.answering_subthreads
+            .retain(|thread_id| asking.contains(thread_id));
         for thread_id in asking {
             if !self.secret_subthreads.contains_key(&thread_id) {
                 let Some(subthread) = store.read(cx).thread(thread_id) else {
@@ -56,6 +62,7 @@ impl AgentView {
                     SecretSubthread {
                         thread,
                         cards: Vec::new(),
+                        questions: Vec::new(),
                         _subscription: subscription,
                     },
                 );
@@ -81,6 +88,38 @@ impl AgentView {
             Some(title.into()),
             cx,
         );
+        sync_elicitation_cards(&mut subthread.questions, &subthread.thread, cx);
+        if self.subthread_question(thread_id, cx).is_none() {
+            self.answering_subthreads.remove(&thread_id);
+        }
+        if let Some(entry) = self.subthread_card_entry(thread_id, cx) {
+            self.remeasure_entry(entry);
+        }
+    }
+
+    /// The question the subthread's agent waits for an answer to.
+    pub(super) fn subthread_question(
+        &self,
+        thread_id: ThreadId,
+        cx: &App,
+    ) -> Option<Entity<ElicitationCard>> {
+        self.secret_subthreads
+            .get(&thread_id)?
+            .questions
+            .iter()
+            .find(|card| card.read(cx).is_waiting() && !card.read(cx).is_for_request())
+            .cloned()
+    }
+
+    /// The subthreads that wait for an answer to a question.
+    pub(super) fn questioning_subthreads<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = ThreadId> + 'a {
+        self.secret_subthreads
+            .keys()
+            .copied()
+            .filter(|thread_id| self.subthread_question(*thread_id, cx).is_some())
     }
 
     /// The cards waiting here: this thread's, then its subthreads' in their order.

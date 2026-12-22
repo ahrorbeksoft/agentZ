@@ -2597,24 +2597,22 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
   open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
-  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage · 4 running ·
-  1 queued" over the parent (t3code's corner-up arrow, a one-line row), then Running, the
-  descendants of this thread still working (not, inside a subthread, its siblings or its
-  parent's other children), oldest start first so rows don't jump, then Queued, the ones
-  waiting their turn in the order they'll start, labeled Next, #2 and so on. The
-  finished ones are folded under "Previous agents", with its count, newest first, folded by
-  default, and the subchats are in a section of their own, "Chats" (one-line rows; a
+  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage" over the parent
+  (t3code's corner-up arrow, a one-line row), then this thread's own subthreads (not, inside a
+  subthread, its siblings or its parent's other children) as a tree that never moves
+  (`design/small-and-wide`, topic 41 B; `render_subthread_tree`): "8 subthreads", with how many
+  need you or work, then a 28 px line each in the order they started, for good, the agent's own
+  subagents among them, also once they end. A line has the subthread's mark (see Subthreads),
+  its title, a muted "Subagent" on an agent's own, and at its right how long it has worked
+  ("8m") or took, or the state in a word; Stop takes its place on hover. A child sits under its
+  parent, 30 px in for each of up to three levels, on a corner line from its parent's mark, and
+  one that started others has a chevron that folds them away, and then says how many it hides
+  (`folded_subthreads`). From two dozen on, the earliest are behind "Show 12 earlier", in whole
+  pages, but for those at work or open. The rows of the threads shown beside this one are lit
+  (`set_open_beside`). The subchats are in a section of their own, "Chats" (one-line rows; a
   right-click offers Delete…, the only place a subchat is deleted from, and one started with
-  nothing sent isn't listed until its first message). Within a
-  group, a subthread whose parent is in the same group stays indented under it, 18 px per level
-  up to three levels with a corner line from its parent's logo; otherwise it sits at the group's
-  top level. Each subthread row is t3code's `SubagentRowLayout` (44 px, two lines): the agent's
-  logo with a running dot (a clock when queued), the title, a muted "Subagent" mark on an
-  agent's own subagent (topic 10 A), and at its right the time or state ("6m", "Done · 2m",
-  "Next", "Failed") with Stop taking its place on hover; under
-  the title, its latest line while running (following running subthreads in
-  `ThreadInspector::followed`) or its result's first line once ended. Running, Previous agents
-  (while open) and Chats each show six rows, then "Show 12 more". Servers (t3code's
+  nothing sent isn't listed until its first message), which shows six rows, then "Show 12
+  more". Servers (t3code's
   `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
   listening, "localhost:3000" alone, which opens the page in the browser (this Mac
   only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
@@ -2631,7 +2629,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   Half a second's hover on a lineage row shows a card at the row's left, top-aligned (t3code's
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
-  model, "✓ Completed 7m 38s" and its result's first line; the parent's and subchats' the title
+  model, its state and time, and its latest line or its result's first (`followed`); the parent's and subchats' the title
   and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
   it where the layout mode says (An open subthread, under Subthreads); clicking the parent opens
   it in the main view. The foot
@@ -5144,7 +5142,8 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Waiting**: a pending card is Awaiting Input, with its notification and sound
   (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
-  so a parent shows Awaiting Input for its subthreads' cards, though not for their questions.
+  so a parent shows Awaiting Input for its subthreads' cards, though not for their questions
+  (which are answered in the subthread's line; Where it started, under Subthreads).
 - **From the composer** (`design/upstream-features`, topic 5 A, after t3code's 431cfeb14
   `AddSecretDialog`): Secret… in the paperclip's menu and `/secret` in the / menu (unless
   the agent has its own) open Add a secret (`app/src/message_secret.rs`, in the shell's modal
@@ -5283,9 +5282,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   new agent with what that agent hasn't seen; a running task switches once its turn ends, and
   a queued one or one on another machine is refused (the user's request of December 14, 2026,
   to move running builds from Devin to Claude).
-- **Lineage rows of ended tasks at work again** (`sync_followed_subthreads`): a task the user
-  messaged after it ended keeps its first result but is followed again while its thread
-  works, so its row shows its latest line.
+- **Ended tasks at work again** (`sync_followed_subthreads`): a task the user messaged after
+  it ended keeps its first result but is followed again while its thread works, and its mark
+  and word say it works.
 - Finalization runs after every batch: a task ends when its child is idle with nothing queued
   and no `task_send` work left, after which its changes are read from its checkpoints
   (`read_task_changes`, `Task::changes`) before its parent is told. The parent hears, in one
@@ -5315,7 +5314,15 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the completed task runs again (`reopen_tasks_at_work`, as `task_send` reopens one): word of
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
-- In the app: a subthread opens read-only; its permission requests show on the parent,
+- **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
+  everywhere, the conversation, the agent panel's tree, the tabs and the breadcrumbs
+  (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
+  dashed while it's queued; when it needs the user or has ended, a small sign sits at the
+  corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
+  `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
+  its own. A failed one's word says what went wrong (Failed turns). The ring is a timed transformation, so it turns with no render, and one out of view
+  isn't painted.
+- In the app: a subthread's permission requests show on the parent,
   which becomes blocked, without a sound. The parent waits for its subthreads and completes
   once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
@@ -5335,12 +5342,21 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
   the project, the parent's title, which a click opens, "/", its own title with a pill for its
   kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
-  "Subchat" — and Stop while an agent's own stoppable subagent runs. As t3code's subagent (the
+  "Subchat" — and at its end the state, the time and Stop (`design/small-and-wide`, topic 42 A;
+  `agent_view/subthread_head.rs`), an agent's own subagent's Stop only when its agent allows it.
+  In a tab or a Workspaces pane, which has no header, the same is a line over the conversation
+  (`render_crumb_line`). Under it the task is one line that opens to the whole of it
+  (`render_task_line`); the conversation leaves out the message that brought it, and while
+  that isn't fetched the server is asked for it (`Request::TaskDetails`). Once the subthread is
+  done, its result is a card over the work (`render_open_result`, in the list's `Row::Head`):
+  the whole result with the files it changed (`Request::ThreadDiff`), beside it in a
+  conversation wider than 600 px and under it otherwise, and Changes, which opens the Changes
+  tab at all of them (`AgentViewEvent::OpenChanges`). An ended subthread opens at its result, a
+  running one at its end; the result goes while it works again. As t3code's subagent (the
   user's screenshot of December 8, 2026), the conversation opens with t3code's divider
   (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
   parent" for an agent's own subagent, and a subchat's "Context from · parent"), a pill that
-  opens the parent. Messages from other threads' agents,
-  the task among them, fold to t3code's one-line bubble (`FoldedMessageHeader`,
+  opens the parent. Messages from other threads' agents fold to t3code's one-line bubble (`FoldedMessageHeader`,
   `render_folded_bubble`): speech bubbles, the sender's title, the first line as plain text (see
   Previews without Markdown) and ⌄, which opens the whole message under it (replacing
   `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
@@ -5361,22 +5377,23 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   (`AgentView::working_thread`). That thread opens under its parent's header from the other
   machine (`header_parent`), and its parent's crumb goes back to the parent there
   (`AgentViewEvent::OpenThreadOn`).
-- **Where it started** (`render_delegation_batch` and `render_started_subthread` in
-  `agent_view/delegation.rs`, `subthread_rows.rs`; picked in `design/subthreads-machines/` and
-  updated in `design/composer-subthreads`, topic 8 A, t3code's subagent cards): the subthreads a
-  `delegate_tasks` call started, or `delegate_task` calls one after another
-  (`delegation_batch`), share one card in place of the calls' rows
-  (`ToolCallKind::delegated_subthreads`, kept by entry in `delegated_subthreads`): "Started 8
-  subthreads · 4 running · 2 queued", then a row each in the order the agent started them, for
-  good, each changing in place (picked in `design/planned-ui/`, topic 4 A): its state (a
-  spinner, a clock, a check, a cross or a faint circle), the agent's logo with a dot while it
-  runs, the title, "· model", its worktree or pasture, and under them its latest line while
-  running (`sync_subagent_threads` follows running delegated subthreads too) or its result's
-  first line once done; at the right, the lines it changed, how long it has run or ran
-  ("Queued", "Done · 4m 20s", "Failed · 1m 35s" in red, or a running/stopped one's time), Stop
-  while it runs (`Request::Cancel`, not for queued) and Open. A click on a row or Open opens it
-  where the layout mode says, as from the lineage. Delegations aren't work, so a finished run doesn't fold them. The first 6 rows show,
-  then "Show 12 more" (`shown_subthreads`).
+- **Where it started** (`render_subthread_card`, `agent_view/subthread_card.rs`;
+  `design/small-and-wide`, topics 38 A and 40 A): the subthreads that calls one after another
+  started (`delegation_batch`), agentZ's (`ToolCallKind::delegated_subthreads`) and the agent's
+  own subagents alike, kept by entry in `delegated_subthreads`, share one card in place of the
+  calls' rows: "3 subthreads", with how many need you, work, wait and ended each way, then a
+  36 px line each in the order they started, for good. A line has the mark, the title (its
+  model and branch in the tooltip), "Subagent" on an agent's own, what it does now (its latest
+  step or words; `sync_subagent_threads` follows those at work) or its result's first line, the
+  lines it changed (none for an agent's own, whose changes are the parent's), and how long it
+  has worked; Stop, while it can be stopped, and Open show at its end on hover. One that needs
+  the user says what for, and is answered in its line (`subthread_ask`, `render_answers`): Allow
+  Once and Deny, with the other answers in a menu, or Answer for its agent's question, whose
+  form opens under the line. Only the requests of subthreads with no line here, a subthread's
+  own say, are cards at the conversation's end, and secrets still are (`secret_requests.rs`).
+  On a phone, permissions are answered in the dock. A click on a line opens it where the
+  layout mode says, as from the lineage. The first 6 lines show, then "Show 12 more" (`shown_subthreads`), and one that needs the user always
+  does. Finished runs don't fold the card.
 - **Stop with subthreads at work** (`AgentView::stop_turn`, `ConfirmRequest::stop_thread`;
   picked in `design/planned-ui/`, topic 6 A): Stop in the composer, Escape there and the
   command palette's Stop Generation, while the turn runs and subthreads it delegated run or
@@ -5389,14 +5406,14 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the parent isn't told. Unticked, only the turn stops (`Request::Cancel`). Without
   subthreads at work, Stop doesn't ask. The agent's own subagents stop with its turn and
   aren't counted.
-- **The results** (`render_task_results`): the notice that tells the parent its subthreads
-  ended shows in its place as their rows (`ThreadView::announced_tasks`): one row for one
-  result, and for several "4 subthreads finished · 1 failed" (the failures in red), which
-  opens to a row each, the first 6, then "Show 12 more". A row has the task's end
-  ("Subthread finished: <title>"), the lines it changed, how long it ran and Open, and opens
-  to its summary. The end is the one the notice told (`projects::announced_end`, from its
-  "[failed, …]"), so a task sent more work since, which runs again or ended otherwise, still
-  shows how it ended then.
+- **The results** (`render_task_results`, `agent_view/delegation.rs`; `design/small-and-wide`,
+  topic 39 B with the user's comment): the notice that tells the parent its subthreads ended
+  shows in its place as a small quoted card for each (`ThreadView::announced_tasks`), the state's
+  color down its side, one under another: the subthread's mark, its title and how long it took,
+  then one line of its result and Open, never taller however long the result. A click unfolds
+  the whole result under it. The first 6 show, then "Show 12 more". The end is the one the
+  notice told (`projects::announced_end`, from its "[failed, …]"), so a task sent more work
+  since, which runs again or ended otherwise, still shows how it ended then.
 - **Working while they work** (`subthreads_at_work`, `render_thinking_row`;
   `design/subthreads-3` topic 1 B): once the parent's turn ends while subthreads it started
   still work, its conversation goes on ending with the thinking row, "Waiting on 3
@@ -5405,8 +5422,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 
 ### Agents' own subagents
 
-Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`,
-`render_subagent_expanded_content`) and t3code's child threads.
+Picked in `design/agent-subagents/`, after t3code's child threads; how they show, in
+`design/small-and-wide`, topic 40 A: as agentZ's own subthreads do, also once they end.
 
 - **Agents' subagent sessions run as subthreads** (`server/subagents.rs`): agentZ's
   `initialize` says it takes ACP's subagent sessions (`clientCapabilities.subagents`), so an
@@ -5427,31 +5444,25 @@ Picked in `design/agent-subagents/`; Zed's subagent card (`render_subagent_card`
   end itself, so the parent isn't told (`delivered`); subagents still running when the agent
   stops, or at shutdown, end as Interrupted (`end_orphaned_subagents`, also run as the server
   starts, before a continued agent, a new process, takes their thread). A subagent's
-  permission request is asked in the parent, at the end of the thread as the agent's own would
-  be, its card naming the subagent ("<description> · Edit .env")
-  (`PermissionRequest::subagent_card`), while its tool call goes to the subthread. On ACP v2,
+  permission request is asked in the parent (`PermissionRequest::subagent_card`), in the
+  subagent's line of the card, or, with no line there, at the end of the thread, its card naming
+  the subagent ("<description> · Edit .env"), while its tool call goes to the subthread, which
+  counts as blocked meanwhile. On ACP v2,
   each session's `replay_complete` tells its history from what's live.
 - **Stop** (`Task::stoppable`, `Task::can_stop`): the agent runs its subagents, so agentZ can
-  stop one only when its `subagent_update` says it may (`capabilities.cancel`). Then its card
+  stop one only when its `subagent_update` says it may (`capabilities.cancel`). Then its lines
   and its subthread have Stop, which cancels its session
   (`session/cancel` with the subagent's session, `AgentThread::stop_subagent`, sent by the
   server's `Request::Cancel` for the subthread). It ends as its agent says, Stopped once idle
   as cancelled.
-- **The row** (`AgentView::render_subagent`, `tool_calls::SubagentCall`): a subagent's card
-  (a tool call with a subthread) is a row of its own, not folded into a run of work: a bot
-  icon, the description, Open, and a spinner, or the time and a check ("Failed", "Stopped")
-  once done. A call that only names a subagent in its input is an ordinary tool call.
-- **At work in a subthread** (picked in `design/agentz-tools/`): Zed's card while it runs
-  (`render_subthread_card`): a spinner, the description, its type when the agent says, no
-  Stop unless its agent lets agentZ stop it, the step it's on inside, and the strip that opens
-  it full screen. While it waits on a permission, "Waiting for you" in its header takes the
-  step's place. Once it ends, it's the row again.
-- **Opened**: a subthread's shows Zed's preview (`render_subagent_preview`, following the
-  subthread with `sync_subagent_threads`): its last 8 steps, fading at the top when there are
-  more, its report, and a strip that opens the subthread ("Make Subagent Full Screen").
+- **Its line** (`subthread_card.rs`): in the card and the panel's tree with agentZ's subthreads,
+  marked Subagent, for good. One whose thread this machine doesn't have, or that was sent more
+  work by a later call with a card of its own, goes by its call (`started_row`). A call that
+  only names a subagent in its input is an ordinary tool call.
 - **Its subthread** opens as agentZ's own do, marked Subagent in the breadcrumb and Lineage,
   with t3code's read-only bar in place of a composer (`render_read_only_bar`), and with no Stop
-  in its title bar unless its agent lets agentZ stop it. The sidebar's rows and count show it
+  unless its agent lets agentZ stop it. Its changes count as the parent's, so its result has
+  no files. The sidebar's count has it
   only while it runs (`Task::is_listed`), with no model of its own.
 
 ### Diffs
