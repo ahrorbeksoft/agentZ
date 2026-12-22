@@ -340,7 +340,7 @@ pub(crate) fn session_start_options_with_overrides(
     overrides: &[(String, String)],
 ) -> Vec<acp::SessionConfigOption> {
     let mut options = settings.known_config_options.clone();
-    let apply_picks = |options: &mut Vec<acp::SessionConfigOption>| {
+    let apply_picks = |options: &mut [acp::SessionConfigOption]| {
         for option in options {
             for choices in [
                 &settings.last_config_options,
@@ -368,6 +368,28 @@ pub(crate) fn session_start_options_with_overrides(
     // so they're that model's own once a session has shown them, and the picks again.
     if offer_model_efforts(&mut options, settings) {
         apply_picks(&mut options);
+    }
+    options
+}
+
+/// What a session is being set to as it opens (`choices`) over `options`: the agent's own
+/// from that session, or what its account last offered while there are none yet. The model's
+/// own efforts come with it, as the ones a session opens with are its default model's.
+pub(crate) fn opening_options(
+    mut options: Vec<acp::SessionConfigOption>,
+    choices: &agentz_protocol::thread::SessionDefaults,
+    settings: &AgentSettings,
+) -> Vec<acp::SessionConfigOption> {
+    let set = |options: &mut [acp::SessionConfigOption]| {
+        for (config_id, value) in &choices.config_options {
+            if let Some(option) = options.iter_mut().find(|option| option.id == *config_id) {
+                set_config_value(option, value);
+            }
+        }
+    };
+    set(&mut options);
+    if offer_model_efforts(&mut options, settings) {
+        set(&mut options);
     }
     options
 }

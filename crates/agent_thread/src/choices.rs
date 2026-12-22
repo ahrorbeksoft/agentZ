@@ -48,6 +48,20 @@ impl AgentThread {
         }
     }
 
+    /// Shows what the session will be set to, from before it opens until it is
+    /// ([`agentz_protocol::thread::ThreadState::opening_choices`]): an agent opens on its own
+    /// model and effort, which flashed in the composer before the thread's came.
+    pub(crate) fn show_opening_choices(&mut self) {
+        if !self.opens_session {
+            return;
+        }
+        self.view.state.opening_choices = Some(
+            self.choices
+                .clone()
+                .unwrap_or_else(|| self.defaults.clone()),
+        );
+    }
+
     /// Goes on with the settings once the agent answered the last one sent.
     pub(crate) fn choice_answered(&mut self) {
         if self.choices_run.is_none() {
@@ -168,6 +182,7 @@ impl AgentThread {
     /// launch's required effort too.
     pub(crate) fn end_choices_run(&mut self) {
         self.required_effort = None;
+        self.view.state.opening_choices = None;
         if self.choices_run.take().is_some() {
             for prompt in std::mem::take(&mut self.queued_prompts) {
                 self.send_to_agent(prompt);
@@ -243,6 +258,7 @@ impl AgentThread {
     /// the launch fails, so no prompt runs at an effort the user didn't ask for.
     fn finish_choices(&mut self) {
         self.choices_run = None;
+        self.view.state.opening_choices = None;
         self.remember_choices();
         let Some(requested) = self.required_effort.take() else {
             return;
@@ -300,6 +316,7 @@ impl AgentThread {
                 .push((config_id, acp::SessionConfigOptionValue::value_id(value)));
         }
         self.choices = Some(choices);
+        self.show_opening_choices();
         // They're kept with the transcript.
         self.conversation_revision += 1;
     }

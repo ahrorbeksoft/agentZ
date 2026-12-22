@@ -2161,7 +2161,12 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   commands, the "…" menu with Zed's Reauthenticate, Log Out and Reload Agent. The config
   selectors come with the agent's session; while the agent starts, the chip and the picker
   show the account's options from its last session (`model_picker::session_start_options`),
-  with nothing shown loading, and the session's replace them as they come.
+  with nothing shown loading, and the session's replace them as they come. An agent's new
+  session starts on the agent's own choices, which agentZ then changes to the thread's: until
+  that's done the thread's state names them (`ThreadState::opening_choices`), and every place
+  that says a model, effort or mode shows those (`model_picker::opening_options`,
+  `who_answers::shown_options`), so none flashes the agent's own. "Loading…" shows only for a
+  thread that takes a moment to open (`layout.rs`, `LOADING_SHOWS_AFTER`).
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per

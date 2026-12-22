@@ -218,6 +218,7 @@ impl AgentThread {
                 card
             }));
         self.choices = current_choices.or(transcript.choices);
+        self.show_opening_choices();
         self.view.state.usage = current_usage.or(transcript.usage);
         self.replaced = transcript.edits;
         self.replaced
@@ -258,6 +259,7 @@ impl AgentThread {
             card.waiting = false;
         }
         self.choices = transcript.choices;
+        self.show_opening_choices();
         self.view.state.usage = transcript.usage;
         self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
         self.replaced = transcript.edits;

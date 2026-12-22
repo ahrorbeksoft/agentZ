@@ -18,7 +18,7 @@ use util::ResultExt as _;
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
 use crate::controls::{ActionButton, ActionStyle};
 use crate::mention_menu::Mention;
-use crate::model_picker::{model_and_effort, session_start_options};
+use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
 use crate::snooze;
@@ -565,19 +565,9 @@ impl AgentView {
         {
             return None;
         }
-        // The shown agent's options, with the account's start options while the session's
-        // aren't in yet — the chip's fallback, so the notice appears as early as it does.
-        let start_options;
-        let options = match self.shown_agent(cx) {
-            Some((agent_id, account)) if self.thread.read(cx).config_options().is_empty() => {
-                start_options = session_start_options(
-                    &self.client.read(cx).account_settings(&agent_id, account),
-                );
-                &start_options
-            }
-            _ => self.thread.read(cx).config_options(),
-        };
-        let (model, _) = model_and_effort(options);
+        // The chip's, so the notice appears as early as its model does.
+        let options = self.shown_options(cx);
+        let (model, _) = model_and_effort(&options);
         let acp::SessionConfigKind::Select(select) = &model?.kind else {
             return None;
         };

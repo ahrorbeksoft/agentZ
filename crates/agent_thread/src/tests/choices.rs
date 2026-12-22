@@ -75,6 +75,49 @@ async fn a_new_session_has_every_default_before_its_first_turn() {
     assert_eq!(current(&thread.thread, "fast").as_deref(), Some("true"));
 }
 
+/// From before the session opens until every setting is in, the thread says what it's being set
+/// to, so nothing shows the agent's own model or effort on the way: the composer flashed them
+/// as a new thread opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opening_session_always_says_what_its_being_set_to() {
+    let Some(command) = slow_model_agent(&[]) else {
+        return;
+    };
+    let target = choose("opus", "high");
+    let mut thread = start(command, None);
+    thread.update(|thread| {
+        thread.set_defaults(SessionDefaults {
+            mode: None,
+            config_options: target.clone(),
+        });
+    });
+    let mut saw_the_agents_own = false;
+    loop {
+        let shown = &thread.thread;
+        let set = current(shown, "model").as_deref() == Some("opus")
+            && current(shown, "effort").as_deref() == Some("high");
+        match shown.opening_choices() {
+            Some(choices) => {
+                assert_eq!(choices.config_options, target);
+                saw_the_agents_own |= !shown.config_options().is_empty() && !set;
+            }
+            None => {
+                assert!(set, "the settings aren't in: {:?}", shown.config_options());
+                break;
+            }
+        }
+        let message = tokio::time::timeout(Duration::from_secs(5), thread.inbox.next())
+            .await
+            .expect("the session never settled")
+            .expect("the inbox closed");
+        thread.thread.handle(message);
+    }
+    assert!(
+        saw_the_agents_own,
+        "the mock opened on the thread's settings"
+    );
+}
+
 /// A model picked before its session exists joins the defaults the account already had, so
 /// picking only the model keeps the effort the thread would have started with.
 #[tokio::test(flavor = "multi_thread")]

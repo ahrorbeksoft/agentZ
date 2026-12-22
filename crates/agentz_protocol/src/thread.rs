@@ -127,6 +127,12 @@ pub struct ThreadState {
     pub plans: Vec<KeyedPlan>,
     /// Settings the agent exposes for this session (model, effort, mode, …).
     pub config_options: Vec<acp::SessionConfigOption>,
+    /// What the session is being set to as it opens, until it's all in: the thread's own last
+    /// choices, or its account's defaults. Meanwhile `config_options` is still the agent's own
+    /// (its default model, and that model's efforts), which isn't what the thread runs on, so
+    /// clients show these over it.
+    #[serde(default)]
+    pub opening_choices: Option<SessionDefaults>,
     /// Session modes from agents that predate config options.
     pub modes: Option<acp::SessionModeState>,
     pub session_restore: Option<SessionRestore>,
@@ -506,6 +512,11 @@ impl ThreadView {
 
     pub fn config_options(&self) -> &[acp::SessionConfigOption] {
         &self.state.config_options
+    }
+
+    /// What the session is being set to while it opens ([`ThreadState::opening_choices`]).
+    pub fn opening_choices(&self) -> Option<&SessionDefaults> {
+        self.state.opening_choices.as_ref()
     }
 
     pub fn modes(&self) -> Option<&acp::SessionModeState> {

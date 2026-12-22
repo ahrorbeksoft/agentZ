@@ -83,13 +83,15 @@ impl AgentView {
         account: Option<AccountId>,
         cx: &App,
     ) -> Option<(String, String)> {
+        let shown = self.shown_options(cx);
         let start_options;
-        let mut options = self.thread.read(cx).config_options();
-        if model_and_effort(options).0.is_none() {
+        let options = if model_and_effort(&shown).0.is_some() {
+            shown.as_ref()
+        } else {
             start_options =
                 session_start_options(&self.client.read(cx).account_settings(agent_id, account));
-            options = &start_options;
-        }
+            &start_options
+        };
         let model = model_and_effort(options).0?;
         let acp::SessionConfigKind::Select(select) = &model.kind else {
             return None;

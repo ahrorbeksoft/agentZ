@@ -205,6 +205,7 @@ state_changes! {
     list Plan plan: PlanItem,
     list Plans plans: KeyedPlan,
     value ConfigOptions config_options: Vec<acp::SessionConfigOption>,
+    value OpeningChoices opening_choices: Option<super::SessionDefaults>,
     value Modes modes: Option<acp::SessionModeState>,
     value SessionRestore session_restore: Option<SessionRestore>,
     value LostHistory lost_history: Option<LostHistory>,

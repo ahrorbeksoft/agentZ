@@ -31,6 +31,9 @@ impl AgentThread {
     /// ([`Self::apply_choices`]). See [`SessionDefaults`].
     pub fn set_defaults(&mut self, defaults: SessionDefaults) {
         self.defaults = defaults;
+        if self.session.is_none() {
+            self.show_opening_choices();
+        }
     }
 
     pub(crate) fn open_session(&mut self) {
@@ -43,6 +46,7 @@ impl AgentThread {
         self.view.state.status = ConnectionStatus::Connecting;
         self.view.state.auth_error = None;
         self.choices_run = None;
+        self.show_opening_choices();
         // Its model reports are a new session's.
         self.reported_model = None;
         self.end_subagents();

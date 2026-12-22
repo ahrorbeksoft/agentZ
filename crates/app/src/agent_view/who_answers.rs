@@ -3,8 +3,10 @@
 //! ("✻ Opus 5.5 · High ⌄"). Its menu is the cascading model picker of
 //! `design/model-picker`: search and the global favorites, then every agent and account.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ButtonLike, PopoverMenu, prelude::*};
@@ -13,7 +15,8 @@ use util::ResultExt as _;
 use crate::agent_icons::agent_logo_or;
 use crate::controls::AgentIcon;
 use crate::model_picker::{
-    ModelPicker, ModelPickerInput, model_and_effort, session_start_options_with_overrides,
+    ModelPicker, ModelPickerInput, model_and_effort, opening_options,
+    session_start_options_with_overrides,
 };
 
 use super::agent_picker::PickerFor;
@@ -66,28 +69,45 @@ impl AgentView {
         AgentIcon::new(icon, self.account_icon_color(&agent_id, account, cx))
     }
 
+    /// The settings the composer shows (model, effort, …). Until the session has them, or while
+    /// a mid-turn switch waits for the running turn to end, they're the account's with any
+    /// explicit pending picks. A session opens on the agent's own model and effort and is set to
+    /// the thread's one at a time, so until they're all in, what it's being set to shows
+    /// rather than each step on the way.
+    pub(super) fn shown_options<'a>(&self, cx: &'a App) -> Cow<'a, [acp::SessionConfigOption]> {
+        let thread = self.thread.read(cx);
+        let options = thread.config_options();
+        let switches = self.next_agent(cx).is_some();
+        let opening = thread.opening_choices().filter(|_| !switches);
+        let is_unset = switches || options.is_empty();
+        if !is_unset && opening.is_none() {
+            return Cow::Borrowed(options);
+        }
+        let Some((agent_id, account)) = self.shown_agent(cx) else {
+            return Cow::Borrowed(options);
+        };
+        let settings = self.client.read(cx).account_settings(&agent_id, account);
+        let options = if is_unset {
+            session_start_options_with_overrides(
+                &settings,
+                &self.pending_choices_for(&agent_id, account, cx),
+            )
+        } else {
+            options.to_vec()
+        };
+        Cow::Owned(match opening {
+            Some(choices) => opening_options(options, choices, &settings),
+            None => options,
+        })
+    }
+
     /// What the chip says: the model and its effort's rest ("Opus 5.5 · High"), the incoming
     /// agent while a mid-turn switch waits, or the agent's name while nothing is picked.
     /// The phone's chip shows the same (topic 9).
     pub(super) fn who_answers_label(&self, cx: &App) -> ModelChipLabel {
         let next_agent = self.next_agent(cx);
-        // Until the session's options come in — or while a mid-turn switch waits for the
-        // running turn to end — the account's options with any explicit pending picks show,
-        // so the chip reflects the picked model immediately.
-        let start_options;
-        let options = match self.shown_agent(cx) {
-            Some((agent_id, account))
-                if next_agent.is_some() || self.thread.read(cx).config_options().is_empty() =>
-            {
-                let pending = self.pending_choices_for(&agent_id, account, cx);
-                start_options = session_start_options_with_overrides(
-                    &self.client.read(cx).account_settings(&agent_id, account),
-                    &pending,
-                );
-                &start_options
-            }
-            _ => self.thread.read(cx).config_options(),
-        };
+        let options = self.shown_options(cx);
+        let options = options.as_ref();
         let (model, effort) = model_and_effort(options);
         let grammar = self
             .shown_agent(cx)

@@ -19,6 +19,10 @@ use super::{AgentView, CycleFavoriteModels, CycleModeSelector, ToggleModelSelect
 impl AgentView {
     /// Remembers the current mode whenever it isn't Plan, so clicking `Plan ×` returns there.
     pub(super) fn remember_non_plan_mode(&mut self, cx: &App) {
+        // The mode a session opens in is the agent's, not one the thread was in.
+        if self.thread.read(cx).opening_choices().is_some() {
+            return;
+        }
         let Some((id, name)) = self.current_mode_id_and_name(cx) else {
             return;
         };
@@ -29,26 +33,45 @@ impl AgentView {
 
     pub(super) fn current_mode_id_and_name(&self, cx: &App) -> Option<(String, SharedString)> {
         let thread = self.thread.read(cx);
+        // A session opens in the agent's own mode, then is set to the thread's: that one
+        // shows meanwhile, when the agent offers it.
+        let opening = thread.opening_choices();
         if let Some(option) = thread.config_options().iter().find(|option| {
             option.category == Some(acp::SessionConfigOptionCategory::Mode)
                 && matches!(option.kind, acp::SessionConfigKind::Select(_))
         }) && let acp::SessionConfigKind::Select(select) = &option.kind
         {
-            let name = select_choice_name(&select.options, &select.current_value)
-                .unwrap_or_else(|| select.current_value.0.to_string().into());
-            return Some((select.current_value.0.to_string(), name));
+            let current = opening
+                .and_then(|choices| {
+                    choices.config_options.iter().find_map(|(id, value)| {
+                        match (id == &option.id, value) {
+                            (true, acp::SessionConfigOptionValue::ValueId { value }) => Some(value),
+                            _ => None,
+                        }
+                    })
+                })
+                .filter(|value| select_choice_name(&select.options, value).is_some())
+                .unwrap_or(&select.current_value);
+            let name = select_choice_name(&select.options, current)
+                .unwrap_or_else(|| current.0.to_string().into());
+            return Some((current.0.to_string(), name));
         }
         let modes = thread.modes()?;
-        let name: SharedString = modes
-            .available_modes
-            .iter()
-            .find(|mode| mode.id == modes.current_mode_id)
-            .map_or_else(
-                || modes.current_mode_id.0.to_string(),
-                |mode| mode.name.clone(),
-            )
-            .into();
-        Some((modes.current_mode_id.0.to_string(), name))
+        let offered = |id: &acp::SessionModeId| {
+            modes
+                .available_modes
+                .iter()
+                .find(|mode| mode.id == *id)
+                .map(|mode| (id.0.to_string(), SharedString::from(mode.name.clone())))
+        };
+        opening
+            .and_then(|choices| choices.mode.as_ref())
+            .and_then(offered)
+            .or_else(|| offered(&modes.current_mode_id))
+            .or_else(|| {
+                let id = modes.current_mode_id.0.to_string();
+                Some((id.clone(), id.into()))
+            })
     }
 
     /// Exits Plan mode in one click (`design/model-picker-5`, topic 4 A), returning to the

@@ -249,24 +249,35 @@ impl TargetData {
         // still reads the account's settings — its remembered sidekicks and pairing default
         // fold the picker — while its modes stay live.
         let live = target.has_session && !thread.read(cx).config_options().is_empty();
+        // A session still being set to the thread's choices has the agent's own meanwhile.
+        let opening = thread
+            .read(cx)
+            .opening_choices()
+            .filter(|_| target.has_session);
         let grammar = devin::model_grammar(client.read(cx), &target.agent_id, cx);
         let start_options;
-        let account_settings = (!live || grammar == ModelGrammar::Devin).then(|| {
-            client
-                .read(cx)
-                .account_settings(&target.agent_id, target.account)
-        });
-        let options: &[acp::SessionConfigOption] = if live {
-            thread.read(cx).config_options()
-        } else {
-            start_options = account_settings
-                .as_ref()
-                .map(|settings| {
-                    session_start_options_with_overrides(settings, &target.pending_choices)
-                })
-                .unwrap_or_default();
-            &start_options
-        };
+        let account_settings =
+            (!live || opening.is_some() || grammar == ModelGrammar::Devin).then(|| {
+                client
+                    .read(cx)
+                    .account_settings(&target.agent_id, target.account)
+            });
+        let options: &[acp::SessionConfigOption] =
+            if live && let Some((choices, settings)) = opening.zip(account_settings.as_ref()) {
+                start_options =
+                    opening_options(thread.read(cx).config_options().to_vec(), choices, settings);
+                &start_options
+            } else if live {
+                thread.read(cx).config_options()
+            } else {
+                start_options = account_settings
+                    .as_ref()
+                    .map(|settings| {
+                        session_start_options_with_overrides(settings, &target.pending_choices)
+                    })
+                    .unwrap_or_default();
+                &start_options
+            };
         let (model, effort) = model_and_effort(options);
         let select = model.and_then(|model| match &model.kind {
             acp::SessionConfigKind::Select(select) => Some(select),

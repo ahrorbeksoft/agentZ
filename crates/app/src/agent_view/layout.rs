@@ -37,6 +37,9 @@ const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
 
+/// How long a thread may take to open before it says it's loading.
+const LOADING_SHOWS_AFTER: Duration = Duration::from_millis(300);
+
 impl AgentView {
     /// The header, the conversation or new thread screen, the composer and the drawer, laid
     /// out for the view's size.
@@ -181,15 +184,26 @@ impl AgentView {
                                             .child(
                                                 Label::new("Loading…")
                                                     .color(Color::Muted)
-                                                    .with_animation(
+                                                    // A thread that opens at once shows its
+                                                    // conversation without this blinking first.
+                                                    .with_animations(
                                                         "loading-agent-label",
-                                                        Animation::new(Duration::from_secs(2))
-                                                            .repeat()
-                                                            .with_max_fps(LOOPING_ANIMATION_FPS)
-                                                            .with_easing(pulsating_between(
-                                                                0.3, 0.7,
-                                                            )),
-                                                        |label, delta| label.alpha(delta),
+                                                        vec![
+                                                            Animation::new(LOADING_SHOWS_AFTER),
+                                                            Animation::new(Duration::from_secs(2))
+                                                                .repeat()
+                                                                .with_max_fps(LOOPING_ANIMATION_FPS)
+                                                                .with_easing(pulsating_between(
+                                                                    0.3, 0.7,
+                                                                )),
+                                                        ],
+                                                        |label, step, delta| {
+                                                            label.alpha(if step == 0 {
+                                                                0.
+                                                            } else {
+                                                                delta
+                                                            })
+                                                        },
                                                     ),
                                             ),
                                     )

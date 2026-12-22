@@ -28,6 +28,7 @@ mod models;
 mod motion;
 mod new_thread;
 mod notices;
+mod opening_choices;
 mod panel_blocks;
 mod panel_card;
 mod panel_usage;
