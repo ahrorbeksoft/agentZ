@@ -128,9 +128,9 @@ TOPICS.push({
 const wsTabbed = () => wsRow(wsLeaf('t0'), { ...wsLeaf('file', 'page', 'changes'), active: 0 }, .52);
 TOPICS.push({
   id: 'ws-tabs-on', section: '2. Workspace', title: 'Tabs inside a pane, if you want them', size: 'wide', rec: 'A',
-  ask: `Off at first, so panes look as in Workspaces. How do they come on? ${swTry}`,
+  ask: `Off at first, so panes look as in Workspaces. On, a pane has the soft tabs from the first drawing, without boxes or lines, in place of its title; the boxed ones stay at the top. How do they come on? ${swTry}`,
   options: [
-    { key: 'A', name: 'A setting', from: 'Zed’s tab bar setting', desc: 'Settings › Appearance › Tabs in Panes. On, every pane has a tab bar of its own, as drawn, and what you click opens as a tab in the pane you’re in.', good: 'Panes stay plain until you ask, and then all work one way.', cost: 'All panes or none.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file', tabs: true }) },
-    { key: 'B', name: 'Drop something on a pane’s title', from: 'Finder’s and Ghostty’s tabs', desc: 'Only that pane then has tabs. Back at one, they’re gone and its title is back.', good: 'No setting, and only the panes that need tabs have them.', cost: 'You find it by dragging, and it can happen when you didn’t mean it.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file' }) },
+    { key: 'A', name: 'A setting', from: 'Zed’s tab bar setting', desc: 'Settings › Appearance › Tabs in Panes. On, every pane has soft tabs of its own in place of its title (a rounded shape for the open one, plain words for the rest, then +, Split and Zoom), and what you click opens as a tab in the pane you’re in.', good: 'Panes stay plain until you ask, and then all work one way.', cost: 'All panes or none.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file', tabs: true }) },
+    { key: 'B', name: 'Drop something on a pane’s title', from: 'Finder’s and Ghostty’s tabs', desc: 'Only that pane then has tabs, the soft ones as in A. Back at one, they’re gone and its title is back.', good: 'No setting, and only the panes that need tabs have them.', cost: 'You find it by dragging, and it can happen when you didn’t mean it.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file' }) },
   ],
 });

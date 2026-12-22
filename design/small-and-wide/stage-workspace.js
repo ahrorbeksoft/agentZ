@@ -59,8 +59,11 @@ const wsHeads = {
 const wsEnd = `<div class="sw-end">${swBtn('plus')}${swBtn('columns')}${swBtn('expand2')}</div>`;
 const wsPaneHtml = (leaf, ui, { text, project, head = '', on = false, tabs = false } = {}) => {
   const items = leaf.tabs.map((id) => wsItems[id]), item = items[leaf.active];
-  const top = tabs || items.length > 1 ? ui.bar(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
-  return `${top}${head}<div class="sw-fill ${item.kind === 'file' ? 'sw-named' : ''}" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
+  // Soft tabs here whatever the Tabs pick is: under the workspace's own boxed bar a second boxed
+  // one looked wrong (the user's word), and the first drawing of this mode had these.
+  const isTabbed = tabs || items.length > 1;
+  const top = isTabbed ? swBars.A(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
+  return `${top}${head}<div class="sw-fill ${item.kind === 'file' && !isTabbed ? 'sw-named' : ''}" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
 };
 const wsPaneStyle = (r, lines = true) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${lines && r.x ? 'border-left:1px solid var(--b);' : ''}${lines && r.y ? 'border-top:1px solid var(--b);' : ''}`;
 
