@@ -616,7 +616,7 @@ fn is_markdown(path: &Path) -> bool {
 /// What a task gives, if it does before `deadline`; it goes on otherwise.
 async fn within<T: Unpin + 'static>(
     task: &mut Task<T>,
-    deadline: std::time::Instant,
+    deadline: web_time::Instant,
     executor: &BackgroundExecutor,
 ) -> Option<T> {
     let timer = executor.timer(deadline.saturating_duration_since(executor.now()));
