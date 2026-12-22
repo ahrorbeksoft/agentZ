@@ -86,13 +86,23 @@ impl Shell {
                 self.refocus_after_panel_close = true;
             }
             let tabs = PanelLayouts::tabs(key, cx);
-            let closed = shown.visible_groups().into_iter().filter(|id| {
-                shown
-                    .group(*id)
-                    .and_then(TabGroup::selected_tab)
-                    .is_some_and(|tab| tabs.find(tab).is_none())
-            });
-            self.closed_panel_tabs.extend(closed);
+            let now_shown = tabs.shown_tabs();
+            for id in shown.visible_groups() {
+                let Some(tab) = shown.group(id).and_then(TabGroup::selected_tab) else {
+                    continue;
+                };
+                if tabs.find(tab).is_none() {
+                    self.left_panel_tabs.push((id, None));
+                } else if !now_shown.is_empty() && !now_shown.contains(&tab) {
+                    // Another tab of its group's, or, behind a zoomed group, that one's.
+                    let next = tabs
+                        .group(id)
+                        .and_then(TabGroup::selected_tab)
+                        .filter(|next| now_shown.contains(next))
+                        .or(now_shown.first().copied());
+                    self.left_panel_tabs.push((id, next.cloned()));
+                }
+            }
         }
         Some(result)
     }
@@ -342,7 +352,17 @@ impl Shell {
                 view.update(cx, |view, cx| view.set_hidden(hidden, cx));
             }
         }
-        if let Some(tab) = self.focus_panel_tab.take() {
+        // The last frame drew what had the focus in the group its tab has left.
+        let left = std::mem::take(&mut self.left_panel_tabs)
+            .into_iter()
+            .find(|(group, _)| {
+                self.panel_group_focus
+                    .get(group)
+                    .is_some_and(|focus| focus.contains_focused(window, cx))
+            })
+            .map(|(_, next)| next);
+        let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
+        if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             let focus = match &tab {
                 PanelTab::Thread { .. } => tab
                     .thread_key()
@@ -360,13 +380,9 @@ impl Shell {
                 window.focus(&focus, cx);
             }
         }
-        // Focus was in what closed (the last frame drew it), went with its view, or is on
-        // something no longer drawn at all, where no key would reach the shell.
+        // Focus was in what closed, went with its view, or is on something no longer drawn at
+        // all, where no key would reach the shell.
         let is_refocusing = std::mem::take(&mut self.refocus_after_panel_close);
-        let had_focus = std::mem::take(&mut self.closed_panel_tabs)
-            .iter()
-            .filter_map(|group| self.panel_group_focus.get(group))
-            .any(|focus| focus.contains_focused(window, cx));
         if had_focus
             || is_refocusing
                 && (window.focused(cx).is_none()

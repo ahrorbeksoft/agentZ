@@ -2130,7 +2130,8 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
   `pane_drop_edge`); dividers drag; the focused group has the accent outline. The bar scrolls to the
   selected tab as it's opened or selected (`reveal_selected_tabs`), a tab opened behind a zoomed
-  group zooms out, and a focused tab that closes gives the thread the focus. A phone has no
+  group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
+  that shows in its place. A phone has no
   panel: threads open full screen there, and Changes over the thread.
 - **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
   with `file_viewer/render.rs` and `find.rs`, `agent_view/files.rs`,

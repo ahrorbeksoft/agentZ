@@ -194,6 +194,35 @@ fn focus_leaves_a_closed_tab(cx: &mut TestAppContext) {
     }
 }
 
+/// ⌘D over a focused file shows Changes in its place, which takes the focus, and the app's
+/// shortcuts still work; from the thread, the focus stays there.
+#[gpui::test]
+fn the_tab_that_takes_a_tabs_place_takes_its_focus(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    answer_files(&shell, cx);
+    open(&shell, 5, cx);
+    open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    let (has_focus, shows) = shell.update_in(cx, |shell, window, cx| {
+        let panel = shell.diff_panel.as_ref().expect("Changes");
+        (
+            panel.focus_handle(cx).is_focused(window),
+            shell.shows_changes_for_test(cx),
+        )
+    });
+    assert!(has_focus && shows);
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tabbed-panel").is_none(), "⌘D closes it");
+
+    assert!(thread_has_focus(&shell, cx));
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("tabbed-panel").is_some());
+    assert!(thread_has_focus(&shell, cx));
+}
+
 /// Closing a tab of one group leaves focus where it is in another.
 #[gpui::test]
 fn focus_stays_in_another_group(cx: &mut TestAppContext) {

@@ -272,8 +272,9 @@ pub struct Shell {
     panel_bar_reveals: HashMap<u64, tabbed_panel::RevealedTab>,
     /// Each group's content's, which holds focus while anything in it has it.
     panel_group_focus: HashMap<u64, FocusHandle>,
-    /// The groups whose shown tab just closed, which may have had focus.
-    closed_panel_tabs: Vec<u64>,
+    /// The groups whose shown tab just closed, or gave way to the tab here, which takes the
+    /// focus if it was in the group.
+    left_panel_tabs: Vec<(u64, Option<crate::tabbed_panel::PanelTab>)>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
     /// A thread's card is held in the sidebar, which the panel takes (`design/panels`, 10 A).
@@ -599,7 +600,7 @@ impl Shell {
             panel_bar_scrolls: HashMap::default(),
             panel_bar_reveals: HashMap::default(),
             panel_group_focus: HashMap::default(),
-            closed_panel_tabs: Vec::new(),
+            left_panel_tabs: Vec::new(),
             panel_tab_drag: None,
             is_thread_held: false,
             focus_panel_tab: None,
