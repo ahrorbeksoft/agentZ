@@ -12,6 +12,8 @@ use gpui::{
 };
 use ui::{ContextMenu, Tooltip, prelude::*, right_click_menu};
 
+use crate::subthread_state::{SubthreadMark, SubthreadState};
+
 /// As tall as the thread's header beside it.
 pub(crate) const TAB_LINE_HEIGHT: Pixels = px(36.);
 /// The widest a tab gets, however long its title.
@@ -22,6 +24,8 @@ const SIDE_PADDING: Pixels = px(12.);
 const CLOSE_PADDING: Pixels = px(8.);
 const GAP: Pixels = px(7.);
 const ICON_SIZE: Pixels = px(14.);
+/// A subthread's mark, which has the icon's place.
+const MARK_SIZE: Pixels = px(22.);
 const CLOSE_SIZE: Pixels = px(16.);
 /// A tab's right border.
 const BORDER: Pixels = px(1.);
@@ -44,6 +48,8 @@ pub(crate) struct LineTab {
     icon: Icon,
     /// The dot at its icon's corner.
     state: Option<Hsla>,
+    /// How a subthread stands: its icon is in the mark of it, in place of the dot.
+    subthread: Option<SubthreadState>,
     title: SharedString,
     is_selected: bool,
     /// How far from its place it's drawn, while it slides over for a dragged one.
@@ -70,6 +76,7 @@ impl LineTab {
             name: name.into(),
             icon,
             state: None,
+            subthread: None,
             title: title.into(),
             is_selected: false,
             offset: px(0.),
@@ -82,6 +89,11 @@ impl LineTab {
 
     pub(crate) fn state(mut self, color: Option<Hsla>) -> Self {
         self.state = color;
+        self
+    }
+
+    pub(crate) fn subthread(mut self, state: Option<SubthreadState>) -> Self {
+        self.subthread = state;
         self
     }
 
@@ -176,10 +188,15 @@ impl RenderOnce for LineTab {
         } else {
             SIDE_PADDING
         };
+        let icon_size = if self.subthread.is_some() {
+            MARK_SIZE
+        } else {
+            ICON_SIZE
+        };
         // Rounded up, with a pixel over: a title laid out in just its width can lose its end
         // to rounding.
         let whole = SIDE_PADDING
-            + ICON_SIZE
+            + icon_size
             + GAP
             + title_width(&self.title, window).ceil()
             + px(1.)
@@ -189,7 +206,7 @@ impl RenderOnce for LineTab {
             MIN_SELECTED_WIDTH
         } else {
             MIN_TAB_WIDTH
-        };
+        } + (icon_size - ICON_SIZE);
         let group = SharedString::from(format!("{}-tab", self.name));
         let name = self.name;
         let close = self.on_close.filter(|_| !is_raised).map(|on_close| {
@@ -230,24 +247,31 @@ impl RenderOnce for LineTab {
             })
             .relative()
             .flex_none()
-            .size(ICON_SIZE)
+            .size(icon_size)
             .flex()
             .items_center()
             .justify_center()
-            .child(self.icon.size(IconSize::Small).color(Color::Muted))
-            .children(self.state.map(|color| {
-                let name = name.clone();
-                div()
-                    .debug_selector(move || format!("{name}-state"))
-                    .absolute()
-                    .right(px(-3.))
-                    .bottom(px(-3.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .border(px(1.5))
-                    .border_color(background)
-                    .bg(color)
-            }));
+            .map(|slot| match self.subthread {
+                Some(state) => slot.child(SubthreadMark::new(state, self.icon, background)),
+                None => slot.child(self.icon.size(IconSize::Small).color(Color::Muted)),
+            })
+            .children(
+                self.state
+                    .filter(|_| self.subthread.is_none())
+                    .map(|color| {
+                        let name = name.clone();
+                        div()
+                            .debug_selector(move || format!("{name}-state"))
+                            .absolute()
+                            .right(px(-3.))
+                            .bottom(px(-3.))
+                            .size(px(8.))
+                            .rounded_full()
+                            .border(px(1.5))
+                            .border_color(background)
+                            .bg(color)
+                    }),
+            );
         let body = self
             .body
             .group(group)

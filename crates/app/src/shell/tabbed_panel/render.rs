@@ -19,6 +19,7 @@ use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use crate::project_store::ThreadStatus;
 use crate::sidebar::status_color;
 use crate::subthread_rows::thread_agent_icon;
+use crate::subthread_state::SubthreadState;
 use crate::tab_line::{LineTab, TabLine};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 use crate::{ToggleDiff, ToggleTerminalDrawer};
@@ -47,6 +48,8 @@ pub(in crate::shell) struct TabLabel {
     pub(in crate::shell) icon: Icon,
     /// A thread's state, or a running terminal's, as the dot at the icon's corner.
     state: Option<Hsla>,
+    /// How a subthread stands, whose mark takes the icon's place and says its state.
+    subthread: Option<SubthreadState>,
     pub(in crate::shell) title: SharedString,
 }
 
@@ -375,11 +378,12 @@ impl Shell {
     }
 
     /// The tab's icon, its state and its title: Changes, what a terminal runs, a file's name, or
-    /// a thread's agent and its title.
+    /// a thread's agent and its title, a subthread's agent in the mark of its state.
     pub(in crate::shell) fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> TabLabel {
         let plain = |icon: IconName, title: &'static str| TabLabel {
             icon: Icon::new(icon),
             state: None,
+            subthread: None,
             title: SharedString::from(title),
         };
         let key = match tab {
@@ -394,6 +398,7 @@ impl Shell {
                     state: drawer
                         .is_active_running(cx)
                         .then(|| status_color(ThreadStatus::Working).color(cx)),
+                    subthread: None,
                     title: drawer.active_name(cx),
                 };
             }
@@ -410,6 +415,7 @@ impl Shell {
                 return TabLabel {
                     icon,
                     state: None,
+                    subthread: None,
                     title,
                 };
             }
@@ -419,6 +425,10 @@ impl Shell {
             },
         };
         let thread = self.thread(key, cx);
+        let subthread = thread.as_ref().and_then(|thread| {
+            let store = self.machines.read(cx).projects(key.machine, cx)?;
+            SubthreadState::of(store.read(cx), thread)
+        });
         TabLabel {
             icon: match &thread {
                 Some(thread) if thread.is_subchat() => Icon::new(IconName::MessagesSquare),
@@ -429,6 +439,7 @@ impl Shell {
             state: self
                 .panel_thread_status(key, cx)
                 .map(|status| status_color(status).color(cx)),
+            subthread,
             title: thread
                 .map(|thread| SharedString::from(thread.title))
                 .unwrap_or_else(|| "Thread".into()),
@@ -450,7 +461,12 @@ impl Shell {
         tabs: &PanelTabs,
         cx: &mut Context<Self>,
     ) -> LineTab {
-        let TabLabel { icon, state, title } = self.panel_tab_label(tab, cx);
+        let TabLabel {
+            icon,
+            state,
+            subthread,
+            title,
+        } = self.panel_tab_label(tab, cx);
         let name = match tab {
             PanelTab::Changes => "panel-tab-changes".to_string(),
             PanelTab::Terminal => "panel-tab-terminal".to_string(),
@@ -468,6 +484,7 @@ impl Shell {
             title.clone(),
         )
         .state(state)
+        .subthread(subthread)
         .toggle_state(is_selected)
         .tooltip(Tooltip::text(title))
         .on_click(cx.listener(move |this, _, _, cx| this.select_panel_tab(group, index, cx)))
@@ -570,9 +587,15 @@ impl Shell {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let TabLabel { icon, state, title } = self.panel_tab_label(tab, cx);
+        let TabLabel {
+            icon,
+            state,
+            subthread,
+            title,
+        } = self.panel_tab_label(tab, cx);
         LineTab::new("raised-panel-tab", "raised-panel-tab", icon, title)
             .state(state)
+            .subthread(subthread)
             .raised(width)
     }
 

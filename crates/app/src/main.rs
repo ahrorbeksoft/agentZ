@@ -89,6 +89,7 @@ mod spaces_view;
 mod stats_view;
 mod storage;
 mod subthread_rows;
+mod subthread_state;
 mod tab_line;
 mod tabbed_panel;
 mod terminal_drawer;
