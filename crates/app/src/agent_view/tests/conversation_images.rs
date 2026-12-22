@@ -424,7 +424,7 @@ struct MarkdownView(Entity<Markdown>);
 impl Render for MarkdownView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let style = MarkdownStyle {
-            link_chip: Some(Rc::new(|url, _| image_chip(url))),
+            link_chip: Some(Rc::new(|url, _, _| image_chip(url))),
             ..MarkdownStyle::default()
         };
         div()

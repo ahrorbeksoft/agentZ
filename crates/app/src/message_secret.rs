@@ -364,6 +364,8 @@ pub(crate) fn secret_chip(url: &str) -> Option<markdown::LinkChip> {
         icon: IconName::Key.path().into(),
         copy_text: format!("@{name}").into(),
         label: name.into(),
+        detail: None,
+        look: Default::default(),
     })
 }
 

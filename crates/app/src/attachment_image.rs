@@ -366,6 +366,8 @@ pub(crate) fn image_chip(url: &str) -> Option<markdown::LinkChip> {
     Some(markdown::LinkChip {
         icon: IconName::Image.path().into(),
         label: "Image".into(),
+        detail: None,
+        look: Default::default(),
         copy_text: IMAGE_MENTION.into(),
     })
 }

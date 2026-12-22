@@ -42,7 +42,7 @@ use gpui::{
     MouseEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Stateful,
     StrikethroughStyle, StyleRefinement, StyledImage, StyledText, Subscription, Task, TextAlign,
     TextLayout, TextRun, TextStyle, TextStyleRefinement, TransformationMatrix, UTF16Selection,
-    WrappedLineLayout, actions, canvas, img, point, quad, relative, size,
+    WrappedLineLayout, actions, canvas, fill, img, point, quad, relative, size,
 };
 use parser::CodeBlockMetadata;
 use parser::{
@@ -72,8 +72,8 @@ const PARSED_IN_LAYOUT_MAX_BYTES: usize = 64 * 1024;
 /// If the callback returns `None`, the default link style will be used.
 type LinkStyleCallback = Rc<dyn Fn(&str, &App) -> Option<TextStyleRefinement>>;
 pub type CodeSpanLinkCallback = Arc<dyn Fn(&str, &App) -> Option<SharedString> + 'static>;
-/// Tells which links draw as chips, by their destination URL ([`LinkChip`]).
-pub type LinkChipCallback = Rc<dyn Fn(&str, &App) -> Option<LinkChip>>;
+/// Tells which links draw as chips, by their destination URL and their text ([`LinkChip`]).
+pub type LinkChipCallback = Rc<dyn Fn(&str, &str, &App) -> Option<LinkChip>>;
 type UrlHoverCallback = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 type SourceClickCallback = Box<dyn Fn(usize, usize, &mut Window, &mut App) -> bool>;
 type CheckboxToggleCallback = Rc<dyn Fn(Range<usize>, bool, &mut Window, &mut App)>;
@@ -81,15 +81,27 @@ type CheckboxToggleCallback = Rc<dyn Fn(Range<usize>, bool, &mut Window, &mut Ap
 /// the reset button), so a scroll container can keep the diagram anchored.
 pub type MermaidZoomCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A link drawn as an outlined box with an icon and a short label, in place of its text, as a
-/// mention shows in the composer. It still opens and hovers as the link it is.
+/// A link drawn as a box with an icon and a short label, in place of its text, as a mention
+/// shows in the composer. It still opens and hovers as the link it is.
 #[derive(Clone)]
 pub struct LinkChip {
     /// The icon's SVG asset path.
     pub icon: SharedString,
     pub label: SharedString,
+    /// Dim after the label.
+    pub detail: Option<SharedString>,
+    pub look: LinkChipLook,
     /// What copying a selection with the chip in it gives for it.
     pub copy_text: SharedString,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkChipLook {
+    /// An outline, its label as large as the text.
+    #[default]
+    Outlined,
+    /// A soft fill, in the accent color under the mouse, its label as large as inline code.
+    Filled,
 }
 
 /// Room for the chip's icon in front of its label, and a little after it. Non-breaking, so a
@@ -2602,6 +2614,14 @@ impl MarkdownElement {
             return;
         }
 
+        let is_hovered = hitbox.is_hovered(window) && !self.markdown.read(cx).selection.pending;
+        for line in rendered_text.lines.iter() {
+            line.is_hovered.set(is_hovered);
+        }
+        // Two links can be side by side, each lit up as the mouse is on it.
+        let was_on_link = is_hovered
+            .then(|| rendered_text.link_range_at(window.mouse_position()))
+            .flatten();
         let is_hovering_clickable = hitbox.is_hovered(window)
             && !self.markdown.read(cx).selection.pending
             && (rendered_text
@@ -2777,7 +2797,11 @@ impl MarkdownElement {
                     if let Some(on_url_hover) = on_url_hover.as_ref() {
                         on_url_hover(hovered_url, window, cx);
                     }
-                    if is_hovering_clickable != was_hovering_clickable {
+                    let is_on_link = is_hitbox_hovered
+                        .then(|| rendered_text.link_range_at(event.position))
+                        .flatten();
+                    if is_hovering_clickable != was_hovering_clickable || is_on_link != was_on_link
+                    {
                         cx.notify();
                     }
                 }
@@ -3358,18 +3382,23 @@ impl Element for MarkdownElement {
                             if builder.code_block_stack.is_empty() {
                                 builder.link_depth += 1;
                                 builder.push_link(dest_url.clone(), range.clone());
-                                let chip = self
-                                    .style
-                                    .link_chip
-                                    .as_ref()
-                                    .and_then(|callback| callback(dest_url, cx));
+                                let chip = self.style.link_chip.as_ref().and_then(|callback| {
+                                    let text = collect_link_text(
+                                        &parsed_markdown.events[index..],
+                                        &parsed_markdown.source,
+                                    )?;
+                                    callback(dest_url, &text, cx)
+                                });
                                 if let Some(chip) = chip {
                                     // Its label, in the code font, stands for the link's text.
                                     let mut style = self.style.inline_code.clone();
                                     style.background_color = None;
-                                    style.font_size = None;
+                                    if chip.look == LinkChipLook::Outlined {
+                                        style.font_size = None;
+                                    }
                                     builder.push_text_style(style);
-                                    builder.push_link_chip(chip, range.clone());
+                                    let detail_color = cx.theme().colors().text_placeholder;
+                                    builder.push_link_chip(chip, range.clone(), detail_color);
                                 } else {
                                     let style = self
                                         .style
@@ -3860,6 +3889,26 @@ impl Element for MarkdownElement {
     }
 }
 
+/// A link's text as it shows, or `None` when it has more than text in it.
+fn collect_link_text(
+    events_from_link_start: &[(Range<usize>, MarkdownEvent)],
+    source: &str,
+) -> Option<String> {
+    let mut link_text = String::new();
+    for (range, event) in events_from_link_start.iter().skip(1) {
+        match event {
+            MarkdownEvent::End(MarkdownTagEnd::Link) => break,
+            MarkdownEvent::Text | MarkdownEvent::Code => link_text.push_str(&source[range.clone()]),
+            MarkdownEvent::SubstitutedText(text) | MarkdownEvent::SubstitutedCode(text) => {
+                link_text.push_str(text)
+            }
+            MarkdownEvent::Start(MarkdownTag::Image { .. }) => return None,
+            _ => {}
+        }
+    }
+    Some(link_text)
+}
+
 fn collect_image_alt_text(
     events_from_image_start: &[(Range<usize>, MarkdownEvent)],
     source: &str,
@@ -4280,6 +4329,7 @@ struct PendingLine {
 struct RenderedLinkChip {
     range: Range<usize>,
     icon: SharedString,
+    look: LinkChipLook,
     copy_text: SharedString,
 }
 
@@ -4343,18 +4393,35 @@ impl MarkdownElementBuilder {
     /// Puts the chip's label where the link's text would be, with room before it for its icon,
     /// and leaves out the link's own text. The link's whole source maps to the chip, so a click
     /// or hover on it is on the link.
-    fn push_link_chip(&mut self, chip: LinkChip, source_range: Range<usize>) {
+    fn push_link_chip(&mut self, chip: LinkChip, source_range: Range<usize>, detail_color: Hsla) {
         let start = self.pending_line.text.len();
         // A label's spaces don't break the chip across rows either.
         let label = chip.label.replace(' ', "\u{a0}");
-        self.push_text(
-            &format!("{LINK_CHIP_ICON_ROOM}{label}{LINK_CHIP_END}"),
-            source_range,
-        );
+        match chip.detail {
+            Some(detail) => {
+                // The link's last byte stands for the detail, so a click on it is on the link.
+                let split = source_range.end.saturating_sub(1).max(source_range.start);
+                self.push_text(
+                    &format!("{LINK_CHIP_ICON_ROOM}{label}"),
+                    source_range.start..split,
+                );
+                self.push_text_style(TextStyleRefinement {
+                    color: Some(detail_color),
+                    ..Default::default()
+                });
+                self.push_text(&format!("{detail}{LINK_CHIP_END}"), split..source_range.end);
+                self.pop_text_style();
+            }
+            None => self.push_text(
+                &format!("{LINK_CHIP_ICON_ROOM}{label}{LINK_CHIP_END}"),
+                source_range,
+            ),
+        }
         let end = self.pending_line.text.len();
         self.pending_line.link_chips.push(RenderedLinkChip {
             range: start..end,
             icon: chip.icon,
+            look: chip.look,
             copy_text: chip.copy_text,
         });
         self.skips_link_text = true;
@@ -4759,6 +4826,7 @@ impl MarkdownElementBuilder {
             highlights: SmallVec::new(),
             code_chips: SmallVec::new(),
             link_chips: SmallVec::new(),
+            is_hovered: Cell::new(false),
             is_source_anchor: true,
         }));
         div()
@@ -4800,6 +4868,7 @@ impl MarkdownElementBuilder {
             highlights,
             code_chips: line.code_chips.into_iter().collect(),
             link_chips: line.link_chips.into_iter().collect(),
+            is_hovered: Cell::new(false),
             is_source_anchor: false,
         });
         self.rendered_lines.push(rendered_line.clone());
@@ -4884,7 +4953,7 @@ impl Element for RenderedLineElement {
     ) {
         let layout = self.text.layout();
         self.line.paint_code_chips(window);
-        self.line.paint_link_chip_outlines(window, cx);
+        self.line.paint_link_chip_boxes(window, cx);
         layout.paint_background(window, cx).log_err();
         self.line.paint_highlights(window);
         layout.paint_foreground(window, cx).log_err();
@@ -4892,10 +4961,14 @@ impl Element for RenderedLineElement {
     }
 }
 
-/// Where a chip's outline goes around its text on one row: a little inside the row, so chips
-/// on neighboring rows don't touch.
-fn link_chip_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-    let inset = bounds.size.height * 0.1;
+/// Where a chip's box goes around its text on one row: a little inside the row, so chips on
+/// neighboring rows don't touch.
+fn link_chip_bounds(bounds: Bounds<Pixels>, look: LinkChipLook) -> Bounds<Pixels> {
+    let inset = bounds.size.height
+        * match look {
+            LinkChipLook::Outlined => 0.1,
+            LinkChipLook::Filled => 0.065,
+        };
     Bounds {
         origin: point(bounds.origin.x, bounds.origin.y + inset),
         size: size(bounds.size.width, bounds.size.height - inset * 2.),
@@ -4914,29 +4987,49 @@ struct RenderedLine {
     /// Inline code chip ranges intersecting this line, in rendered indices
     code_chips: SmallVec<[(Range<usize>, Hsla); 1]>,
     link_chips: SmallVec<[RenderedLinkChip; 1]>,
+    /// The mouse is over the text and nothing is in front of it.
+    is_hovered: Cell<bool>,
     is_source_anchor: bool,
 }
 
 impl RenderedLine {
     /// Painted before the glyphs, which draw the label inside: an outline, as the composer
-    /// draws a chip.
-    fn paint_link_chip_outlines(&self, window: &mut Window, cx: &App) {
+    /// draws a chip, or a fill.
+    fn paint_link_chip_boxes(&self, window: &mut Window, cx: &App) {
         if self.link_chips.is_empty() {
             return;
         }
         let segments = self.wrapped_line_segments();
-        let border = cx.theme().colors().border;
+        let colors = cx.theme().colors();
+        let mouse = window.mouse_position();
         for chip in &self.link_chips {
+            let mut boxes: SmallVec<[Bounds<Pixels>; 1]> = SmallVec::new();
             self.for_each_bounds_in_rendered_range(&segments, chip.range.clone(), |bounds| {
-                window.paint_quad(quad(
-                    link_chip_bounds(bounds),
-                    px(4.),
-                    Hsla::transparent_black(),
-                    px(1.),
-                    border,
-                    BorderStyle::default(),
-                ));
+                boxes.push(bounds);
             });
+            let is_hovered =
+                self.is_hovered.get() && boxes.iter().any(|bounds| bounds.contains(&mouse));
+            for bounds in boxes {
+                let bounds = link_chip_bounds(bounds, chip.look);
+                window.paint_quad(match chip.look {
+                    LinkChipLook::Outlined => quad(
+                        bounds,
+                        px(4.),
+                        Hsla::transparent_black(),
+                        px(1.),
+                        colors.border,
+                        BorderStyle::default(),
+                    ),
+                    LinkChipLook::Filled => {
+                        let color = if is_hovered {
+                            colors.text_accent.opacity(0.2)
+                        } else {
+                            colors.text.opacity(0.08)
+                        };
+                        fill(bounds, color).corner_radii(px(5.))
+                    }
+                });
+            }
         }
     }
 
@@ -4945,22 +5038,25 @@ impl RenderedLine {
         if self.link_chips.is_empty() {
             return;
         }
-        const ICON_SIZE: Pixels = px(12.);
         let segments = self.wrapped_line_segments();
         let color = cx.theme().colors().icon_muted;
         for chip in &self.link_chips {
+            let (icon_size, icon_left) = match chip.look {
+                LinkChipLook::Outlined => (px(12.), px(5.)),
+                LinkChipLook::Filled => (px(13.), px(6.)),
+            };
             let mut is_first_row = true;
             self.for_each_bounds_in_rendered_range(&segments, chip.range.clone(), |bounds| {
                 if !mem::take(&mut is_first_row) {
                     return;
                 }
-                let bounds = link_chip_bounds(bounds);
+                let bounds = link_chip_bounds(bounds, chip.look);
                 let icon = Bounds::new(
                     point(
-                        bounds.left() + px(5.),
-                        bounds.top() + (bounds.size.height - ICON_SIZE) / 2.,
+                        bounds.left() + icon_left,
+                        bounds.top() + (bounds.size.height - icon_size) / 2.,
                     ),
-                    size(ICON_SIZE, ICON_SIZE),
+                    size(icon_size, icon_size),
                 );
                 window
                     .paint_svg(
@@ -5710,6 +5806,12 @@ impl RenderedText {
         // Remove trailing newline
         accumulator.pop();
         accumulator
+    }
+
+    /// Where the link at a place in the window is in the source.
+    fn link_range_at(&self, position: Point<Pixels>) -> Option<Range<usize>> {
+        let index = self.source_index_for_position(position).ok()?;
+        Some(self.link_for_source_index(index)?.source_range.clone())
     }
 
     fn link_for_source_index(&self, source_index: usize) -> Option<&RenderedLink> {

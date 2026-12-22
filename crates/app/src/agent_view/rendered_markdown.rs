@@ -43,7 +43,7 @@ impl AgentView {
         let markdown = self.markdowns.get(&key)?;
         // An image's or a secret's link draws as the chip the composer draws for it.
         let mut style = style;
-        style.link_chip = Some(Rc::new(|url, _| {
+        style.link_chip = Some(Rc::new(|url, _, _| {
             image_chip(url).or_else(|| crate::message_secret::secret_chip(url))
         }));
         let hovered = cx.weak_entity();
