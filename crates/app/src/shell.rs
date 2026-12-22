@@ -262,7 +262,7 @@ pub struct Shell {
         (Entity<crate::file_viewer::FileViewer>, Subscription),
     >,
     /// Each group's tab bar, where a dragged tab slides.
-    panel_bar_scrolls: HashMap<u64, gpui::ScrollHandle>,
+    panel_bars: HashMap<u64, tabbed_panel::PanelBar>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
     /// A thread's card is held in the sidebar, which the panel takes (`design/panels`, 10 A).
@@ -584,7 +584,7 @@ impl Shell {
             panel_files: HashMap::default(),
             pending_file_open: None,
             panel_views: HashMap::default(),
-            panel_bar_scrolls: HashMap::default(),
+            panel_bars: HashMap::default(),
             panel_tab_drag: None,
             is_thread_held: false,
             focus_panel_tab: None,

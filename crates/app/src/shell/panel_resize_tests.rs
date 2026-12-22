@@ -1,10 +1,11 @@
 //! Tests of panels resized where room is short (`design/panels`, topics 3 to 5): an edge moves
-//! only its own panel and keeps only what shows, full screen can be left again, and the
-//! window's own frame counts.
+//! only its own panel and keeps only what shows, full screen can be left again, the window's
+//! own frame counts, and a tab bar keeps its selected tab whole.
 
 use gpui::{Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTestContext, point};
-use projects::ThreadId;
+use projects::{ProjectsSnapshot, ThreadId};
 
+use super::modal_tests::demo_project;
 use super::panel_tests::{drag, open, open_shell, width};
 use super::*;
 use crate::ToggleDiff;
@@ -173,4 +174,83 @@ fn the_windows_own_frame_is_no_room_for_panels(cx: &mut TestAppContext) {
     let title_bar = bounds("title-bar", cx);
     assert_eq!(bounds("tabbed-panel", cx).right(), title_bar.right());
     assert_eq!(title_bar.size.width, px(1398.));
+}
+
+/// Renames the threads, thread 6 waiting for an answer, so its tab has a state dot.
+fn with_long_titles(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    let store = shell
+        .read_with(cx, |shell, cx| {
+            shell.machines.read(cx).projects(MachineId::Local, cx)
+        })
+        .expect("this machine");
+    store.update(cx, |store, cx| {
+        let thread = |id: u64, title: &str| -> projects::Thread {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "project_id": 1,
+                "title": title,
+                "agent_id": "mock",
+            }))
+            .expect("a thread")
+        };
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: vec![
+                    thread(5, "Fix the login"),
+                    thread(6, "Work out why the checkout page is slow on phones"),
+                    thread(7, "Rewrite the payment form's validation messages"),
+                ],
+                blocked_threads: vec![ThreadId(6)],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+}
+
+/// The selected tab's icon and × both show, between the bar's start and its +.
+fn assert_tab_is_whole(tab: &'static str, cx: &mut VisualTestContext) {
+    let group = bounds("panel-group-1", cx);
+    let new_tab = bounds("panel-new-tab-1", cx);
+    let icon = bounds(format!("{tab}-icon").leak(), cx);
+    let close = bounds(format!("{tab}-close").leak(), cx);
+    let tab = bounds(tab, cx);
+    assert!(tab.left() >= group.left(), "{tab:?} in {group:?}");
+    assert!(icon.left() >= tab.left(), "{icon:?} in {tab:?}");
+    assert!(close.right() <= new_tab.left(), "{close:?} by {new_tab:?}");
+}
+
+/// On a laptop the bar is narrower than its tabs: the selected one is scrolled into view, whole,
+/// as it's opened, selected, or the panel narrows; one the user scrolled away stays away.
+#[gpui::test]
+fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    with_long_titles(&shell, cx);
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, 6, cx);
+    assert_tab_is_whole("panel-tab-local-6", cx);
+
+    resize(1440., cx);
+    assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
+    assert_tab_is_whole("panel-tab-local-6", cx);
+    open_tab(&shell, 7, cx);
+    assert_tab_is_whole("panel-tab-local-7", cx);
+
+    let bar = bounds("panel-tab-local-7", cx).center();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: bar,
+        delta: gpui::ScrollDelta::Pixels(point(px(500.), px(0.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let group = bounds("panel-group-1", cx);
+    assert!(bounds("panel-tab-changes", cx).left() >= group.left());
+    shell.update(cx, |shell, cx| shell.select_panel_tab(1, 0, cx));
+    cx.run_until_parked();
+    assert_tab_is_whole("panel-tab-changes", cx);
 }

@@ -26,6 +26,8 @@ use crate::{ToggleDiff, ToggleTerminalDrawer};
 const DIVIDER_SIZE: Pixels = px(5.);
 /// The widest a tab's title gets before it's cut short.
 const MAX_TAB_TITLE_WIDTH: Pixels = px(180.);
+/// The narrowest a tab gets in a bar narrower than it: its icon and ×, and none of its title.
+const MIN_TAB_WIDTH: Pixels = px(48.);
 /// How wide the closed panel's outline is while a thread's card is held.
 const CLOSED_OUTLINE_WIDTH: Pixels = px(240.);
 
@@ -43,6 +45,14 @@ impl Render for DraggedPanelDivider {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
     }
+}
+
+/// What a tab says.
+struct TabLabel {
+    icon: AnyElement,
+    /// A thread's state dot. Running, its icon has the dot.
+    state: Option<AnyElement>,
+    title: SharedString,
 }
 
 /// How the panel sits.
@@ -387,7 +397,11 @@ impl Shell {
         if is_sliding {
             window.request_animation_frame();
         }
-        let scroll = self.panel_bar_scrolls.get(&id).cloned().unwrap_or_default();
+        let scroll = self
+            .panel_bars
+            .get(&id)
+            .map(|bar| bar.scroll.clone())
+            .unwrap_or_default();
         let raised = drag.and_then(|drag| {
             let tab = group.tabs.get(drag.index)?;
             let origin = drag.origin(scroll.bounds());
@@ -430,16 +444,16 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The tab's icon and title: Changes, or the thread's agent with its state, and its title.
-    fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> (AnyElement, SharedString) {
-        let plain = |icon: IconName, title: &'static str| {
-            (
-                Icon::new(icon)
-                    .size(IconSize::Small)
-                    .color(Color::Muted)
-                    .into_any_element(),
-                SharedString::from(title),
-            )
+    /// The tab's icon, a thread's state dot and the title: Changes, or a thread's agent and its
+    /// title.
+    fn panel_tab_label(&self, tab: &PanelTab, cx: &App) -> TabLabel {
+        let plain = |icon: IconName, title: &'static str| TabLabel {
+            icon: Icon::new(icon)
+                .size(IconSize::Small)
+                .color(Color::Muted)
+                .into_any_element(),
+            state: None,
+            title: SharedString::from(title),
         };
         let key = match tab {
             PanelTab::Changes => return plain(IconName::Diff, "Changes"),
@@ -453,12 +467,14 @@ impl Shell {
                 let name = path
                     .file_name()
                     .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
-                return (
-                    icon.size(IconSize::Small)
+                return TabLabel {
+                    icon: icon
+                        .size(IconSize::Small)
                         .color(Color::Muted)
                         .into_any_element(),
-                    SharedString::from(name.into_owned()),
-                );
+                    state: None,
+                    title: SharedString::from(name.into_owned()),
+                };
             }
             PanelTab::Thread { .. } => match tab.thread_key() {
                 Some(key) => key,
@@ -474,24 +490,16 @@ impl Shell {
             None => Icon::new(IconName::Bot),
         };
         let is_running = status == Some(ThreadStatus::Working);
-        let icon = h_flex()
-            .gap_1()
-            .child(render_agent_avatar(
-                icon.color(Color::Muted),
-                is_running,
-                IconSize::Small,
-                cx,
-            ))
-            .children(
-                status
-                    .filter(|status| *status != ThreadStatus::Working)
-                    .map(|status| render_status_dot(status, cx)),
-            )
-            .into_any_element();
-        let title = thread
-            .map(|thread| SharedString::from(thread.title))
-            .unwrap_or_else(|| "Thread".into());
-        (icon, title)
+        TabLabel {
+            icon: render_agent_avatar(icon.color(Color::Muted), is_running, IconSize::Small, cx)
+                .into_any_element(),
+            state: status
+                .filter(|status| *status != ThreadStatus::Working)
+                .map(|status| render_status_dot(status, cx).into_any_element()),
+            title: thread
+                .map(|thread| SharedString::from(thread.title))
+                .unwrap_or_else(|| "Thread".into()),
+        }
     }
 
     fn panel_thread_status(&self, key: ThreadKey, cx: &App) -> Option<ThreadStatus> {
@@ -510,7 +518,7 @@ impl Shell {
         count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (icon, title) = self.panel_tab_label(tab, cx);
+        let TabLabel { icon, state, title } = self.panel_tab_label(tab, cx);
         let position = if index == 0 {
             TabPosition::First
         } else if index + 1 == count {
@@ -527,29 +535,38 @@ impl Shell {
             PanelTab::File { path, .. } => format!("panel-tab-file-{path}"),
         };
         let dragged = DraggedPanelTab { group, index };
+        let icon_selector = format!("{selector}-icon");
+        let close_selector = format!("{selector}-close");
         div()
             .debug_selector(move || selector)
+            // No wider than its bar, where its icon or its × would be cut off: the title gives.
+            .flex_none()
+            .max_w_full()
+            .min_w(MIN_TAB_WIDTH)
             .child(
                 TabItem::new(ElementId::Name(id.clone().into()))
                     .position(position)
                     .toggle_state(is_selected)
-                    .start_slot(icon)
+                    .start_slot(div().debug_selector(move || icon_selector).child(icon))
                     .end_slot(
-                        IconButton::new(
-                            ElementId::Name(format!("{id}-close").into()),
-                            IconName::Close,
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .when(!is_selected, |button| button.visible_on_hover(""))
-                        .tooltip(Tooltip::text("Close Tab"))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.close_panel_tab(group, index, cx)
-                            }),
+                        div().debug_selector(move || close_selector).child(
+                            IconButton::new(
+                                ElementId::Name(format!("{id}-close").into()),
+                                IconName::Close,
+                            )
+                            .icon_size(IconSize::XSmall)
+                            .when(!is_selected, |button| button.visible_on_hover(""))
+                            .tooltip(Tooltip::text("Close Tab"))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.close_panel_tab(group, index, cx),
+                            )),
                         ),
                     )
+                    // Beside the icon, not in its slot, which has no room for both and would
+                    // cut the icon off.
+                    .children(state)
                     .child(
-                        div().max_w(MAX_TAB_TITLE_WIDTH).child(
+                        div().min_w_0().max_w(MAX_TAB_TITLE_WIDTH).child(
                             Label::new(title.clone())
                                 .size(LabelSize::Small)
                                 .truncate()
@@ -583,7 +600,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
-        let (icon, title) = self.panel_tab_label(tab, cx);
+        let TabLabel { icon, state, title } = self.panel_tab_label(tab, cx);
         div()
             .debug_selector(|| "raised-panel-tab".into())
             .w(width)
@@ -601,6 +618,7 @@ impl Shell {
                     .border_color(colors.border)
                     .bg(colors.ghost_element_selected)
                     .child(icon)
+                    .children(state)
                     .child(Label::new(title).size(LabelSize::Small).truncate()),
             )
     }

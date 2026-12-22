@@ -9,12 +9,13 @@ mod file_tabs;
 mod render;
 mod tab_drag;
 
-use gpui::{App, Context, Focusable as _, Window};
+use gpui::{App, Context, Focusable as _, ScrollHandle, Window};
 use ui::prelude::*;
 
 use super::{MainView, Shell, ThreadView};
 use crate::ToggleDiff;
 use crate::agent_view::AgentView;
+use crate::followed_tab::FollowedTab;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::sidebar::DraggedThread;
@@ -23,6 +24,13 @@ use agentz_protocol::layout::Direction;
 
 pub(super) use render::{DraggedPanelEdge, PanelPlacement};
 pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
+
+/// A group's tab bar: how far it's scrolled, and its selected tab, kept in view.
+#[derive(Default)]
+pub(super) struct PanelBar {
+    scroll: ScrollHandle,
+    selected: FollowedTab<PanelTab>,
+}
 
 /// What a dragged panel leaves of the thread.
 pub(super) const MIN_THREAD_WIDTH: Pixels = px(320.);
@@ -267,9 +275,17 @@ impl Shell {
             .as_ref()
             .map(|(_, tabs)| tabs.visible_groups())
             .unwrap_or_default();
-        self.panel_bar_scrolls.retain(|id, _| groups.contains(id));
+        self.panel_bars.retain(|id, _| groups.contains(id));
         for id in groups {
-            self.panel_bar_scrolls.entry(id).or_default();
+            let bar = self.panel_bars.entry(id).or_default();
+            // A dragged tab slides over the bar as it is.
+            if self.panel_tab_drag.is_none()
+                && let Some(group) = panel.as_ref().and_then(|(_, tabs)| tabs.group(id))
+                && let Some(tab) = group.selected_tab()
+            {
+                bar.selected
+                    .follow(&bar.scroll, tab.clone(), group.selected);
+            }
         }
         let shown: Vec<PanelTab> = panel
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
