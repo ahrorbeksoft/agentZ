@@ -29,10 +29,12 @@ use crate::server_client::ServerClient;
 
 mod attention;
 mod rename;
+mod repositories;
 mod task_summaries;
 mod viewed;
 
 pub use rename::RenameStart;
+pub(crate) use repositories::BaseChanges;
 
 /// What a thread needs from the user, as t3code's sidebar shows it. Ordered by priority, so a
 /// project shows the most pressing status of its threads.
@@ -98,6 +100,7 @@ pub struct ProjectStore {
     _wake_timer: Option<Task<()>>,
     /// Subthreads' whole results, asked for where they're shown.
     task_summaries: task_summaries::TaskSummaries,
+    last_read: repositories::LastRead,
 }
 
 impl EventEmitter<ProjectStoreEvent> for ProjectStore {}
@@ -128,6 +131,7 @@ impl ProjectStore {
             _save_viewed: None,
             _wake_timer: None,
             task_summaries: Default::default(),
+            last_read: Default::default(),
         }
     }
 

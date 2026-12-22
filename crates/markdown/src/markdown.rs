@@ -34,6 +34,7 @@ use std::time::Duration;
 
 use crate::language::{Bias, CharClassifier, Language, OffsetUtf16, ResolvedHighlights};
 use collections::{HashMap, HashSet};
+use futures::FutureExt as _;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, CursorStyle, DispatchPhase, Edges, Entity,
     FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hitbox, Hsla, Image,
@@ -62,6 +63,10 @@ const MERMAID_MAX_ZOOM: f32 = 2.0;
 /// can easily return to the default size.
 const MERMAID_ZOOM_SNAP_TOLERANCE: f32 = 0.05;
 const MERMAID_ZOOM_DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// The longest text parsed as it's first laid out ([`Markdown::ensure_parsed_for_layout`]),
+/// which takes well under a frame.
+const PARSED_IN_LAYOUT_MAX_BYTES: usize = 64 * 1024;
 
 /// A callback function that can be used to customize the style of links based on the destination URL.
 /// If the callback returns `None`, the default link style will be used.
@@ -1285,7 +1290,7 @@ impl Markdown {
     }
 
     /// Starts parsing if still deferred; does not wait for completion.
-    /// Called automatically by [`MarkdownElement`] during layout.
+    /// [`MarkdownElement`] parses what it lays out by itself.
     pub fn ensure_parsed(&mut self, cx: &mut Context<Self>) {
         if self.options.defer_parsing {
             self.options.defer_parsing = false;
@@ -1328,7 +1333,58 @@ impl Markdown {
         self.pending_parse = Some(self.start_background_parse(cx));
     }
 
+    /// Parses what's being laid out with nothing of it to draw yet, so its first frame has its
+    /// text: parsed in the background, it was drawn blank and then grew, pushing what's around
+    /// it. The text drawn so far stands in for a later change until that's parsed, and a long
+    /// text is still parsed in the background, as its frame would be late.
+    fn ensure_parsed_for_layout(&mut self, cx: &mut Context<Self>) {
+        let is_blank = self.parsed_markdown.source.is_empty() && !self.source.is_empty();
+        // Without a registry the parse never waits for a language.
+        let is_quick =
+            self.language_registry.is_none() && self.source.len() <= PARSED_IN_LAYOUT_MAX_BYTES;
+        if is_blank
+            && is_quick
+            && let Some((parsed, images_by_source_offset)) = self.parse_source().now_or_never()
+        {
+            self.options.defer_parsing = false;
+            self.show_parsed(parsed, images_by_source_offset, cx);
+            // A parse already running still ends, for whoever waits for its end, but one of
+            // older text would take this one's place.
+            if std::mem::take(&mut self.should_reparse) {
+                self.pending_parse = Some(self.start_background_parse(cx));
+            }
+            if self.pending_parse.is_none() {
+                self.scroll_to_pending();
+            }
+            return;
+        }
+        self.ensure_parsed(cx);
+    }
+
     fn start_background_parse(&self, cx: &Context<Self>) -> Task<()> {
+        let parsed = cx.background_spawn(self.parse_source());
+
+        cx.spawn(async move |this, cx| {
+            let (parsed, images_by_source_offset) = parsed.await;
+
+            this.update(cx, |this, cx| {
+                this.show_parsed(parsed, images_by_source_offset, cx);
+                this.pending_parse.take();
+                if this.should_reparse {
+                    this.parse(cx);
+                } else {
+                    this.scroll_to_pending();
+                }
+                Self::notify_parsed(cx);
+            })
+            .ok();
+        })
+    }
+
+    fn parse_source(
+        &self,
+    ) -> impl Future<Output = (ParsedMarkdown, HashMap<usize, Arc<Image>>)> + Send + 'static + use<>
+    {
         let source = self.source.clone();
         let should_parse_links_only = self.options.parse_links_only;
         let should_parse_html = self.options.parse_html;
@@ -1339,7 +1395,7 @@ impl Markdown {
         let language_registry = self.language_registry.clone();
         let fallback = self.fallback_code_block_language.clone();
 
-        let parsed = cx.background_spawn(async move {
+        async move {
             if should_parse_links_only {
                 return (
                     ParsedMarkdown {
@@ -1457,53 +1513,53 @@ impl Markdown {
             };
             parsed.code_block_highlights = Arc::new(compute_code_block_highlights(&parsed));
             (parsed, images_by_source_offset)
-        });
+        }
+    }
 
-        cx.spawn(async move |this, cx| {
-            let (parsed, images_by_source_offset) = parsed.await;
+    fn show_parsed(
+        &mut self,
+        parsed: ParsedMarkdown,
+        images_by_source_offset: HashMap<usize, Arc<Image>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.parsed_markdown = Arc::new(parsed);
+        self.images_by_source_offset = images_by_source_offset;
+        if self
+            .active_root_block
+            .is_some_and(|block_index| block_index >= self.parsed_markdown.root_block_starts.len())
+        {
+            self.active_root_block = None;
+        }
+        if self.options.render_mermaid_diagrams {
+            let parsed_markdown = self.parsed_markdown.clone();
+            self.mermaid_views
+                .retain(|offset, _| parsed_markdown.mermaid_diagrams.contains_key(offset));
+            let mermaid_views = &self.mermaid_views;
+            self.mermaid_state.update(
+                &parsed_markdown,
+                |source_offset| {
+                    mermaid_views
+                        .get(&source_offset)
+                        .map_or(1.0, |view| view.zoom)
+                },
+                cx,
+            );
+        } else {
+            self.mermaid_state.clear(cx);
+            self.mermaid_views.clear();
+        }
+    }
 
-            this.update(cx, |this, cx| {
-                this.parsed_markdown = Arc::new(parsed);
-                this.images_by_source_offset = images_by_source_offset;
-                if this.active_root_block.is_some_and(|block_index| {
-                    block_index >= this.parsed_markdown.root_block_starts.len()
-                }) {
-                    this.active_root_block = None;
-                }
-                if this.options.render_mermaid_diagrams {
-                    let parsed_markdown = this.parsed_markdown.clone();
-                    this.mermaid_views
-                        .retain(|offset, _| parsed_markdown.mermaid_diagrams.contains_key(offset));
-                    let mermaid_views = &this.mermaid_views;
-                    this.mermaid_state.update(
-                        &parsed_markdown,
-                        |source_offset| {
-                            mermaid_views
-                                .get(&source_offset)
-                                .map_or(1.0, |view| view.zoom)
-                        },
-                        cx,
-                    );
-                } else {
-                    this.mermaid_state.clear(cx);
-                    this.mermaid_views.clear();
-                }
-                this.pending_parse.take();
-                if this.should_reparse {
-                    this.parse(cx);
-                } else if let Some(slug) = this.pending_heading_scroll.take()
-                    && let Some(source_index) =
-                        this.parsed_markdown.heading_slugs.get(&slug).copied()
-                {
-                    this.pending_autoscroll = None;
-                    this.autoscroll_request = Some(source_index);
-                } else if let Some(source_index) = this.pending_autoscroll.take() {
-                    this.autoscroll_request = Some(source_index);
-                }
-                Self::notify_parsed(cx);
-            })
-            .ok();
-        })
+    /// Asks for the scroll that waited for the parse.
+    fn scroll_to_pending(&mut self) {
+        if let Some(slug) = self.pending_heading_scroll.take()
+            && let Some(source_index) = self.parsed_markdown.heading_slugs.get(&slug).copied()
+        {
+            self.pending_autoscroll = None;
+            self.autoscroll_request = Some(source_index);
+        } else if let Some(source_index) = self.pending_autoscroll.take() {
+            self.autoscroll_request = Some(source_index);
+        }
     }
 
     fn notify_parsed(cx: &mut Context<Self>) {
@@ -2877,7 +2933,7 @@ impl Element for MarkdownElement {
         cx: &mut App,
     ) -> (gpui::LayoutId, Self::RequestLayoutState) {
         self.markdown
-            .update(cx, |markdown, cx| markdown.ensure_parsed(cx));
+            .update(cx, |markdown, cx| markdown.ensure_parsed_for_layout(cx));
 
         let theme = self.style.effective_theme(cx).clone();
         let colors = theme.colors();

@@ -117,7 +117,11 @@ impl SettingsPage {
             .unwrap_or_default();
         let mut rows = Vec::new();
         if !loaded {
-            rows.push(muted_row("Looking for skills…"));
+            rows.push(crate::quick_loading::shown_once_slow(
+                "project-skills-loading",
+                "project-skills-loading",
+                muted_row("Looking for skills…"),
+            ));
         } else if self.project_skills.is_empty() && agentz_skills.is_empty() {
             rows.push(muted_row(
                 "No skills yet — the project's skills folders are empty, and agentZ has none.",

@@ -3,6 +3,7 @@
 use agentz_protocol::diff::RestoreAvailability;
 
 use super::*;
+use crate::quick_loading::LOADING_SHOWS_AFTER;
 
 #[test]
 fn rows_number_lines_and_skip_collapsed_files() {
@@ -215,15 +216,19 @@ fn patch_for(paths: &[&str]) -> String {
         .collect()
 }
 
-/// Before the first answer, the panel is already shaped as files: four pulsing header
-/// placeholders rather than a centred Loading label.
+/// Until the first answer, the panel is shaped as files: four pulsing header placeholders
+/// rather than a centred Loading label, which don't blink before changes that come at once.
 #[gpui::test]
 fn the_first_load_shows_file_header_skeletons(cx: &mut gpui::TestAppContext) {
     let client = test_client(cx);
     client.update(cx, |client, _| client.hold_unanswered_for_test());
     let (_, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
     cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-loading-header-0").is_none());
 
+    cx.executor().advance_clock(LOADING_SHOWS_AFTER);
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
     for selector in [
         "diff-loading-header-0",
         "diff-loading-header-1",
@@ -232,6 +237,33 @@ fn the_first_load_shows_file_header_skeletons(cx: &mut gpui::TestAppContext) {
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
+}
+
+/// Another scope's changes mostly come at once too, so "Loading…" waits as well.
+#[gpui::test]
+fn a_quick_change_of_scope_doesnt_blink_loading(cx: &mut gpui::TestAppContext) {
+    let diff = ready_diff(&patch_for(&["a.txt"]), false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff {
+                scope: DiffScope::LatestTurn,
+                ..
+            } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+        client.hold_unanswered_for_test();
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    cx.run_until_parked();
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::All, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-loading").is_none());
+
+    cx.executor().advance_clock(LOADING_SHOWS_AFTER);
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    assert!(cx.debug_bounds("diff-loading").is_some());
 }
 
 /// The review keys mark the file at the top viewed, move through files without marking them,

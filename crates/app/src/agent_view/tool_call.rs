@@ -479,11 +479,13 @@ impl AgentView {
             .debug_selector(move || format!("tool-call-loading-{index}"))
             .px(px(10.))
             .py_1()
-            .child(
+            .child(crate::quick_loading::shown_once_slow(
+                ("tool-call-loading", index),
+                "tool-call-loading-label",
                 Label::new("Loading…")
                     .size(LabelSize::XSmall)
                     .color(Color::Muted),
-            )
+            ))
             .into_any_element()
     }
 

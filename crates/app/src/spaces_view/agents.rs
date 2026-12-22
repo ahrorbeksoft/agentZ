@@ -166,7 +166,7 @@ impl SpacesView {
         let colors = cx.theme().colors();
         let pane = entry.pane;
         let is_active = Some(pane) == focused_pane;
-        let is_offline = !self.machines.read(cx).is_online(pane.machine, cx);
+        let is_offline = self.machines.read(cx).shows_offline(pane.machine, cx);
         let location = match has_remotes.then(|| self.machines.read(cx).label(pane.machine, cx)) {
             Some(machine) => format!("{machine} · {} › {}", entry.space, entry.tab),
             None => format!("{} › {}", entry.space, entry.tab),

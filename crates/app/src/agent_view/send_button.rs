@@ -48,7 +48,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
-        let is_generating = thread.is_working();
+        let is_generating = thread.is_working() || self.is_opening_at_work(cx);
         let is_editor_empty = self.composer.read(cx).text().trim().is_empty();
         let has_failed = matches!(
             thread.status(),

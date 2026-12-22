@@ -165,6 +165,7 @@ impl ServerClient {
         self.dropped(&route, "the connection closed", cx);
         self.status = MachineStatus::Connecting;
         self.connection = None;
+        self.last_machine_load = None;
         cx.notify();
     }
 }

@@ -285,7 +285,7 @@ impl Machines {
         group
             .machines()
             .into_iter()
-            .all(|machine| !self.is_online(machine, cx))
+            .all(|machine| self.shows_offline(machine, cx))
     }
 
     pub fn group(&self, key: &GroupKey, cx: &App) -> Option<ProjectGroup> {

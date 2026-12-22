@@ -8,12 +8,13 @@ use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::{
-    BRANCH_LIST_HEIGHT, BaseChanges, Branches, GitOutcome, InspectorMenu, KEY_CONTEXT,
-    ThreadInspector, ThreadInspectorEvent, rows,
+    BRANCH_LIST_HEIGHT, Branches, GitOutcome, InspectorMenu, KEY_CONTEXT, ThreadInspector,
+    ThreadInspectorEvent, rows,
 };
 use crate::ToggleDiff;
 use crate::agent_view::diff_stat;
 use crate::project_info::workspace_icon;
+use crate::project_store::BaseChanges;
 
 impl ThreadInspector {
     /// Asks what the checkout changed against its base, once and again after each turn.
@@ -40,21 +41,32 @@ impl ThreadInspector {
         });
         self._base_changes_load = cx.spawn(async move |this, cx| {
             let changes = match request.await {
-                Ok(Response::ThreadDiff(diff)) => BaseChanges {
+                Ok(Response::ThreadDiff(diff)) => Some(BaseChanges {
                     base_ref: diff.base_ref,
                     additions: diff.files.iter().map(|file| file.additions as usize).sum(),
                     deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
-                },
+                }),
                 Ok(response) => {
                     log::error!("expected a diff, got {response:?}");
-                    return;
+                    None
                 }
                 Err(error) => {
                     log::warn!("couldn't load the changes against the base: {error:#}");
-                    return;
+                    None
                 }
             };
             this.update(cx, |this, cx| {
+                let Some(changes) = changes else {
+                    // The row says "+0 −0" of changes that can't be read.
+                    if this.base_changes.is_none() {
+                        this.base_changes = Some(BaseChanges::default());
+                        cx.notify();
+                    }
+                    return;
+                };
+                this.store.update(cx, |store, _| {
+                    store.keep_base_changes(this.thread_id, changes.clone())
+                });
                 if this.base_changes.as_ref() != Some(&changes) {
                     this.base_changes = Some(changes);
                     cx.notify();
@@ -245,7 +257,9 @@ impl ThreadInspector {
             .rounded_md()
             .bg(colors.element_background)
             .map(|menu| match branches {
-                None => menu.child(
+                None => menu.child(crate::quick_loading::shown_once_slow(
+                    "inspector-branches-loading",
+                    "inspector-branches-loading",
                     h_flex()
                         .px_1()
                         .gap_1()
@@ -260,7 +274,7 @@ impl ThreadInspector {
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
-                ),
+                )),
                 Some(branches) => menu.child(
                     v_flex()
                         .id("inspector-branch-list")
@@ -492,12 +506,18 @@ impl ThreadInspector {
         if !is_diff_open && self.is_quiet_until_work(has_turns) {
             return None;
         }
+        // Until they're read, neither the base nor "+0 −0" is claimed.
         let changes = self.base_changes.clone();
-        let base = changes
-            .as_ref()
-            .and_then(|changes| changes.base_ref.clone())
-            .unwrap_or_else(|| "base".to_string());
-        let show_changes: SharedString = format!("Show Changes vs {base}").into();
+        let base = changes.as_ref().map(|changes| {
+            changes
+                .base_ref
+                .clone()
+                .unwrap_or_else(|| "base".to_string())
+        });
+        let show_changes: SharedString = match &base {
+            Some(base) => format!("Show Changes vs {base}").into(),
+            None => "Show Changes".into(),
+        };
         Some(
             Self::render_row("inspector-changes", cx)
                 .cursor_pointer()
@@ -523,23 +543,23 @@ impl ThreadInspector {
                         .min_w_0()
                         .gap_1()
                         .child(rows::row_label("Changes", cx))
-                        .child(
-                            div().min_w_0().child(
-                                rows::row_label(format!("vs {base}"), cx)
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            ),
-                        ),
+                        .children(base.map(|base| {
+                            div()
+                                .debug_selector(|| "inspector-changes-base".into())
+                                .min_w_0()
+                                .child(
+                                    rows::row_label(format!("vs {base}"), cx)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                )
+                        })),
                 )
-                .child(
+                .children(changes.map(|changes| {
                     div()
                         .debug_selector(|| "inspector-changes-stat".into())
                         .flex_none()
-                        .child(diff_stat(
-                            changes.as_ref().map_or(0, |changes| changes.additions),
-                            changes.as_ref().map_or(0, |changes| changes.deletions),
-                        )),
-                )
+                        .child(diff_stat(changes.additions, changes.deletions))
+                }))
                 .into_any_element(),
         )
     }

@@ -112,6 +112,7 @@ impl ServerClient {
         self.status = status;
         self.queued_session_events = None;
         self.session_loaded = false;
+        self.last_machine_load = None;
         if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
             feed.update(cx, |feed, cx| feed.disconnected(cx));
         }
@@ -332,6 +333,7 @@ impl ServerClient {
                 }
             }
             Event::MachineLoad(load) => {
+                self.last_machine_load = Some(load.clone());
                 if let Some(feed) = self.machine_load.as_ref().and_then(|feed| feed.upgrade()) {
                     feed.update(cx, |feed, cx| feed.apply(load, cx));
                 }

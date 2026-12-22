@@ -610,13 +610,18 @@ impl SpacesView {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .child(
-                    Label::new(match pane.content {
-                        PaneContent::Unknown(_) => "This pane needs a newer agentZ",
-                        PaneContent::Terminal(_) | PaneContent::Thread(_) => "Loading…",
-                    })
-                    .color(Color::Muted),
-                )
+                .child(match pane.content {
+                    PaneContent::Unknown(_) => Label::new("This pane needs a newer agentZ")
+                        .color(Color::Muted)
+                        .into_any_element(),
+                    PaneContent::Terminal(_) | PaneContent::Thread(_) => {
+                        crate::quick_loading::shown_once_slow(
+                            key.element_id("pane-loading"),
+                            "pane-loading",
+                            Label::new("Loading…").color(Color::Muted),
+                        )
+                    }
+                })
                 .into_any_element(),
         };
 

@@ -510,22 +510,15 @@ pub(crate) fn render_mention_menu(
         );
     }
     if matches.is_empty() {
+        let message =
+            |words: &'static str| Label::new(words).size(LabelSize::Small).color(Color::Muted);
         let message = if loading_files {
-            "Looking for files…"
+            let selector = "mention-menu-loading";
+            crate::quick_loading::shown_once_slow(selector, selector, message("Looking for files…"))
         } else {
-            "Nothing matches"
+            message("Nothing matches").into_any_element()
         };
-        items.push(
-            div()
-                .px_2()
-                .py_1()
-                .child(
-                    Label::new(message)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .into_any_element(),
-        );
+        items.push(div().px_2().py_1().child(message).into_any_element());
     }
     render_composer_menu_frame("mention-menu", items, selected_item, scroll, cx)
 }

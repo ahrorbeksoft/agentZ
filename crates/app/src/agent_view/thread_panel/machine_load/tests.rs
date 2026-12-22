@@ -125,6 +125,16 @@ fn shows_the_machines_load_once_sampled_and_follows_while_drawn(cx: &mut TestApp
     cx.simulate_visibility_change(WindowVisibility::Visible);
     cx.run_until_parked();
     assert!(held_feed(&client, cx).is_some());
+    // Its rows are there with the last sample, not gone until the next.
+    assert!(cx.debug_bounds("panel-machine-load").is_some());
+
+    // A sample from before the connection dropped is too old to start with.
+    client.update(cx, |client, cx| client.drop_for_test(cx));
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    cx.run_until_parked();
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-machine-load").is_none());
 
     // Once the rows aren't drawn, nothing holds the feed, which unsubscribes. A window keeps
     // the frame before the one it drew, element state and all, until it draws again.

@@ -137,8 +137,11 @@ impl AgentView {
         Some(Rc::new(move |cx: &mut App| {
             let fetched = store.read(cx).fetch_origin(folder.clone(), cx);
             let view = view.clone();
+            let store = store.clone();
+            let folder = folder.clone();
             cx.spawn(async move |cx| {
                 let git = fetched.await?;
+                store.update(cx, |store, _| store.keep_git(folder, git.clone()));
                 view.update(cx, |view, cx| {
                     view.draft_git = Some(git.clone());
                     cx.notify();

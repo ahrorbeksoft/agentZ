@@ -78,9 +78,10 @@ impl FileExplorer {
     }
 
     fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let is_looking = self.error.is_none() && self.rows.is_empty() && self.is_loading;
         let message = if let Some(error) = &self.error {
             Some(error.clone())
-        } else if self.rows.is_empty() && self.is_loading {
+        } else if is_looking {
             Some("Looking for files…".into())
         } else if self.rows.is_empty() {
             Some(if self.query_text(cx).trim().is_empty() {
@@ -97,11 +98,17 @@ impl FileExplorer {
                 .justify_center()
                 .items_start()
                 .py_6()
-                .child(
-                    Label::new(message)
+                .child({
+                    let message = Label::new(message)
                         .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
+                        .color(Color::Muted);
+                    if is_looking {
+                        let selector = "file-explorer-loading";
+                        crate::quick_loading::shown_once_slow(selector, selector, message)
+                    } else {
+                        message.into_any_element()
+                    }
+                })
                 .into_any_element();
         }
         let is_search = !self.query_text(cx).trim().is_empty();

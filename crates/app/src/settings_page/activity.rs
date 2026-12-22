@@ -183,15 +183,22 @@ impl SettingsPage {
                     .debug_selector(|| "activity-empty".to_string())
                     .px_4()
                     .py_3()
-                    .child(
-                        Label::new(if self.activity.loading {
-                            "Reading…"
-                        } else {
-                            "Nothing yet. When an agent changes a setting through agentZ, it shows here."
-                        })
+                    .child(if self.activity.loading {
+                        crate::quick_loading::shown_once_slow(
+                            "activity-loading",
+                            "activity-loading",
+                            Label::new("Reading…")
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                    } else {
+                        Label::new(
+                            "Nothing yet. When an agent changes a setting through agentZ, it shows here.",
+                        )
                         .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
+                        .color(Color::Muted)
+                        .into_any_element()
+                    })
                     .into_any_element(),
             );
         }

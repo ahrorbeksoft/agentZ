@@ -23,7 +23,7 @@ use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 
 use crate::machines::{MachineId, Machines};
-use crate::project_store::ProjectStore;
+use crate::project_store::{BaseChanges, ProjectStore};
 use crate::server_client::ServerClient;
 use lineage::LineageGroup;
 pub(crate) use lineage::compact_elapsed;
@@ -109,14 +109,6 @@ pub enum ThreadInspectorEvent {
     OpenChangesAgainstBase,
 }
 
-/// What the thread's checkout changed against its base branch (`DiffScope::AgainstBase`).
-#[derive(Clone, Debug, Default, PartialEq)]
-struct BaseChanges {
-    base_ref: Option<String>,
-    additions: usize,
-    deletions: usize,
-}
-
 /// The local branches, as `Request::ListBranches` answers.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Branches {
@@ -145,6 +137,7 @@ pub struct ThreadInspector {
     branches: Option<Branches>,
     branch_input: Entity<TextInput>,
     commit_input: Entity<TextInput>,
+    /// The checkout's changes against its base: those last read, until they're in anew.
     base_changes: Option<BaseChanges>,
     /// The turn completion the changes were last asked for: they're asked again as each turn
     /// ends.
@@ -180,6 +173,7 @@ impl EventEmitter<ThreadInspectorEvent> for ThreadInspector {}
 impl ThreadInspector {
     pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
         let store = client.read(cx).projects().clone();
+        let base_changes = store.read(cx).last_base_changes(thread_id).cloned();
         let branch_input = cx.new(|cx| TextInput::new("New branch name", cx));
         let commit_input = cx.new(|cx| TextInput::new("Commit message", cx));
         let subscriptions = vec![cx.observe(&store, |this, _, cx| {
@@ -195,7 +189,7 @@ impl ThreadInspector {
             branches: None,
             branch_input,
             commit_input,
-            base_changes: None,
+            base_changes,
             base_changes_asked_for: None,
             outcome: None,
             busy: None,

@@ -11,6 +11,7 @@ use gpui::{
 };
 use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
 
+use crate::quick_loading::LOADING_SHOWS_AFTER;
 use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::panes::DraggedDrawerEdge;
@@ -36,9 +37,6 @@ const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 /// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
-
-/// How long a thread may take to open before it says it's loading.
-const LOADING_SHOWS_AFTER: Duration = Duration::from_millis(300);
 
 impl AgentView {
     /// The header, the conversation or new thread screen, the composer and the drawer, laid
@@ -333,6 +331,15 @@ impl AgentView {
         self.is_narrower_than(WRAPPED_COMPOSER_WIDTH)
     }
 
+    /// Whether the thread's agent works while its conversation is still on its way here: what
+    /// is drawn meanwhile is a working thread's, as it will be, rather than an idle one's.
+    pub(super) fn is_opening_at_work(&self, cx: &App) -> bool {
+        let thread = self.thread.read(cx);
+        thread.status() == &ConnectionStatus::Connecting
+            && thread.entries().is_empty()
+            && self.store.read(cx).is_thread_working(self.thread_id)
+    }
+
     /// Whether this is a fork with no message of its own yet: its entries are still only the
     /// ones copied from its source. It opens on the new thread screen, the copied conversation
     /// a chip in the composer, until its first message.
@@ -353,7 +360,7 @@ impl AgentView {
             && !self.is_subthread(cx)
             && !self.is_archived
             && !self.needs_login(cx)
-            && self.client.read(cx).is_online()
+            && !self.client.read(cx).shows_offline()
     }
 }
 
@@ -420,7 +427,10 @@ impl Render for AgentView {
             .read(cx)
             .thread(self.thread_id)
             .is_some_and(|thread| {
-                thread.session_id.is_none() || (thread.is_draft && thread.forked_from.is_none())
+                // One started with its first message, whose session is still opening, has
+                // a conversation, which would replace the new thread screen a moment later.
+                (thread.session_id.is_none() && !self.is_opening_at_work(cx))
+                    || (thread.is_draft && thread.forked_from.is_none())
             });
         let is_new_thread = !has_rows
             && self.thread.read(cx).state.queued_messages.is_empty()
@@ -428,8 +438,8 @@ impl Render for AgentView {
             && !needs_login
             && !is_subthread
             && !self.is_archived
-            && self.client.read(cx).is_online();
-        if is_new_thread {
+            && !self.client.read(cx).shows_offline();
+        if is_new_thread && self.client.read(cx).is_online() {
             self.load_new_thread_git(cx);
         }
         let shows_new_thread_screen = is_new_thread || self.is_fresh_fork(cx);

@@ -2166,12 +2166,19 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   that's done the thread's state names them (`ThreadState::opening_choices`), and every place
   that says a model, effort or mode shows those (`model_picker::opening_options`,
   `who_answers::shown_options`), so none flashes the agent's own. "Loading…" shows only for a
-  thread that takes a moment to open (`layout.rs`, `LOADING_SHOWS_AFTER`).
+  thread that takes a moment to open (`layout.rs`), as do the panel's, the panes', the menus'
+  and Settings' own loading words and the Changes skeleton
+  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). A thread whose agent works
+  is drawn at work, with Stop, while its conversation is on its way
+  (`AgentView::is_opening_at_work`), not idle or as a new thread.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
   GPUI's `list` (a head row, the entries, a tail row) in Zed's tail-follow mode, so only the rows
   in view are drawn, also while typing or as the cursor blinks. The app keeps a revision per
   entry, and the view redoes only the changed entries' markdown and row heights. Markdown is
-  created with its parsing deferred until laid out or searched, streaming chunks collect for
+  created with its parsing deferred until laid out or searched, and what's laid out with
+  nothing parsed yet is parsed right there, up to 64 KB
+  (`Markdown::ensure_parsed_for_layout`), so a message has its text and height in its first
+  frame; later changes parse in the background. Streaming chunks collect for
   80 ms before one append copies and reparses the growing text, and markdown entities and their
   observers are pruned with the entries that made them. The server
   diffs a thread from the first entry that changed (`AgentThread::take_entries_changed_from`)
@@ -2571,8 +2578,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   kind unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg`
   fallback wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one
   per machine, subscribes while held; the rows hold it in their element state while drawn
-  and the window can be seen (t3code stops while the document is hidden), and its last sample
-  is dropped when the connection drops, so the rows hide until a new one. macOS's available
+  and the window can be seen (t3code stops while the document is hidden), and the last
+  sample stays for the next time they're drawn (`ServerClient::last_machine_load`) until the
+  connection drops, when the rows hide until a new one. macOS's available
   memory is `sysinfo`'s (free, inactive and purgeable less compressed pages), not t3code's
   `vm_stat` sum. A chat has no folder, Open in or git rows. On the new thread screen
   the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
@@ -3726,6 +3734,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   change, so views redo only those. A draft (not a fork) shows the new thread screen while its
   agent starts, never "Loading…", and one made again with another agent or account takes over
   the screen's repository and panel (`ComposerDraft::screen`), so the switch doesn't flash.
+  A new thread in a folder starts with the repository last read there, and a thread's Changes
+  row and a terminal thread's changes button with the counts last read
+  (`project_store/repositories.rs`), each read again meanwhile.
 - **No thread open** (`Shell::open_pending_draft`, `Shell::open_draft_after_archiving`,
   `Shell::render_no_thread`; t3code's index route, picked in `design/empty-states/`): the
   Threads view drops into a draft rather than stay empty. At launch, once this Mac's session
@@ -5991,7 +6002,9 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   long download on a slow link isn't taken for a dead server; a drop is tried again at once, over
   the routes that answered the last check first (5 A), and for five seconds the thread shows
   nothing: its composer stays, and Send waits for the connection (`is_switching`,
-  `AgentView::send_when_connected`, 6 A). Under the list: Check Now (every route now, SSH
+  `AgentView::send_when_connected`, 6 A). A new thread's screen, the machine's thread cards and
+  its artifacts stay as they are for that long too (`ServerClient::shows_offline`). Under the
+  list: Check Now (every route now, SSH
   below the one in use included; Check All in the page's header), Reconnect (also the row's
   retry button while connected: closes the connection and starts from the top of the
   order), Route Changes (the last 20, kept while the app runs; 10 A, E, D), and Pair on a

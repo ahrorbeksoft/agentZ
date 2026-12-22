@@ -245,6 +245,8 @@ pub struct ServerClient {
     terminals: HashMap<TerminalKey, WeakEntity<Terminal>>,
     /// The machine's load, while a view shows it.
     machine_load: Option<WeakEntity<MachineLoadFeed>>,
+    /// The load last sampled this connection, for the next feed to start with.
+    last_machine_load: Option<agentz_protocol::machine_load::MachineLoad>,
     /// Session events that arrived while the session snapshot was on its way.
     queued_session_events: Option<Vec<Event>>,
     /// The session snapshot arrived this connection, so what's kept reads as the server has it.
@@ -361,6 +363,7 @@ impl ServerClient {
                 threads: HashMap::default(),
                 terminals: HashMap::default(),
                 machine_load: None,
+                last_machine_load: None,
                 queued_session_events: None,
                 session_loaded: false,
                 #[cfg(not(target_family = "wasm"))]
