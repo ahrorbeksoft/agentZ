@@ -338,3 +338,81 @@ fn closing_the_focused_pane_focuses_the_next(cx: &mut TestAppContext) {
         [Request::Spaces(SpaceRequest::ClosePane(PaneId(4)))]
     );
 }
+
+/// A border dragged from a tab's left and let go level with the title bar above the view, where
+/// nothing takes a drop: it stays where it was dragged, and holds there while the server has
+/// other news, until the server has moved it.
+#[gpui::test]
+fn a_dragged_border_stays_where_it_is_let_go(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(), cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| UnderATitleBar {
+        view: cx.new(|cx| SpacesView::new(window, cx)),
+    });
+    let view = view.read_with(cx, |window, _| window.view.clone());
+    view.update_in(cx, |view, window, cx| view.set_visible(true, window, cx));
+    cx.run_until_parked();
+
+    let width = |cx: &mut gpui::VisualTestContext| {
+        f32::from(cx.debug_bounds("pane-3").expect("the left pane").size.width)
+    };
+    let before = width(cx);
+    let border = cx
+        .debug_bounds("pane-divider-")
+        .expect("the border between the left pane and the rest")
+        .center();
+    let none = gpui::Modifiers::none();
+    cx.simulate_mouse_down(border, MouseButton::Left, none);
+    let held = gpui::point(border.x + px(100.), px(10.));
+    for _ in 0..3 {
+        cx.simulate_mouse_move(held, MouseButton::Left, none);
+    }
+    cx.simulate_mouse_up(held, MouseButton::Left, none);
+    cx.run_until_parked();
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    let ratio = sent
+        .iter()
+        .find_map(|request| match request {
+            Request::Spaces(SpaceRequest::SetSplitRatio { ratio, .. }) => Some(*ratio),
+            _ => None,
+        })
+        .expect("the server hears of it");
+    let dragged = width(cx);
+    assert!((dragged - before - 100.).abs() <= 3., "{before} {dragged}");
+
+    // Something else changes on the server before it has moved the border.
+    let set = |ratio: f32, name: &str, cx: &mut gpui::VisualTestContext| {
+        let mut state = spaces();
+        state.spaces[0].name = Some(name.to_string());
+        if let Node::Split { ratio: split, .. } = &mut state.spaces[0].tabs[0].root {
+            *split = ratio;
+        }
+        client.update(cx, |client, cx| client.set_spaces_for_test(state, cx));
+        cx.run_until_parked();
+    };
+    set(0.25, "renamed", cx);
+    assert_eq!(width(cx), dragged);
+    set(ratio, "renamed", cx);
+    assert_eq!(width(cx), dragged);
+    // Then the server's tree is what shows.
+    set(0.25, "renamed", cx);
+    assert_eq!(width(cx), before);
+}
+
+/// The view under a title bar, as the shell draws it.
+struct UnderATitleBar {
+    view: Entity<SpacesView>,
+}
+
+impl Render for UnderATitleBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .child(div().h(px(36.)).flex_none())
+            .child(div().flex_1().min_h_0().child(self.view.clone()))
+    }
+}

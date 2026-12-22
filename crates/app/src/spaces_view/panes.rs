@@ -12,7 +12,7 @@ use agentz_protocol::spaces::{
 use agentz_protocol::terminal::TerminalKey;
 use collections::HashSet;
 use gpui::{
-    Action, AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, Window,
+    Action, AnyElement, App, Context, DragMoveEvent, ElementId, Entity, MouseButton, Task, Window,
     relative,
 };
 use projects::ThreadId;
@@ -20,8 +20,8 @@ use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*, right_click_menu};
 
 use super::pane_drag::{DRAGGED_PANE_OPACITY, DraggedPane, PaneDrop, pane_drop_edge};
 use super::{
-    ClosePane, OpenPane, PaneKey, PaneView, SpacesView, SpacesViewEvent, SplitDown, SplitRight,
-    TabKey, ToggleZoom,
+    ClosePane, DROPPED_TIMEOUT, OpenPane, PaneKey, PaneView, SpacesView, SpacesViewEvent,
+    SplitDown, SplitRight, TabKey, ToggleZoom,
 };
 use crate::agent_icons::agent_logo_or;
 use crate::agent_view::{AgentView, AgentViewEvent, TOOLBAR_HEIGHT};
@@ -37,18 +37,19 @@ use crate::thread_entity::AgentThread;
 /// The grab area of a split's border. The line drawn in its middle is a pixel wide.
 const DIVIDER_SIZE: Pixels = px(5.);
 
-/// A split's ratio while its border is dragged, before the server has it.
-#[derive(Clone)]
+/// A split's ratio while its border is dragged, and once let go until the server has it.
 pub(super) struct SplitOverride {
-    pub(super) tab: TabKey,
-    pub(super) path: Vec<bool>,
-    pub(super) ratio: f32,
+    tab: TabKey,
+    path: Vec<bool>,
+    ratio: f32,
+    /// Once let go: gives up waiting for the server.
+    dropped: Option<Task<()>>,
 }
 
 #[derive(Clone)]
 pub(super) struct DraggedSplit {
-    pub(super) tab: TabKey,
-    pub(super) path: Vec<bool>,
+    tab: TabKey,
+    path: Vec<bool>,
     direction: Direction,
 }
 
@@ -292,6 +293,51 @@ impl SpacesView {
         }
     }
 
+    /// Letting go of a split's border leaves it where it is, wherever the pointer is.
+    pub(super) fn drop_split(&mut self, cx: &mut Context<Self>) {
+        let Some(split) = self
+            .split_override
+            .as_mut()
+            .filter(|split| split.dropped.is_none())
+        else {
+            return;
+        };
+        split.dropped = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DROPPED_TIMEOUT).await;
+            this.update(cx, |this, cx| {
+                this.split_override = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        let machine = split.tab.machine;
+        let request = SpaceRequest::SetSplitRatio {
+            tab: split.tab.tab,
+            path: split.path.clone(),
+            ratio: split.ratio,
+        };
+        self.send(machine, request, cx);
+    }
+
+    /// A dragged border gives way to the server's tree once the server has moved it. Until
+    /// then, other news from the server (an agent's state, say) would put it back for a moment.
+    pub(super) fn release_split(&mut self, cx: &mut Context<Self>) {
+        let Some(split) = &self.split_override else {
+            return;
+        };
+        let is_done = if split.dropped.is_some() {
+            self.layouts
+                .get(&split.tab)
+                .and_then(|layout| layout.ratio_at(&split.path))
+                .is_none_or(|ratio| (ratio - split.ratio).abs() < 0.001)
+        } else {
+            !cx.has_active_drag()
+        };
+        if is_done {
+            self.split_override = None;
+        }
+    }
+
     /// The tree as nested rows and columns, split by ratio, as herdr lays it out.
     pub(super) fn render_node(
         &self,
@@ -398,6 +444,7 @@ impl SpacesView {
                         tab: tab_key,
                         path: path.clone(),
                         ratio: ratio.clamp(0.1, 0.9),
+                        dropped: None,
                     });
                     cx.notify();
                 }),
@@ -844,6 +891,7 @@ fn render_divider(drag: DraggedSplit, cx: &App) -> AnyElement {
         .map(|divider| {
             if is_horizontal {
                 divider
+        .debug_selector(move || format!("pane-divider-{path_label}"))
                     .flex_row()
                     .w(DIVIDER_SIZE)
                     .h_full()

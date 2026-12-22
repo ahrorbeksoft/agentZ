@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::layout::{NavDirection, Node, PaneId, TileLayout};
-use agentz_protocol::spaces::{Pane, PaneContent, Space, SpaceId, SpaceRequest, TabId};
+use agentz_protocol::spaces::{Pane, PaneContent, Space, SpaceId, TabId};
 use collections::{HashMap, HashSet};
 use gpui::{
     Action, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -269,8 +269,8 @@ enum RenameTarget {
     Tab(TabKey),
 }
 
-/// How long a dropped tab's order, or a dropped pane's tree, shows while the server doesn't
-/// make it.
+/// How long a dropped tab's order, a dropped pane's tree or a dropped border's place shows
+/// while the server doesn't make it.
 const DROPPED_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct SpacesView {
@@ -516,9 +516,7 @@ impl SpacesView {
                     space: space.id,
                 });
         }
-        if !cx.has_active_drag() {
-            self.split_override = None;
-        }
+        self.release_split(cx);
         // A dropped pane's tree gives way once the server has moved the pane.
         if let Some(dropped) = &self.dropped_pane_tree
             && self
@@ -840,23 +838,7 @@ impl Render for SpacesView {
             .id("workspaces")
             .relative()
             .size_full()
-            .on_drop(cx.listener(|this, dragged: &DraggedSplit, _, cx| {
-                if let Some(split) = this
-                    .split_override
-                    .clone()
-                    .filter(|split| split.tab == dragged.tab && split.path == dragged.path)
-                {
-                    this.send(
-                        split.tab.machine,
-                        SpaceRequest::SetSplitRatio {
-                            tab: split.tab.tab,
-                            path: split.path,
-                            ratio: split.ratio,
-                        },
-                        cx,
-                    );
-                }
-            }))
+            .on_drop(cx.listener(|this, _: &DraggedSplit, _, cx| this.drop_split(cx)))
             // A dragged tab stays in its bar, and a dragged row in its list, so they're dropped
             // wherever the pointer is, even past the window's edge, where they're held to
             // scroll.
@@ -873,6 +855,9 @@ impl Render for SpacesView {
                         this.drop_tab(dragged, cx);
                     }
                     this.drop_space(cx);
+                    // A border stays where it was dragged, too: held level with the title bar
+                    // or past the window's edge, it still follows the pointer along its axis.
+                    this.drop_split(cx);
                 }),
             )
             .when(
