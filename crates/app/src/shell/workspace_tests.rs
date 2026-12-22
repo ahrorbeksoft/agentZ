@@ -224,7 +224,7 @@ fn the_open_thread_goes_with_the_mode(cx: &mut TestAppContext) {
 }
 
 /// The threads with panes show their subthreads and chats, others only how many, until a click
-/// on it. What has the focus is the one highlighted.
+/// on the chevron there. What has the focus is the one highlighted.
 #[gpui::test]
 fn the_sidebar_shows_what_belongs_to_threads_with_panes(cx: &mut TestAppContext) {
     let tabs = vec![tab(
@@ -245,14 +245,14 @@ fn the_sidebar_shows_what_belongs_to_threads_with_panes(cx: &mut TestAppContext)
         assert!(is_drawn(row, cx), "{row}");
     }
     assert!(!is_drawn("sub-row-13", cx));
-    // The other thread's lines unfold and fold with its count.
+    // The other thread's lines unfold and fold with its chevron.
     let (own, lines) = (bounds("thread-card-5", cx), bounds("sub-rows-5", cx));
     let other = bounds("thread-card-6", cx);
     assert!(own.bottom() <= lines.top());
     assert!(other.top() >= lines.bottom() || other.bottom() <= own.top());
-    click("subagents-badge-6", cx);
+    click("sub-rows-fold-6", cx);
     assert!(is_drawn("sub-row-13", cx));
-    click("subagents-badge-6", cx);
+    click("sub-rows-fold-6", cx);
     assert!(!is_drawn("sub-row-13", cx));
 
     let marked = |shell: &Entity<Shell>, cx: &mut VisualTestContext| {
@@ -286,6 +286,135 @@ fn the_sidebar_shows_what_belongs_to_threads_with_panes(cx: &mut TestAppContext)
     switch(&shell, LayoutMode::Side, cx);
     assert!(!is_drawn("sub-rows-5", cx));
     assert_eq!(marked(&shell, cx), Some(key(5)), "its thread's card");
+}
+
+/// Changes what the server says of its threads.
+fn change(
+    client: &Entity<ServerClient>,
+    change: impl FnOnce(&mut ProjectsSnapshot),
+    cx: &mut VisualTestContext,
+) {
+    client.update(cx, |client, cx| {
+        client.projects().clone().update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            change(&mut snapshot);
+            store.set_snapshot(snapshot, cx);
+        })
+    });
+    cx.run_until_parked();
+}
+
+/// A thread with a pane folds too, and stays so as its server says, whatever starts, opens or
+/// gets the focus. Folding opens nothing, and a folded subthread in focus lights up nothing.
+#[gpui::test]
+fn a_folded_thread_stays_folded(cx: &mut TestAppContext) {
+    let tabs = vec![tab(
+        2,
+        3,
+        &[PaneContent::Thread(ThreadId(5)), shell_content()],
+    )];
+    let (shell, client, cx) = open_workspace(tabs, cx);
+    switch(&shell, LayoutMode::Workspace, cx);
+    focus(&shell, 4, cx);
+    assert!(is_drawn("sub-rows-5", cx));
+    let fold = bounds("sub-rows-fold-5", cx);
+    assert!(bounds("thread-card-5", cx).contains(&fold.center()));
+    click("sub-rows-fold-5", cx);
+    assert!(!is_drawn("sub-rows-5", cx));
+    assert_eq!(bounds("sub-rows-fold-5", cx), fold, "it stays in place");
+    let terminal = focused(&shell, cx);
+    assert!(matches!(terminal, Some(PaneItem::Terminal)));
+    assert!(requests(&client, cx).is_empty());
+    let sent = client.read_with(cx, |client, _| client.sent_for_test());
+    assert!(sent.contains(&Request::ShowChildren {
+        thread_id: ThreadId(5),
+        shows: false,
+    }));
+
+    // Another subthread starts, and one gets a pane and the focus.
+    change(
+        &client,
+        |snapshot| {
+            let mut started = snapshot
+                .threads
+                .iter()
+                .find(|thread| thread.id == ThreadId(10))
+                .expect("a subthread")
+                .clone();
+            started.id = ThreadId(14);
+            snapshot.threads.push(started);
+        },
+        cx,
+    );
+    assert!(!is_drawn("sub-rows-5", cx));
+    client.update(cx, |client, cx| {
+        let mut spaces = client.spaces().clone();
+        spaces.spaces[0]
+            .tabs
+            .push(tab(4, 7, &[PaneContent::Thread(ThreadId(10))]));
+        client.set_spaces_for_test(spaces, cx);
+    });
+    cx.run_until_parked();
+    focus(&shell, 7, cx);
+    assert!(!is_drawn("sub-rows-5", cx));
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell
+            .sidebar
+            .read(cx)
+            .marked_thread_for_test()),
+        Some(key(10)),
+        "not its thread, whose card shows"
+    );
+
+    // Carried from the chevron, the card stays where it is.
+    let at = bounds("sub-rows-fold-5", cx).center();
+    let none = Modifiers::none();
+    cx.simulate_mouse_down(at, MouseButton::Left, none);
+    cx.simulate_mouse_move(at + point(px(0.), px(60.)), MouseButton::Left, none);
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_up(at + point(px(0.), px(60.)), MouseButton::Left, none);
+
+    click("sub-rows-fold-5", cx);
+    assert!(is_drawn("sub-row-14", cx));
+}
+
+/// A thread with only chats has the chevron too, and folded, its count says that a chat needs
+/// the user, which its card doesn't by itself.
+#[gpui::test]
+fn a_thread_with_only_chats_folds(cx: &mut TestAppContext) {
+    let tabs = vec![tab(2, 3, &[PaneContent::Thread(ThreadId(6))])];
+    let (shell, client, cx) = open_workspace(tabs, cx);
+    change(
+        &client,
+        |snapshot| {
+            snapshot.threads.retain(|thread| thread.id != ThreadId(13));
+            for thread in &mut snapshot.threads {
+                if let Some(subchat) = &mut thread.subchat {
+                    subchat.parent = ThreadId(6);
+                }
+            }
+        },
+        cx,
+    );
+    assert!(!is_drawn("sub-rows-fold-6", cx), "only in Workspace mode");
+    switch(&shell, LayoutMode::Workspace, cx);
+    assert!(is_drawn("sub-row-12", cx));
+    click("sub-rows-fold-6", cx);
+    assert!(!is_drawn("sub-row-12", cx));
+    assert!(!is_drawn("sub-rows-fold-waiting-6", cx));
+
+    let wait = |snapshot: &mut ProjectsSnapshot| {
+        snapshot.blocked_threads = vec![ThreadId(10), ThreadId(12)];
+    };
+    change(&client, wait, cx);
+    assert!(!is_drawn("sub-row-12", cx));
+    assert!(is_drawn("sub-rows-fold-waiting-6", cx));
+    // A subthread's request too, while its line is hidden.
+    assert!(is_drawn("sub-rows-fold-waiting-5", cx));
+    click("sub-rows-fold-5", cx);
+    assert!(!is_drawn("sub-rows-fold-waiting-5", cx), "its line says it");
+    assert!(is_drawn("sub-row-10", cx));
 }
 
 /// A subthread has the mark of how it stands wherever it shows: under its thread's card, in its
@@ -431,7 +560,7 @@ fn threads_are_carried_into_the_panes(cx: &mut TestAppContext) {
     let tabs = vec![tab(2, 3, &[PaneContent::Empty, shell_content()])];
     let (shell, client, cx) = open_workspace(tabs, cx);
     switch(&shell, LayoutMode::Workspace, cx);
-    click("subagents-badge-5", cx);
+    click("sub-rows-fold-5", cx);
     let none = Modifiers::none();
     let empty = bounds("pane-3", cx);
 

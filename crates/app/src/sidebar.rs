@@ -194,8 +194,6 @@ pub struct Sidebar {
     /// Which threads have panes, in Workspace mode, where the active thread is the one whose
     /// pane has the focus, a subthread or a chat too (`sub_rows.rs`).
     threads_in_panes: Option<ThreadsInPanes>,
-    /// The threads whose lines were folded or unfolded by their count.
-    unfolded_threads: HashMap<ThreadKey, bool>,
     /// How many of a thread's lines show, once the user asked for more.
     sub_row_limits: HashMap<ThreadKey, usize>,
     /// How many lines each card has in the list.
@@ -325,7 +323,6 @@ impl Sidebar {
             machines,
             active_thread: None,
             threads_in_panes: None,
-            unfolded_threads: HashMap::default(),
             sub_row_limits: HashMap::default(),
             sub_row_counts: HashMap::default(),
             held_sub_row: None,

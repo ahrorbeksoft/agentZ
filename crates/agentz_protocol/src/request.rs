@@ -280,6 +280,11 @@ pub enum Request {
         order_key: Option<String>,
     },
     UnpinThread(ThreadId),
+    /// [`projects::ProjectStore::show_children`].
+    ShowChildren {
+        thread_id: ThreadId,
+        shows: bool,
+    },
     /// [`projects::ProjectStore::snooze_thread`]: the thread leaves the list until `until`.
     SnoozeThread {
         thread_id: ThreadId,

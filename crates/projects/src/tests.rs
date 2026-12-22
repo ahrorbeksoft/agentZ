@@ -114,7 +114,9 @@ fn adding_removing_and_scoping_projects() {
     let revision = store.revision();
     assert_eq!(store.add_project(first_folder), first);
     assert_eq!(store.revision(), revision, "re-adding changes nothing");
-    store.add_thread(first, "Fix login bug", None);
+    let folded = store.add_thread(first, "Fix login bug", None);
+    let folded = folded.expect("thread");
+    store.show_children(folded, false);
     store.set_scope(ProjectScope::Project(second));
 
     assert_eq!(store.projects().len(), 2);
@@ -128,6 +130,10 @@ fn adding_removing_and_scoping_projects() {
     assert_eq!(store.projects().len(), 2);
     assert_eq!(store.scope(), ProjectScope::Project(second));
     assert_eq!(store.project(first).map(|p| p.name()), Some("first".into()));
+    let shows_children = store
+        .thread(folded)
+        .and_then(|thread| thread.shows_children);
+    assert_eq!(shows_children, Some(false));
 
     let older = store.add_thread(first, "Older", None).expect("thread");
     let newer = store.add_thread(first, "Newer", None).expect("thread");

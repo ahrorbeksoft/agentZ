@@ -586,6 +586,11 @@ impl Server {
                 self.projects.unpin_thread(thread_id);
                 Ok(Response::Ok)
             }
+            Request::ShowChildren { thread_id, shows } => {
+                self.existing_thread(thread_id)?;
+                self.projects.show_children(thread_id, shows);
+                Ok(Response::Ok)
+            }
             Request::SnoozeThread { thread_id, until } => {
                 self.existing_thread(thread_id)?;
                 self.projects.snooze_thread(thread_id, until)?;

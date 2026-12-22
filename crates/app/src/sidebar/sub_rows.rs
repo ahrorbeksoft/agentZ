@@ -1,15 +1,15 @@
 //! What Workspace mode's sidebar adds to the threads (`design/small-and-wide`, topic 19 A): the
-//! subthreads and chats of a thread with a pane, a line each under its card, and of the others
-//! once their count is clicked; a mark on what has a pane; and the highlight only on what has
+//! subthreads and chats of a thread with a pane, a line each under its card, which the chevron
+//! on the card folds and unfolds, as it does the others'; a mark on what has a pane; and the highlight only on what has
 //! the focus. The shell says which have panes and the focus. A thread's lines are part of its
 //! card's row in the list, so they slide and are dragged with it.
 
 use std::rc::Rc;
 
 use collections::HashSet;
-use gpui::{AnyElement, App, Context, Entity, Point, Rems};
+use gpui::{AnyElement, App, Context, Entity, MouseButton, Point, Rems};
 use projects::Thread;
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
 use super::held_thread::DraggedThread;
 use super::parts::{format_relative_time, listed_subthreads};
@@ -153,8 +153,23 @@ impl Sidebar {
         }
     }
 
-    /// The lines under a thread's card: while it, or one of them, has a pane, and otherwise
-    /// once its count was clicked, which also folds them.
+    /// Whether a thread's lines show: as the user left them with its chevron, and until then
+    /// while it, or one of them, has a pane.
+    fn shows_sub_rows(
+        &self,
+        thread: ThreadKey,
+        lines: &[Rc<SubThread>],
+        store: &ProjectStore,
+    ) -> bool {
+        store
+            .thread(thread.thread)
+            .and_then(|thread| thread.shows_children)
+            .unwrap_or_else(|| {
+                self.has_pane(thread) || lines.iter().any(|line| self.has_pane(line.key))
+            })
+    }
+
+    /// The lines under a thread's card, none while they're folded.
     pub(super) fn sub_rows(
         &self,
         thread: ThreadKey,
@@ -164,16 +179,10 @@ impl Sidebar {
         if self.threads_in_panes.is_none() {
             return Vec::new();
         }
-        let unfolded = self.unfolded_threads.get(&thread).copied();
-        if unfolded == Some(false) {
-            return Vec::new();
-        }
+        let store = store.read(cx);
         let mut threads = Vec::new();
-        self.sub_threads(thread, store.read(cx), 0, &mut threads, cx);
-        let shows = unfolded.unwrap_or_else(|| {
-            self.has_pane(thread) || threads.iter().any(|thread| self.has_pane(thread.key))
-        });
-        if !shows {
+        self.sub_threads(thread, store, 0, &mut threads, cx);
+        if !self.shows_sub_rows(thread, &threads, store) {
             return Vec::new();
         }
         let limit = self
@@ -197,16 +206,86 @@ impl Sidebar {
         rows
     }
 
-    /// Shows or hides a thread's lines, as its count is clicked.
-    pub(super) fn toggle_sub_rows(&mut self, thread: ThreadKey, cx: &mut Context<Self>) {
-        let shows = self
-            .sub_row_counts
-            .get(&thread)
-            .is_some_and(|count| *count > 0);
-        self.unfolded_threads.insert(thread, !shows);
-        // As a shelf opens: at once.
-        self.card_motion_scope = None;
-        cx.notify();
+    /// The chevron on the card of a thread with subthreads or chats, and how many there are,
+    /// which folds and unfolds their lines as a shelf's header does its own. Folded, the count
+    /// is in the warning's color while one of them waits for the user.
+    pub(super) fn render_sub_rows_fold(
+        &self,
+        thread: ThreadKey,
+        store: &Entity<ProjectStore>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.threads_in_panes.as_ref()?;
+        let mut lines = Vec::new();
+        self.sub_threads(thread, store.read(cx), 0, &mut lines, cx);
+        if lines.is_empty() {
+            return None;
+        }
+        let shows = self.shows_sub_rows(thread, &lines, store.read(cx));
+        let hides_waiting = !shows && lines.iter().any(|line| line.needs_user);
+        let chats = lines.iter().filter(|line| line.state.is_none()).count();
+        let what = if chats == 0 {
+            "Subthreads"
+        } else if chats == lines.len() {
+            "Chats"
+        } else {
+            "Subthreads and Chats"
+        };
+        let tooltip = format!("{} {what}", if shows { "Hide" } else { "Show" });
+        let hover = cx.theme().colors().ghost_element_hover;
+        let store = store.clone();
+        Some(
+            h_flex()
+                .id(super::thread_element_id("sub-rows-fold", thread))
+                .debug_selector(|| format!("sub-rows-fold-{}", thread.thread.0))
+                .flex_none()
+                .h(px(18.))
+                .px_0p5()
+                .gap_0p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(move |fold| fold.bg(hover))
+                .tooltip(Tooltip::text(tooltip))
+                // The card would take it as the start of a drag.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    // Kept by the thread's server, as the lasting shelves are by theirs.
+                    store.update(cx, |store, cx| {
+                        store.show_children(thread.thread, !shows, cx)
+                    });
+                    // As a shelf opens: at once.
+                    this.card_motion_scope = None;
+                    cx.notify();
+                }))
+                .child(
+                    Icon::new(if shows {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(IconSize::XSmall)
+                    .color(Color::Muted),
+                )
+                .child(
+                    div()
+                        .when(hides_waiting, |count| {
+                            count.debug_selector(|| {
+                                format!("sub-rows-fold-waiting-{}", thread.thread.0)
+                            })
+                        })
+                        .child(
+                            Label::new(lines.len().to_string())
+                                .size(LabelSize::XSmall)
+                                .color(if hides_waiting {
+                                    Color::Warning
+                                } else {
+                                    Color::Muted
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// How many lines the list last had under a thread's card.

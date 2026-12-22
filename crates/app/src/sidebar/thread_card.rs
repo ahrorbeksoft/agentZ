@@ -11,9 +11,8 @@ use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
 use super::held_thread::{DraggedThread, render_drop_badge};
 use super::parts::{
-    folder_name, format_relative_time, lineage_label, render_chat_icon, render_folder_icon,
-    render_status_pill, running_subagents_label, subchat_count, subthread_counts, subthreads_label,
-    thread_agent_icon,
+    folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
+    running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
 };
 use super::sub_rows::render_pane_mark;
 use super::switching::render_jump_hint;
@@ -105,14 +104,15 @@ impl Sidebar {
         precomputed_status: Option<Option<ThreadStatus>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let hover_background = colors.ghost_element_hover;
-        let selected_background = colors.ghost_element_selected;
         let machine = store.read(cx).machine();
         let thread_id = ThreadKey {
             machine,
             thread: thread.id,
         };
+        let sub_rows_fold = self.render_sub_rows_fold(thread_id, store, cx);
+        let colors = cx.theme().colors();
+        let hover_background = colors.ghost_element_hover;
+        let selected_background = colors.ghost_element_selected;
         let is_active = self.active_thread == Some(thread_id);
         let is_selected = raised.is_none() && self.is_card_selected(thread_id);
         // Its key, while ⌘ is held, in place of the icons at its bottom right.
@@ -181,15 +181,7 @@ impl Sidebar {
             .filter(|_| !thread.has_custom_title)
             .map(SharedString::from)
             .unwrap_or_else(|| title.clone());
-        // In Workspace mode it's how many lines it has, chats too, which a click unfolds.
-        let unfolds_in_place = self.threads_in_panes.is_some();
-        let (listed, running_subthreads) = subthread_counts(store.read(cx), thread.id);
-        let chats = if unfolds_in_place {
-            subchat_count(store.read(cx), thread.id)
-        } else {
-            0
-        };
-        let subthread_count = listed + chats;
+        let (subthread_count, running_subthreads) = subthread_counts(store.read(cx), thread.id);
         let started_by = thread
             .created_by
             .map(|creator| format!("Started by {}", store.read(cx).describe_creator(creator)));
@@ -578,26 +570,18 @@ impl Sidebar {
                     )
                     // t3code's subagents badge: a bot and how many run, in the line's muted
                     // text. The open thread's card keeps its count once they're done, as the
-                    // way into its lineage in the inspector.
+                    // way into its lineage in the inspector. In Workspace mode a chevron folds
+                    // them under the card instead.
                     .when(
                         jump_hint.is_none()
-                            && if unfolds_in_place {
-                                subthread_count > 0
-                            } else {
-                                running_subthreads > 0 || (is_active && subthread_count > 0)
-                            },
+                            && !self.is_in_workspace()
+                            && (running_subthreads > 0 || (is_active && subthread_count > 0)),
                         |this| {
                             let is_subthreads_menu_open = self
                                 .subthreads_menu
                                 .as_ref()
                                 .is_some_and(|menu| menu.thread == thread_id);
-                            let (count, tooltip) = if unfolds_in_place {
-                                (
-                                    subthread_count,
-                                    lineage_label(listed, running_subthreads, chats)
-                                        .unwrap_or_default(),
-                                )
-                            } else if running_subthreads > 0 {
+                            let (count, tooltip) = if running_subthreads > 0 {
                                 (
                                     running_subthreads,
                                     running_subagents_label(running_subthreads),
@@ -623,10 +607,6 @@ impl Sidebar {
                                     .on_click(cx.listener(
                                         move |this, event: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
-                                            if unfolds_in_place {
-                                                this.toggle_sub_rows(thread_id, cx);
-                                                return;
-                                            }
                                             this.deploy_subthreads_menu(
                                                 thread_id,
                                                 event.position(),
@@ -648,6 +628,7 @@ impl Sidebar {
                             )
                         },
                     )
+                    .children(sub_rows_fold)
                     .when_some(
                         started_by.filter(|_| jump_hint.is_none()),
                         |this, started_by| {

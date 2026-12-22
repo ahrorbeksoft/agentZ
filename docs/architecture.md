@@ -6577,8 +6577,13 @@ terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothin
   else, or Escape, changes nothing.
 - **The sidebar** (`sidebar/sub_rows.rs`, topic 19 A; `Shell::prepare_sidebar`) is Threads',
   with, in this mode only, a line for each subthread and chat under a thread when it or one of
-  them has a pane, six at first, then Show More. Another thread shows only their count; a click
-  on it unfolds them, or folds them again. What has a pane has a thin mark at the sidebar's
+  them has a pane, six at first, then Show More. Every card with some has a chevron and their
+  count, chats and nested ones included, down while the lines show and right while they're
+  folded; a click on it only folds or unfolds them (`render_sub_rows_fold`). What the user
+  folded or unfolded stays so, whatever opens, starts or gets the focus: the thread keeps it
+  (`Thread::shows_children`, `Request::ShowChildren`) on its server, as Archived's shelf is
+  kept. Folded, the count takes the warning's color while one of them needs the user. The other
+  modes keep their badge of running subthreads. What has a pane has a thin mark at the sidebar's
   left edge, and only what has the real focus is highlighted, so a focused subthread doesn't
   light up its parent, and a file or terminal nothing. A subthread's line has its mark and its
   time, or its word when it needs the user or failed. A line is part of its card's row in the

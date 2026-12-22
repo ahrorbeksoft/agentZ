@@ -199,6 +199,11 @@ pub struct Thread {
     /// started on, and the next message goes to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_agent: Option<NextAgent>,
+    /// Whether Workspace mode's sidebar shows the thread's subthreads and chats under it, as the
+    /// user last folded or unfolded them. `None` until they do: it shows them while one has a
+    /// pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows_children: Option<bool>,
 }
 
 /// An agent on one of its accounts, for a thread to go on with ([`Thread::next_agent`]).

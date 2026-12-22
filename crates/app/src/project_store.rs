@@ -809,6 +809,19 @@ impl ProjectStore {
         )
     }
 
+    /// Folds or unfolds the thread's lines in Workspace mode's sidebar.
+    pub fn show_children(&mut self, id: ThreadId, shows: bool, cx: &mut Context<Self>) {
+        self.store.show_children(id, shows);
+        cx.notify();
+        self.send(
+            Request::ShowChildren {
+                thread_id: id,
+                shows,
+            },
+            cx,
+        )
+    }
+
     pub fn unpin_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
         let placement = self.placement(id);
         self.store.unpin_thread(id);
