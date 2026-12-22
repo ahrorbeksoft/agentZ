@@ -15,6 +15,7 @@ mod choices;
 mod client_handlers;
 mod connection;
 mod cursors;
+mod failures;
 mod hand_off;
 mod inbox;
 mod instructions;
@@ -67,11 +68,11 @@ use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
-    ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FileDiff, HandoffMark,
-    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill, ModeSwitch,
-    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage,
-    ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState,
-    ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff,
+    HandoffMark, HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill,
+    ModeSwitch, PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem,
+    QueuedMessage, ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent,
+    ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -109,6 +110,9 @@ const BACKGROUND_RESULT_GRACE: Duration = Duration::from_secs(15);
 pub enum AgentThreadEvent {
     /// The agent started or finished working on a prompt.
     WorkingChanged(bool),
+    /// The user's last message didn't get through ([`ThreadState::failed_message`]), in a turn
+    /// or without one.
+    MessageFailed,
     /// The ACP session to restore the thread from later: sent once the session has a prompt.
     SessionStarted(acp::SessionId),
     /// The login the agent reported while that session is in use, to start the thread with
@@ -477,6 +481,8 @@ pub struct AgentThread {
     agent_version: Option<SharedString>,
     /// How the turn ending ended, for its record.
     turn_outcome: TurnOutcome,
+    /// What it failed with, when it did.
+    turn_failure: Option<FailedTurn>,
     /// What the last turn's quota-exceeded error said ([`Self::quota_exceeded`]).
     quota_exceeded: Option<QuotaExceeded>,
     /// Announced rewind cursors and ACP message ids for the live session.
@@ -897,6 +903,7 @@ impl AgentThread {
             agent: None,
             agent_version: None,
             turn_outcome: TurnOutcome::Completed,
+            turn_failure: None,
             quota_exceeded: None,
             cursors: SessionCursors::default(),
             pending_rewind: None,

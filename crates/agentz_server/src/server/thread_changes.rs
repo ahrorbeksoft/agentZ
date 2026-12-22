@@ -203,6 +203,8 @@ impl Server {
             .cloned();
         let logged_in = thread.state.logged_in;
         let turn_failed = thread.turn_error().is_some();
+        // Read once here: the events only say when it's news.
+        let failure = thread.failure();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
         let mut reported_login = None;
@@ -224,6 +226,12 @@ impl Server {
                         self.skill_baseline(thread_id, agent_id.as_ref(), account);
                     }
                     turn_ended |= !working;
+                    if !working && failure.is_some() {
+                        self.projects.set_thread_failure(thread_id, failure);
+                    }
+                }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::MessageFailed) => {
+                    self.projects.set_thread_failure(thread_id, failure);
                 }
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::SessionStarted(session)) => {
                     self.projects

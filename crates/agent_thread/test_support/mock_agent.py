@@ -75,7 +75,9 @@ tool call. "ignore-cancel" starts a command the same way, but ignores `session/c
 agent retrying a request it can't make may; it answers its prompt only once the next prompt
 comes, as having ended. "hang" does the same without sending anything, as an agent whose
 requests fail and retry. "network-error" starts a reply, then fails as a turn
-does once an agent gives up on a lost connection; sent again, it's echoed. "late-shell" answers its prompt,
+does once an agent gives up on a lost connection; sent again, it's echoed. "crash", with a
+file named in MOCK_CRASH_FILE that isn't there yet, makes it, starts a reply and exits; the
+agent started again echoes it. "late-shell" answers its prompt,
 then starts a command with a tool call update and completes it two seconds later, ending with
 a usage update with its cost, as OpenCode's shell runs after its turn.
 
@@ -2017,6 +2019,12 @@ for message in incoming():
             update(params["sessionId"], text_chunk("agent_message_chunk", "Let me"))
             send({"jsonrpc": "2.0", "id": message["id"],
                   "error": {"code": -32603, "message": "API Error: Connection error."}})
+        elif prompt_text == "crash" and os.environ.get("MOCK_CRASH_FILE") \
+                and not os.path.exists(os.environ["MOCK_CRASH_FILE"]):
+            open(os.environ["MOCK_CRASH_FILE"], "w").close()
+            update(params["sessionId"], text_chunk("agent_message_chunk", "Let me"))
+            print("the agent crashed", file=sys.stderr, flush=True)
+            os._exit(1)
         elif prompt_text.split()[:1] == ["command-stream"]:
             command_stream(message["id"], params["sessionId"], prompt_text.split())
         elif prompt_text == "permission":

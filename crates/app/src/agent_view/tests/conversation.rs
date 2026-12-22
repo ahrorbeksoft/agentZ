@@ -280,6 +280,7 @@ fn a_model_switch_shows_a_divider_over_its_turn(cx: &mut TestAppContext) {
         model_changes: Vec::new(),
         outcome: TurnOutcome::Completed,
         ended_at: None,
+        failure: None,
     };
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(

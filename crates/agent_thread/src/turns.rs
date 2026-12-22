@@ -24,6 +24,7 @@ impl AgentThread {
     pub(crate) fn message_failed(&mut self, reason: FailedMessage) {
         if self.last_message.is_some() {
             self.view.state.failed_message = Some(reason);
+            self.emit(AgentThreadEvent::MessageFailed);
         }
         // The thread shows why it didn't get through: it isn't waiting to be read.
         self.read_shown_messages();
@@ -52,11 +53,19 @@ impl AgentThread {
     /// [`ThreadState::failed_message`]: crate::ThreadState::failed_message
     /// [`HandoffSource::NewSession`]: crate::HandoffSource::NewSession
     pub fn retry_message(&mut self) {
+        // Its agent stopped in the middle of the turn: a new one takes the message.
+        let agent_stopped = matches!(self.view.state.status, ConnectionStatus::Failed(_));
         if self.view.state.failed_message.is_none()
-            || self.view.state.status != ConnectionStatus::Ready
+            || !(agent_stopped || self.view.state.status == ConnectionStatus::Ready)
             || self.is_working()
         {
             return;
+        }
+        if agent_stopped {
+            self.reload();
+            if self.view.state.status != ConnectionStatus::Connecting {
+                return;
+            }
         }
         let Some(message) = self.last_message.take() else {
             return;
@@ -69,7 +78,12 @@ impl AgentThread {
         self.view.state.verification_url = None;
         // The new reply isn't more of what the failed turn said.
         self.new_message_due = true;
-        self.send_to_agent(message.parts);
+        if agent_stopped {
+            self.queued_prompts.push(message.parts);
+            self.start_waiting_turn();
+        } else {
+            self.send_to_agent(message.parts);
+        }
     }
 
     pub fn send(&mut self, text: String) {
@@ -529,6 +543,11 @@ impl AgentThread {
             return;
         }
         let outcome = std::mem::take(&mut self.turn_outcome);
+        // One that failed before it was stopped is a stopped one.
+        let failure = self
+            .turn_failure
+            .take()
+            .filter(|_| outcome == TurnOutcome::Failed);
         // Quiet work of the agent's own ends as if it never was: the turn it went on with is
         // put back, now with the compaction, and its owner hears of no turn.
         if !working && self.quiet_since.take().is_some() {
@@ -574,6 +593,7 @@ impl AgentThread {
                 model_changes: std::mem::take(&mut self.view.state.turn_model_changes),
                 outcome,
                 ended_at: Some(SystemTime::now()),
+                failure,
             });
             self.conversation_revision += 1;
         }

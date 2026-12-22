@@ -42,6 +42,7 @@ impl ProjectStore {
             has_custom_title: false,
             model: None,
             completed_at: None,
+            failure: None,
             continues_at: None,
             snoozed_until: None,
             snoozed_at: None,

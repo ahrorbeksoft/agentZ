@@ -15,7 +15,7 @@ use agentz_protocol::accounts::{AccountId, AtLimit, used_up_window};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::{ConnectionId, PromptPart, Request};
 use anyhow::{Context as _, Result};
-use projects::ThreadId;
+use projects::{ThreadId, TurnFailure};
 use util::ResultExt as _;
 
 use super::Server;
@@ -39,6 +39,7 @@ impl Server {
         }
         self.failed_turns.remove(&thread_id);
         self.projects.set_continues_at(thread_id, None);
+        self.projects.set_thread_failure(thread_id, None);
     }
 
     /// The turn ended with an error: the read that follows says whether a limit stopped it.
@@ -48,22 +49,15 @@ impl Server {
         agent_id: &AgentId,
         account: Option<AccountId>,
     ) {
-        // A subthread takes only its task, and its parent sees it stop.
-        let takes_messages = self
-            .projects
-            .thread(thread_id)
-            .is_some_and(|thread| thread.task.is_none());
-        if !takes_messages || !self.continues_at_reset(agent_id, account) {
-            return;
-        }
         // The agent said it's a limit, and when it resets (ACP's quota-exceeded error).
         let now = SystemTime::now();
-        if let Some(resets_at) = self
-            .threads
-            .get(&thread_id)
-            .and_then(AgentThread::quota_exceeded)
-            .and_then(|exceeded| exceeded.resets_at)
-            .filter(|resets_at| *resets_at > now)
+        if self.waits_for_reset(thread_id, agent_id, account)
+            && let Some(resets_at) = self
+                .threads
+                .get(&thread_id)
+                .and_then(AgentThread::quota_exceeded)
+                .and_then(|exceeded| exceeded.resets_at)
+                .filter(|resets_at| *resets_at > now)
         {
             self.continue_at(thread_id, resets_at);
             return;
@@ -73,8 +67,23 @@ impl Server {
         }
     }
 
+    /// Whether the thread goes on by itself once a limit that stopped it resets. A subthread
+    /// takes only its task, and its parent sees it stop.
+    fn waits_for_reset(
+        &self,
+        thread_id: ThreadId,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+    ) -> bool {
+        self.projects
+            .thread(thread_id)
+            .is_some_and(|thread| thread.task.is_none())
+            && self.continues_at_reset(agent_id, account)
+    }
+
     /// After a read of the account that started at `started`: its threads whose turns failed
-    /// before then wait for the reset, if the read has a window used up.
+    /// before then were stopped by a limit if the read has a window used up, which their
+    /// state then says, and wait for the reset if they're to.
     pub(super) fn wait_for_limits_found(
         &mut self,
         agent_id: &AgentId,
@@ -98,22 +107,42 @@ impl Server {
             return;
         }
         let resets_at = self.used_up_until(agent_id, account);
-        let continues = self.continues_at_reset(agent_id, account);
+        let is_used_up = self
+            .accounts
+            .get(agent_id)
+            .status(account)
+            .is_some_and(|read| used_up_window(&read.status.windows, SystemTime::now()).is_some());
         let mut read_again = false;
         for (thread_id, failed_at) in failed {
             // A read under way when the turn ended was the only one, and may have missed the
             // limit.
-            if failed_at > started {
+            let waits = self.waits_for_reset(thread_id, agent_id, account);
+            if failed_at > started && waits {
                 read_again = true;
                 continue;
             }
             self.failed_turns.remove(&thread_id);
-            if continues && let Some(resets_at) = resets_at {
+            if is_used_up {
+                self.stopped_at_limit(thread_id);
+            }
+            if waits && let Some(resets_at) = resets_at {
                 self.continue_at(thread_id, resets_at);
             }
         }
         if read_again {
             self.read_usage(agent_id, account);
+        }
+    }
+
+    /// A limit is what failed the thread's turn, as the app's limit notice takes it.
+    fn stopped_at_limit(&mut self, thread_id: ThreadId) {
+        let Some(thread) = self.threads.get_mut(&thread_id) else {
+            return;
+        };
+        if thread.failed_at_limit() {
+            self.projects
+                .set_thread_failure(thread_id, Some(TurnFailure::LimitReached));
+            self.thread_changed(ConnectionId::Thread(thread_id));
         }
     }
 

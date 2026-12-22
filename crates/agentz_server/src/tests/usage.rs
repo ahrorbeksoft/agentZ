@@ -4,7 +4,7 @@
 use super::*;
 
 /// Gives the mock agent an agentZ account before the server starts.
-fn add_an_account_before_start(data_dir: &Path) -> AccountId {
+pub(super) fn add_an_account_before_start(data_dir: &Path) -> AccountId {
     let agents = data_dir.join("agents");
     std::fs::create_dir_all(&agents).expect("create agents");
     std::fs::write(

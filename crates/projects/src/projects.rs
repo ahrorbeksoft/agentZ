@@ -13,6 +13,7 @@ mod snapshot;
 mod store;
 mod task;
 mod thread;
+mod turn_failure;
 
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
 pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
@@ -26,6 +27,7 @@ pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,
     TerminalCommand, Thread, UnsentMention,
 };
+pub use turn_failure::TurnFailure;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

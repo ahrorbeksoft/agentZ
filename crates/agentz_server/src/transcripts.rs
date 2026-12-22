@@ -378,6 +378,7 @@ mod tests {
                 model_changes: Vec::new(),
                 outcome: agent_thread::TurnOutcome::Stopped,
                 ended_at: None,
+                failure: None,
             }],
             sent_times: vec![(0, std::time::SystemTime::UNIX_EPOCH)],
             edits: vec![agentz_protocol::thread::ReplacedPart {

@@ -6,9 +6,11 @@
 use std::sync::atomic::Ordering;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, Entry, FailedMessage, TurnOutcome};
+use agentz_protocol::thread::{ConnectionStatus, Entry, FailedMessage, FailedTurn};
+use projects::TurnFailure;
 
 use crate::antigravity_outcome::{AntigravityTurnFailure, is_antigravity_verification_stub};
+use crate::failures::{failed_turn, failure_in_words};
 use crate::logins::{auth_description, is_auth_required};
 use crate::{AgentThread, AgentThreadEvent, MessageKind, QuotaExceeded, TurnPoint, error_message};
 
@@ -106,12 +108,20 @@ impl AgentThread {
                     self.view.entries.pop();
                     self.entry_changed(self.view.entries.len());
                 }
-                self.view.state.turn_error = Some(failure.message.into());
-                self.view.state.verification_url = failure.verification_url.map(Into::into);
+                self.view.state.turn_error = Some(failure.message.clone().into());
+                self.view.state.verification_url = failure.verification_url.clone().map(Into::into);
+                self.turn_fails(FailedTurn {
+                    kind: if failure.verification_url.is_some() {
+                        TurnFailure::VerificationNeeded
+                    } else {
+                        failure_in_words(&failure.message)
+                    },
+                    message: failure.message,
+                    verification_url: failure.verification_url,
+                });
                 self.message_failed(FailedMessage::TurnFailed);
                 self.return_handoff();
                 self.forget_instructions();
-                self.turn_outcome = TurnOutcome::Failed;
             }
             (Ok(response), None) => {
                 self.note_stop_reason(response.stop_reason);
@@ -127,19 +137,22 @@ impl AgentThread {
                 self.view.state.status = ConnectionStatus::AuthRequired;
                 self.found_logged_out();
                 self.view.state.auth_description = auth_description(&error);
+                self.turn_fails(FailedTurn {
+                    kind: TurnFailure::LoginNeeded,
+                    ..failed_turn(&error)
+                });
                 self.message_failed(FailedMessage::NeedsLogin);
                 self.return_handoff();
                 self.forget_instructions();
-                self.turn_outcome = TurnOutcome::Failed;
             }
             (Err(error), _) => {
                 log::error!("agent prompt failed: {error:?}");
                 self.view.state.turn_error = Some(error_message(&error).into());
                 self.view.state.verification_url = None;
+                self.turn_fails(failed_turn(&error));
                 self.message_failed(FailedMessage::TurnFailed);
                 self.return_handoff();
                 self.forget_instructions();
-                self.turn_outcome = TurnOutcome::Failed;
             }
         }
         // A finished turn can't still be waiting on a permission answer. One carried on under

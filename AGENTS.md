@@ -233,8 +233,9 @@ From Zed's guidelines, which this code follows:
   asks for permission at the end; `gated` holds the command at a tenth and at half its chunks
   until `stream-gate-1` and `stream-gate-2` files are in the session folder, so a test acts
   while it surely runs), and `network-error` fails its first turn as a lost connection
-  does, `refuse` and `max-tokens` end a turn refused or at the output limit, and `running` leaves a
-  command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
+  does, `crash`, with `MOCK_CRASH_FILE` (a path with no file yet), exits in the middle of its
+  first reply, `refuse` and `max-tokens` end a turn refused or at the output limit, and
+  `running` leaves a command running until the turn is stopped (`ignore-cancel` does too, but ignores the stop
   and answers only with the next prompt; `hang` does so sending nothing at all). `make-skill <name>`
   writes a `SKILL.md` for a skill of that name in `.mock/skills` in `MOCK_HOME`, as an agent
   leaving a skill it made there does, and replies "Made the skill <name>". `relogin` has its login

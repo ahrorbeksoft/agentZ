@@ -60,6 +60,7 @@ mod browser_files;
 mod catalog;
 mod compacted_switch;
 mod diffs;
+mod failed_turns;
 mod fusion;
 mod github_skills;
 mod https_exit;

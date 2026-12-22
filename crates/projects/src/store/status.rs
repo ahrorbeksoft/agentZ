@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use crate::{ProjectStore, ThreadId};
+use crate::{ProjectStore, ThreadId, TurnFailure};
 
 impl ProjectStore {
     pub fn is_thread_working(&self, id: ThreadId) -> bool {
@@ -73,6 +73,16 @@ impl ProjectStore {
     fn complete_thread(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
             thread.completed_at = Some(crate::clock::now());
+        }
+    }
+
+    /// Records why the thread's turn failed, or that the user went on from it.
+    pub fn set_thread_failure(&mut self, id: ThreadId, failure: Option<TurnFailure>) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && thread.failure != failure
+        {
+            thread.failure = failure;
+            self.changed();
         }
     }
 

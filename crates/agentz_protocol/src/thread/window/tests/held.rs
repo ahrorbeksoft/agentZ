@@ -346,5 +346,6 @@ fn turn(start: usize, end: usize) -> crate::thread::TurnTime {
         model_changes: Vec::new(),
         outcome: Default::default(),
         ended_at: None,
+        failure: None,
     }
 }

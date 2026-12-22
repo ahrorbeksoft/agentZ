@@ -5,7 +5,7 @@
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, Entry, QueuedMessage, TurnOutcome};
+use agentz_protocol::thread::{ConnectionStatus, Entry, QueuedMessage};
 
 use crate::acp_v2::STEERED_PROMPT_META;
 use crate::message_parts::{MessagePart, message_markdown, trim_message};
@@ -315,7 +315,7 @@ impl AgentThread {
                     error_message(&error)
                 );
                 self.view.state.turn_error = Some(error_message(&error).into());
-                self.turn_outcome = TurnOutcome::Failed;
+                self.turn_fails(crate::failures::failed_turn(&error));
             }
         }
         if self.working_on_its_own && !self.own_work_ending && !self.goes_on_by_report() {

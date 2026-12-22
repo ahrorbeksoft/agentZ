@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AccountId, ForkPoint, PlannedWorkspace, ProjectId, RemoteThread, Subchat, Task, ThreadCreator,
-    ThreadId,
+    ThreadId, TurnFailure,
 };
 
 /// A thread's title until its first prompt names it.
@@ -114,6 +114,10 @@ pub struct Thread {
         skip_serializing_if = "Option::is_none"
     )]
     pub completed_at: Option<SystemTime>,
+    /// Why the thread's last turn failed, which its state says until the user retries it or
+    /// sends something ([`ProjectStore::set_thread_failure`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<TurnFailure>,
     /// Set while a limit of the thread's account stopped it and agentZ sends "Continue." when
     /// the limit resets, at this time. A turn that starts by then cancels it.
     #[serde(
@@ -287,6 +291,11 @@ pub struct ImportedSession {
 }
 
 impl Thread {
+    /// Two words for why its turn failed, a subthread's whose failure isn't known included.
+    pub fn failure_words(&self) -> &'static str {
+        self.failure.unwrap_or(TurnFailure::Other).words()
+    }
+
     /// The thread that delegated this one, for a subthread of a thread on this machine, or
     /// that a subchat opened beside ([`Thread::subchat`]): the lineage both open under.
     pub fn parent(&self) -> Option<ThreadId> {

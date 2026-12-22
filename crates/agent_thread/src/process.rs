@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, login_code};
+use agentz_protocol::thread::{ConnectionStatus, FailedMessage, FailedTurn, login_code};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui_shared_string::SharedString;
+use projects::TurnFailure;
 use registry::{AgentCommand, CommandFuture};
 use tokio::task::JoinSet;
 
@@ -341,6 +342,24 @@ impl AgentThread {
         if !self.stderr_lines.is_empty() {
             message.push_str("\n\n");
             message.push_str(&Vec::from(self.stderr_lines.clone()).join("\n"));
+        }
+        // Its connection may have closed, failing the prompt, before the exit was heard of.
+        if self.is_working() || self.failure() == Some(TurnFailure::AgentStopped) {
+            // With its session open the agent stopped in the middle of the turn, and Retry
+            // sends the message to a new one; otherwise it never got to it.
+            let stopped = self.session.is_some();
+            self.turn_fails(FailedTurn {
+                kind: if stopped {
+                    TurnFailure::AgentStopped
+                } else {
+                    TurnFailure::CouldNotStart
+                },
+                message: message.clone(),
+                verification_url: None,
+            });
+            if stopped {
+                self.message_failed(FailedMessage::TurnFailed);
+            }
         }
         self.view.state.status = ConnectionStatus::Failed(message.into());
         self.session = None;

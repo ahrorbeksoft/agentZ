@@ -18,6 +18,7 @@ fn ended_turn(range: Range<usize>, outcome: TurnOutcome) -> TurnTime {
         model_changes: Vec::new(),
         outcome,
         ended_at: None,
+        failure: None,
     }
 }
 
@@ -180,6 +181,7 @@ fn a_mid_turn_model_change_shows_its_divider_and_hides_turn_model_labels(cx: &mu
                     model_changes: vec![change(1)],
                     outcome: TurnOutcome::Completed,
                     ended_at: None,
+                    failure: None,
                 }];
             },
             cx,

@@ -5,8 +5,9 @@
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{AuthStatus, ConnectionStatus, FailedMessage};
+use agentz_protocol::thread::{AuthStatus, ConnectionStatus, FailedMessage, FailedTurn};
 use gpui_shared_string::SharedString;
+use projects::TurnFailure;
 use tokio::task::JoinSet;
 
 use crate::{
@@ -248,6 +249,13 @@ impl AgentThread {
     /// opens after the login.
     fn started_login_unasked(&mut self) {
         self.found_logged_out();
+        if self.is_working() {
+            self.turn_fails(FailedTurn {
+                kind: TurnFailure::LoginNeeded,
+                message: "The agent's login ran out.".to_string(),
+                verification_url: None,
+            });
+        }
         if self.view.state.failed_message.is_none() {
             self.message_failed(FailedMessage::NeedsLogin);
         }

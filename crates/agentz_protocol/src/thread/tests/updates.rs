@@ -32,6 +32,7 @@ fn long_state() -> ThreadState {
             model_changes: Vec::new(),
             outcome: TurnOutcome::Completed,
             ended_at: None,
+            failure: None,
         })
         .collect();
     state

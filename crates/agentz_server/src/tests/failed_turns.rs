@@ -1,0 +1,133 @@
+//! Tests of what a failed turn leaves its thread saying: what went wrong, until the user
+//! sends or retries.
+
+use projects::TurnFailure;
+
+use super::usage::add_an_account_before_start;
+use super::*;
+
+fn failure(client: &TestClient, thread_id: ThreadId) -> Option<TurnFailure> {
+    client.project_thread(thread_id)?.failure
+}
+
+async fn prompt(client: &mut TestClient, connection: ConnectionId, text: &str) {
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text(text),
+            message_id: None,
+        })
+        .await;
+}
+
+/// A turn that lost its connection says so until it's retried. One the agent refused, one cut
+/// at its output limit and one the user stopped aren't failures.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_says_what_its_turn_failed_with() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+
+    prompt(&mut client, connection, "network-error").await;
+    client
+        .wait_until(|client| failure(client, thread_id).is_some())
+        .await;
+    assert_eq!(
+        failure(&client, thread_id),
+        Some(TurnFailure::ConnectionLost)
+    );
+    client.ok(Request::RetryMessage(connection)).await;
+    client
+        .wait_until(|client| {
+            let turns = &client.thread(connection).state.finished_turns;
+            failure(client, thread_id).is_none() && turns.len() == 2
+        })
+        .await;
+
+    for (turns, ending) in [(3, "refuse"), (4, "max-tokens")] {
+        prompt(&mut client, connection, ending).await;
+        client
+            .wait_until(|client| {
+                client.thread(connection).state.finished_turns.len() == turns
+                    && !client.thread(connection).is_working()
+            })
+            .await;
+        assert_eq!(failure(&client, thread_id), None, "{ending}");
+    }
+
+    prompt(&mut client, connection, "running").await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+    client.ok(Request::Cancel(connection)).await;
+    client
+        .wait_until(|client| !client.thread(connection).is_working())
+        .await;
+    assert_eq!(failure(&client, thread_id), None, "stopped");
+}
+
+/// At its account's usage limit the thread says so, and so does its turn's record, however
+/// the agent worded it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_at_its_limit_says_so() {
+    let Some(command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let description = crate::AgentDescription {
+        reader: Some(mock_usage_reader(&command)),
+        ..mock_accounts()
+    };
+    let work = add_an_account_before_start(data_dir.path());
+    let home = account_home(data_dir.path(), work);
+    // Only the read says so: the agent answers as if its connection was lost.
+    std::fs::write(
+        home.join("windows"),
+        json!([{"label": "5-hour", "used_percent": 100, "resets_in": 3600, "length": 5 * 3600}])
+            .to_string(),
+    )
+    .expect("use the account up");
+    let Some(server) = TestServer::start_with_description(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        description,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateThread {
+            project_id,
+            agent_id: AgentId::new("mock"),
+            workspace: Default::default(),
+            account: AccountChoice::Account(work),
+            config_options: Vec::new(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    prompt(&mut client, connection, "network-error").await;
+    client
+        .wait_until(|client| failure(client, thread_id) == Some(TurnFailure::LimitReached))
+        .await;
+    client
+        .wait_until(|client| {
+            let turns = &client.thread(connection).state.finished_turns;
+            turns
+                .last()
+                .and_then(|turn| turn.failure.as_ref())
+                .is_some_and(|failure| failure.kind == TurnFailure::LimitReached)
+        })
+        .await;
+}

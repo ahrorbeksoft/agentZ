@@ -164,6 +164,7 @@ fn turn(entries: std::ops::Range<usize>, agent: &ThreadAgent, outcome: TurnOutco
         model_changes: Vec::new(),
         outcome,
         ended_at: None,
+        failure: None,
     }
 }
 

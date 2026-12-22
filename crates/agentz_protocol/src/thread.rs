@@ -336,6 +336,23 @@ pub struct TurnTime {
     /// from before it was recorded.
     #[serde(default)]
     pub ended_at: Option<SystemTime>,
+    /// What it failed with, for a [`TurnOutcome::Failed`] one. Missing on turns from before
+    /// it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<FailedTurn>,
+}
+
+/// What a turn failed with, kept in its record so the conversation says it where the reply
+/// stopped (`design/small-and-wide`, topic 37 A).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedTurn {
+    pub kind: projects::TurnFailure,
+    /// The error, in the agent's own words.
+    pub message: String,
+    /// Where the user verifies their Google account, when that's what it takes
+    /// ([`ThreadState::verification_url`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_url: Option<String>,
 }
 
 /// How a turn ended.
@@ -395,20 +412,19 @@ impl ThreadView {
     /// those after a turn's first entry, ended or running. Turns from before their first
     /// entry was recorded have none.
     pub fn steered_messages(&self) -> Vec<usize> {
-        let running_since =
-            Some(self.state.turn_started_entries).filter(|start| self.is_working() && *start > 0);
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(index, entry)| {
-                matches!(entry, Entry::UserMessage(_))
-                    && (running_since.is_some_and(|start| *index >= start)
-                        || self
-                            .turn_record(*index)
-                            .is_some_and(|turn| turn.entries_start > 0))
-            })
-            .map(|(index, _)| index)
+        (0..self.entries.len())
+            .filter(|index| self.is_steered_message(*index))
             .collect()
+    }
+
+    /// Whether the entry at `index` is one of [`Self::steered_messages`].
+    pub fn is_steered_message(&self, index: usize) -> bool {
+        let start = self.state.turn_started_entries;
+        matches!(self.entries.get(index), Some(Entry::UserMessage(_)))
+            && ((start > 0 && index >= start && self.is_working())
+                || self
+                    .turn_record(index)
+                    .is_some_and(|turn| turn.entries_start > 0))
     }
 
     /// How long the turn that `index` belongs to took, if it ended here.
