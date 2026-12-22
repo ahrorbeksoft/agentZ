@@ -73,6 +73,8 @@ web-time.workspace = true
 # What a browser lacks: processes, sockets and the native HTTP client.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 child_process.workspace = true
+# Opened files' colors. Its grammars are C, which a wasm build would need a toolchain for.
+code_highlight.workspace = true
 # Compares this machine's server's path as the server gives it, without Windows' `\\?\`.
 dunce.workspace = true
 env_logger.workspace = true
