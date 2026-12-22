@@ -12,7 +12,7 @@ use crate::accounts::{AccountId, AgentAccounts};
 use crate::agents::{AgentIcon, AgentId, AgentSessions, AgentSettings, RegistrySnapshot};
 use crate::artifacts::{ArtifactReply, ArtifactRequest, Artifacts, DesignSettings};
 use crate::attachments::{AttachmentData, AttachmentId};
-use crate::diff::ThreadDiff;
+use crate::diff::{FileChanges, ThreadDiff};
 use crate::instructions::Instructions;
 use crate::mcp_servers::McpServer;
 use crate::message_search::MessageMatch;
@@ -161,6 +161,8 @@ pub enum Response {
     Tools(serde_json::Value),
     ToolResult(ToolResult),
     ThreadDiff(ThreadDiff),
+    /// `None` for a file the thread's checkpoints don't cover.
+    FileChanges(Option<FileChanges>),
     /// Answers [`Request::ListBranches`].
     Branches {
         /// `None` when HEAD is detached.

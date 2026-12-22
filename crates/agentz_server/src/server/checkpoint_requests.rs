@@ -1,6 +1,8 @@
 //! A thread's checkpoints, taken as its turns start and end: the diff of what it changed, and
 //! restoring its files to before a turn.
 
+use std::path::PathBuf;
+
 use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
 use agentz_protocol::{ErrorResponse, Response, ServerMessage};
 use anyhow::{Context as _, Result};
@@ -108,6 +110,22 @@ impl Server {
                 thread_diff(&checkpoints, scope, RestoreAvailability::Available).await
             },
             move |server, diff| server.respond(client, id, diff.map(Response::ThreadDiff)),
+        );
+    }
+
+    pub(super) fn file_changes(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        thread_id: ThreadId,
+        path: PathBuf,
+    ) {
+        let Some(checkpoints) = self.checkpoints(thread_id) else {
+            return self.respond(client, id, Err(anyhow::anyhow!("no such thread")));
+        };
+        self.spawn_then(
+            async move { checkpoints.file_changes(&path).await },
+            move |server, changes| server.respond(client, id, changes.map(Response::FileChanges)),
         );
     }
 

@@ -1,5 +1,7 @@
 //! A thread's changes, from the checkpoints the server takes around each turn (t3code's).
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::thread::DiffLineKind;
@@ -63,6 +65,19 @@ pub struct ThreadDiff {
     /// The last revert's pre-revert checkpoint is still kept, so it can be undone.
     #[serde(default)]
     pub undo_revert: bool,
+}
+
+/// What a thread changed in one file since its first turn started, as the file is now. Lines
+/// are counted from 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChanges {
+    /// The thread made the file: every line is added, and the rest here is empty.
+    pub is_new: bool,
+    pub added: Vec<Range<u32>>,
+    /// Lines in place of others.
+    pub changed: Vec<Range<u32>>,
+    /// How many lines both are, as a diff counts them.
+    pub additions: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

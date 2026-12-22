@@ -194,6 +194,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::FileChanges { thread_id, path },
+            } => self.file_changes(client, id, thread_id, path),
+            Input::Request {
+                client,
+                id,
                 request: Request::FileStatuses(thread_id),
             } => self.file_statuses(client, id, thread_id),
             Input::Request {
@@ -1042,6 +1047,7 @@ impl Server {
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),
             Request::EditMessage { .. } | Request::ChangesSinceMessage { .. } => {

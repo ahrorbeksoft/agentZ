@@ -22,6 +22,7 @@ use projects::ThreadId;
 
 use crate::git::{base_ref, git, git_limited, is_repository};
 
+mod file_changes;
 mod messages;
 mod turn_starts;
 

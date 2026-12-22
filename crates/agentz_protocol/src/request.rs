@@ -298,6 +298,12 @@ pub enum Request {
         thread_id: ThreadId,
         scope: DiffScope,
     },
+    /// What the thread changed in a file on its machine, for the lines marked where the file is
+    /// shown: [`Response::FileChanges`].
+    FileChanges {
+        thread_id: ThreadId,
+        path: PathBuf,
+    },
     /// Puts the thread's files back as they were before the scope's changes: before its latest
     /// turn, or before its first. The reverted checkpoints leave the active refs but stay with
     /// the pre-revert checkpoint for [`Request::UndoRevert`] until the thread's next turn.
