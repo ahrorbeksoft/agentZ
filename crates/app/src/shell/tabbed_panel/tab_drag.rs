@@ -3,11 +3,12 @@
 //! among its tabs, and over a group's area to the edge it's nearest, as a new group there.
 
 use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
-use ui::{Tab as TabItem, prelude::*};
+use ui::prelude::*;
 
 use super::super::Shell;
 use crate::slide_drag::SlideDrag;
 use crate::spaces_view::pane_drop_edge;
+use crate::tab_line::TAB_LINE_HEIGHT;
 use crate::tabbed_panel::TabDrop;
 
 /// A tab being dragged. The shell draws it (`PanelTabDrag`), so nothing is drawn at the
@@ -111,7 +112,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let bar_bottom = event.bounds.top() + TabItem::container_height(cx);
+        let bar_bottom = event.bounds.top() + TAB_LINE_HEIGHT;
         if position.y < bar_bottom {
             if drag.group == group {
                 drag.in_bar = true;

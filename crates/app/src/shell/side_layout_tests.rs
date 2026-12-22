@@ -6,6 +6,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
 
 use super::panel_tests::{drag, open, open_shell, width};
+use super::tabbed_panel_tests::choose_in_tab_menu;
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::ThreadPanelStyle;
@@ -249,7 +250,8 @@ fn what_opens_is_a_tab_until_its_split_off(cx: &mut TestAppContext) {
     open_tab(thread(6), cx);
     assert_eq!(groups(cx), Some(1));
 
-    click("panel-split-right-1", cx);
+    choose_in_tab_menu("panel-tab-local-6", "MENU_ITEM-Split Right", cx);
+    cx.run_until_parked();
     assert_eq!(groups(cx), Some(2));
     let columns = [bounds("panel-group-1", cx), bounds("panel-group-2", cx)];
     assert_eq!(columns[0].top(), columns[1].top());

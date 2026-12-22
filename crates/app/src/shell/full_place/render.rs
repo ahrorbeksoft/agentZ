@@ -443,7 +443,11 @@ impl Shell {
         }
         let label = self.panel_tab_label(tab, cx);
         Name {
-            icon: label.icon,
+            icon: label
+                .icon
+                .size(IconSize::Small)
+                .color(Color::Muted)
+                .into_any_element(),
             title: label.title,
             folder: None,
         }

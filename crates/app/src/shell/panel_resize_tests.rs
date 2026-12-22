@@ -230,7 +230,10 @@ fn assert_tab_is_whole(tab: &'static str, cx: &mut VisualTestContext) {
     let tab = bounds(tab, cx);
     assert!(tab.left() >= group.left(), "{tab:?} in {group:?}");
     assert!(icon.left() >= tab.left(), "{icon:?} in {tab:?}");
-    assert!(close.right() <= new_tab.left(), "{close:?} by {new_tab:?}");
+    assert!(
+        close.right() <= new_tab.left(),
+        "{close:?} of {tab:?} by {new_tab:?} in {group:?}"
+    );
 }
 
 /// On a laptop the bar is narrower than its tabs: the selected one is scrolled into view, whole,
@@ -284,7 +287,10 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
         shell.open_in_panel(PanelTab::Terminal, window, cx)
     });
     cx.run_until_parked();
-    click("panel-split-right-1", cx);
+    shell.update(cx, |shell, cx| {
+        shell.split_panel_tab(1, 3, agentz_protocol::layout::Direction::Horizontal, cx)
+    });
+    cx.run_until_parked();
     shell.update(cx, |shell, cx| shell.select_panel_tab(1, 2, cx));
     cx.run_until_parked();
     assert_tab_is_whole("panel-tab-local-7", cx);

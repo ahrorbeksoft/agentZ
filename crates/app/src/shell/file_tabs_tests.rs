@@ -233,7 +233,7 @@ fn the_arrows_go_through_the_threads_pictures(cx: &mut TestAppContext) {
     let name = |cx: &mut VisualTestContext| {
         shell.read_with(cx, |shell, cx| {
             shell
-                .panel_file(&tab)
+                .panel_file(&tab, cx)
                 .map(|viewer| viewer.read(cx).shown_name().to_string())
         })
     };

@@ -25,6 +25,23 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Opens the tab's right-click menu and picks an entry of it.
+pub(super) fn choose_in_tab_menu(
+    tab: &'static str,
+    entry: &'static str,
+    cx: &mut VisualTestContext,
+) {
+    let tab = cx.debug_bounds(tab).expect("the tab").center();
+    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
+    // The menu takes the focus two frames after it's drawn.
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    click(entry, cx);
+}
+
 fn open_tab(shell: &Entity<Shell>, tab: PanelTab, cx: &mut VisualTestContext) {
     shell.update_in(cx, |shell, window, cx| shell.open_in_panel(tab, window, cx));
     cx.run_until_parked();
@@ -126,8 +143,8 @@ fn a_thread_tab_is_live_and_each_threads_own(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tabbed-panel").is_none());
 }
 
-/// Split Right moves the selected tab to a group beside; Zoom shows one group alone; a
-/// group's Close takes it with its tabs.
+/// Split Right in a tab's menu moves it to a group beside; Zoom In there shows one group
+/// alone, which the bar's button leaves again; a group's Close takes it with its tabs.
 #[gpui::test]
 fn groups_split_zoom_and_close(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
@@ -136,7 +153,7 @@ fn groups_split_zoom_and_close(cx: &mut TestAppContext) {
     open_tab(&shell, PanelTab::thread(key(6)), cx);
     assert!(cx.debug_bounds("panel-group-2").is_none());
 
-    click("panel-split-right-1", cx);
+    choose_in_tab_menu("panel-tab-local-6", "MENU_ITEM-Split Right", cx);
     let first = cx.debug_bounds("panel-group-1").expect("the first group");
     let second = cx.debug_bounds("panel-group-2").expect("the new group");
     assert!(second.left() > first.left());
@@ -150,9 +167,9 @@ fn groups_split_zoom_and_close(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("panel-divider-").is_some());
 
-    click("panel-zoom-2", cx);
+    choose_in_tab_menu("panel-tab-local-6", "MENU_ITEM-Zoom In", cx);
     assert!(cx.debug_bounds("panel-group-1").is_none());
-    click("panel-zoom-2", cx);
+    click("panel-full-screen-2", cx);
     assert!(cx.debug_bounds("panel-group-1").is_some());
 
     click("panel-close-2", cx);
@@ -299,4 +316,113 @@ fn the_terminals_move_into_a_tab_and_back(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(!in_panel(&shell, cx));
+}
+
+/// In a bar too narrow for its tabs a long title gives way first: a short one beside it is
+/// whole, two long ones share what's left, and every tab keeps its icon, the selected its ×.
+#[gpui::test]
+fn long_titles_give_way_before_short_ones(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    let long = |name: &str| {
+        let path = format!("/tmp/demo/{name}_with_quite_a_long_name_for_a_file.rs");
+        PanelTab::file(MachineId::Local, std::path::Path::new(&path))
+    };
+    cx.dispatch_action(ToggleDiff);
+    open_tab(&shell, long("one"), cx);
+    open_tab(&shell, long("two"), cx);
+    let width = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector).expect(selector).size.width
+    };
+    let one = "panel-tab-file-/tmp/demo/one_with_quite_a_long_name_for_a_file.rs";
+    let two = "panel-tab-file-/tmp/demo/two_with_quite_a_long_name_for_a_file.rs";
+    // The ultrawide's panel has room for them all, each cut at the widest a tab gets.
+    cx.simulate_resize(gpui::size(px(3440.), px(1000.)));
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(900.)), cx));
+    cx.run_until_parked();
+    let changes = width("panel-tab-changes", cx);
+    assert_eq!(width(one, cx), px(220.));
+    assert_eq!(width(two, cx), px(220.));
+
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(460.)), cx));
+    cx.run_until_parked();
+    assert_eq!(width("panel-tab-changes", cx), changes);
+    assert!(width(one, cx) > changes);
+    assert!(width(two, cx) < px(220.));
+    // The selected one is wider by its ×: as much of both titles shows.
+    let titles =
+        |cx: &mut VisualTestContext| [one, two].map(|tab| width(format!("{tab}-title").leak(), cx));
+    let [first, second] = titles(cx);
+    assert!((first - second).abs() <= px(1.));
+
+    // Too narrow for that too: no title is cut shorter than another.
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(360.)), cx));
+    cx.run_until_parked();
+    let short = width("panel-tab-changes-title", cx);
+    assert!(
+        titles(cx)
+            .iter()
+            .all(|long| (*long - short).abs() <= px(1.))
+    );
+
+    // Far too narrow for them: the icons and the × still show, in a bar that scrolls.
+    for name in ["three", "four", "five", "six", "seven"] {
+        open_tab(&shell, long(name), cx);
+    }
+    let tab = "panel-tab-file-/tmp/demo/seven_with_quite_a_long_name_for_a_file.rs";
+    let bounds = cx.debug_bounds(tab).expect("the selected tab");
+    for part in ["-icon", "-close"] {
+        let part = cx
+            .debug_bounds(&*format!("{tab}{part}").leak())
+            .expect("a part of the tab");
+        assert!(bounds.left() <= part.left() && part.right() <= bounds.right());
+    }
+    let buttons = cx.debug_bounds("panel-new-tab-1").expect("+");
+    assert!(bounds.right() <= buttons.left());
+}
+
+/// The Terminal tab says what runs in the shell in front, or Shell, with a dot while it runs,
+/// and one shell has no strip of its own: only the terminal, evenly in from the panel's edges.
+#[gpui::test]
+fn the_terminal_tab_is_only_the_terminal(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    open(&shell, 5, cx);
+    open_tab(&shell, PanelTab::Terminal, cx);
+    let label = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let drawer = shell.terminal_drawer(cx).expect("the terminals");
+            let label = shell.panel_tab_label(&PanelTab::Terminal, cx);
+            let is_running = drawer.read(cx).is_active_running(cx);
+            (label.title.to_string(), is_running)
+        })
+    };
+    assert_eq!(label(cx), ("Shell".to_string(), false));
+    assert!(cx.debug_bounds("panel-tab-terminal-state").is_none());
+    assert!(cx.debug_bounds("drawer-tab-1").is_none());
+
+    shell.update(cx, |shell, cx| {
+        let projects = shell
+            .machines
+            .read(cx)
+            .projects(MachineId::Local, cx)
+            .expect("This Mac");
+        projects.update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            snapshot.drawer_commands = vec![(ThreadId(5), 1, "npm run dev".into())];
+            store.set_snapshot(snapshot, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(label(cx), ("npm run dev".to_string(), true));
+    assert!(cx.debug_bounds("panel-tab-terminal-state").is_some());
+
+    // A second shell brings the strip, to pick from.
+    shell.update_in(cx, |shell, window, cx| {
+        let drawer = shell.terminal_drawer(cx).expect("the terminals");
+        drawer.update(cx, |drawer, cx| drawer.new_terminal(window, cx));
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("drawer-tab-1").is_some());
+    assert!(cx.debug_bounds("drawer-tab-2").is_some());
 }

@@ -481,13 +481,15 @@ impl Shell {
         );
     }
 
-    pub(super) fn split_panel_group(
+    /// Split Right or Split Down in a tab's menu: the tab moves to a new group beside.
+    pub(super) fn split_panel_tab(
         &mut self,
         group: u64,
+        index: usize,
         direction: Direction,
         cx: &mut Context<Self>,
     ) {
-        self.update_panel(|tabs| tabs.split(group, direction), cx);
+        self.update_panel(|tabs| tabs.split(group, index, direction), cx);
     }
 
     pub(super) fn toggle_panel_zoom(&mut self, group: u64, cx: &mut Context<Self>) {

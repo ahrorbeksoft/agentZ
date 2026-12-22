@@ -316,16 +316,9 @@ impl PanelTabs {
         self.groups.iter().map(|(id, _)| *id).max().unwrap_or(0) + 1
     }
 
-    /// Split Right or Split Down: the group's selected tab moves to a new group beside it. A
-    /// group of one tab has nothing to leave behind, so it doesn't split.
-    pub fn split(&mut self, id: u64, direction: Direction) -> bool {
-        let Some(group) = self.group(id) else {
-            return false;
-        };
-        if group.tabs.len() < 2 {
-            return false;
-        }
-        let index = group.selected;
+    /// Split Right or Split Down: a tab moves to a new group beside its own. A group of one
+    /// tab has nothing to leave behind, so it doesn't split.
+    pub fn split(&mut self, id: u64, index: usize, direction: Direction) -> bool {
         let edge = match direction {
             Direction::Horizontal => NavDirection::Right,
             Direction::Vertical => NavDirection::Down,
@@ -535,15 +528,15 @@ mod tests {
     }
 
     #[test]
-    fn splitting_moves_the_selected_tab_to_a_new_group() {
+    fn splitting_moves_a_tab_to_a_new_group() {
         let mut panel = PanelTabs::default();
         panel.open(PanelTab::Changes);
         assert!(
-            !panel.split(1, Direction::Horizontal),
+            !panel.split(1, 0, Direction::Horizontal),
             "one tab doesn't split"
         );
         panel.open(thread(2));
-        assert!(panel.split(1, Direction::Horizontal));
+        assert!(panel.split(1, 1, Direction::Horizontal));
         assert_eq!(panel.group_count(), 2);
         assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes]);
         assert_eq!(tabs_of(&panel, 2), [thread(2)]);
@@ -575,7 +568,7 @@ mod tests {
             for id in 2..=4 {
                 panel.open(thread(id));
             }
-            assert!(panel.split(1, Direction::Horizontal));
+            assert!(panel.split(1, 3, Direction::Horizontal));
             panel.select(1, 1);
             let to = match drop {
                 TabDrop::Edge(_) => 1,
@@ -598,7 +591,7 @@ mod tests {
         let mut panel = PanelTabs::default();
         panel.open(PanelTab::Changes);
         panel.open(thread(2));
-        assert!(panel.split(1, Direction::Horizontal));
+        assert!(panel.split(1, 1, Direction::Horizontal));
         panel.toggle_zoom(2);
         assert!(!panel.shows(&PanelTab::Changes));
         // ⌘D shows Changes instead of taking it for shown and closing the panel.
@@ -637,7 +630,7 @@ mod tests {
         let mut panel = PanelTabs::default();
         panel.open(PanelTab::Changes);
         panel.open(thread(2));
-        panel.split(1, Direction::Vertical);
+        panel.split(1, 1, Direction::Vertical);
         panel.toggle_zoom(2);
         assert_eq!(panel.zoomed, Some(2));
         panel.close_group(2);
@@ -654,7 +647,7 @@ mod tests {
         panel.open(PanelTab::Changes);
         panel.open(thread(2));
         panel.open(thread(3));
-        panel.split(1, Direction::Horizontal);
+        panel.split(1, 2, Direction::Horizontal);
         panel.retain(|tab| *tab != thread(3));
         assert_eq!(panel.group_count(), 1);
         assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
