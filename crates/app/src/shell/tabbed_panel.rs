@@ -1,7 +1,7 @@
 //! The tabbed panel beside the Threads view's thread (`design/panels`, topics 6 to 11): the
 //! active thread's tabs (`crate::tabbed_panel`, each thread's own), the views they show (its
 //! changes, its terminals, files, and threads, each live with its own composer), and what ⌘D,
-//! a subthread opened as a tab, a group's buttons and a thread dropped on the panel do.
+//! a subthread opened as a tab and a group's buttons do.
 //! `render.rs` draws it, `tab_drag.rs` moves a dragged tab along its bar or to another group,
 //! and `file_tabs.rs` keeps the files' viewers.
 
@@ -18,7 +18,6 @@ use crate::agent_view::AgentView;
 use crate::followed_tab::FollowedTab;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
-use crate::sidebar::DraggedThread;
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabGroup};
 use agentz_protocol::layout::Direction;
 
@@ -203,32 +202,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// Whether a thread is held that the panel offers to open beside the one shown.
-    pub(super) fn takes_held_thread(&self, cx: &App) -> bool {
-        self.sidebar
-            .read(cx)
-            .held_thread(cx)
-            .is_some_and(|held| self.opens_beside(held, cx))
-    }
-
     /// A thread doesn't open beside itself: `open_in_panel` only goes to it in the main view.
-    fn opens_beside(&self, thread: ThreadKey, cx: &App) -> bool {
+    pub(super) fn opens_beside(&self, thread: ThreadKey, cx: &App) -> bool {
         let thread = self.machines.read(cx).working_thread(thread, cx);
         self.panel_thread().is_some_and(|host| host != thread)
-    }
-
-    /// A thread let go of over the panel, or the closed panel's outline, opens as a tab.
-    pub(super) fn drop_thread_in_panel(
-        &mut self,
-        dragged: &DraggedThread,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        dragged.take();
-        if !self.opens_beside(dragged.thread, cx) {
-            return;
-        }
-        self.open_in_panel(PanelTab::thread(dragged.thread), window, cx);
     }
 
     /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the

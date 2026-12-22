@@ -98,11 +98,9 @@ fn a_card_dragged_up_among_the_pinned_ones_is_pinned_where_it_is_let_go(cx: &mut
     assert!(cx.debug_bounds("drag-label-Pinned").is_none());
 
     let start = pick_up(last.center(), cx);
-    // The labels open where the cards started, and the card is raised where it was.
-    let label = bounds(cx, "drag-label-Pinned");
-    assert_eq!(label.top(), first.top() - px(2.));
-    assert_eq!(label.size.height, DRAG_LABEL_HEIGHT);
-    assert!(cx.debug_bounds("drag-label-Active").is_some());
+    // The card is raised where it was, and nothing else moves.
+    assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+    assert_eq!(bounds(cx, "thread-card-1"), first);
     let raised = bounds(cx, "thread-card-2");
     assert_eq!(raised.top(), last.top());
     assert_eq!(
@@ -117,6 +115,16 @@ fn a_card_dragged_up_among_the_pinned_ones_is_pinned_where_it_is_let_go(cx: &mut
     hold(held, cx);
     assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Pinned));
     assert!(cx.debug_bounds("drop-badge-Pin").is_some());
+    // The labels are up where the cards started, with the card under the first.
+    settle(cx);
+    let label = bounds(cx, "drag-label-Pinned");
+    assert_eq!(label.top(), first.top() - px(2.));
+    assert_eq!(label.size.height, DRAG_LABEL_HEIGHT);
+    assert!(cx.debug_bounds("drag-label-Active").is_some());
+    assert_eq!(
+        bounds(cx, "thread-card-2").top(),
+        first.top() + DRAG_LABEL_HEIGHT
+    );
 
     let_go(held, cx);
     let requests = organizing_requests(cx);
@@ -131,8 +139,9 @@ fn a_card_dragged_up_among_the_pinned_ones_is_pinned_where_it_is_let_go(cx: &mut
     };
     assert_eq!(*thread_id, ThreadId(2));
     assert!(order_key.as_str() < "m", "{order_key} goes before m");
-    // It shows there at once, and the labels close.
+    // It shows there at once, and the labels close, the cards sliding over their places.
     assert!(cx.debug_bounds("drag-label-Pinned").is_none());
+    settle(cx);
     assert_eq!(bounds(cx, "thread-card-2").top(), first.top());
     assert!(cx.debug_bounds("pin-mark-2").is_some());
     assert!(bounds(cx, "thread-card-1").top() < bounds(cx, "thread-card-3").top());
@@ -168,6 +177,7 @@ fn a_pinned_card_dragged_among_the_rest_is_unpinned_and_stays_where_it_is_let_go
     assert_eq!(requests[0], Request::UnpinThread(ThreadId(1)));
     // The rest had no keys of their own, so they all get one.
     assert_eq!(reordered(&requests[1], ThreadSection::Active), [3, 1, 2]);
+    settle(cx);
     assert_eq!(bounds(cx, "thread-card-3").top(), first.top());
     assert_eq!(bounds(cx, "thread-card-1").top(), second.top());
     assert!(cx.debug_bounds("pin-mark-1").is_none());
@@ -198,6 +208,7 @@ fn a_card_dragged_onto_archived_is_archived(cx: &mut TestAppContext) {
         organizing_requests(cx),
         [Request::ArchiveThread(ThreadId(1))]
     );
+    settle(cx);
     assert!(cx.debug_bounds("thread-card-1").is_none());
     // Folded, it stays folded.
     assert!(cx.debug_bounds("archived-shelf-toggle").is_some());
@@ -240,6 +251,7 @@ fn an_archived_row_dragged_among_the_cards_is_unarchived_there(cx: &mut TestAppC
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert_eq!(requests[0], Request::UnarchiveThread(ThreadId(3)));
     assert_eq!(reordered(&requests[1], ThreadSection::Active), [2, 3, 1]);
+    settle(cx);
     assert!(cx.debug_bounds("archived-row-3").is_none());
     assert_eq!(bounds(cx, "thread-card-2").top(), first.top());
     assert_eq!(bounds(cx, "thread-card-3").top(), second.top());
@@ -284,7 +296,8 @@ fn latest_active_first_the_rest_keep_their_order(cx: &mut TestAppContext) {
     let_go(held, cx);
     assert_eq!(organizing_requests(cx), []);
 
-    // Above the Active label, it's pinned.
+    // Up past the first, it's pinned.
+    settle(cx);
     let start = pick_up(last.center(), cx);
     let held = point(start.x, start.y - (last.top() - first.top()) - px(20.));
     hold(held, cx);
@@ -472,6 +485,7 @@ fn a_card_held_out_of_the_sidebar_is_left_where_it_was(cx: &mut TestAppContext) 
     let start = pick_up(card.center(), cx);
     let place = bounds(cx, "dragged-thread-place");
     let first = bounds(cx, "thread-card-1");
+    assert_eq!(place.top(), card.top() - px(2.));
     let archived = bounds(cx, "archived-shelf-toggle").center().y;
 
     // Over the pinned card, where it would be pinned, and out from there.
@@ -490,7 +504,9 @@ fn a_card_held_out_of_the_sidebar_is_left_where_it_was(cx: &mut TestAppContext) 
         assert_eq!(bounds(cx, "thread-card-3").top(), card.top());
     }
 
-    // Back inside.
+    // Archived, with nothing in it, was only there for the drag, and comes back with it.
+    assert!(cx.debug_bounds("archived-shelf-toggle").is_none());
+    hold(start, cx);
     hold(point(start.x, archived), cx);
     assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
     assert!(cx.debug_bounds("drop-badge-Archive").is_some());
@@ -581,8 +597,7 @@ fn group_working_threads(cx: &mut VisualTestContext) {
 fn a_working_card_let_go_in_its_shelf_changes_nothing(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
     group_working_threads(cx);
-    // One working thread, two, and a list longer than the view, where the labels opening
-    // push the group down under the pointer.
+    // One working thread, two, and a list longer than the view.
     for (count, working) in [(3, vec![2]), (3, vec![2, 3]), (12, vec![2])] {
         show_snapshot(
             &store,
@@ -644,9 +659,13 @@ fn a_working_card_leaves_its_shelf_for_the_cards_or_archived(cx: &mut TestAppCon
     assert!(cx.debug_bounds("working-card-place").is_none());
     assert!(bounds(cx, "dragged-thread-place").size.height > px(0.));
 
-    let archived = point(start.x, bounds(cx, "archived-shelf-toggle").center().y);
+    // Its place goes back to its group over Archived, which stays where it is meanwhile.
+    let header = bounds(cx, "archived-shelf-toggle");
+    let archived = point(start.x, header.center().y);
     hold(archived, cx);
     assert_eq!(drag_target(&sidebar, cx), Some(DragSection::Archived));
+    assert!(cx.debug_bounds("working-card-place").is_some());
+    assert_eq!(bounds(cx, "archived-shelf-toggle"), header);
     let_go(archived, cx);
     assert_eq!(
         organizing_requests(cx),
@@ -654,8 +673,8 @@ fn a_working_card_leaves_its_shelf_for_the_cards_or_archived(cx: &mut TestAppCon
     );
 }
 
-/// In a list longer than the view the labels opening push Archived down, out from over an
-/// archived row just picked up: letting go there still changes nothing.
+/// In a list longer than the view, an archived row just picked up is still over Archived:
+/// letting go there changes nothing.
 #[gpui::test]
 fn an_archived_row_let_go_where_it_was_stays_archived(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
@@ -711,7 +730,7 @@ fn a_drag_ends_as_its_thread_leaves_the_list(cx: &mut TestAppContext) {
         show(&store, left, cx);
         assert!(!is_held(&sidebar, cx));
         assert!(cx.debug_bounds("drag-label-Pinned").is_none());
-        assert!(cx.debug_bounds("raised-rows").is_none());
+        assert!(cx.debug_bounds("held-thread").is_none());
         let archived = point(start.x, start.y + px(400.));
         hold(archived, cx);
         let_go(archived, cx);
@@ -762,8 +781,8 @@ fn a_drag_ends_as_a_search_replaces_the_list(cx: &mut TestAppContext) {
     assert_eq!(organizing_requests(cx), []);
 }
 
-/// With the list scrolled, the labels open above the view and the cards move down by them
-/// alone, as they do unscrolled: a card let go where it was picked up isn't moved.
+/// With the list scrolled, picking a card up moves nothing either, and let go where it was
+/// picked up it isn't moved.
 #[gpui::test]
 fn a_card_let_go_in_place_in_a_scrolled_list_is_not_moved(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
@@ -789,11 +808,7 @@ fn a_card_let_go_in_place_in_a_scrolled_list_is_not_moved(cx: &mut TestAppContex
         let start = pick_up(at.center(), cx);
         hold(start, cx);
         assert_eq!(bounds(cx, card).top(), at.top());
-        assert_eq!(
-            bounds(cx, next).top(),
-            below.top() + DRAG_LABEL_HEIGHT * 2.,
-            "scrolled {scroll}"
-        );
+        assert_eq!(bounds(cx, next), below, "scrolled {scroll}");
         let_go(start, cx);
         assert_eq!(organizing_requests(cx), [], "scrolled {scroll}");
         assert_eq!(bounds(cx, card).top(), at.top());

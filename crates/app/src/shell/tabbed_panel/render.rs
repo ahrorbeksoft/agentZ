@@ -1,7 +1,6 @@
 //! Drawing the tabbed panel: its groups split as a Workspaces tab's panes are, each with
 //! Workspaces' tab bar (`design/panels`, topic 8 A) and its buttons, the dividers between them,
-//! its left edge, what a dragged tab would do, and the "Open beside" wash while a thread's
-//! card is held (topic 10 A), over the panel or, closed, its outline at the window's edge.
+//! its left edge, and what a dragged tab would do.
 
 use agentz_protocol::layout::{Direction, NavDirection, Node};
 use gpui::{
@@ -17,7 +16,7 @@ use crate::agent_view::RESIZE_EDGE_SIZE;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use crate::project_store::ThreadStatus;
-use crate::sidebar::{DraggedThread, render_status_dot};
+use crate::sidebar::render_status_dot;
 use crate::subthread_rows::{render_agent_avatar, thread_agent_icon};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 use crate::{ToggleDiff, ToggleTerminalDrawer};
@@ -28,8 +27,6 @@ const DIVIDER_SIZE: Pixels = px(5.);
 const MAX_TAB_TITLE_WIDTH: Pixels = px(180.);
 /// The narrowest a tab gets in a bar narrower than it: its icon and ×, and none of its title.
 const MIN_TAB_WIDTH: Pixels = px(48.);
-/// How wide the closed panel's outline is while a thread's card is held.
-const CLOSED_OUTLINE_WIDTH: Pixels = px(240.);
 
 /// The panel's left edge, being dragged to resize it.
 pub(crate) struct DraggedPanelEdge;
@@ -108,9 +105,7 @@ impl Shell {
             .when(!placement.is_full_screen && !placement.is_touch, |this| {
                 this.child(self.render_panel_edge(cx))
             })
-            .when(self.takes_held_thread(cx), |this| {
-                this.child(self.render_thread_drop(false, cx))
-            })
+            .children(self.render_panel_place(cx))
             .into_any_element()
     }
 
@@ -133,66 +128,6 @@ impl Shell {
                 }
             }))
             .on_drag(DraggedPanelEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
-    }
-
-    /// While a thread's card is held: the panel washes accent and says "Open beside", and
-    /// letting go there opens the thread as a tab. Over the panel it covers what's under it,
-    /// so a tab's composer doesn't also take the thread as a mention.
-    pub(in crate::shell) fn render_thread_drop(
-        &self,
-        is_outline: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = cx.theme().colors().clone();
-        div()
-            .id(if is_outline {
-                "closed-panel-drop"
-            } else {
-                "panel-thread-drop"
-            })
-            .debug_selector(move || {
-                if is_outline {
-                    "closed-panel-drop".into()
-                } else {
-                    "panel-thread-drop".into()
-                }
-            })
-            .occlude()
-            .absolute()
-            .top_0()
-            .right_0()
-            .h_full()
-            .map(|this| {
-                if is_outline {
-                    this.w(CLOSED_OUTLINE_WIDTH)
-                } else {
-                    this.w_full()
-                }
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .border_2()
-            .border_color(colors.text_accent.opacity(0.6))
-            .bg(colors.drop_target_background.opacity(0.5))
-            .drag_over::<DraggedThread>(|this, _, _, cx| {
-                this.bg(cx.theme().colors().drop_target_background)
-                    .border_color(cx.theme().colors().text_accent)
-            })
-            .on_drag_move(DraggedThread::held_over)
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(colors.elevated_surface_background)
-                    .child(Icon::new(IconName::Split).size(IconSize::Small))
-                    .child(Label::new("Open beside").size(LabelSize::Small)),
-            )
-            .on_drop(cx.listener(|this, dragged: &DraggedThread, window, cx| {
-                this.drop_thread_in_panel(dragged, window, cx)
-            }))
     }
 
     fn render_panel_node(

@@ -1,76 +1,39 @@
 //! Dragging threads in the sidebar, as t3code's does: a card or an archived row held above the
 //! list and slid among the cards or onto Archived, and what letting go pins, unpins, archives or
-//! unarchives, with the new order it writes.
+//! unarchives, with the new order it writes. What's held is drawn in `held_thread.rs`, the
+//! list's rows meanwhile in `drag_rows.rs`.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
+use web_time::Instant;
 
 use collections::HashMap;
-use gpui::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, FontWeight, ListOffset, MouseButton, Point,
-    Window, anchored, deferred,
-};
+use gpui::{App, Bounds, Context, CursorStyle, DragMoveEvent, MouseButton, Point, Window};
 use projects::{Thread, ThreadOrder, ThreadSection, order_key};
 use ui::prelude::*;
 
-use super::shelves::HeaderTone;
+use super::held_thread::{DraggedThread, HeldShape};
 use super::thread_list_rows::{ThreadListRowKey, is_working_card};
-use super::{ARCHIVED_ROW_HEIGHT, Shelf, Sidebar};
-use crate::machines::{MachineId, Scope, ThreadKey, by_latest_activity};
+use super::{ARCHIVED_ROW_HEIGHT, Sidebar, SidebarEvent};
+use crate::machines::{MachineId, ThreadKey, by_latest_activity};
 use crate::slide_drag::{
-    DRAG_SCROLL_STEP, SlideDrag, drag_scroll_direction, render_raised_rows, scroll_while_held,
+    DRAG_SCROLL_STEP, SlideDrag, drag_scroll_direction, eased_progress, scroll_while_held,
 };
 
-/// How tall the Pinned and Active labels open while a thread is dragged (t3code's
-/// `SIDEBAR_DRAG_LABEL_HEIGHT`).
+/// How tall the Pinned and Active labels open once a dragged thread reaches the other group
+/// (t3code's `SIDEBAR_DRAG_LABEL_HEIGHT`).
 pub(super) const DRAG_LABEL_HEIGHT: Pixels = px(24.);
 
 /// How far past the sidebar's edge a held thread still moves in it: a hand moving a card up
 /// or down drifts sideways.
 pub(super) const DRAG_SLACK: Pixels = px(24.);
 
-/// A thread card or archived row being dragged. The sidebar draws it raised (`ThreadDrag`), so
-/// nothing is drawn under the pointer. A composer it's dropped on mentions it.
-#[derive(Clone)]
-pub(crate) struct DraggedThread {
-    pub(crate) thread: ThreadKey,
-    /// Set by a drop outside the sidebar that takes the thread, so letting go there doesn't
-    /// also pin, archive or move it.
-    taken: Rc<Cell<bool>>,
-    /// Where the pointer last was over a place outside the sidebar that takes threads.
-    over_target: Rc<Cell<Option<Point<Pixels>>>>,
-}
-
-impl DraggedThread {
-    pub(super) fn new(thread: ThreadKey) -> Self {
-        Self {
-            thread,
-            taken: Rc::default(),
-            over_target: Rc::default(),
-        }
-    }
-
-    /// For the `on_drag_move` of a place that takes threads: near the sidebar's edge, the
-    /// place under the pointer has the thread, and the sidebar lets it go.
-    pub(crate) fn held_over(event: &DragMoveEvent<Self>, _: &mut Window, cx: &mut App) {
-        let position = event.event.position;
-        if event.bounds.contains(&position) {
-            event.drag(cx).over_target.set(Some(position));
-        }
-    }
-
-    /// The thread was dropped where something else takes it.
-    pub(crate) fn take(&self) {
-        self.taken.set(true);
-    }
-}
-
-impl Render for DraggedThread {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
+/// How far a card goes up into the pinned ones, or how near it comes back to where they end,
+/// before it's in the other group. Apart, so a hand resting there doesn't open and close the
+/// labels.
+const PIN_REACH: Pixels = px(12.);
+const PIN_LEAVE: Pixels = px(4.);
 
 /// Where a dragged thread is from, or would land.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +81,7 @@ impl DropVerb {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Pin => "Pin",
             Self::Unpin => "Unpin",
@@ -127,7 +90,7 @@ impl DropVerb {
         }
     }
 
-    fn icon(self) -> IconName {
+    pub(super) fn icon(self) -> IconName {
         match self {
             Self::Pin => IconName::Pin,
             Self::Unpin => IconName::Unpin,
@@ -150,7 +113,7 @@ pub(super) enum DragItem {
 /// onto Archived, as t3code's sidebar does.
 pub(super) struct ThreadDrag {
     pub(super) thread: ThreadKey,
-    from: DragSection,
+    pub(super) from: DragSection,
     /// An agent CLI's card only moves among the unpinned cards: terminals aren't pinned or
     /// archived.
     pub(super) is_agent_cli: bool,
@@ -167,13 +130,13 @@ pub(super) struct ThreadDrag {
     /// The thread's card or row height, with the space around it.
     pub(super) height: Pixels,
     /// The pointer, wherever it is in the window.
-    pointer: Point<Pixels>,
+    pub(super) pointer: Point<Pixels>,
     /// Whether the pointer is out of the sidebar, where letting go changes nothing in it: the
-    /// cards, the held one too, are back where they were as the drag started.
-    is_outside: bool,
-    /// Where the thread's card or row was picked up in the list scrolled to its top, and its
-    /// place in the order then.
-    start_top: Pixels,
+    /// list is back as it was, and what's held is a small label.
+    pub(super) is_outside: bool,
+    /// The held card turning into the label, or back.
+    pub(super) shape: HeldShape,
+    /// Its place in the order as the drag started.
     start_index: usize,
     /// For a thread from Archived or the Working shelf, the shelf's header in the list
     /// scrolled to its top as the drag started. The labels opening can push the header under
@@ -186,15 +149,14 @@ pub(super) struct ThreadDrag {
     pub(super) over_archived: bool,
     /// The cards' top in the list scrolled to its top, where the Pinned label opens.
     top: Pixels,
-    /// How far the labels opening moved the card's place down. It stays under the pointer, so
-    /// its place is held this far below it, as in t3code.
-    bias: Pixels,
-    left: Pixels,
-    width: Pixels,
+    /// When the Pinned and Active labels opened, while they're open: once the thread is in
+    /// another group than it's from.
+    labels_opened: Option<Instant>,
+    pub(super) left: Pixels,
+    pub(super) width: Pixels,
     pub(super) slide: SlideDrag<DragItem>,
-    /// The dragged thread's marks: [`DraggedThread::take`] and [`DraggedThread::held_over`].
-    taken: Rc<Cell<bool>>,
-    over_target: Rc<Cell<Option<Point<Pixels>>>>,
+    /// [`DraggedThread::held_over_place`].
+    over_place: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 impl ThreadDrag {
@@ -220,6 +182,10 @@ impl ThreadDrag {
         }
     }
 
+    fn is_among_pinned(&self) -> bool {
+        self.index(self.item()) < self.index(DragItem::ActiveLabel)
+    }
+
     /// The section it would land in, if any: letting go outside the sidebar, or over the
     /// Working shelf it's from, leaves the thread as it was.
     pub(super) fn target(&self) -> Option<DragSection> {
@@ -229,14 +195,14 @@ impl ThreadDrag {
             Some(DragSection::Archived)
         } else if self.over_own_shelf {
             None
-        } else if self.index(self.item()) < self.index(DragItem::ActiveLabel) {
+        } else if self.is_among_pinned() {
             Some(DragSection::Pinned)
         } else {
             Some(DragSection::Active)
         }
     }
 
-    fn verb(&self) -> Option<DropVerb> {
+    pub(super) fn verb(&self) -> Option<DropVerb> {
         DropVerb::between(self.from, self.target()?)
     }
 
@@ -246,13 +212,47 @@ impl ThreadDrag {
         self.shelf_top.is_some_and(|top| pointer >= top + offset)
     }
 
-    /// The held card's or row's top, with the list scrolled by `offset`.
-    fn raised_top(&self, offset: Pixels) -> Pixels {
-        if self.is_outside {
-            self.start_top + offset
-        } else {
-            self.slide.held_start()
+    /// The held card's or row's top in the window, with the list scrolled by `offset`: where
+    /// the pointer holds it, in `list`, and under the Pinned label once that's open.
+    pub(super) fn raised_top(
+        &self,
+        offset: Pixels,
+        list: Bounds<Pixels>,
+        now: Instant,
+        cx: &App,
+    ) -> Pixels {
+        let mut highest = list.top();
+        if self.is_among_pinned() {
+            let label = self.slide.length(DragItem::PinnedLabel) * self.labels_shown(now, cx);
+            highest = highest.max(self.top + offset + label);
         }
+        self.slide
+            .held_start()
+            .clamp(highest, (list.bottom() - self.height).max(highest))
+    }
+
+    pub(super) fn labels_are_open(&self) -> bool {
+        self.labels_opened.is_some()
+    }
+
+    /// How far the labels have come up at `now`, from 0 to 1.
+    pub(super) fn labels_shown(&self, now: Instant, cx: &App) -> f32 {
+        match self.labels_opened {
+            Some(_) if cx.reduce_motion() => 1.,
+            Some(opened) => eased_progress(opened, now),
+            None => 0.,
+        }
+    }
+
+    /// Opens the Pinned and Active labels, or closes them, the cards sliding over.
+    fn show_labels(&mut self, open: bool, now: Instant) {
+        if open == self.labels_are_open() {
+            return;
+        }
+        self.labels_opened = open.then_some(now);
+        let length = if open { DRAG_LABEL_HEIGHT } else { px(0.) };
+        self.slide.set_length(DragItem::PinnedLabel, length);
+        self.slide.set_length(DragItem::ActiveLabel, length);
     }
 
     /// Opens the place among the cards of a thread that has left the shelf it's from, or
@@ -269,10 +269,11 @@ impl ThreadDrag {
     }
 
     /// Puts every card back where it was as the drag started.
-    fn put_back(&mut self) {
+    fn put_back(&mut self, now: Instant) {
         self.over_own_shelf = self.shelf_top.is_some();
         self.over_archived = self.from == DragSection::Archived;
         self.open_place();
+        self.show_labels(false, now);
         self.slide.move_to(self.start_index);
     }
 
@@ -293,112 +294,99 @@ impl ThreadDrag {
             .collect()
     }
 
-    /// Where the dragged thread's start crosses from the pinned cards to the rest: halfway
-    /// down the Active label, with the thread just above it.
-    fn boundary(&self) -> Pixels {
-        let item = self.item();
-        let label = self.index(DragItem::ActiveLabel);
-        let before = self.slide.order[..label]
+    /// The other pinned cards' length.
+    fn pinned_length(&self) -> Pixels {
+        let held = self.item();
+        self.slide.order[..self.index(DragItem::ActiveLabel)]
             .iter()
-            .filter(|candidate| **candidate != item)
-            .fold(px(0.), |length, candidate| {
-                length + self.slide.length(*candidate)
-            });
-        before + self.slide.length(DragItem::ActiveLabel) / 2.
+            .filter(|item| **item != held && **item != DragItem::PinnedLabel)
+            .fold(px(0.), |length, item| length + self.slide.length(*item))
+    }
+
+    /// Whether the thread, its top `start` from the cards', is among the pinned ones. Where
+    /// they end is taken without the labels, whose opening would otherwise move it past the
+    /// pointer. A pinned card leaves them once it's halfway past the next one, where its new
+    /// place then opens under it.
+    fn reaches_pinned(&self, start: Pixels) -> bool {
+        if self.is_agent_cli {
+            return false;
+        }
+        let end = self.pinned_length();
+        let is_among_pinned = self.is_among_pinned();
+        let edge = match self.from {
+            DragSection::Pinned if is_among_pinned => end + self.height / 2.,
+            DragSection::Pinned => end + PIN_REACH,
+            DragSection::Active if is_among_pinned => end - PIN_LEAVE,
+            DragSection::Active => end - PIN_REACH,
+            // The labels are open all the while it's among the cards.
+            DragSection::Archived if is_among_pinned => end + DRAG_LABEL_HEIGHT,
+            DragSection::Archived => end + PIN_REACH,
+        };
+        start < edge
     }
 
     /// Moves the thread where the pointer holds it, `offset` being the list's scroll: among
-    /// the pinned cards or the rest, never above the Pinned label, and in the order the rest
-    /// keep when they keep one of their own.
-    fn arrange(&mut self, offset: Pixels) {
-        let item = self.item();
+    /// the pinned cards or the rest, and in the order the rest keep when they keep one of
+    /// their own. The labels are open only while it's in another group than its own.
+    fn arrange(&mut self, offset: Pixels, now: Instant) {
         self.open_place();
-        let label = self.slide.length(DragItem::PinnedLabel);
-        let total = self
-            .slide
-            .order
-            .iter()
-            .fold(px(0.), |length, item| length + self.slide.length(*item));
-        let last = (total - self.slide.length(item)).max(label);
-        let boundary = self.boundary();
-        let mut start =
-            (self.slide.held_start() - (self.top + offset) + self.bias).clamp(label, last);
-        if self.is_agent_cli {
-            start = start.max(boundary);
+        if self.over_own_shelf {
+            self.show_labels(false, now);
+            self.slide.move_to(self.start_index);
+            return;
         }
-        match self.time_index {
-            Some(time_index) if self.is_agent_cli || start > boundary => {
-                self.slide
-                    .move_to(self.active_label_index() + 1 + time_index);
+        let start = self.slide.held_start() - (self.top + offset);
+        let reaches_pinned = self.reaches_pinned(start);
+        self.show_labels(
+            match self.from {
+                DragSection::Pinned => !reaches_pinned,
+                DragSection::Active => reaches_pinned,
+                DragSection::Archived => true,
+            },
+            now,
+        );
+        if reaches_pinned {
+            if !self.is_among_pinned() {
+                self.slide.move_to(self.active_label_index());
             }
-            Some(_) => {
-                // Among the pinned cards, it comes in at their end and moves up from there.
-                if self.index(item) > self.index(DragItem::ActiveLabel) {
-                    self.slide.move_to(self.active_label_index());
-                }
-                self.slide.reorder(start.min(boundary));
-            }
-            None => self.slide.reorder(start),
+            // The Pinned label pushed the cards down under the held one, which goes among them
+            // as if it hadn't.
+            let label = self.slide.length(DragItem::PinnedLabel);
+            let last = label + self.pinned_length();
+            self.slide.reorder((start + label).clamp(label, last));
+            return;
         }
+        let first = self.active_label_index() + 1;
+        if let Some(time_index) = self.time_index {
+            self.slide.move_to(first + time_index);
+            return;
+        }
+        if self.is_among_pinned() {
+            self.slide.move_to(first);
+        }
+        let labels =
+            self.slide.length(DragItem::PinnedLabel) + self.slide.length(DragItem::ActiveLabel);
+        self.slide.reorder(start.max(labels + self.pinned_length()));
     }
 }
 
+/// A thread held out of the sidebar, and where.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CarriedThread {
+    pub(crate) thread: ThreadKey,
+    pub(crate) pointer: Point<Pixels>,
+}
+
 impl Sidebar {
-    /// Lists a drag's rows, as it starts, goes on or ends, with the list scrolled as far as it
-    /// was. The list keeps its place by a row's number, and doesn't know the heights of the
-    /// rows above it, so the labels coming or going there would move every card a row or two
-    /// under the pointer, and letting go in place would move the thread.
-    pub(super) fn sync_dragged_list(
-        &self,
-        rows: &[ThreadListRowKey],
-        spacing: Pixels,
-        window: &Window,
-        cx: &App,
-    ) {
-        let scrolled = -self.thread_list_offset();
-        let mut measured = HashMap::default();
-        let mut card_height = None;
-        for (index, row) in self.thread_list_row_keys.iter().enumerate() {
-            if let Some(bounds) = self.thread_list_content_bounds(index) {
-                let height = bounds.size.height;
-                measured.insert(*row, height);
-                if let ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) = row {
-                    // The cards out of view are as tall, in one scope.
-                    card_height.get_or_insert(height);
-                }
-            }
-        }
-        let shows_all = self.machines.read(cx).scope(cx) == Scope::All;
-        let estimated = |row| self.estimated_row_height(row, window.rem_size(), shows_all);
-        let heights = rows.iter().map(|row| match row {
-            ThreadListRowKey::ShelfSpacing => spacing,
-            ThreadListRowKey::DragThreadPlaceholder(_) => estimated(*row),
-            ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => {
-                card_height.unwrap_or_else(|| estimated(*row))
-            }
-            _ => measured
-                .get(row)
-                .copied()
-                .unwrap_or_else(|| estimated(*row)),
-        });
-        let list = &self.thread_list;
-        list.splice(0..list.item_count(), 0);
-        let mut top = px(0.);
-        let mut scroll_top = None;
-        for (index, height) in heights.enumerate() {
-            list.splice_with_size_hint(index..index, 1, gpui::size(px(0.), height));
-            if scroll_top.is_none() && top + height > scrolled {
-                scroll_top = Some(ListOffset {
-                    item_ix: index,
-                    offset_in_item: scrolled - top,
-                });
-            }
-            top += height;
-        }
-        list.scroll_to(scroll_top.unwrap_or(ListOffset {
-            item_ix: rows.len(),
-            offset_in_item: px(0.),
-        }));
+    /// The thread held out of the sidebar, until it's let go.
+    pub(crate) fn carried_thread(&self, cx: &App) -> Option<CarriedThread> {
+        self.thread_drag
+            .as_ref()
+            .filter(|drag| drag.is_outside && cx.has_active_drag())
+            .map(|drag| CarriedThread {
+                thread: drag.thread,
+                pointer: drag.pointer,
+            })
     }
 
     /// The list's scroll in ScrollHandle's terms: negative as the content moves up.
@@ -412,14 +400,6 @@ impl Sidebar {
         let mut bounds = self.thread_list.bounds_for_item(index)?;
         bounds.origin.y -= self.thread_list_offset();
         Some(bounds)
-    }
-
-    /// The thread held, until it's let go, wherever that is.
-    pub(crate) fn held_thread(&self, cx: &App) -> Option<ThreadKey> {
-        self.thread_drag
-            .as_ref()
-            .filter(|_| cx.has_active_drag())
-            .map(|drag| drag.thread)
     }
 
     /// Where the Archived header is in the window. It isn't drawn while the list is scrolled
@@ -535,7 +515,7 @@ impl Sidebar {
             .chain(active.iter().copied().map(DragItem::Thread))
             .collect();
         let offset = self.thread_list_offset();
-        let (height, grab, bias, shelf_top) = match (from, row_grab) {
+        let (height, grab, shelf_top) = match (from, row_grab) {
             // Its place among the cards opens once it leaves Archived.
             (DragSection::Archived, Some(grab)) => {
                 order.push(DragItem::Thread(key));
@@ -543,7 +523,6 @@ impl Sidebar {
                 (
                     ARCHIVED_ROW_HEIGHT.to_pixels(rem),
                     grab,
-                    px(0.),
                     Some(header_top - offset),
                 )
             }
@@ -565,7 +544,6 @@ impl Sidebar {
                 (
                     card_bounds.size.height,
                     pointer - (card_bounds.top() + offset),
-                    px(0.),
                     Some(shelf_top),
                 )
             }
@@ -573,11 +551,9 @@ impl Sidebar {
                 let Some(card_bounds) = bounds(key) else {
                     return;
                 };
-                let labels_above = if from == DragSection::Pinned { 1. } else { 2. };
                 (
                     card_bounds.size.height,
                     pointer - (card_bounds.top() + offset),
-                    DRAG_LABEL_HEIGHT * labels_above,
                     None,
                 )
             }
@@ -599,11 +575,9 @@ impl Sidebar {
             .iter()
             .position(|item| *item == DragItem::Thread(key))
             .unwrap_or_default();
-        let mut slide = SlideDrag::new(DragItem::Thread(key), order, lengths, grab, pointer);
-        // The labels open, and the cards move down to make room for them.
-        slide.set_length(DragItem::PinnedLabel, DRAG_LABEL_HEIGHT);
-        slide.set_length(DragItem::ActiveLabel, DRAG_LABEL_HEIGHT);
+        let slide = SlideDrag::new(DragItem::Thread(key), order, lengths, grab, pointer);
         self.hide_details(cx);
+        self.fading_label = None;
         self.thread_drag = Some(ThreadDrag {
             thread: key,
             from,
@@ -615,18 +589,17 @@ impl Sidebar {
             height,
             pointer: position,
             is_outside: false,
-            start_top: pointer - grab - offset,
+            shape: HeldShape::default(),
             start_index,
             shelf_top,
             over_own_shelf: shelf_top.is_some(),
             over_archived: false,
             top: first.top(),
-            bias,
+            labels_opened: None,
             left: first.left(),
             width: first.size.width,
             slide,
-            taken: dragged.taken.clone(),
-            over_target: dragged.over_target.clone(),
+            over_place: dragged.over_place.clone(),
         });
         self.drag_thread(position, cx);
     }
@@ -641,11 +614,13 @@ impl Sidebar {
         // The button came up where the window couldn't hear it, so nothing would ever let
         // the thread go.
         if event.event.pressed_button != Some(MouseButton::Left) {
-            self.thread_drag = None;
+            self.end_drag(cx);
             cx.stop_active_drag(window);
             cx.notify();
             return;
         }
+        // The hand that holds it, over whatever it passes.
+        cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
         // Once every place that takes threads has said whether it's over it.
         let position = event.event.position;
         cx.defer_in(window, move |this, _, cx| this.drag_thread(position, cx));
@@ -657,12 +632,12 @@ impl Sidebar {
         self.bounds.get().is_none_or(|bounds: Bounds<Pixels>| {
             bounds.contains(&pointer)
                 || bounds.dilate(DRAG_SLACK).contains(&pointer)
-                    && drag.over_target.get() != Some(pointer)
+                    && drag.over_place.get() != Some(pointer)
         })
     }
 
     /// The dragged thread follows the pointer among the cards, which make room for it, or onto
-    /// Archived. Out of the sidebar, the cards go back where they were until it comes back.
+    /// Archived. Out of the sidebar it's a label, and the list as it was, until it comes back.
     fn drag_thread(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = self.thread_drag.as_ref() else {
             return;
@@ -671,17 +646,20 @@ impl Sidebar {
         let list = self.thread_list.viewport_bounds();
         let offset = self.thread_list_offset();
         let archived_top = self.archived_header_top();
+        let now = cx.background_executor().now();
         let Some(drag) = self.thread_drag.as_mut() else {
             return;
         };
         drag.pointer = pointer;
         drag.is_outside = is_outside;
+        drag.shape.turn(is_outside, now);
+        // The card stays under the pointer as it turns into the label, too.
+        drag.slide.pointer = pointer.y;
         if is_outside {
-            drag.put_back();
+            drag.put_back(now);
             cx.notify();
             return;
         }
-        drag.slide.pointer = pointer.y;
         drag.over_own_shelf = drag.is_over_own_shelf(pointer.y, offset);
         drag.over_archived = !drag.is_agent_cli
             && archived_top.is_some_and(|top| top < list.bottom() && pointer.y >= top);
@@ -689,7 +667,7 @@ impl Sidebar {
             drag.over_archived |= drag.over_own_shelf;
             drag.over_own_shelf = drag.over_archived;
         }
-        drag.arrange(offset);
+        drag.arrange(offset, now);
         if !drag.slide.is_scrolling && self.thread_scroll_direction().is_some() {
             let task = scroll_while_held(Self::scroll_threads_step, cx);
             if let Some(drag) = self.thread_drag.as_mut() {
@@ -752,8 +730,11 @@ impl Sidebar {
         {
             return;
         }
-        self.thread_drag = None;
-        if is_held {
+        if !is_held {
+            // Let go of a while ago, so nothing is left to fade or to slide.
+            self.thread_drag = None;
+        } else {
+            self.end_drag(cx);
             // Not while drawing, which is when this is noticed.
             window.defer(cx, |window, cx| {
                 cx.stop_active_drag(window);
@@ -779,13 +760,18 @@ impl Sidebar {
 
     /// Letting go pins, unpins, archives or unarchives the thread, and leaves it where it was
     /// let go: one new order key between its neighbors', as t3code's `planSidebarThreadDrop`
-    /// does. Where nothing in the sidebar has it, nothing changes.
+    /// does. Out of the sidebar its label fades there, and the shell does what the place under
+    /// it says, if there's one.
     pub(super) fn drop_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = self.thread_drag.take() else {
+        let Some(drag) = self.end_drag(cx) else {
             return;
         };
         cx.notify();
-        if drag.taken.get() {
+        if drag.is_outside {
+            cx.emit(SidebarEvent::LetGoOutside(CarriedThread {
+                thread: drag.thread,
+                pointer: drag.pointer,
+            }));
             return;
         }
         let Some(target) = drag.target() else {
@@ -861,99 +847,4 @@ impl Sidebar {
             }
         }
     }
-
-    /// The dragged card or row, raised above the list where the pointer holds it, saying what
-    /// letting go does.
-    pub(super) fn render_raised_thread(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let drag = self.thread_drag.as_ref()?;
-        let store = self.store(drag.thread.machine, cx)?;
-        let thread = store.read(cx).thread(drag.thread.thread)?.clone();
-        let verb = drag.verb();
-        // A card sits in the space around it, and an archived row fills its own.
-        let (content, inset) = if drag.from == DragSection::Archived {
-            (
-                self.render_slim_row(&store, thread, Shelf::Archived, Some(verb), cx),
-                px(0.),
-            )
-        } else {
-            let project = store.read(cx).project(thread.project_id).cloned();
-            (
-                self.render_thread_card(&store, thread, project, Some(verb), None, cx),
-                px(2.),
-            )
-        };
-        let list = self.thread_list.viewport_bounds();
-        let top = drag
-            .raised_top(self.thread_list_offset())
-            .clamp(list.top(), (list.bottom() - drag.height).max(list.top()));
-        // `render_raised_rows` draws its background inset from the sides, as workspace rows
-        // are, so it spreads past the card's sides by as much, and the card keeps its width.
-        Some(
-            deferred(
-                anchored()
-                    .position(gpui::point(drag.left - px(4.), top + inset))
-                    .child(render_raised_rows(
-                        vec![div().px_1().child(content).into_any_element()],
-                        drag.width + px(8.),
-                        cx,
-                    )),
-            )
-            .with_priority(1),
-        )
-    }
-}
-
-/// t3code's drag boundary: "Pinned" over the pinned cards or "Active" over the rest, with a
-/// rule, open while a thread is dragged.
-pub(super) fn render_drag_label(label: &'static str, is_target: bool, cx: &App) -> AnyElement {
-    let tone = if is_target {
-        HeaderTone::Accent
-    } else {
-        HeaderTone::Emphasized
-    };
-    let (color, rule_color) = tone.colors(cx);
-    h_flex()
-        .debug_selector(move || format!("drag-label-{label}"))
-        .h(DRAG_LABEL_HEIGHT)
-        .mx_0p5()
-        .px_2()
-        .gap_2()
-        .child(
-            Label::new(label)
-                .size(LabelSize::Small)
-                .weight(FontWeight::MEDIUM)
-                .color(color),
-        )
-        .child(div().flex_1().h_px().bg(rule_color))
-        .into_any_element()
-}
-
-/// What letting go of a dragged thread does, in the accent, in place of its time or state.
-pub(super) fn render_drop_badge(verb: DropVerb, cx: &App) -> AnyElement {
-    let accent = Color::Accent.color(cx);
-    h_flex()
-        .debug_selector(move || format!("drop-badge-{}", verb.label()))
-        .flex_none()
-        .h_5()
-        .px_1p5()
-        .gap_1()
-        .rounded_sm()
-        .border_1()
-        .border_color(accent.opacity(0.4))
-        .bg(accent.opacity(0.1))
-        .child(
-            Icon::new(verb.icon())
-                .size(IconSize::XSmall)
-                .color(Color::Accent),
-        )
-        .child(
-            Label::new(verb.label())
-                .size(LabelSize::Small)
-                .weight(FontWeight::MEDIUM)
-                .color(Color::Accent),
-        )
-        .into_any_element()
 }

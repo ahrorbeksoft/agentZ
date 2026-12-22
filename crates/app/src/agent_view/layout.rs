@@ -395,6 +395,8 @@ impl Render for AgentView {
         if let Some((images, index, composer_image)) = self.pending_image_viewer.take() {
             self.open_image_viewer(images, index, composer_image, window, cx);
         }
+        // Until it's drawn again below, if it is.
+        self.composer_bounds.set(None);
         self.remeasure_loaded_images(window, cx);
         self.refocus_after_drawer(window, cx);
         self.sync_mention_query(cx);

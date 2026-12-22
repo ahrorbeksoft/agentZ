@@ -1032,26 +1032,49 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   active_order_key}`, fractional keys as in t3code) keep where the user put each pinned card
   and, in Newest first order, each other card; new threads lead the rest. A dragged card
   (`ThreadDrag`, sliding with `SlideDrag` like workspace rows) is raised where it was picked
-  up, and the Pinned and Active labels open above the pinned cards and the rest, the section
-  it would land in in the accent. Over another section its time gives way to Pin, Unpin,
-  Archive or Unarchive. The Archived header shows while a card is held, at full strength, and
-  in the accent with the card over it; an archived row dragged up among the cards is
-  unarchived there, and pinned among the pinned ones. Letting go writes one key between its
-  neighbors', or new keys for the whole section beside a card without one
+  up, which moves nothing: the others make room only as it passes them (`design/small-and-wide`,
+  topic 30 A). Once it reaches the other group, the Pinned and Active labels open above the
+  pinned cards and the rest, the section it would land in in the accent, and close as it comes
+  back to its own (`ThreadDrag::arrange`, whose edges are apart so a hand resting there
+  changes nothing; `drag_rows.rs`). Over another section its time gives way to Pin, Unpin,
+  Archive or Unarchive. The Archived header shows while a card is held in the sidebar, at full
+  strength, and in the accent with the card over it; an archived row dragged up among the
+  cards is unarchived there, and pinned among the pinned ones. Letting go writes one key
+  between its neighbors', or new keys for the whole section beside a card without one
   (`order_key::plan_reorder`; `Request::{PinThread, UnpinThread, ReorderThreads}`), and shows
   the new order at once (`ProjectStore` applies it before the server answers). Latest
   activity first, the rest keep that order, so a card dragged among them only unpins or
   unarchives. An agent CLI card moves only among the rest. Archiving unpins and drops a
   thread's keys. Agents pin and unpin with `agentz_thread_organize`. The sidebar has the
   thread only while the pointer is over it, or up to 24 px past its edge (`DRAG_SLACK`) with
-  no composer or panel there that takes it (`DraggedThread::held_over`). Farther out it says
-  and scrolls nothing, the cards, the held one too, are back where they were as the drag
-  started (`ThreadDrag::put_back`), and letting go changes nothing; back inside, the drag goes
-  on. A drag also ends, changing nothing, once its thread is archived, pinned, snoozed or
+  no place there that takes it (`DraggedThread::held_over_place`). Farther out the card
+  shrinks into a small label beside the pointer with the agent, the title and what letting go
+  does there (topic 27 B; `sidebar/held_thread.rs`, `HeldShape`), and the list is back as it
+  was, the thread's own card faint in its place (`ThreadDrag::put_back`); back inside, the
+  drag goes on. Let go outside, the label fades where it is (31 B) and the list is as it was;
+  over a place, the place does what it said (Where a held thread can go, below). A drag also
+  ends, changing nothing, once its thread is archived, pinned, snoozed or
   deleted meanwhile, a search replaces the list, or the button came up unheard
-  (`Sidebar::forget_lost_drag`, `on_thread_drag_move`). The list keeps how far it's scrolled
-  as the labels open and close above the view (`sync_dragged_list`), so a card let go in place
+  (`Sidebar::forget_lost_drag`, `on_thread_drag_move`). Let go in the list, every card slides
+  from where it was drawn to where it lands (`LetGo`, `CardMotion`). The list keeps how far
+  it's scrolled as the labels open and close above the view (`sync_dragged_list`), so a card let go in place
   stays there.
+- **Where a held thread can go** (`shell/thread_places.rs`, `thread_place.rs`;
+  `design/small-and-wide`, topics 28 B and 29 A): `Shell::thread_places` is the one list of
+  the places that take a thread held out of the sidebar, each with its bounds, the one on top
+  first: the right side (Open in Side) and the message box (Mention), or the message boxes of
+  the panel's tabs where the panel itself doesn't take it. A thread is never offered to
+  itself. As it leaves the sidebar each place gets a thin dashed outline and its name, and
+  fills in with the thread over it; the held label says what letting go does
+  (`ThreadPlace::does`). A new place is a `ThreadPlace` with its bounds there, a look
+  (`place_look`, `render_place`) and an arm in `drop_carried_thread`. With no panel open, the
+  thread held at the window's right edge opens an empty column with its name after the thread
+  and its agent panel, as wide as the panel that will be there (`SideRoom`), so nothing moves
+  as it's let go; where there's no room beside the thread the outline only fills in. The
+  column takes the thread as wide as it will be from the moment it starts to open, and
+  the outline is much narrower, so nothing flickers at the edge between them. An open panel
+  is the right side itself. The agent's view notes where its composer is as it's drawn
+  (`AgentView::composer_bounds`).
 - **Working group** (`Sidebar::render_threads`, `AppSettings::working_group`; t3code's Working
   shelf, off by default, Settings › Threads › Group working threads): the cards of
   threads whose agents are working and need nothing from the user (`ThreadStatus::Working`:
@@ -2134,11 +2157,9 @@ loses neither. Each thread's tabs are saved there too.
   on it, and Terminal (topic 6 F): the thread's drawer moves into the panel as a tab
   (`AgentView::set_terminal_in_panel`), ⌘J then shows or hides its tab, and once the tab
   closes the drawer is under the conversation again. ⌘J for the drawer and a file's Add to Prompt
-  leave the panel's full screen, which would hide what they focus. While a card is held
-  (`Sidebar::held_thread`), except the shown thread's own, which can't open beside itself
-  (`Shell::takes_held_thread`), the panel washes accent and says
-  "Open beside", or, closed, a 240 px outline at the window's right edge does; it covers what's
-  under it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
+  leave the panel's full screen, which would hide what they focus. While a thread is carried
+  out of the sidebar, the panel is its place at the right (Where a held thread can go), over
+  what's in it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
   goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
   (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
@@ -2843,10 +2864,8 @@ loses neither. Each thread's tabs are saved there too.
   narrowed to Files & Directories, Threads or Artifacts, or picks images; under a line,
   Secret… adds a secret (Secret requests, From the composer). A thread dragged
   from the sidebar (a card or a shelf's row) and let go on a composer is mentioned at its
-  cursor, as picking it from the @ menu does; the composer shows the drop target's color while
-  it's held there, as Zed's agent panel does for files (`sidebar::DraggedThread`, which the
-  composer takes so the sidebar doesn't also move it). Its own thread is offered nothing there,
-  and does nothing. Pasting an image, or pasting or
+  cursor, as picking it from the @ menu does (Where a held thread can go). Its own thread is
+  offered nothing there, and does nothing. Pasting an image, or pasting or
   dropping an image file (one copied in Finder too), makes an Image chip, for agents that take
   images (ACP's prompt capabilities): the image goes to the thread's server at once
   (`Request::AddAttachment`, up to 32 MB), and a message waits for its chips' uploads
