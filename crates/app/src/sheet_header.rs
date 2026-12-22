@@ -17,7 +17,9 @@ use ui::{
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines};
 use crate::server_client::MachineStatus;
-use crate::settings_page::{render_crumb_separator, render_first_crumb, render_header_bar};
+use crate::settings_page::{
+    SETTINGS_CORNER_RADIUS, render_crumb_separator, render_first_crumb, render_header_bar,
+};
 
 /// The sheets' key context, where Escape closes them.
 pub(crate) const KEY_CONTEXT: &str = "UsageSheet";
@@ -348,6 +350,9 @@ pub(crate) fn render_sheet_header(
         close,
         cx,
     )
+    // A child isn't clipped to the sheet's round corners, so its fill rounds its own, inside
+    // the sheet's border.
+    .rounded_t(SETTINGS_CORNER_RADIUS - px(1.))
     .bg(cx.theme().colors().panel_background)
     .into_any_element()
 }
