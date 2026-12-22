@@ -9,7 +9,7 @@ use gpui::{Action, App, KeyBinding, actions};
 use serde::{Deserialize, Serialize};
 use ui::prelude::*;
 
-use crate::{shell, terminal_view};
+use crate::shell;
 
 actions!(
     layout,
@@ -72,14 +72,25 @@ impl LayoutMode {
     }
 }
 
-/// ⌥1, ⌥2 and ⌥3. In a terminal those are the shell's.
+/// ⌘⌥1, ⌘⌥2 and ⌘⌥3, Ctrl+Alt on Linux and Windows. ⌥ with a digit alone types a character on
+/// many keyboards: @, # or €.
 pub fn bind_keys(cx: &mut App) {
-    let context = format!("{} && !{}", shell::KEY_CONTEXT, terminal_view::KEY_CONTEXT);
-    let context = Some(context.as_str());
+    let context = Some(shell::KEY_CONTEXT);
+    #[cfg(target_os = "macos")]
     cx.bind_keys([
-        KeyBinding::new("alt-1", FullScreen, context),
-        KeyBinding::new("alt-2", Side, context),
-        KeyBinding::new("alt-3", Workspace, context),
-        KeyBinding::new("escape", menu::Cancel, Some(FULL_PLACE_KEY_CONTEXT)),
+        KeyBinding::new("cmd-alt-1", FullScreen, context),
+        KeyBinding::new("cmd-alt-2", Side, context),
+        KeyBinding::new("cmd-alt-3", Workspace, context),
     ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-alt-1", FullScreen, context),
+        KeyBinding::new("ctrl-alt-2", Side, context),
+        KeyBinding::new("ctrl-alt-3", Workspace, context),
+    ]);
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        menu::Cancel,
+        Some(FULL_PLACE_KEY_CONTEXT),
+    )]);
 }

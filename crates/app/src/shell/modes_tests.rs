@@ -1,5 +1,5 @@
 //! Tests of the layout modes' switch and keys (`design/small-and-wide`, topic 12 A): where a
-//! new install starts, a click on each side, ⌥1 to ⌥3, what goes to threads or workspaces
+//! new install starts, a click on each side, ⌘⌥1 to ⌘⌥3, what goes to threads or workspaces
 //! changing the mode, and a phone, which keeps its own switch.
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
@@ -54,28 +54,27 @@ fn the_switch_goes_to_each_mode(cx: &mut TestAppContext) {
     assert!(widths[2] < widths[1], "icons alone: {widths:?}");
 }
 
-/// ⌥1, ⌥2 and ⌥3, with the composer focused as a mode is left with it. Off macOS, ⌥1 in
-/// Workspaces is its first tab.
+/// ⌘⌥1, ⌘⌥2 and ⌘⌥3 (Ctrl+Alt elsewhere), with the composer focused as a mode is left with it,
+/// and from Workspaces too. ⌥ alone types what it does on the keyboard.
 #[gpui::test]
 fn the_keys_go_to_each_mode(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     // Connected, so the conversation has the composer that takes the focus.
     cx.update(|_, cx| Machines::local(cx).update(cx, |client, cx| client.set_online_for_test(cx)));
     open(&shell, 5, cx);
-    for (keys, to) in [
-        ("alt-1", LayoutMode::FullScreen),
-        ("alt-2", LayoutMode::Side),
-        ("alt-3", LayoutMode::Workspace),
+    for (mac, linux, to) in [
+        ("cmd-alt-1", "ctrl-alt-1", LayoutMode::FullScreen),
+        ("cmd-alt-2", "ctrl-alt-2", LayoutMode::Side),
+        ("cmd-alt-3", "ctrl-alt-3", LayoutMode::Workspace),
+        ("cmd-alt-1", "ctrl-alt-1", LayoutMode::FullScreen),
     ] {
-        cx.simulate_keystrokes(keys);
+        cx.simulate_keystrokes(crate::platform_keys(mac, linux));
         cx.run_until_parked();
-        assert!(mode(&shell, cx) == to, "{keys}");
+        assert!(mode(&shell, cx) == to, "{mac}");
     }
-    if cfg!(target_os = "macos") {
-        cx.simulate_keystrokes("alt-1");
-        cx.run_until_parked();
-        assert!(mode(&shell, cx) == LayoutMode::FullScreen);
-    }
+    cx.simulate_keystrokes("alt-2");
+    cx.run_until_parked();
+    assert!(mode(&shell, cx) == LayoutMode::FullScreen);
 }
 
 /// What opens a thread from Workspaces goes back to the last of Full Screen and Side, and what
