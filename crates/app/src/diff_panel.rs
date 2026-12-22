@@ -9,13 +9,14 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState, Subscription,
-    Task, Window, list,
+    AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
+    Subscription, Task, Window, list,
 };
 use projects::ThreadId;
 use ui::prelude::*;
 
 use crate::open_in_editor::Choices;
+use crate::quick_loading::shown_once_slow;
 use crate::server_client::ServerClient;
 
 mod actions;
@@ -366,14 +367,21 @@ impl Render for DiffPanel {
                 .min_h_0()
                 .into_any_element()
             }
-            (None, None) => loading::render_loading_placeholder(cx),
-            (notice, _) => v_flex()
+            (None, None) => div()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(Label::new(notice.unwrap_or_default()).color(Color::Muted))
+                .min_h_0()
+                .child(shown_once_slow(
+                    "diff-skeleton",
+                    "diff-skeleton",
+                    loading::render_loading_placeholder(cx),
+                ))
                 .into_any_element(),
+            (Some(notice), None) if self.error.is_none() => centered(shown_once_slow(
+                "diff-loading",
+                "diff-loading",
+                Label::new(notice).color(Color::Muted),
+            )),
+            (notice, _) => centered(Label::new(notice.unwrap_or_default()).color(Color::Muted)),
         };
 
         v_flex()
@@ -395,6 +403,17 @@ impl Render for DiffPanel {
             .child(body)
             .children(self.render_undo_notice(cx))
     }
+}
+
+/// In place of the changes, in the middle of the panel.
+fn centered(notice: impl IntoElement) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .child(notice)
+        .into_any_element()
 }
 
 #[cfg(test)]

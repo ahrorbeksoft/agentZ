@@ -61,6 +61,7 @@ mod project_icon_picker;
 mod project_info;
 mod project_store;
 mod project_switcher;
+mod quick_loading;
 mod registry_store;
 mod responsive;
 mod save_layout_modal;

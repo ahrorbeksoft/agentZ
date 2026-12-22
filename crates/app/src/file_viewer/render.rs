@@ -11,6 +11,8 @@ use gpui::{
 use markdown::MarkdownElement;
 use ui::{KeyBinding, ScrollAxes, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::quick_loading::shown_once_slow;
+
 use super::find::{FIND_KEY_CONTEXT, FindMode};
 use super::{AddToPrompt, Content, CopyLines, FileViewer, Find, KEY_CONTEXT, TAB, TogglePreview};
 
@@ -20,7 +22,12 @@ pub(super) const LINE_HEIGHT: Pixels = px(18.);
 impl Render for FileViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.content {
-            Content::Loading => message("Reading the file…"),
+            // A file is mostly read within a frame or two.
+            Content::Loading => in_place_of_the_file(shown_once_slow(
+                "file-viewer-loading",
+                "file-viewer-loading",
+                message_words("Reading the file…"),
+            )),
             Content::Binary => self.render_binary(cx),
             Content::Error(error) => message(error.clone()),
             Content::Text(_) if self.is_preview() => self.render_preview(window, cx),
@@ -405,11 +412,19 @@ fn display_line(
 }
 
 fn message(text: impl Into<SharedString>) -> AnyElement {
+    in_place_of_the_file(message_words(text))
+}
+
+fn message_words(text: impl Into<SharedString>) -> Label {
+    Label::new(text).size(LabelSize::Small).color(Color::Muted)
+}
+
+fn in_place_of_the_file(words: impl IntoElement) -> AnyElement {
     h_flex()
         .size_full()
         .justify_center()
         .items_start()
         .py_6()
-        .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
+        .child(words)
         .into_any_element()
 }

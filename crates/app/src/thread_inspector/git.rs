@@ -257,7 +257,9 @@ impl ThreadInspector {
             .rounded_md()
             .bg(colors.element_background)
             .map(|menu| match branches {
-                None => menu.child(
+                None => menu.child(crate::quick_loading::shown_once_slow(
+                    "inspector-branches-loading",
+                    "inspector-branches-loading",
                     h_flex()
                         .px_1()
                         .gap_1()
@@ -272,7 +274,7 @@ impl ThreadInspector {
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         ),
-                ),
+                )),
                 Some(branches) => menu.child(
                     v_flex()
                         .id("inspector-branch-list")

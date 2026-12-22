@@ -11,6 +11,7 @@ use gpui::{
 };
 use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
 
+use crate::quick_loading::LOADING_SHOWS_AFTER;
 use crate::thread_inspector::INSPECTOR_GAP;
 
 use super::panes::DraggedDrawerEdge;
@@ -36,9 +37,6 @@ const WRAPPED_COMPOSER_WIDTH: Pixels = px(360.);
 /// wraps what's under its composer, as in a pane of a 3×3 Workspaces view.
 const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
-
-/// How long a thread may take to open before it says it's loading.
-const LOADING_SHOWS_AFTER: Duration = Duration::from_millis(300);
 
 impl AgentView {
     /// The header, the conversation or new thread screen, the composer and the drawer, laid

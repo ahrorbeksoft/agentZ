@@ -196,8 +196,17 @@ impl AgentView {
     ) -> AnyElement {
         let shown = match self.opened_reads.get(&tool_call.id) {
             Some(OpenedRead::Lines(shown)) => shown,
-            Some(OpenedRead::Nothing(why)) => return read_note(index, why.clone()),
-            Some(OpenedRead::Loading) | None => return read_note(index, "Loading…".into()),
+            Some(OpenedRead::Nothing(why)) => {
+                return read_note(index, read_words(why.clone()).into_any_element());
+            }
+            Some(OpenedRead::Loading) | None => {
+                let loading = crate::quick_loading::shown_once_slow(
+                    ("read-loading", index),
+                    "read-loading-label",
+                    read_words("Loading…".into()),
+                );
+                return read_note(index, loading);
+            }
         };
         let colors = cx.theme().colors();
         let file = shown.file.clone();
@@ -292,15 +301,17 @@ impl AgentView {
     }
 }
 
-fn read_note(index: usize, words: SharedString) -> AnyElement {
+fn read_words(words: SharedString) -> Label {
+    Label::new(words)
+        .size(LabelSize::XSmall)
+        .color(Color::Muted)
+}
+
+fn read_note(index: usize, words: AnyElement) -> AnyElement {
     h_flex()
         .debug_selector(move || format!("read-note-{index}"))
         .px(px(10.))
         .py_1()
-        .child(
-            Label::new(words)
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
-        )
+        .child(words)
         .into_any_element()
 }

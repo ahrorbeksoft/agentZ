@@ -108,6 +108,34 @@ fn snapshot_on_main() -> ProjectsSnapshot {
     snapshot
 }
 
+/// The branch menu and the mention menu say that they load only once it takes a moment: what
+/// they say was drawn for a frame or two each time.
+#[gpui::test]
+fn menus_say_they_load_only_once_slow(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(snapshot_on_main(), 2, false, cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    let view = open_anew(&view, 2, cx);
+    let says = |selector: &'static str, cx: &mut VisualTestContext| {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector} at once");
+        cx.executor()
+            .advance_clock(crate::quick_loading::LOADING_SHOWS_AFTER);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(selector).is_some(), "{selector} once slow");
+    };
+    let branch = cx.debug_bounds("inspector-branch").expect("the branch");
+    cx.simulate_click(branch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-branch-menu").is_some());
+    says("inspector-branches-loading", cx);
+
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_input("@zzz");
+    cx.run_until_parked();
+    says("mention-menu-loading", cx);
+}
+
 /// The panel's Changes says "vs base" and "+0 −0" only of changes that were read, and a thread
 /// opened again shows those last read at once.
 #[gpui::test]

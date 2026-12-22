@@ -2166,7 +2166,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   that's done the thread's state names them (`ThreadState::opening_choices`), and every place
   that says a model, effort or mode shows those (`model_picker::opening_options`,
   `who_answers::shown_options`), so none flashes the agent's own. "Loading…" shows only for a
-  thread that takes a moment to open (`layout.rs`, `LOADING_SHOWS_AFTER`). A thread whose agent works
+  thread that takes a moment to open (`layout.rs`), as do the panel's, the panes', the menus'
+  and Settings' own loading words and the Changes skeleton
+  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). A thread whose agent works
   is drawn at work, with Stop, while its conversation is on its way
   (`AgentView::is_opening_at_work`), not idle or as a new thread.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is
