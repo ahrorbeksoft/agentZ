@@ -235,6 +235,7 @@ pub(super) fn render_row(
             old,
             new,
         } => {
+            let number_width = number_width(&diff.files[file]);
             let line = &diff.files[file].hunks[hunk].lines[line];
             let (marker, background) = match line.kind {
                 DiffLineKind::Context => (" ", None),
@@ -243,8 +244,9 @@ pub(super) fn render_row(
             };
             let number = |number: Option<u32>| {
                 div()
-                    .w(px(34.))
+                    .w(number_width)
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .text_color(colors.text_muted.opacity(0.7))
                     .child(number.map(|number| number.to_string()).unwrap_or_default())
@@ -257,10 +259,14 @@ pub(super) fn render_row(
                 .line_height(rems_from_px(18_f32))
                 .when_some(background, |this, background| this.bg(background))
                 .child(number(old))
-                .child(number(new).mr_1())
+                .child(
+                    number(new)
+                        .mr_1()
+                        .debug_selector(move || format!("diff-number-{file}-{hunk}")),
+                )
                 .child(
                     div()
-                        .w(px(12.))
+                        .w(rems_from_px(12_f32))
                         .flex_none()
                         .text_color(colors.text_muted)
                         .child(marker),
@@ -296,6 +302,20 @@ pub(super) fn render_row(
             )
             .into_any_element(),
     }
+}
+
+/// How wide a file's column of line numbers is: room for four digits, and more once the file has
+/// longer numbers, which would wrap and run into the next column. In rems, as the numbers' text
+/// is, so it grows with the text size.
+fn number_width(file: &DiffFile) -> Rems {
+    const FOUR_DIGITS: f32 = 34.;
+    const DIGIT: f32 = 7.5;
+    // Hunks are in the file's order, so the last one's end is its longest number.
+    let last_line = file.hunks.last().map_or(0, |hunk| {
+        hunk.old_start.max(hunk.new_start) + hunk.lines.len() as u32
+    });
+    let digits = last_line.checked_ilog10().map_or(1, |log| log + 1);
+    rems_from_px(FOUR_DIGITS + DIGIT * digits.saturating_sub(4) as f32)
 }
 
 pub(super) fn build_rows(diff: &ThreadDiff, collapsed: &HashSet<String>) -> Vec<Row> {

@@ -215,6 +215,32 @@ fn patch_for(paths: &[&str]) -> String {
         .collect()
 }
 
+/// Line numbers past 9,999 stay on their one line, at any text size.
+#[gpui::test]
+fn long_line_numbers_do_not_wrap(cx: &mut gpui::TestAppContext) {
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+        @@ -7 +7 @@\n-old\n+new\n@@ -10997 +10997 @@\n line\n";
+    let diff = ready_diff(patch, false);
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    for rem_size in [16., 25.] {
+        cx.update(|window, _| window.set_rem_size(px(rem_size)));
+        panel.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let short = cx.debug_bounds("diff-number-0-0").expect("a short number");
+        let long = cx.debug_bounds("diff-number-0-1").expect("a long number");
+        assert_eq!(long.size.height, short.size.height);
+        // Five digits of the 12-pixel monospace text, each at least 0.6 of its size.
+        assert!(long.size.width >= px(5. * 0.6 * 12. * rem_size / 16.));
+    }
+}
+
 /// Before the first answer, the panel is already shaped as files: four pulsing header
 /// placeholders rather than a centred Loading label.
 #[gpui::test]
