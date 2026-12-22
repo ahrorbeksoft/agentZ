@@ -42,7 +42,15 @@ impl PanelTab {
         }
     }
 
+    /// A file's tab. Its path drops `.` and doubled separators, which an agent's links may have
+    /// (`./src/pay.ts`), so one file is one tab. `..` stays: past a symlink it's another file.
     pub fn file(machine: MachineId, path: &std::path::Path) -> Self {
+        // On Windows this would turn another machine's separators into its own.
+        let path = if cfg!(windows) {
+            path.to_path_buf()
+        } else {
+            path.components().collect()
+        };
         Self::File {
             machine: machine.slug(),
             path: path.to_string_lossy().into_owned(),
@@ -71,6 +79,14 @@ pub struct TabGroup {
 impl TabGroup {
     pub fn selected_tab(&self) -> Option<&PanelTab> {
         self.tabs.get(self.selected)
+    }
+
+    /// Takes a tab out, keeping the selected one selected; the next along is when it was it.
+    fn remove(&mut self, index: usize) {
+        self.tabs.remove(index);
+        if self.selected > index || self.selected >= self.tabs.len() {
+            self.selected = self.selected.saturating_sub(1);
+        }
     }
 }
 
@@ -187,13 +203,10 @@ impl PanelTabs {
             .find_map(|(id, group)| Some((*id, group.tabs.iter().position(|shown| shown == tab)?)))
     }
 
-    /// Whether `tab` shows: the panel is open and it's its group's selected tab.
+    /// Whether `tab` shows: the panel is open and it's the selected tab of a group drawn now,
+    /// which a zoomed group's neighbors aren't.
     pub fn shows(&self, tab: &PanelTab) -> bool {
-        self.is_open
-            && self.find(tab).is_some_and(|(group, index)| {
-                self.group(group)
-                    .is_some_and(|group| group.selected == index)
-            })
+        self.shown_tabs().contains(&tab)
     }
 
     pub fn focus_group(&mut self, id: u64) {
@@ -228,6 +241,10 @@ impl PanelTabs {
         {
             shown.selected = index;
             self.focus = PaneId(group);
+            // Behind a zoomed group the tab would open out of sight.
+            if self.zoomed != Some(group) {
+                self.zoomed = None;
+            }
         }
     }
 
@@ -262,10 +279,7 @@ impl PanelTabs {
         if index >= shown.tabs.len() {
             return;
         }
-        shown.tabs.remove(index);
-        if shown.selected > index || shown.selected >= shown.tabs.len() {
-            shown.selected = shown.selected.saturating_sub(1);
-        }
+        shown.remove(index);
         if shown.tabs.is_empty() {
             self.close_group(group);
         }
@@ -337,7 +351,7 @@ impl PanelTabs {
                 let Some(source) = self.group_mut(from) else {
                     return false;
                 };
-                source.tabs.remove(index);
+                source.remove(index);
                 let at = if from == to && at > index { at - 1 } else { at };
                 let Some(target) = self.group_mut(to) else {
                     return false;
@@ -378,7 +392,7 @@ impl PanelTabs {
                     },
                 ));
                 if let Some(source) = self.group_mut(from) {
-                    source.tabs.remove(index);
+                    source.remove(index);
                 }
                 self.fix_source(from);
                 self.zoomed = None;
@@ -387,14 +401,11 @@ impl PanelTabs {
         }
     }
 
-    /// The group a tab left: its selection kept in range, and gone once empty.
+    /// The group a tab left goes once empty.
     fn fix_source(&mut self, id: u64) {
-        let Some(group) = self.group_mut(id) else {
+        let Some(group) = self.group(id) else {
             return;
         };
-        if group.selected >= group.tabs.len() {
-            group.selected = group.tabs.len().saturating_sub(1);
-        }
         if group.tabs.is_empty() && self.groups.len() > 1 {
             let mut layout = self.layout();
             if layout.close_pane(PaneId(id)) {
@@ -541,6 +552,64 @@ mod tests {
         assert!(panel.move_tab(2, 0, 1, TabDrop::Bar(0)));
         assert_eq!(panel.group_count(), 1);
         assert_eq!(tabs_of(&panel, 1), [thread(2), PanelTab::Changes]);
+    }
+
+    /// A link's spelling of a file's path doesn't open the file twice.
+    #[test]
+    fn one_file_is_one_tab() {
+        let file = |path: &str| PanelTab::file(MachineId::Local, std::path::Path::new(path));
+        let mut panel = PanelTabs::default();
+        panel.open(file("/tmp/demo/src/pay.ts"));
+        panel.open(file("/tmp/demo/./src//pay.ts"));
+        assert_eq!(panel.tabs().count(), 1);
+        panel.open(file("/tmp/demo/src/../pay.ts"));
+        assert_eq!(panel.tabs().count(), 2);
+    }
+
+    /// A tab taken out from before the selected one leaves the selected one showing.
+    #[test]
+    fn a_tab_leaving_a_group_keeps_the_selected_one() {
+        for drop in [TabDrop::Edge(NavDirection::Right), TabDrop::Bar(0)] {
+            let mut panel = PanelTabs::default();
+            panel.open(PanelTab::Changes);
+            for id in 2..=4 {
+                panel.open(thread(id));
+            }
+            assert!(panel.split(1, Direction::Horizontal));
+            panel.select(1, 1);
+            let to = match drop {
+                TabDrop::Edge(_) => 1,
+                TabDrop::Bar(_) => 2,
+            };
+            assert!(panel.move_tab(1, 0, to, drop));
+            assert_eq!(tabs_of(&panel, 1), [thread(2), thread(3)]);
+            assert_eq!(
+                panel.group(1).and_then(TabGroup::selected_tab),
+                Some(&thread(2)),
+                "{drop:?}"
+            );
+        }
+    }
+
+    /// A tab opened in a group behind the zoomed one shows, rather than being selected out of
+    /// sight.
+    #[test]
+    fn opening_a_tab_behind_a_zoomed_group_zooms_out() {
+        let mut panel = PanelTabs::default();
+        panel.open(PanelTab::Changes);
+        panel.open(thread(2));
+        assert!(panel.split(1, Direction::Horizontal));
+        panel.toggle_zoom(2);
+        assert!(!panel.shows(&PanelTab::Changes));
+        // ⌘D shows Changes instead of taking it for shown and closing the panel.
+        panel.toggle(PanelTab::Changes);
+        assert!(panel.is_open);
+        assert_eq!(panel.visible_groups(), [1, 2]);
+        assert!(panel.shows(&PanelTab::Changes));
+        // A tab of the zoomed group itself keeps the zoom.
+        panel.toggle_zoom(2);
+        panel.open(thread(2));
+        assert_eq!(panel.visible_groups(), [2]);
     }
 
     #[test]
