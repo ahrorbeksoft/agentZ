@@ -195,34 +195,36 @@ impl AgentView {
         let message = SharedString::from(failure.message.trim().to_string());
         let is_long = is_long_error(&message);
         let title = Label::new(failure.kind.words()).weight(FontWeight::MEDIUM);
-        let words =
-            if is_long {
-                let key = SharedString::from(format!("failed-turn-{record}\n{message}"));
-                let expanded = self.expanded_error.as_ref() == Some(&key);
-                v_flex().py_2().child(title).child(self.render_error_text(
-                    message.clone(),
-                    key,
-                    expanded,
-                    Some(record),
-                    cx,
-                ))
-            } else {
-                // Beside the title, or under it where it doesn't fit.
-                h_flex().py_1().flex_wrap().gap_x_2().child(title).when(
-                    !message.is_empty(),
-                    |words| {
-                        words.child(
-                            div()
-                                .debug_selector(move || format!("failed-turn-error-{record}"))
-                                .max_w_full()
-                                .text_ui_sm(cx)
-                                .text_color(cx.theme().colors().text_muted)
-                                .child(message.clone()),
-                        )
-                    },
-                )
-            };
+        let words = if is_long {
+            let key = SharedString::from(format!("failed-turn-{record}\n{message}"));
+            let expanded = self.expanded_error.as_ref() == Some(&key);
+            v_flex().child(title).child(self.render_error_text(
+                message.clone(),
+                key,
+                expanded,
+                Some(record),
+                cx,
+            ))
+        } else {
+            // Beside the title, or under it where it doesn't fit.
+            h_flex()
+                .flex_wrap()
+                .gap_x_2()
+                .child(title)
+                .when(!message.is_empty(), |words| {
+                    words.child(
+                        div()
+                            .debug_selector(move || format!("failed-turn-error-{record}"))
+                            .max_w_full()
+                            .text_ui_sm(cx)
+                            .text_color(cx.theme().colors().text_muted)
+                            .child(message.clone()),
+                    )
+                })
+        };
         let error = cx.theme().status().error;
+        // What stands beside the words is on their first line's middle, however many follow.
+        let first_line = px(38.);
         div()
             .w_full()
             .px_5()
@@ -230,10 +232,10 @@ impl AgentView {
             .pb_3()
             .child(
                 h_flex()
+                    .items_start()
                     .id(("failed-turn", record))
                     .debug_selector(move || format!("failed-turn-{record}"))
                     .w_full()
-                    .min_h(px(40.))
                     .pl_3()
                     .pr_2()
                     .gap_2()
@@ -242,13 +244,23 @@ impl AgentView {
                     .border_color(error.opacity(0.4))
                     .bg(error.opacity(0.08))
                     .child(
-                        Icon::new(IconName::XCircle)
-                            .size(IconSize::Small)
-                            .color(Color::Error),
+                        h_flex().h(first_line).flex_none().child(
+                            Icon::new(IconName::XCircle)
+                                .size(IconSize::Small)
+                                .color(Color::Error),
+                        ),
                     )
-                    .child(words.flex_1().min_w_0().text_ui_sm(cx))
+                    .child(
+                        words
+                            .flex_1()
+                            .min_w_0()
+                            .min_h(first_line)
+                            .py(px(7.))
+                            .text_ui_sm(cx),
+                    )
                     .child(
                         h_flex()
+                            .h(first_line)
                             .flex_none()
                             .gap_1()
                             .children(failure.verification_url.clone().filter(|_| is_current).map(

@@ -88,6 +88,10 @@ fn a_box_grows_with_its_words(cx: &mut TestAppContext) {
     assert!(failed.size.height > px(40.));
     assert!(words.top() >= failed.top() && words.bottom() <= failed.bottom());
     assert!(words.right() <= retry.left(), "{words:?} {retry:?}");
+    assert!(
+        (retry.center().y - failed.top() - px(20.)).abs() <= px(1.),
+        "the buttons stay on the first line"
+    );
 }
 
 /// As a Retry runs, the box stays where it is, without its button, and the new reply comes
