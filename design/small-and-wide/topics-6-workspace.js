@@ -69,7 +69,7 @@ TOPICS.push({
 const wsEmptyMock = (ui) => frame(`<div class="row" style="width:100%;height:100%;gap:18px;background:#22252b;padding:14px;align-items:stretch">${[[true, 'With a project picked'], [false, 'With All projects']].map(([project, label]) => `<div class="col grow" style="min-width:0"><div class="xs mu" style="padding:0 2px 6px">${label}</div><div class="col grow" style="border:1px solid var(--b);border-radius:9px;overflow:hidden;background:var(--ed)">${wsPaneHtml(wsLeaf('empty'), swUi(ui), { project, on: true })}</div></div>`).join('')}</div>`, { w: 1080, h: 470 });
 TOPICS.push({
   id: 'ws-empty', section: '2. Workspace', title: 'An empty pane', component: true, size: 'medium', rec: 'A',
-  ask: 'What a new split shows until you choose. With no project picked, a file explorer has nothing to show, so it offers your projects first.',
+  ask: 'What a new tab or a new split shows until you choose. With no project picked, a file explorer has nothing to show, so it offers your projects first.',
   options: [
     { key: 'A', name: 'A short list', from: 'Zed’s welcome page', desc: 'New Thread, Browse Files, New Terminal and Changes with their keys, then your recent threads. Without a project: your projects, New Chat and New Terminal.', good: 'Teaches the shortcuts, and one click does it.', cost: 'Only the few things listed.', ui: { empty: wsEmpty.A }, mock: wsEmptyMock },
     { key: 'B', name: 'A search field', from: 'Arc’s and Raycast’s new tab', desc: 'Type to go to any thread or file, or to start something. Recent ones are under it.', good: 'The fastest with the keyboard.', cost: 'You have to know what you’re looking for.', ui: { empty: wsEmpty.B }, mock: wsEmptyMock },
@@ -88,17 +88,17 @@ TOPICS.push({
   now: 'Workspaces lights up half of a pane as you move one pane over another. The middle swaps the two. A thread from the sidebar can’t be dropped there.',
   options: [
     { key: 'A', name: 'The part it will take lights up', from: 'Zed; Workspaces here', desc: 'The middle opens it in that pane, in place of what’s there. Near an edge, that half lights up and it splits there: right, down, left or up. The label in your hand says which. It plays in a loop.', good: 'You see the exact place, and it’s how Workspaces works already.', cost: 'You learn the edges by trying.', mock: (ui) => wsWindow(wsDropTree(), ui, { over: wsTour }) },
-    { key: 'B', name: 'Five targets in the middle', from: 'Visual Studio, Unity', desc: 'A small cross appears in the pane you’re over: up, down, left, right, and the pane itself in the middle.', good: 'All five choices are plain to see.', cost: 'You aim at small targets, and it covers the text.', mock: (ui) => wsWindow(wsDropTree(), ui, { over: `<div class="ws-zone" style="left:877px;top:0;width:293px;height:838px"></div>${wsCross}${wsHand(925, 420, 'Split Right')}` }) },
+    { key: 'B', name: 'Five targets in the middle', from: 'Visual Studio, Unity', desc: 'A small cross appears in the pane you’re over: up, down, left, right, and the pane itself in the middle.', good: 'All five choices are plain to see.', cost: 'You aim at small targets, and it covers the text.', mock: (ui) => wsWindow(wsDropTree(), ui, { over: `<div class="ws-zone" style="left:877px;top:0;width:293px;height:802px"></div>${wsCross}${wsHand(925, 420, 'Split Right')}` }) },
     { key: 'C', name: 'The panes make room', from: 'niri, iPadOS', desc: 'The panes move aside as you hover, and an empty one opens where the thread will land.', good: 'You see the finished layout before you let go.', cost: 'Everything moves while you’re still aiming.', mock: (ui) => wsWindow(wsRow(wsLeaf('t0'), wsRow(wsLeaf('file'), wsLeaf('empty'), .54), .38), ui, { over: `<div style="position:absolute;left:837px;right:0;top:0;bottom:0;background:var(--ed);display:flex"><div class="sg-room">${wsItems.t2.title}</div></div>${wsHand(960, 480, 'Split Right')}` }) },
   ],
 });
 
-// Calmer, from the user's word: "panes not having tabs by default … like our workspaces".
+// Calmer, from the user's word: "panes not having tabs by default … like our workspaces"; and then: tabs, but above the panes, and in them only if you turn them on.
 const wsThree = () => wsRow(wsLeaf('t0'), wsCol(wsLeaf('file'), wsLeaf('term'), .58), .52);
 const wsCropPane = (ui) => frame(`<div style="position:relative;width:100%;height:100%;overflow:hidden">${wsWindow(wsThree(), ui, { w: 1300, h: 700 })}</div>`, { w: 1300, h: 700 });
 TOPICS.push({
   id: 'ws-pane', section: '2. Workspace', title: 'A pane, without tabs', component: true, size: 'wide', rec: 'A',
-  ask: 'As you said, a pane holds one thing and has no tabs, like in Workspaces. This is the line at its top; you drag the pane by it.',
+  ask: 'A pane holds one thing. The tabs are above, for the whole workspace, as in Workspaces. This is the line at its top; you drag the pane by it.',
   now: 'In Workspaces: the icon, the title, then the agent or folder, the state’s dot, Split Right, Split Down, Zoom and Close. The pane you’re in has a blue outline.',
   options: [
     { key: 'A', name: 'As in Workspaces', from: 'agentZ today', desc: 'The same line. The buttons are in the pane you’re in; the others show theirs as the pointer comes over them.', good: 'You know it already, and both places look the same.', cost: 'A line, a different background and an outline for each pane.', ui: { pane: wsHeads.A }, mock: wsCropPane },
@@ -107,18 +107,30 @@ TOPICS.push({
 });
 TOPICS.push({
   id: 'ws-open', section: '2. Workspace', title: 'Clicking a thread that has no pane yet', size: 'wide', rec: 'A',
-  ask: `A thread that has a pane just gets the focus. Without tabs, another one needs a place. Shown after a click on “Fix flaky login test”; a file you click in a message does the same. ${swTry}`,
+  ask: `A thread that has a pane just gets the focus, and its tab comes to the front. Another one needs a place. You picked A before there were tabs at the top, so C is new: keep A or change it. Shown after a click on “Fix flaky login test”; a file you click in a message does the same. ${swTry}`,
   options: [
-    { key: 'A', name: 'In the pane you’re in, with ‹', from: 'browsers; Full Screen here', desc: 'It takes the place of what was there, and ‹ at the pane’s left goes back to it. ⌘-click, or dragging it, opens it beside.', good: 'Your panes stay as you laid them out.', cost: 'What was there is out of sight until you go back. It keeps running.', mock: (ui) => { const tree = wsThree(); tree.kids[0] = { ...wsLeaf('t2'), back: ['t0'] }; return wsWindow(tree, ui, { focus: 't2' }); } },
+    { key: 'A', name: 'In the pane you’re in, with ‹', from: 'browsers; Full Screen here', desc: 'It takes the place of what was there, and ‹ at the pane’s left goes back to it. ⌘-click, or dragging it, opens it beside; dropped on the tabs at the top, it gets a tab.', good: 'Your panes stay as you laid them out.', cost: 'What was there is out of sight until you go back. It keeps running.', mock: (ui) => { const tree = wsThree(); tree.kids[0] = { ...wsLeaf('t2'), back: ['t0'] }; return wsWindow(tree, ui, { focus: 't2' }); } },
     { key: 'B', name: 'In a new pane beside it', from: 'niri; tiling window managers', desc: 'The pane you’re in splits, and the thread gets the new half. Once a half would be under 420 px, it takes the pane’s place as in A.', good: 'Nothing ever goes away by itself.', cost: 'A few clicks and the window is full of small panes to close.', mock: (ui) => wsWindow(wsRow(wsRow(wsLeaf('t0'), wsLeaf('t2'), .5), wsCol(wsLeaf('file'), wsLeaf('term'), .58), .66), ui, { focus: 't2' }) },
+    { key: 'C', name: 'In a new tab', from: 'browsers; your first words for this mode', desc: 'It gets a tab of its own at the top, filling the workspace. The panes you had are in their tab, untouched.', good: 'Nothing is covered or squeezed, and there’s nothing to go back from.', cost: 'Looking through five threads leaves five tabs.', mock: (ui) => wsWindow(wsLeaf('t2'), ui, { focus: 't2', at: 1, others: [wsThree(), ...wsOthers()] }) },
   ],
 });
-const wsTabbed = () => wsRow(wsLeaf('t0'), { ...wsLeaf('file', 'page', 'term'), active: 0 }, .52);
+const wsTabSheet = (ui) => { const u = swUi(ui); return frame(`<div style="background:var(--ed);height:100%">${wsTabBar(u, [wsThree(), wsLeaf('t1'), wsRow(wsLeaf('t3'), wsLeaf('page')), wsLeaf('t2')], 0)}${wsHeads.A(wsItems.t0, { on: true })}</div>`, { w: 1080, h: 110 }); };
 TOPICS.push({
-  id: 'ws-tabs-on', section: '2. Workspace', title: 'When you do want tabs', size: 'wide', rec: 'A',
-  ask: `Off until you ask for them. How do you ask? The tabs look as you picked in Tabs. ${swTry}`,
+  id: 'ws-tab', section: '2. Workspace', title: 'The tabs at the top', component: true, size: 'wide', rec: 'B',
+  ask: 'Tabs belong to the workspace, as in Workspaces: each one holds its own set of panes. + opens a new one, and a thread dropped on the bar gets a tab. What does a tab say? Here the first has a thread, a file and a terminal. A name you give one always wins.',
+  now: 'In Workspaces: a number, or the name you gave it.',
   options: [
-    { key: 'A', name: 'Drop something on a pane’s title', from: 'Finder’s and Ghostty’s tabs', desc: 'That pane, and only that one, then has tabs; + adds more. Back at one, the tabs are gone and the plain title is back. New Tab is in the pane’s right-click menu too.', good: 'No setting, and only the panes that need tabs have them.', cost: 'You find it by dragging, or in the menu.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file' }) },
-    { key: 'B', name: 'A setting for all panes', from: 'Zed’s “show tab bar”', desc: 'Settings › Appearance › Tabs in Panes, off at first. On, every pane has a tab bar and a click in the sidebar adds a tab.', good: 'All panes work one way, the way you chose.', cost: 'All or nothing.', mock: (ui) => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);padding:26px 30px;gap:14px"><div class="b5" style="font-size:15px">Workspace</div><div class="row g3" style="height:58px;border:1px solid var(--b);border-radius:9px;padding:0 16px"><div class="col grow"><span>Tabs in Panes</span><span class="mu sm">Each pane has a tab bar, and what you click opens as a tab.</span></div><span class="ws-switch"></span></div></div>`, { w: 760, h: 190 }) },
+    { key: 'A', name: 'A number', from: 'agentZ today, tmux', desc: 'As in Workspaces: 1, 2, 3, until you name one.', good: 'Short, and the same in both places.', cost: 'You can’t tell what’s in a tab, or which one needs you.', ui: { tab: wsTabNames.A }, mock: wsTabSheet },
+    { key: 'B', name: 'What’s in it, and how many more', from: 'browsers, Ghostty', desc: 'The thread’s mark with its state and its title, or the file’s if there’s no thread. +2 says there are two more panes.', good: 'Named by itself, and you see what works and what waits.', cost: 'The other panes are only a number.', ui: { tab: wsTabNames.B }, mock: wsTabSheet },
+    { key: 'C', name: 'A mark for each pane', from: 'Arc’s split tabs', desc: 'A small mark for each pane with its state, then the thread’s title.', good: 'You see all that’s in a tab without opening it.', cost: 'Wider, and busier with four panes.', ui: { tab: wsTabNames.C }, mock: wsTabSheet },
+  ],
+});
+const wsTabbed = () => wsRow(wsLeaf('t0'), { ...wsLeaf('file', 'page', 'changes'), active: 0 }, .52);
+TOPICS.push({
+  id: 'ws-tabs-on', section: '2. Workspace', title: 'Tabs inside a pane, if you want them', size: 'wide', rec: 'A',
+  ask: `Off at first, so panes look as in Workspaces. How do they come on? ${swTry}`,
+  options: [
+    { key: 'A', name: 'A setting', from: 'Zed’s tab bar setting', desc: 'Settings › Appearance › Tabs in Panes. On, every pane has a tab bar of its own, as drawn, and what you click opens as a tab in the pane you’re in.', good: 'Panes stay plain until you ask, and then all work one way.', cost: 'All panes or none.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file', tabs: true }) },
+    { key: 'B', name: 'Drop something on a pane’s title', from: 'Finder’s and Ghostty’s tabs', desc: 'Only that pane then has tabs. Back at one, they’re gone and its title is back.', good: 'No setting, and only the panes that need tabs have them.', cost: 'You find it by dragging, and it can happen when you didn’t mean it.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file' }) },
   ],
 });

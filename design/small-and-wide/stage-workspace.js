@@ -82,14 +82,29 @@ function wsStatus(focus = 't0', { face = 'threads', card = false } = {}) {
   return `<div class="ws-status">${it('list', '', face === 'threads' ? 'on' : '', 'data-face="threads"')}${it('folder', '', face === 'files' ? 'on' : '', 'data-face="files"')}<i></i>${it(t.machine === 'Devbox 1' ? 'server' : 'laptop', t.machine)}${t.chat ? '' : it('branch', ['main', 'next-15', 'fix-login', 'limiter-tests'][i]) + it('file-diff', `<span class="okc">+${[266, 48, 9, 184][i]}</span><span class="delc">−${[5, 31, 4, 0][i]}</span>`)}<span class="grow"></span>${i ? '' : it('bot', '2 <span class="warnc">1 needs you</span>')}${it('gauge', '48% left')}${it('settings', '')}${it('panel-right', '', card ? 'on' : '', 'data-card')}</div>`;
 }
 const WS_STATUS = 28;
+// The workspace's own tabs, above the panes as in the Workspaces tab: each holds a set of panes.
+const wsLeaves = (tree) => tree.tabs ? [tree] : tree.kids.flatMap(wsLeaves);
+const wsHolds = (tree) => wsLeaves(tree).map((leaf) => wsItems[leaf.tabs[leaf.active]]);
+// How a tab is named (topic ws-tab): by number, by what's first in it, or with a mark for each pane.
+const wsNamed = (items) => items.find((item) => item.kind === 'thread') || items[0];
+const wsTabNames = {
+  A: (items, i) => `<span class="t">${i + 1}</span>`,
+  B: (items) => { const item = wsNamed(items); return `${swIcon(item)}<span class="t">${item.id === 'empty' ? 'New Tab' : item.title}</span>${items.length > 1 ? `<span class="n">+${items.length - 1}</span>` : ''}`; },
+  C: (items) => { const first = wsNamed(items); return `<span class="row g1 none">${[first, ...items.filter((item) => item !== first)].slice(0, 4).map(swIcon).join('')}</span><span class="t">${first.id === 'empty' ? 'New Tab' : first.title}</span>`; },
+};
+Object.assign(swDefaults, { tab: wsTabNames.B });
+const WS_TABS = 36;
+const wsTabBar = (ui, trees, at) => `<div class="sw-bar sw-lined ws-tabs">${trees.map((tree, i) => `<div class="sw-tab ${i === at ? 'on' : ''}" data-wtab="${i}">${ui.tab(wsHolds(tree), i)}${i === at ? `<span class="x">${ic('x', 'xs')}</span>` : ''}</div>`).join('')}<span class="grow"></span><span class="ibtn" style="align-self:center;margin-right:8px" data-wnew>${ic('plus', 'sm')}</span></div>`;
+// Two more tabs, beside the one a mock is about.
+const wsOthers = () => [wsLeaf('t1'), wsRow(wsLeaf('t3'), wsLeaf('page'))];
 // The whole window. `panel`: 'status' (a line along the bottom), 'dock' (docked at the right,
 // for the focused thread) or 'pane' (a line in each thread's own pane).
-function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, extra = swModeBtn('workspace') } = {}) {
+function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, others = wsOthers(), at = 0, tabs = false, extra = swModeBtn('workspace') } = {}) {
   const u = swUi(ui), foot = panel === 'status' ? WS_STATUS : 0, dock = panel === 'dock' ? 250 : 0, H = h - 34;
-  const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot), open = panes.flatMap((p) => p.leaf.tabs);
+  const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot - WS_TABS), trees = [...others.slice(0, at), tree, ...others.slice(at)], open = trees.flatMap(wsLeaves).flatMap((leaf) => leaf.tabs);
   const line = (item) => panel === 'pane' && item.kind === 'thread' ? `<div class="ws-inpane">${ic('branch', 'xs')}${item.thread ? 'fix-login' : 'main'}<span class="okc">+${item.thread ? 9 : 266}</span>${item.thread ? '' : `<span class="row g1">${ic('bot', 'xs')}2</span>`}<span class="grow"></span>${ic('panel-right', 'xs')}</div>` : '';
-  const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { on, project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
-  return swWindow(`<div class="sw-pane" style="left:0;width:${bar}px;bottom:${foot}px">${wsSidebar({ focus, open, subs, face, nested: true })}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:0;bottom:${foot}px;overflow:hidden">${html}${over}</div>${dock ? `<div class="sw-pane line" style="right:0;width:${dock}px;--sw-side:var(--panel)">${swDetails()}</div>` : ''}${foot ? wsStatus(focus, { face, card }) : ''}${foot && card ? `<div class="sw-card" style="top:auto;bottom:${foot + 8}px">${swDetails()}</div>` : ''}`, { w, h, extra });
+  const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { on, tabs, project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
+  return swWindow(`<div class="sw-pane" style="left:0;width:${bar}px;bottom:${foot}px">${wsSidebar({ focus, open, subs, face, nested: true })}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:0">${wsTabBar(u, trees, at)}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:${WS_TABS}px;bottom:${foot}px;overflow:hidden">${html}${over}</div>${dock ? `<div class="sw-pane line" style="right:0;width:${dock}px;--sw-side:var(--panel)">${swDetails()}</div>` : ''}${foot ? wsStatus(focus, { face, card }) : ''}${foot && card ? `<div class="sw-card" style="top:auto;bottom:${foot + 8}px">${swDetails()}</div>` : ''}`, { w, h, extra });
 }
 
 // The switch between the modes, in the title bar.

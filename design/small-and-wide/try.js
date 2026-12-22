@@ -5,13 +5,14 @@ const $ = (q) => document.querySelector(q), stage = $('#stage'), room = $('#room
 const THINGS = [['sub', 'Subthread'], ['changes', 'Changes'], ['file', 'File'], ['photo', 'Picture'], ['term', 'Terminal']];
 const FITS = {
   small: { A: 'Sidebar folds', B: 'Thread slides', C: 'Agent panel as a card' }, wide: { A: 'One panel', B: 'A column each', C: 'One over the other' },
-  back: { A: 'Back with the name', B: 'Only ‹' },
-  head: { A: 'Workspaces’ title line', B: 'Only a title' }, click: { here: 'Click opens in the pane', beside: 'In a new pane' }, tabs: { off: 'No tabs', on: 'Tabs' }, panel: { status: 'Status line', dock: 'Agent panel docked' },
+  name: { A: 'Tabs: 1, 2, 3', B: 'What’s in them', C: 'Marks' }, click: { here: 'Click: this pane', tab: 'New tab', beside: 'New pane' }, tabs: { off: 'Panes without tabs', on: 'With tabs', drop: 'By dropping on a title' },
 };
-const HINTS = { full: 'Click a file, Changes or a subthread. Esc goes back. Threads drop on the message box only.', side: 'Drag a thread to the right edge or the message box.', workspace: 'Drag threads or a pane’s title. ⌘-click opens beside. Drop on a title for tabs. Drag the borders.' };
+const HINTS = { full: 'Click a file, Changes or a subthread. Esc goes back. Threads drop on the message box only.', side: 'Drag a thread to the right edge or the message box.', workspace: 'Drag threads or a pane’s title, also onto the tabs. ⌘-click opens beside. Drag the borders.' };
 const start = new URLSearchParams(location.search);
-const fresh = () => ({ mode: 'full', w: 1440, small: 'A', wide: 'B', panel: 'status', back: 'A', head: 'A', click: 'here', tabs: 'off', zoom: null, menu: false, thread: 0, open: [], tree: wsRow(wsLeaf('t0'), wsLeaf('file'), .54), focus: null, face: 'threads', card: false, project: true, notes: {} });
+const fresh = () => ({ mode: 'full', w: 1440, small: 'A', wide: 'B', panel: 'status', back: 'A', head: 'A', name: 'B', click: 'here', tabs: 'off', zoom: null, menu: false, thread: 0, open: [], wtabs: [{ tree: wsRow(wsLeaf('t0'), wsLeaf('file'), .54), focus: null }, { tree: wsLeaf('t1'), focus: null }, { tree: wsRow(wsLeaf('t3'), wsLeaf('term')), focus: null }], at: 0, face: 'threads', card: false, project: true, notes: {} });
 const state = fresh();
+// The tab at the top you're in: its panes, and the one with the focus.
+for (const part of ['tree', 'focus']) Object.defineProperty(state, part, { get: () => state.wtabs[state.at][part], set: (value) => { state.wtabs[state.at][part] = value; } });
 Object.assign(state, { mode: start.get('mode') || 'full', w: Number(start.get('w')) || 1440 });
 if (start.get('open')) state.open = start.get('open').split(',');
 const height = () => Math.max(820, Math.round(Math.min(1400, state.w * .6)));
@@ -39,19 +40,21 @@ function put(key, cls, style, html, from) {
 const noteOf = (id) => state.notes[id] ? `<span class="sw-file" style="height:22px">${swIcon(wsItems[state.notes[id]])}&nbsp;${wsItems[state.notes[id]].title}</span> ` : undefined;
 function draw() {
   const h = height(), H = h - 34, seen = [], ui = swDefaults, mode = state.mode;
-  ui.back = swBacks[state.back]; ui.pane = wsHeads[state.head];
+  ui.back = swBacks[state.back]; ui.pane = wsHeads[state.head]; ui.tab = wsTabNames[state.name];
   if (!leaves().includes(state.zoom)) state.zoom = null;
+  controls(); // First: the buttons may take another line, which leaves less room.
   scale = Math.min(1, (room.clientWidth - 32) / state.w, (room.clientHeight - 24) / h);
   stage.style.cssText = `width:${state.w}px;height:${h}px;transform:translate(-50%,-50%) scale(${scale})`;
   stage.querySelector('.top').innerHTML = swTitlebar(swModeBtn(mode)).replace('All projects', state.project ? 'storefront' : 'All projects') + (state.menu ? wsModeMenu(mode, 8) : '');
   edges = [];
   if (mode === 'workspace') {
     const foot = state.panel === 'status' ? WS_STATUS : 0, dock = state.panel === 'dock' ? 260 : 0, bar = 270;
-    const focus = shownOf(focused()), open = leaves().flatMap((l) => l.tabs), of = wsItems[focus].of || focus;
+    const focus = shownOf(focused()), open = state.wtabs.flatMap((t) => leaves(t.tree)).flatMap((l) => l.tabs), of = wsItems[focus].of || focus;
     const thread = wsItems[of]?.kind === 'thread' ? wsItems[of].thread : 0;
-    ({ panes, edges } = wsRects(state.zoom || state.tree, bar, 0, state.w - bar - dock, H - foot));
+    ({ panes, edges } = wsRects(state.zoom || state.tree, bar, WS_TABS, state.w - bar - dock, H - foot - WS_TABS));
+    seen.push(put('wbar', 'sw-pane', `left:${bar}px;width:${state.w - bar - dock}px;height:${WS_TABS}px;bottom:auto;z-index:2;`, wsTabBar(ui, state.wtabs.map((t) => t.tree), state.at)));
     seen.push(put('sidebar', 'sw-pane', `left:0;width:${bar}px;bottom:${foot}px;z-index:3;`, wsSidebar({ focus, open, face: state.face })));
-    for (const r of panes) seen.push(put(keyOf(r.leaf), `sw-pane ${panes.length > 1 && r.leaf === state.focus ? 'ws-focus' : ''}`, `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${r.x > bar ? 'border-left:1px solid var(--b);' : ''}${r.y ? 'border-top:1px solid var(--b);' : ''}`, wsPaneHtml(r.leaf, ui, { on: r.leaf === state.focus, tabs: state.tabs === 'on', text: noteOf(shownOf(r.leaf)), project: state.project })));
+    for (const r of panes) seen.push(put(keyOf(r.leaf), `sw-pane ${panes.length > 1 && r.leaf === state.focus ? 'ws-focus' : ''}`, `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${r.x > bar ? 'border-left:1px solid var(--b);' : ''}${r.y > WS_TABS ? 'border-top:1px solid var(--b);' : ''}`, wsPaneHtml(r.leaf, ui, { on: r.leaf === state.focus, tabs: state.tabs === 'on', text: noteOf(shownOf(r.leaf)), project: state.project })));
     if (dock) seen.push(put('dock', 'sw-pane line', `left:${state.w - dock}px;width:${dock}px;--sw-side:var(--panel);`, swDetails(thread)));
     if (foot) seen.push(put('status', '', '', wsStatus(of, { face: state.face, card: state.card })));
     if (foot && state.card) seen.push(put('card', 'sw-card', `top:auto;bottom:${foot + 8}px;`, swDetails(thread)));
@@ -69,10 +72,9 @@ function draw() {
     el.dataset.gone = '1'; el.style.opacity = '0'; el.style.pointerEvents = 'none';
     setTimeout(() => el.dataset.gone && el.remove(), 200);
   }
-  controls();
 }
 function controls() {
-  const size = state.w < SW_SMALL ? 'small' : 'wide', sets = state.mode === 'workspace' ? ['head', 'click', 'tabs', 'panel'] : state.mode === 'side' ? [size] : ['back'];
+  const size = state.w < SW_SMALL ? 'small' : 'wide', sets = state.mode === 'workspace' ? ['name', 'click', 'tabs'] : state.mode === 'side' ? [size] : [];
   $('#modes').innerHTML = SW_MODES.map(([id, , name], i) => `<button data-mode="${id}" class="${state.mode === id ? 'on' : ''}">${i + 1} ${name}</button>`).join('');
   $('#hint').textContent = HINTS[state.mode];
   $('#fitname').textContent = state.mode === 'side' ? (size === 'small' ? 'Small window:' : 'Wide window:') : '';
@@ -84,13 +86,27 @@ function controls() {
 }
 
 // Workspace: tabs and panes
+function dropTab(i) {
+  if (state.wtabs.length === 1) { state.wtabs = [{ tree: wsLeaf('empty'), focus: null }]; return; }
+  state.wtabs.splice(i, 1);
+  if (state.at > i || state.at >= state.wtabs.length) state.at = Math.max(0, state.at - 1);
+}
+function newTab(id, at = state.wtabs.length) { state.wtabs.splice(at, 0, { tree: wsLeaf(id), focus: null }); state.at = at; }
+// Takes something out of where it is, in whichever tab, leaving you in the tab you're in.
+function takeOut(id) {
+  const from = find(id);
+  if (!from) return;
+  const mine = state.wtabs[state.at];
+  state.at = from[2]; closeTab(from[0], from[1]);
+  state.at = Math.max(0, state.wtabs.indexOf(mine));
+}
 function closeTab(leaf, index) {
   leaf.tabs.splice(index, 1);
   if (leaf.active > index || leaf.active >= leaf.tabs.length) leaf.active = Math.max(0, leaf.active - 1);
   if (leaf.tabs.length) return;
   const parentOf = (tree) => tree.tabs ? null : tree.kids.includes(leaf) ? tree : parentOf(tree.kids[0]) || parentOf(tree.kids[1]);
   const parent = parentOf(state.tree);
-  if (!parent) { leaf.tabs = ['empty']; leaf.active = 0; return; }
+  if (!parent) { if (state.wtabs.length > 1) dropTab(state.at); else { leaf.tabs = ['empty']; leaf.active = 0; } return; }
   const other = parent.kids[parent.kids[0] === leaf ? 1 : 0];
   // The one beside it takes the room, keeping its own pane.
   if (state.tree === parent) state.tree = other;
@@ -120,14 +136,14 @@ function addTab(leaf, id, at = leaf.active + 1) {
   if (shownOf(leaf) === 'empty' && id !== 'empty') { leaf.tabs[leaf.active] = id; } else { leaf.tabs.splice(at, 0, id); leaf.active = at; }
   state.focus = leaf;
 }
-const find = (id) => { for (const leaf of leaves()) { const i = leaf.tabs.indexOf(id); if (i >= 0) return [leaf, i]; } return null; };
+const find = (id) => { for (const [at, tab] of state.wtabs.entries()) for (const leaf of leaves(tab.tree)) { const i = leaf.tabs.indexOf(id); if (i >= 0) return [leaf, i, at]; } return null; };
 // A click goes to the pane there is, or opens it where you are.
 function openTab(id, beside = false) {
   const there = id === 'empty' ? null : find(id);
-  if (there) { there[0].active = there[1]; state.focus = there[0]; } else {
+  if (there) { state.at = there[2]; there[0].active = there[1]; state.focus = there[0]; } else {
     const leaf = focused(), r = panes.find((p) => p.leaf === leaf);
     if (beside || (state.click === 'beside' && !tabbed(leaf) && shownOf(leaf) !== 'empty' && r?.w >= 840)) split(leaf, 'right', id);
-    else if (tabbed(leaf)) addTab(leaf, id); else showIn(leaf, id);
+    else if (state.click === 'tab' && shownOf(leaf) !== 'empty') newTab(id, state.at + 1); else if (tabbed(leaf)) addTab(leaf, id); else showIn(leaf, id);
   }
 }
 
@@ -159,6 +175,8 @@ stage.onclick = (e) => {
   if (at('[data-card]')) { state.card = !state.card; return draw(); }
   if (at('.sw-back, [data-back]')) { state.open = []; return draw(); }
   if (at('[data-project]')) { state.project = true; return draw(); }
+  if (at('[data-wnew]')) { newTab('empty'); return draw(); }
+  if (at('[data-wtab]')) { const i = Number(at('[data-wtab]').dataset.wtab); if (at('.x')) dropTab(i); else state.at = i; return draw(); }
   if (at('[data-new]')) return go(at('[data-new]').dataset.new);
   if (at('[data-item]')) return go(at('[data-item]').dataset.item, beside);
   const el = at('[data-pane]'), leaf = ws && leaves().find((l) => keyOf(l) === el?.dataset.pane);
@@ -213,14 +231,20 @@ function target(id, e) {
     return { verb: 'Open in Side', zone: { x, y: 0, w: state.w - x, h: height() - 34 }, do: () => { state.open = [...state.open.filter((x) => x !== id), id]; } };
   }
   if (state.mode !== 'workspace') return null;
+  const there = find(id), take = () => takeOut(id);
+  if (p.y < WS_TABS && p.x >= 270) {
+    if (there && state.wtabs[there[2]].tree === there[0] && there[0].tabs.length === 1) return null;
+    const tabs = [...body.querySelectorAll('[data-wtab]')].map(rectOf), at = tabs.filter((t) => t.x + t.w / 2 < p.x).length;
+    return { verb: 'New Tab', zone: { x: at ? tabs[at - 1].x + tabs[at - 1].w - 1 : 270, y: 4, w: 2, h: WS_TABS - 8 }, do: () => { take(); newTab(id, at); } };
+  }
   const r = panes.find((q) => inside(p, q));
   if (!r) return null;
-  const there = find(id), take = () => { const from = find(id); if (from) closeTab(...from); }, alone = there && there[0] === r.leaf && r.leaf.tabs.length === 1;
-  if (p.y < r.y + 36 && !tabbed(r.leaf)) {
+  const alone = there && there[0] === r.leaf && r.leaf.tabs.length === 1;
+  if (p.y < r.y + 36 && state.tabs === 'drop' && !tabbed(r.leaf)) {
     if (there?.[0] === r.leaf) return null;
     return { verb: 'Add as Tab', zone: { ...r, h: 36 }, do: () => { take(); addTab(r.leaf, id); } };
   }
-  if (p.y < r.y + 40) {
+  if (p.y < r.y + 40 && tabbed(r.leaf)) {
     const tabs = [...body.querySelectorAll(`[data-pane="${keyOf(r.leaf)}"] .sw-tab`)].map(rectOf);
     const at = tabs.filter((t) => t.x + t.w / 2 < p.x).length, x = at ? tabs[at - 1].x + tabs[at - 1].w + 1 : r.x + 6;
     return { verb: there ? 'Move Tab' : 'New Tab', zone: { x, y: r.y + 7, w: 2, h: 26 }, do: () => { const i = there?.[0] === r.leaf ? there[1] : -1; if (alone) return; if (i >= 0) { r.leaf.tabs.splice(i, 1); r.leaf.tabs.splice(i < at ? at - 1 : at, 0, id); r.leaf.active = r.leaf.tabs.indexOf(id); state.focus = r.leaf; } else { take(); r.leaf.tabs.splice(at, 0, id); r.leaf.active = at; state.focus = r.leaf; } } };
@@ -230,8 +254,8 @@ function target(id, e) {
   const far = { left: (p.x - r.x) / r.w, right: (r.x + r.w - p.x) / r.w, up: (p.y - r.y) / r.h, down: (r.y + r.h - p.y) / r.h };
   const [to, share] = Object.entries(far).sort((a, b) => a[1] - b[1])[0];
   if (share > .25) return there?.[0] === r.leaf ? null : tabbed(r.leaf) ? { verb: there ? 'Move Here' : 'New Tab', zone: r, do: () => { take(); addTab(r.leaf, id, r.leaf.tabs.length); } }
-    : there ? { verb: 'Swap', zone: r, do: () => { const mine = shownOf(r.leaf); there[0].tabs[there[1]] = mine; r.leaf.tabs[r.leaf.active] = id; state.focus = r.leaf; } }
-    : { verb: 'Open Here', zone: r, do: () => showIn(r.leaf, id) };
+    : there?.[2] === state.at ? { verb: 'Swap', zone: r, do: () => { const mine = shownOf(r.leaf); there[0].tabs[there[1]] = mine; r.leaf.tabs[r.leaf.active] = id; state.focus = r.leaf; } }
+    : { verb: 'Open Here', zone: r, do: () => { take(); showIn(r.leaf, id); } };
   const half = { left: { ...r, w: r.w / 2 }, right: { ...r, x: r.x + r.w / 2, w: r.w / 2 }, up: { ...r, h: r.h / 2 }, down: { ...r, y: r.y + r.h / 2, h: r.h / 2 } }[to];
   return { verb: `Split ${to[0].toUpperCase()}${to.slice(1)}`, zone: half, do: () => { if (there?.[0] === r.leaf) { r.leaf.tabs.splice(there[1], 1); r.leaf.active = Math.max(0, Math.min(r.leaf.active, r.leaf.tabs.length - 1)); } else take(); split(r.leaf, to, id); } };
 }
@@ -255,7 +279,7 @@ stage.addEventListener('pointerdown', (e) => {
   if (e.button || e.target.closest('.x')) return;
   const edge = e.target.closest('.ws-edge');
   if (edge) { drag = { edge: edges[Number(edge.dataset.pane.slice(4))], on: true }; stage.classList.add('drag'); return e.preventDefault(); }
-  const row = e.target.closest('[data-item]'), tab = state.mode === 'workspace' && e.target.closest('.sw-tab'), head = state.mode === 'workspace' && !e.target.closest('.ibtn') && e.target.closest('.ws-ph');
+  const row = e.target.closest('[data-item]'), tab = state.mode === 'workspace' && !e.target.closest('[data-wtab]') && e.target.closest('.sw-tab'), head = state.mode === 'workspace' && !e.target.closest('.ibtn') && e.target.closest('.ws-ph');
   let id = row?.closest('[data-pane=sidebar]') && row.dataset.item;
   if (tab) { const leaf = leaves().find((l) => keyOf(l) === tab.closest('[data-pane]').dataset.pane); id = leaf.tabs[[...tab.parentElement.querySelectorAll('.sw-tab')].indexOf(tab)]; if (id === 'empty') id = null; }
   if (head) { id = shownOf(leaves().find((l) => keyOf(l) === head.closest('[data-pane]').dataset.pane)); if (id === 'empty') id = null; }

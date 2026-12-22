@@ -1,6 +1,7 @@
 /* The three modes and Workspace (stage-workspace.js, topics-6-workspace.js). Scoped to .m. */
 .m .ws-modes > span { display: inline-flex; align-items: center; gap: 6px; }
 .m .ws-focus::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--ac); opacity: .75; pointer-events: none; z-index: 7; }
+.m .ws-tabs { --sw-under: var(--panel); } .m .ws-tabs .n { color: var(--ph); font-size: 12px; } .m .ws-tabs .sw-tab { flex-shrink: 1; max-width: 260px; min-width: 40px; }
 .m .ws-ph { height: 36px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 12px; font-size: 13px; color: var(--mu); white-space: nowrap; background: var(--panel); border-bottom: 1px solid var(--b); --sw-under: var(--panel); }
 .m .ws-ph .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; } .m .ws-ph .d { color: var(--ph); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1000 auto; font-size: 12px; } .m .ws-ph .grow { flex: 1 0 0; min-width: 0; }
 .m .ws-ph.on { background: var(--ed); --sw-under: var(--ed); } .m .ws-ph.on .t { color: var(--t); } .m .ws-ph > .ibtn { margin-left: -6px; }
@@ -24,11 +25,11 @@
 .m .ws-drawer { height: 260px; flex: none; border-top: 1px solid var(--b); display: flex; flex-direction: column; }
 .m .ws-inpane { height: 28px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 14px; font-size: 12px; color: var(--mu); border-bottom: 1px solid var(--bv); }
 .m .ws-zone { position: absolute; z-index: 20; background: rgba(116,173,232,.16); box-shadow: inset 0 0 0 1.5px rgba(116,173,232,.75); border-radius: 4px; }
-.m .ws-zone.tour { animation: ws-zone 9s infinite; } @keyframes ws-zone { 0%, 30% { left: 585px; top: 0; width: 585px; height: 838px; } 34%, 63% { left: 877px; top: 0; width: 293px; height: 838px; } 67%, 96% { left: 585px; top: 419px; width: 585px; height: 419px; } 100% { left: 585px; top: 0; width: 585px; height: 838px; } }
+.m .ws-zone.tour { animation: ws-zone 9s infinite; } @keyframes ws-zone { 0%, 30% { left: 585px; top: 0; width: 585px; height: 802px; } 34%, 63% { left: 877px; top: 0; width: 293px; height: 802px; } 67%, 96% { left: 585px; top: 401px; width: 585px; height: 401px; } 100% { left: 585px; top: 0; width: 585px; height: 802px; } }
 .m .ws-tour { position: absolute; z-index: 30; animation: ws-tour 9s infinite cubic-bezier(.4,0,.2,1); } @keyframes ws-tour { 0%, 28% { left: 800px; top: 360px; } 34%, 61% { left: 1000px; top: 400px; } 67%, 94% { left: 820px; top: 700px; } 100% { left: 800px; top: 360px; } }
 .m .ws-tour .sg-chip, .m .sg-chip { max-width: 330px; } .m .ws-verb { position: absolute; left: 0; top: 0; opacity: 0; animation: ws-verb 9s infinite; } .m .ws-verb .sg-chip { transform: translateX(var(--shift, 0)); }
 .m .ws-verb.v1 { animation-delay: 3s; } .m .ws-verb.v2 { animation-delay: 6s; } .m .ws-verb.v1 .sg-chip { --shift: -170px; } @keyframes ws-verb { 0%, 32% { opacity: 1; } 33.4%, 99% { opacity: 0; } 100% { opacity: 1; } }
-.m .ws-cross { position: absolute; z-index: 25; left: 877px; top: 419px; margin: -72px 0 0 -72px; width: 144px; height: 144px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); } .m .ws-cross > span { display: grid; place-items: center; margin: 2px; border-radius: 8px; color: var(--mu); } .m .ws-cross > span:not([class=""]) { background: #3a404b; border: 1px solid #535968; } .m .ws-cross > .on { color: var(--ac); border-color: var(--ac) !important; }
+.m .ws-cross { position: absolute; z-index: 25; left: 877px; top: 401px; margin: -72px 0 0 -72px; width: 144px; height: 144px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); } .m .ws-cross > span { display: grid; place-items: center; margin: 2px; border-radius: 8px; color: var(--mu); } .m .ws-cross > span:not([class=""]) { background: #3a404b; border: 1px solid #535968; } .m .ws-cross > .on { color: var(--ac); border-color: var(--ac) !important; }
 .m .ws-group { display: flex; gap: 2px; background: rgba(169,175,188,.08); border-radius: 9px; padding: 2px; min-width: 0; } .m .ws-group .sw-tab { height: 26px; }
 .m .ws-mono { display: inline-flex; margin-right: -1px; } .m .ws-mono .mono { width: 16px; height: 16px; font-size: 8px; }
 .m .sw-named .sw-line { display: none; } .m .sw-named .sw-code { padding-top: 14px; }
