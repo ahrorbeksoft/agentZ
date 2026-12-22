@@ -176,6 +176,7 @@ impl AgentView {
         let is_waiting = self.blocked_subthreads.contains_key(&thread_id);
         let title = thread.title.clone();
         let model = thread.model.clone();
+        let failure = thread.failure_words();
         let avatar = render_agent_avatar(
             thread_agent_icon(thread, cx),
             is_running(task),
@@ -252,8 +253,8 @@ impl AgentView {
                     .into_any_element(),
             }
         };
-        // "6m 12s" while it runs, "Done · 4m 20s", "Failed · 1m 35s"; a stopped one, how long
-        // it ran; a queued one, that it waits.
+        // "6m 12s" while it runs, "Done · 4m 20s", "Connection lost · 1m 35s"; a stopped one,
+        // how long it ran; a queued one, that it waits.
         let ran = ran.map(format_duration);
         let (time, time_color) = match end {
             _ if is_queued => (Some("Queued".to_string()), Color::Muted),
@@ -262,7 +263,7 @@ impl AgentView {
                 Color::Muted,
             ),
             Some(TaskEnd::Failed) => (
-                Some(ran.map_or("Failed".into(), |ran| format!("Failed · {ran}"))),
+                Some(ran.map_or(failure.into(), |ran| format!("{failure} · {ran}"))),
                 Color::Error,
             ),
             _ => (ran, Color::Muted),

@@ -20,7 +20,7 @@ use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
 use projects::{
     PlannedWorkspace, ProjectIcon, ProjectId, ProjectsSnapshot, Thread, ThreadCreator, ThreadId,
-    ThreadOrder, ThreadSection, UnsentMention, WorkspaceKind,
+    ThreadOrder, ThreadSection, TurnFailure, UnsentMention, WorkspaceKind,
 };
 use util::ResultExt as _;
 
@@ -30,6 +30,7 @@ use crate::server_client::ServerClient;
 mod attention;
 mod rename;
 mod repositories;
+mod status;
 mod task_summaries;
 mod viewed;
 
@@ -46,6 +47,9 @@ pub enum ThreadStatus {
     /// t3code shows as Waiting in place of Completed.
     Waiting,
     Working,
+    /// The last turn failed, which shows until the user retries it or sends something: seen
+    /// or not, it waits for them (`design/small-and-wide`, topic 36 D).
+    Failed(TurnFailure),
     /// The agent asked for input (ACP's elicitation) that the user hasn't given yet.
     AwaitingInput,
     /// A permission request is waiting.
@@ -190,6 +194,10 @@ impl ProjectStore {
             .any(|id| self.store.is_thread_working(id))
         {
             return Some(ThreadStatus::Working);
+        }
+        // Over the background work a failed turn left: that ends by itself, and this doesn't.
+        if let Some(failure) = self.store.thread(id)?.failure {
+            return Some(ThreadStatus::Failed(failure));
         }
         if self.store.is_thread_waiting(id) {
             return Some(ThreadStatus::Waiting);

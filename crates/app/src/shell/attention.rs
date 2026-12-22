@@ -72,6 +72,7 @@ impl Shell {
         let caption = match status {
             ThreadStatus::PendingApproval => "Waiting for tool confirmation",
             ThreadStatus::AwaitingInput => "Waiting for your input",
+            ThreadStatus::Failed(failure) => failure.words(),
             ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Completed => "Finished",
         };
         let project = store
@@ -131,6 +132,7 @@ impl Shell {
             .unwrap_or_default();
         let caption = match status {
             ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => "Needs attention",
+            ThreadStatus::Failed(failure) => failure.words(),
             ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Completed => "Finished",
         };
         let mut body = format!(

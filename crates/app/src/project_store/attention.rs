@@ -1,12 +1,12 @@
 //! Taking the server's changes to the projects and threads, and noticing the threads that
-//! need the user's attention after them: a turn finished, a permission or input asked for, or
-//! a turn ended with background work going on.
+//! need the user's attention after them: a turn finished or failed, a permission or input
+//! asked for, or a turn ended with background work going on.
 
 use std::time::SystemTime;
 
 use collections::HashMap;
 use gpui::Context;
-use projects::{ProjectsSnapshot, ProjectsUpdate, ThreadId};
+use projects::{ProjectsSnapshot, ProjectsUpdate, ThreadId, TurnFailure};
 
 use super::{ProjectStore, ProjectStoreEvent, ThreadStatus};
 
@@ -17,6 +17,7 @@ struct Before {
     working: bool,
     waiting: bool,
     completed_at: Option<SystemTime>,
+    failure: Option<TurnFailure>,
 }
 
 impl ProjectStore {
@@ -65,6 +66,7 @@ impl ProjectStore {
                     working: store.is_thread_working(id),
                     waiting: store.is_thread_waiting(id),
                     completed_at: store.thread(id).and_then(|thread| thread.completed_at),
+                    failure: store.thread(id).and_then(|thread| thread.failure),
                 };
                 (id, before)
             })
@@ -98,7 +100,14 @@ impl ProjectStore {
             }
             let completed = !store.is_thread_working(thread.id)
                 && thread.completed_at.is_some()
-                && thread.completed_at != was.completed_at;
+                && thread.completed_at != was.completed_at
+                // A failed turn was told as it failed; this is what it left running ending.
+                && !(was.waiting && was.failure.is_some());
+            // With the turn's end, or without one: a message a login is needed for first.
+            let failed = thread
+                .failure
+                .filter(|_| completed || was.failure.is_none())
+                .filter(|_| !store.is_thread_working(thread.id));
             // The turn ended, and the agent goes on once its background work ends.
             let started_waiting = store.is_thread_waiting(thread.id)
                 && !store.is_thread_working(thread.id)
@@ -107,6 +116,8 @@ impl ProjectStore {
                 ThreadStatus::PendingApproval
             } else if became_awaiting_input {
                 ThreadStatus::AwaitingInput
+            } else if let Some(failure) = failed {
+                ThreadStatus::Failed(failure)
             } else if completed {
                 ThreadStatus::Completed
             } else if started_waiting {

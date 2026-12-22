@@ -12,10 +12,10 @@ use crate::project_store::ThreadStatus;
 /// How much of the text a receding title keeps (t3code's `text-sidebar-foreground/75`).
 const RECEDING_TITLE_OPACITY: f32 = 0.75;
 
-/// t3code's `shouldRecedeThreadListRow`: never the open thread, one waiting on the user, or
-/// one whose machine can't be reached (t3code's connection statuses); always one at work or
-/// waiting on background work; a finished one once it's been seen and hasn't woken from a
-/// snooze since. `status` is [`ProjectStore::thread_status`], whose Completed is a turn not
+/// t3code's `shouldRecedeThreadListRow`: never the open thread, one waiting on the user
+/// (a failed turn does), or one whose machine can't be reached (t3code's connection
+/// statuses); always one at work or waiting on background work; a finished one once it's been
+/// seen and hasn't woken from a snooze since. `status` is [`ProjectStore::thread_status`], whose Completed is a turn not
 /// seen yet.
 ///
 /// [`ProjectStore::thread_status`]: crate::project_store::ProjectStore::thread_status
@@ -29,7 +29,9 @@ pub(super) fn should_recede(
         return false;
     }
     match status {
-        Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput) => false,
+        Some(
+            ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput | ThreadStatus::Failed(_),
+        ) => false,
         Some(ThreadStatus::Working | ThreadStatus::Waiting) => true,
         Some(ThreadStatus::Completed) => false,
         None => !has_woken,

@@ -490,6 +490,10 @@ impl Sidebar {
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(Color::Muted)
                 .into_any_element(),
+            Some(ThreadStatus::Failed(failure)) => Label::new(failure.words().to_lowercase())
+                .size(LabelSize::Custom(rems_from_px(11_f32)))
+                .color(Color::Error)
+                .into_any_element(),
             _ if row.typed_draft => Label::new("draft")
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(Color::Muted)

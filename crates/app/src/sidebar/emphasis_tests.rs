@@ -35,6 +35,8 @@ fn rows_recede_when_nothing_needs_the_user() {
     }
     assert!(!should_recede(Some(PendingApproval), false, false, false));
     assert!(!should_recede(Some(AwaitingInput), false, false, false));
+    let failed = Failed(projects::TurnFailure::ConnectionLost);
+    assert!(!should_recede(Some(failed), false, false, false));
     assert!(should_recede(Some(Working), false, false, false));
     assert!(should_recede(Some(Waiting), false, false, false));
     // Working recedes even once it's woken from a snooze, as in t3code.

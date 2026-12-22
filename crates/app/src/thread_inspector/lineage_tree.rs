@@ -15,6 +15,7 @@ use ui::{Tooltip, prelude::*};
 
 use super::lineage::{
     LineageGroup, LineageState, SubthreadCard, render_card_beside, render_subthread_card,
+    state_label,
 };
 use super::{ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_view::format_elapsed;
@@ -50,7 +51,7 @@ pub(super) struct TreeRow {
     title: SharedString,
     icon: Icon,
     state: LineageState,
-    /// Its time or state: "6m", "Done · 4m", "Queued", "Failed".
+    /// Its time or state: "6m", "Done · 4m", "Queued", "Connection lost".
     trailing: Option<String>,
     /// Its latest line while it works, or its result once it ended.
     line: Option<SharedString>,
@@ -161,7 +162,7 @@ impl ThreadInspector {
                 let compact = ran.map(|ran| super::compact_elapsed(ran.as_secs()));
                 let trailing = match state {
                     LineageState::Queued => Some("Queued".to_string()),
-                    LineageState::Failed => Some(state.label().to_string()),
+                    LineageState::Failed => Some(state_label(state, thread).to_string()),
                     LineageState::Running if works_again => Some(state.label().to_string()),
                     LineageState::Running => compact,
                     _ => Some(match compact {
@@ -188,6 +189,7 @@ impl ThreadInspector {
                     }),
                     detail: thread.model.clone().unwrap_or_default().into(),
                     state,
+                    label: state_label(state, thread),
                     elapsed: ran.map(|ran| format_elapsed(ran.max(Duration::from_secs(1)))),
                     summary: outcome.and_then(|_| result_line(task)),
                 };

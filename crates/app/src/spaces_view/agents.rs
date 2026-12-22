@@ -231,12 +231,13 @@ fn render_state_slot(status: Option<ThreadStatus>, cx: &App) -> AnyElement {
     }
 }
 
-/// herdr's rolled-up state: blocked first (on a permission, then on input), then finished but
-/// unseen, then working, then waiting on background work.
+/// herdr's rolled-up state: blocked first (on a permission, then on input), then failed, then
+/// finished but unseen, then working, then waiting on background work.
 pub(super) fn rolled_up(statuses: impl Iterator<Item = ThreadStatus>) -> Option<ThreadStatus> {
     statuses.max_by_key(|status| match status {
-        ThreadStatus::PendingApproval => 4,
-        ThreadStatus::AwaitingInput => 3,
+        ThreadStatus::PendingApproval => 5,
+        ThreadStatus::AwaitingInput => 4,
+        ThreadStatus::Failed(_) => 3,
         ThreadStatus::Completed => 2,
         ThreadStatus::Working => 1,
         ThreadStatus::Waiting => 0,

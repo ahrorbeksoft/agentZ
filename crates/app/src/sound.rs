@@ -29,7 +29,9 @@ impl Sound {
         match status {
             ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => Self::NeedsInput,
             ThreadStatus::Waiting => Self::Waiting,
-            ThreadStatus::Working | ThreadStatus::Completed => Self::Finished,
+            ThreadStatus::Working | ThreadStatus::Completed | ThreadStatus::Failed(_) => {
+                Self::Finished
+            }
         }
     }
 
@@ -62,14 +64,18 @@ pub fn play_for_status(
             settings.play_sound_when_input_needed
         }
         // Only when a thread needs you: a finished turn, and its soft tap, stay quiet.
-        ThreadStatus::Waiting | ThreadStatus::Working | ThreadStatus::Completed
+        ThreadStatus::Waiting
+        | ThreadStatus::Working
+        | ThreadStatus::Completed
+        | ThreadStatus::Failed(_)
             if settings.notify_only_when_needed =>
         {
             return;
         }
-        ThreadStatus::Waiting | ThreadStatus::Working | ThreadStatus::Completed => {
-            settings.play_sound_when_finished
-        }
+        ThreadStatus::Waiting
+        | ThreadStatus::Working
+        | ThreadStatus::Completed
+        | ThreadStatus::Failed(_) => settings.play_sound_when_finished,
     };
     if when.should_play(is_visible, is_window_active) {
         play(sound, cx);

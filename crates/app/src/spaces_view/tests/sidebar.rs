@@ -96,6 +96,11 @@ fn rolled_up_state_follows_herdr() {
         rolled_up([Completed, PendingApproval, Working].into_iter()),
         Some(PendingApproval)
     );
+    let failed = Failed(projects::TurnFailure::ConnectionLost);
+    assert_eq!(
+        rolled_up([Completed, failed, Working].into_iter()),
+        Some(failed)
+    );
     assert_eq!(rolled_up([Working].into_iter()), Some(Working));
     assert_eq!(rolled_up(std::iter::empty()), None);
 }

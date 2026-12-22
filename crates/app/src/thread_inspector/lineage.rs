@@ -4,7 +4,7 @@
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
-use projects::ThreadId;
+use projects::{Thread, ThreadId};
 use ui::{ContextMenu, ContextMenuEntry, prelude::*, right_click_menu};
 use util::ResultExt as _;
 
@@ -73,7 +73,7 @@ impl ThreadInspector {
                     kind: LineageKind::Parent { is_subchat },
                     title: parent.title.clone().into(),
                     state,
-                    trailing: Some(state.label().into()),
+                    trailing: Some(state_label(state, parent).into()),
                 }
             })
             .into_iter()
@@ -87,7 +87,7 @@ impl ThreadInspector {
                     kind: LineageKind::Subchat,
                     title: subchat.title.clone().into(),
                     state,
-                    trailing: Some(state.label().into()),
+                    trailing: Some(state_label(state, subchat).into()),
                 }
             })
             .collect();
@@ -466,6 +466,8 @@ pub(super) struct SubthreadCard {
     pub(super) icon: Option<AgentLogo>,
     pub(super) detail: SharedString,
     pub(super) state: LineageState,
+    /// The state in words ([`state_label`]).
+    pub(super) label: &'static str,
     pub(super) elapsed: Option<String>,
     pub(super) summary: Option<SharedString>,
 }
@@ -490,7 +492,7 @@ pub(super) fn render_subthread_card(card: &SubthreadCard, cx: &App) -> AnyElemen
     };
     let state_label = match card.state {
         LineageState::Done => "Completed",
-        state => state.label(),
+        _ => card.label,
     };
     let mut rows = Vec::new();
     if !card.detail.is_empty() {
@@ -623,12 +625,22 @@ impl LineageState {
     }
 }
 
+/// How the thread stands in words: a failed one by what went wrong, as everywhere else its
+/// state shows.
+pub(super) fn state_label(state: LineageState, thread: &Thread) -> &'static str {
+    match state {
+        LineageState::Failed => thread.failure_words(),
+        state => state.label(),
+    }
+}
+
 /// A thread's state from its status.
 fn thread_state(status: Option<ThreadStatus>) -> LineageState {
     match status {
         // Waiting on its background work, it goes on by itself.
         Some(ThreadStatus::Working | ThreadStatus::Waiting) => LineageState::Running,
         Some(ThreadStatus::AwaitingInput | ThreadStatus::PendingApproval) => LineageState::Waiting,
+        Some(ThreadStatus::Failed(_)) => LineageState::Failed,
         Some(ThreadStatus::Completed) => LineageState::Done,
         None => LineageState::Idle,
     }
