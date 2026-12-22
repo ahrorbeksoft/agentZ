@@ -59,10 +59,9 @@ const wsHeads = {
 const wsEnd = `<div class="sw-end">${swBtn('plus')}${swBtn('columns')}${swBtn('expand2')}</div>`;
 const wsPaneHtml = (leaf, ui, { text, project, head = '', on = false, tabs = false } = {}) => {
   const items = leaf.tabs.map((id) => wsItems[id]), item = items[leaf.active];
-  // Soft tabs here whatever the Tabs pick is: under the workspace's own boxed bar a second boxed
-  // one looked wrong (the user's word), and the first drawing of this mode had these.
+  // `tabs`: 'only' (in the panes, with none at the top), 'boxed' or 'soft' (in both).
   const isTabbed = tabs || items.length > 1;
-  const top = isTabbed ? swBars.A(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
+  const top = isTabbed ? (tabs === 'soft' ? swBars.A : ui.bar)(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
   return `${top}${head}<div class="sw-fill ${item.kind === 'file' && !isTabbed ? 'sw-named' : ''}" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
 };
 const wsPaneStyle = (r, lines = true) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${lines && r.x ? 'border-left:1px solid var(--b);' : ''}${lines && r.y ? 'border-top:1px solid var(--b);' : ''}`;
@@ -104,10 +103,11 @@ const wsOthers = () => [wsLeaf('t1'), wsRow(wsLeaf('t3'), wsLeaf('page'))];
 // for the focused thread) or 'pane' (a line in each thread's own pane).
 function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, others = wsOthers(), at = 0, tabs = false, extra = swModeBtn('workspace') } = {}) {
   const u = swUi(ui), foot = panel === 'status' ? WS_STATUS : 0, dock = panel === 'dock' ? 250 : 0, H = h - 34;
-  const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot - WS_TABS), trees = [...others.slice(0, at), tree, ...others.slice(at)], open = trees.flatMap(wsLeaves).flatMap((leaf) => leaf.tabs);
+  const top = tabs === 'only' ? 0 : WS_TABS;
+  const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot - top), trees = [...others.slice(0, at), tree, ...others.slice(at)], open = trees.flatMap(wsLeaves).flatMap((leaf) => leaf.tabs);
   const line = (item) => panel === 'pane' && item.kind === 'thread' ? `<div class="ws-inpane">${ic('branch', 'xs')}${item.thread ? 'fix-login' : 'main'}<span class="okc">+${item.thread ? 9 : 266}</span>${item.thread ? '' : `<span class="row g1">${ic('bot', 'xs')}2</span>`}<span class="grow"></span>${ic('panel-right', 'xs')}</div>` : '';
   const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { on, tabs, project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
-  return swWindow(`<div class="sw-pane" style="left:0;width:${bar}px;bottom:${foot}px">${wsSidebar({ focus, open, subs, face, nested: true })}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:0">${wsTabBar(u, trees, at)}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:${WS_TABS}px;bottom:${foot}px;overflow:hidden">${html}${over}</div>${dock ? `<div class="sw-pane line" style="right:0;width:${dock}px;--sw-side:var(--panel)">${swDetails()}</div>` : ''}${foot ? wsStatus(focus, { face, card }) : ''}${foot && card ? `<div class="sw-card" style="top:auto;bottom:${foot + 8}px">${swDetails()}</div>` : ''}`, { w, h, extra });
+  return swWindow(`<div class="sw-pane" style="left:0;width:${bar}px;bottom:${foot}px">${wsSidebar({ focus, open, subs, face, nested: true })}</div>${top ? `<div style="position:absolute;left:${bar}px;right:${dock}px;top:0">${wsTabBar(u, trees, at)}</div>` : ''}<div style="position:absolute;left:${bar}px;right:${dock}px;top:${top}px;bottom:${foot}px;overflow:hidden">${html}${over}</div>${dock ? `<div class="sw-pane line" style="right:0;width:${dock}px;--sw-side:var(--panel)">${swDetails()}</div>` : ''}${foot ? wsStatus(focus, { face, card }) : ''}${foot && card ? `<div class="sw-card" style="top:auto;bottom:${foot + 8}px">${swDetails()}</div>` : ''}`, { w, h, extra });
 }
 
 // The switch between the modes, in the title bar.

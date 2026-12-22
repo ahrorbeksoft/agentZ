@@ -5,7 +5,7 @@ const $ = (q) => document.querySelector(q), stage = $('#stage'), room = $('#room
 const THINGS = [['sub', 'Subthread'], ['changes', 'Changes'], ['file', 'File'], ['photo', 'Picture'], ['term', 'Terminal']];
 const FITS = {
   small: { A: 'Sidebar folds', B: 'Thread slides', C: 'Agent panel as a card' }, wide: { A: 'One panel', B: 'A column each', C: 'One over the other' },
-  name: { A: 'Tabs: 1, 2, 3', B: 'What’s in them', C: 'Marks' }, click: { here: 'Click: this pane', tab: 'New tab', beside: 'New pane' }, tabs: { off: 'Panes without tabs', on: 'With tabs', drop: 'By dropping on a title' },
+  name: { A: 'Tabs: 1, 2, 3', B: 'What’s in them', C: 'Marks' }, click: { here: 'Click: this pane', tab: 'New tab', beside: 'New pane' }, tabs: { off: 'Tabs at the top', only: 'In the panes', boxed: 'Both, boxed', soft: 'Both, soft' },
 };
 const HINTS = { full: 'Click a file, Changes or a subthread. Esc goes back. Threads drop on the message box only.', side: 'Drag a thread to the right edge or the message box.', workspace: 'Drag threads or a pane’s title, also onto the tabs. ⌘-click opens beside. Drag the borders.' };
 const start = new URLSearchParams(location.search);
@@ -15,6 +15,7 @@ const state = fresh();
 for (const part of ['tree', 'focus']) Object.defineProperty(state, part, { get: () => state.wtabs[state.at][part], set: (value) => { state.wtabs[state.at][part] = value; } });
 Object.assign(state, { mode: start.get('mode') || 'full', w: Number(start.get('w')) || 1440 });
 if (start.get('open')) state.open = start.get('open').split(',');
+const topBar = () => state.tabs === 'only' ? 0 : WS_TABS;
 const height = () => Math.max(820, Math.round(Math.min(1400, state.w * .6)));
 const leaves = (tree = state.tree) => tree.tabs ? [tree] : tree.kids.flatMap(leaves);
 const focused = () => { const all = leaves(); if (!all.includes(state.focus)) state.focus = all[0]; return state.focus; };
@@ -51,10 +52,10 @@ function draw() {
     const foot = state.panel === 'status' ? WS_STATUS : 0, dock = state.panel === 'dock' ? 260 : 0, bar = 270;
     const focus = shownOf(focused()), open = state.wtabs.flatMap((t) => leaves(t.tree)).flatMap((l) => l.tabs), of = wsItems[focus].of || focus;
     const thread = wsItems[of]?.kind === 'thread' ? wsItems[of].thread : 0;
-    ({ panes, edges } = wsRects(state.zoom || state.tree, bar, WS_TABS, state.w - bar - dock, H - foot - WS_TABS));
-    seen.push(put('wbar', 'sw-pane', `left:${bar}px;width:${state.w - bar - dock}px;height:${WS_TABS}px;bottom:auto;z-index:2;`, wsTabBar(ui, state.wtabs.map((t) => t.tree), state.at)));
+    ({ panes, edges } = wsRects(state.zoom || state.tree, bar, topBar(), state.w - bar - dock, H - foot - topBar()));
+    if (topBar()) seen.push(put('wbar', 'sw-pane', `left:${bar}px;width:${state.w - bar - dock}px;height:${topBar()}px;bottom:auto;z-index:2;`, wsTabBar(ui, state.wtabs.map((t) => t.tree), state.at)));
     seen.push(put('sidebar', 'sw-pane', `left:0;width:${bar}px;bottom:${foot}px;z-index:3;`, wsSidebar({ focus, open, face: state.face })));
-    for (const r of panes) seen.push(put(keyOf(r.leaf), `sw-pane ${panes.length > 1 && r.leaf === state.focus ? 'ws-focus' : ''}`, `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${r.x > bar ? 'border-left:1px solid var(--b);' : ''}${r.y > WS_TABS ? 'border-top:1px solid var(--b);' : ''}`, wsPaneHtml(r.leaf, ui, { on: r.leaf === state.focus, tabs: state.tabs === 'on', text: noteOf(shownOf(r.leaf)), project: state.project })));
+    for (const r of panes) seen.push(put(keyOf(r.leaf), `sw-pane ${panes.length > 1 && r.leaf === state.focus ? 'ws-focus' : ''}`, `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${r.x > bar ? 'border-left:1px solid var(--b);' : ''}${r.y > topBar() ? 'border-top:1px solid var(--b);' : ''}`, wsPaneHtml(r.leaf, ui, { on: r.leaf === state.focus, tabs: state.tabs !== 'off' && state.tabs, text: noteOf(shownOf(r.leaf)), project: state.project })));
     if (dock) seen.push(put('dock', 'sw-pane line', `left:${state.w - dock}px;width:${dock}px;--sw-side:var(--panel);`, swDetails(thread)));
     if (foot) seen.push(put('status', '', '', wsStatus(of, { face: state.face, card: state.card })));
     if (foot && state.card) seen.push(put('card', 'sw-card', `top:auto;bottom:${foot + 8}px;`, swDetails(thread)));
@@ -74,7 +75,7 @@ function draw() {
   }
 }
 function controls() {
-  const size = state.w < SW_SMALL ? 'small' : 'wide', sets = state.mode === 'workspace' ? ['name', 'click', 'tabs'] : state.mode === 'side' ? [size] : [];
+  const size = state.w < SW_SMALL ? 'small' : 'wide', sets = state.mode === 'workspace' ? (state.tabs === 'only' ? ['tabs'] : ['tabs', 'name', 'click']) : state.mode === 'side' ? [size] : [];
   $('#modes').innerHTML = SW_MODES.map(([id, , name], i) => `<button data-mode="${id}" class="${state.mode === id ? 'on' : ''}">${i + 1} ${name}</button>`).join('');
   $('#hint').textContent = HINTS[state.mode];
   $('#fitname').textContent = state.mode === 'side' ? (size === 'small' ? 'Small window:' : 'Wide window:') : '';
@@ -86,6 +87,20 @@ function controls() {
 }
 
 // Workspace: tabs and panes
+// The tabs move between the top and the panes, and nothing open is lost.
+function setTabs(kind) {
+  const leaf = focused();
+  if (kind === 'only') {
+    const rest = state.wtabs.filter((_, i) => i !== state.at).flatMap((t) => leaves(t.tree)).flatMap((l) => l.tabs).filter((id) => id !== 'empty');
+    state.wtabs = [state.wtabs[state.at]]; state.at = 0; leaf.tabs.push(...rest);
+  }
+  if (kind === 'off') for (const tab of [...state.wtabs]) for (const l of leaves(tab.tree)) {
+    const shown = shownOf(l);
+    for (const id of l.tabs) if (id !== shown && id !== 'empty') state.wtabs.push({ tree: wsLeaf(id), focus: null });
+    l.tabs = [shown]; l.active = 0;
+  }
+  state.tabs = kind;
+}
 function dropTab(i) {
   if (state.wtabs.length === 1) { state.wtabs = [{ tree: wsLeaf('empty'), focus: null }]; return; }
   state.wtabs.splice(i, 1);
@@ -131,7 +146,7 @@ function goBack(leaf) {
   while (id && find(id)) id = leaf.back.pop();
   if (id) leaf.tabs[leaf.active] = id;
 }
-const tabbed = (leaf) => state.tabs === 'on' || leaf.tabs.length > 1;
+const tabbed = (leaf) => state.tabs !== 'off' || leaf.tabs.length > 1;
 function addTab(leaf, id, at = leaf.active + 1) {
   if (shownOf(leaf) === 'empty' && id !== 'empty') { leaf.tabs[leaf.active] = id; } else { leaf.tabs.splice(at, 0, id); leaf.active = at; }
   state.focus = leaf;
@@ -143,7 +158,7 @@ function openTab(id, beside = false) {
   if (there) { state.at = there[2]; there[0].active = there[1]; state.focus = there[0]; } else {
     const leaf = focused(), r = panes.find((p) => p.leaf === leaf);
     if (beside || (state.click === 'beside' && !tabbed(leaf) && shownOf(leaf) !== 'empty' && r?.w >= 840)) split(leaf, 'right', id);
-    else if (state.click === 'tab' && shownOf(leaf) !== 'empty') newTab(id, state.at + 1); else if (tabbed(leaf)) addTab(leaf, id); else showIn(leaf, id);
+    else if (state.click === 'tab' && topBar() && shownOf(leaf) !== 'empty') newTab(id, state.at + 1); else if (tabbed(leaf)) addTab(leaf, id); else showIn(leaf, id);
   }
 }
 
@@ -156,7 +171,7 @@ const go = (id, beside) => {
 const setMode = (mode) => { if (mode === 'full') state.open = state.open.slice(-1); state.mode = mode; state.menu = false; draw(); };
 
 $('#modes').onclick = (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); };
-$('#fits').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; state[b.dataset.set] = b.dataset.fit; draw(); };
+$('#fits').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.set === 'tabs') setTabs(b.dataset.fit); else state[b.dataset.set] = b.dataset.fit; draw(); };
 $('#sizes').onclick = (e) => { const b = e.target.closest('button'); if (b) { state.w = Number(b.dataset.w); draw(); } };
 $('#things').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const id = b.dataset.id; if (state.mode !== 'workspace' && state.open.includes(id)) { state.open = state.open.filter((x) => x !== id); draw(); } else go(id); };
 $('#reset').onclick = () => { const { mode, w } = state; Object.assign(state, fresh(), { mode, w }); draw(); };
@@ -232,18 +247,14 @@ function target(id, e) {
   }
   if (state.mode !== 'workspace') return null;
   const there = find(id), take = () => takeOut(id);
-  if (p.y < WS_TABS && p.x >= 270) {
+  if (p.y < topBar() && p.x >= 270) {
     if (there && state.wtabs[there[2]].tree === there[0] && there[0].tabs.length === 1) return null;
     const tabs = [...body.querySelectorAll('[data-wtab]')].map(rectOf), at = tabs.filter((t) => t.x + t.w / 2 < p.x).length;
-    return { verb: 'New Tab', zone: { x: at ? tabs[at - 1].x + tabs[at - 1].w - 1 : 270, y: 4, w: 2, h: WS_TABS - 8 }, do: () => { take(); newTab(id, at); } };
+    return { verb: 'New Tab', zone: { x: at ? tabs[at - 1].x + tabs[at - 1].w - 1 : 270, y: 4, w: 2, h: topBar() - 8 }, do: () => { take(); newTab(id, at); } };
   }
   const r = panes.find((q) => inside(p, q));
   if (!r) return null;
   const alone = there && there[0] === r.leaf && r.leaf.tabs.length === 1;
-  if (p.y < r.y + 36 && state.tabs === 'drop' && !tabbed(r.leaf)) {
-    if (there?.[0] === r.leaf) return null;
-    return { verb: 'Add as Tab', zone: { ...r, h: 36 }, do: () => { take(); addTab(r.leaf, id); } };
-  }
   if (p.y < r.y + 40 && tabbed(r.leaf)) {
     const tabs = [...body.querySelectorAll(`[data-pane="${keyOf(r.leaf)}"] .sw-tab`)].map(rectOf);
     const at = tabs.filter((t) => t.x + t.w / 2 < p.x).length, x = at ? tabs[at - 1].x + tabs[at - 1].w + 1 : r.x + 6;

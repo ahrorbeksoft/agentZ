@@ -125,12 +125,14 @@ TOPICS.push({
     { key: 'C', name: 'A mark for each pane', from: 'Arc’s split tabs', desc: 'A small mark for each pane with its state, then the thread’s title.', good: 'You see all that’s in a tab without opening it.', cost: 'Wider, and busier with four panes.', ui: { tab: wsTabNames.C }, mock: wsTabSheet },
   ],
 });
-const wsTabbed = () => wsRow(wsLeaf('t0'), { ...wsLeaf('file', 'page', 'changes'), active: 0 }, .52);
+const wsTabbed = (...more) => wsRow({ ...wsLeaf('t0', ...more), active: 0 }, wsCol({ ...wsLeaf('page', 'file'), active: 1 }, wsLeaf('term'), .58), .52);
+const wsTabbedMock = (tabs, ...more) => (ui) => wsWindow(wsTabbed(...more), ui, { focus: 't0', tabs, ...(tabs === 'only' ? { others: [] } : {}) });
 TOPICS.push({
-  id: 'ws-tabs-on', section: '2. Workspace', title: 'Tabs inside a pane, if you want them', size: 'wide', rec: 'A',
-  ask: `Off at first, so panes look as in Workspaces. On, a pane has the soft tabs from the first drawing, without boxes or lines, in place of its title; the boxed ones stay at the top. How do they come on? ${swTry}`,
+  id: 'ws-tabs-on', section: '2. Workspace', title: 'With tabs in the panes turned on', size: 'wide', rec: 'A',
+  ask: `Settings › Appearance › Tabs in Panes, off at first. Off, it’s the tabs at the top and plain panes. On, what happens to the tabs at the top? ${swTry}`,
   options: [
-    { key: 'A', name: 'A setting', from: 'Zed’s tab bar setting', desc: 'Settings › Appearance › Tabs in Panes. On, every pane has soft tabs of its own in place of its title (a rounded shape for the open one, plain words for the rest, then +, Split and Zoom), and what you click opens as a tab in the pane you’re in.', good: 'Panes stay plain until you ask, and then all work one way.', cost: 'All panes or none.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file', tabs: true }) },
-    { key: 'B', name: 'Drop something on a pane’s title', from: 'Finder’s and Ghostty’s tabs', desc: 'Only that pane then has tabs, the soft ones as in A. Back at one, they’re gone and its title is back.', good: 'No setting, and only the panes that need tabs have them.', cost: 'You find it by dragging, and it can happen when you didn’t mean it.', mock: (ui) => wsWindow(wsTabbed(), ui, { focus: 'file' }) },
+    { key: 'A', name: 'They move into the panes', from: 'the first drawing of this mode; Zed', desc: 'As I drew it first: the bar at the top is gone, and each pane has boxed tabs of its own in place of its title. What you click opens as a tab in the pane you’re in. Turning it on puts what was in your other tabs into that pane; turning it off gives each its tab at the top again.', good: 'One bar, never two, and every open thing is in one place.', cost: 'You no longer switch between whole sets of panes.', mock: wsTabbedMock('only', 't1', 't3') },
+    { key: 'B', name: 'Both, all boxed', from: 'Ghostty with tmux in it', desc: 'The tabs at the top stay, and each pane has boxed tabs under them.', good: 'Sets of panes, and several things in each.', cost: 'Two bars that look the same, one on the other.', mock: wsTabbedMock('boxed') },
+    { key: 'C', name: 'Both, soft in the panes', from: 'Arc, Cursor', desc: 'The tabs at the top stay boxed; a pane’s own are rounded, without lines.', good: 'You can tell the two kinds apart.', cost: 'Two bars, in two styles.', mock: wsTabbedMock('soft') },
   ],
 });
