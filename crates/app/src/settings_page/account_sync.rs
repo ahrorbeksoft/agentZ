@@ -258,7 +258,7 @@ impl SettingsPage {
                     .child(
                         ActionButton::new(
                             SharedString::from(format!("long-lived-login-retry-{id}")),
-                            "Try Again",
+                            "Retry",
                         )
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.make_long_lived_login(id, cx)),

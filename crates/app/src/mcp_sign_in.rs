@@ -49,7 +49,7 @@ pub(crate) struct McpSignInDialog {
     server: String,
     /// Where the browser lands, pasted back.
     callback: Entity<TextInput>,
-    /// The page `Start` answered, for "Open sign-in page".
+    /// The page `Start` answered, for "Open Sign-In Page".
     page: Option<SharedString>,
     /// The attempt went out: a `SignedIn` that arrived before it — a stale copy — is
     /// no finish, only one the attempt made is.
@@ -411,7 +411,7 @@ impl McpSignInDialog {
             div()
                 .debug_selector(|| "mcp-sign-in-open".into())
                 .child(
-                    ActionButton::new("mcp-sign-in-open", "Open sign-in page")
+                    ActionButton::new("mcp-sign-in-open", "Open Sign-In Page")
                         .end_icon(Icon::new(IconName::ArrowUpRight))
                         .on_click(move |_, _, cx| cx.open_url(&page)),
                 )

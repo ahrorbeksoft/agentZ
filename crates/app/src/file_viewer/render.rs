@@ -4,7 +4,10 @@
 
 use std::ops::Range;
 
-use gpui::{AnyElement, Context, ListHorizontalSizingBehavior, MouseButton, Window, uniform_list};
+use gpui::{
+    AnyElement, Context, Focusable as _, ListHorizontalSizingBehavior, MouseButton, Window,
+    uniform_list,
+};
 use markdown::MarkdownElement;
 use ui::{KeyBinding, ScrollAxes, Tooltip, WithScrollbar as _, prelude::*};
 
@@ -158,6 +161,7 @@ impl FileViewer {
 
     fn render_find(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
+        let focus = find.query.focus_handle(cx);
         let count = match find.mode {
             FindMode::Line => format!("of {}", self.lines().len()),
             FindMode::Text if find.matches.is_empty() => "No matches".to_string(),
@@ -196,6 +200,17 @@ impl FileViewer {
                 .when(find.mode == FindMode::Text, |this| {
                     this.child(
                         IconButton::new("file-viewer-find-previous", IconName::ChevronUp)
+                            .tooltip({
+                                let focus = focus.clone();
+                                move |_, cx| {
+                                    Tooltip::for_action_in(
+                                        "Previous Match",
+                                        &super::find::FindPrevious,
+                                        &focus,
+                                        cx,
+                                    )
+                                }
+                            })
                             .icon_size(IconSize::Small)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.find_previous(&super::find::FindPrevious, window, cx)
@@ -203,6 +218,17 @@ impl FileViewer {
                     )
                     .child(
                         IconButton::new("file-viewer-find-next", IconName::ChevronDown)
+                            .tooltip({
+                                let focus = focus.clone();
+                                move |_, cx| {
+                                    Tooltip::for_action_in(
+                                        "Next Match",
+                                        &super::find::FindNext,
+                                        &focus,
+                                        cx,
+                                    )
+                                }
+                            })
                             .icon_size(IconSize::Small)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.find_next(&super::find::FindNext, window, cx)
@@ -211,6 +237,14 @@ impl FileViewer {
                 })
                 .child(
                     IconButton::new("file-viewer-find-close", IconName::Close)
+                        .tooltip(move |_, cx| {
+                            Tooltip::for_action_in(
+                                "Close Search",
+                                &super::find::CloseFind,
+                                &focus,
+                                cx,
+                            )
+                        })
                         .icon_size(IconSize::Small)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_find(&super::find::CloseFind, window, cx)

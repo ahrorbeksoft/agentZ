@@ -86,7 +86,7 @@ impl AgentLogin {
                             .child(Label::new(error).size(LabelSize::Small).color(Color::Muted)),
                     )
                     .child(div().debug_selector(|| "login-try-again".into()).child(
-                        ActionButton::new("login-try-again", "Try Again").on_click(cx.listener(
+                        ActionButton::new("login-try-again", "Retry").on_click(cx.listener(
                             move |this, _, window, cx| this.choose(method.clone(), window, cx),
                         )),
                     ))

@@ -176,7 +176,7 @@ async fn the_call_waits_on_the_card_and_the_sign_in_settles_it() {
     client.ok(Request::Cancel(connection)).await;
 }
 
-/// Not now answers the call unsigned-in and takes the card's attention — the card
+/// Not Now answers the call unsigned-in and takes the card's attention — the card
 /// stays, still offering the sign-in — and the sign-in landing later settles it and
 /// sends the agent its one message.
 #[tokio::test(flavor = "multi_thread")]
@@ -245,7 +245,7 @@ async fn not_now_leaves_the_card_and_the_late_sign_in_tells_the_agent() {
         .await;
 }
 
-/// A wait's ten minutes end the call the same way Not now does.
+/// A wait's ten minutes end the call the same way Not Now does.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wait_times_out_as_not_now_does() {
     let server = start_server_with(false);

@@ -211,7 +211,7 @@ async fn a_saved_secret_reaches_only_its_file() {
         Vec::<PathBuf>::new()
     );
 
-    // Delete now.
+    // Delete Now.
     client
         .ok(Request::DeleteSecretFiles {
             connection,

@@ -3,7 +3,7 @@
 //! add call uses once its save and probe have shown the server needs a sign-in — it is
 //! not a request or a tool yet, and no caller exists for it but tests.
 //! `mcp_sign_in.rs` asks the rest of it: waits resolve when a sign-in finishes, end on
-//! the card's "Not now" or on their time out, and go with the server or the thread that
+//! the card's "Not Now" or on their time out, and go with the server or the thread that
 //! held them. A wait the user declined marks its card `notify_on_sign_in` — persisted
 //! with it, so the promise survives a restart — and the sign-in landing later sends
 //! the call's agent one message, as a delegated task's result goes.
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use super::{FollowUp, Server};
 use crate::mcp_auth;
 
-/// How long a call waits on the card before it ends as Not now does (the design's ten
+/// How long a call waits on the card before it ends as Not Now does (the design's ten
 /// minutes, well under agents' tool timeouts).
 const SIGN_IN_WAIT: Duration = Duration::from_secs(600);
 
@@ -86,7 +86,7 @@ fn sign_in_check(
 impl Server {
     /// Holds a tool call on `server`'s sign-in: the card shows under the call — the
     /// thread waits on it as on a pending question — and `reply` gets the call's
-    /// answer once the sign-in lands, the user says Not now, or [`SIGN_IN_WAIT`]
+    /// answer once the sign-in lands, the user says Not Now, or [`SIGN_IN_WAIT`]
     /// passes. A server already signed in answers at once, with no card.
     ///
     /// The future `mcp_server_add` tool is its only caller, after its save and probe
@@ -156,7 +156,7 @@ impl Server {
         Ok(())
     }
 
-    /// The wait's timer went off: it ends as Not now ends it — only its own, a newer
+    /// The wait's timer went off: it ends as Not Now ends it — only its own, a newer
     /// wait on the same call outlives its timer.
     fn mcp_sign_in_wait_expired(
         &mut self,
@@ -189,7 +189,7 @@ impl Server {
         }
     }
 
-    /// The card's "Not now" (`McpSignInRequest::NotNow`): the call's wait ends like a
+    /// The card's "Not Now" (`McpSignInRequest::NotNow`): the call's wait ends like a
     /// timeout's does. With the wait already gone the card just loses its attention.
     pub(super) fn mcp_sign_in_not_now(
         &mut self,

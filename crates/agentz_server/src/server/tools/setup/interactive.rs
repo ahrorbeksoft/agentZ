@@ -1,7 +1,7 @@
 //! The cards that are their own yes (`Tier::Card`, `design/agent-control-everything` topics
 //! 2, 3 and 5): signing an account in here, signing in to an MCP server, and pairing a
 //! device. The card stays up while the user does its step; a failed step keeps it with Try
-//! again, and the agent hears only success or a no (Not now, Deny, Cancel), which refuses
+//! again, and the agent hears only success or a no (Not Now, Deny, Cancel), which refuses
 //! the same ask until the user's next message, as a Confirm's no does.
 //!
 //! A login card's Sign In opens a login session the card owns (no client does, so it
@@ -198,7 +198,7 @@ pub(in crate::server) fn answer_interactive(
         anyhow::bail!("card {} was answered meanwhile", key.1);
     };
     match (kind, answer) {
-        (_, SetupAnswer::NotNow) => decline(server, key, "You chose Not now"),
+        (_, SetupAnswer::NotNow) => decline(server, key, "You chose Not Now"),
         (_, SetupAnswer::Deny) => decline(server, key, "You denied it"),
         (_, SetupAnswer::Cancel) => decline(server, key, "You cancelled it"),
         (
@@ -353,7 +353,7 @@ fn paired(server: &mut Server, key: (ThreadId, u64), offer: u64, result: anyhow:
     server.send_changes();
 }
 
-/// Not now, Deny or Cancel: the card folds, its session or code goes, the same ask is
+/// Not Now, Deny or Cancel: the card folds, its session or code goes, the same ask is
 /// refused until the user speaks, and the agent hears the no.
 fn decline(server: &mut Server, key: (ThreadId, u64), outcome: &str) -> anyhow::Result<Response> {
     let Some(pending) = server.setup.pending.remove(&key) else {

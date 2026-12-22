@@ -31,7 +31,7 @@ pub enum McpSignInRequest {
     Cancel { server: String },
     /// Forgets the sign-in, revoking its refresh token where the issuer offers it.
     LogOut { server: String },
-    /// The card's "Not now": the tool call's wait on `server`'s sign-in ends without it,
+    /// The card's "Not Now": the tool call's wait on `server`'s sign-in ends without it,
     /// the card stays (its Sign in still works) and a later sign-in tells the agent.
     NotNow {
         thread_id: projects::ThreadId,

@@ -160,7 +160,7 @@ impl Sidebar {
                     .px_1p5()
                     .pt_2()
                     .child(
-                        Button::new("clear-search-history", "Clear search history")
+                        Button::new("clear-search-history", "Clear Search History")
                             .label_size(LabelSize::XSmall)
                             .color(Color::Muted)
                             .on_click(cx.listener(|this, _, _, cx| {

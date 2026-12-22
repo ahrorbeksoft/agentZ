@@ -512,7 +512,7 @@ fn global_favorite_models(
 /// The Models tab (`design/model-visibility`, topics 1, 7, 8 and 15 A, with
 /// `design/model-picker` topic 8 C): every model the agent offers, starred into the global
 /// favorites and switched off to hide it, in the groups All and Hidden from picker, dragged
-/// within its group, with a filter from nine models up and Hide deprecated. With one account
+/// within its group, with a filter from nine models up and Hide Deprecated. With one account
 /// it changes Shared's choices, the app's, and Defaults' Model menu then offers the shown
 /// models and a hidden default.
 #[gpui::test]

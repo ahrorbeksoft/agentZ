@@ -754,7 +754,7 @@ fn closing_a_tool_call_in_a_scrolled_run_does_not_jump_or_clip(cx: &mut TestAppC
     );
 }
 
-/// Scroll to end's pill over a row: a click on it goes to the end, and doesn't fold or open
+/// Scroll to End's pill over a row: a click on it goes to the end, and doesn't fold or open
 /// the row under it too.
 #[gpui::test]
 fn the_scroll_to_end_pill_takes_its_click(cx: &mut TestAppContext) {

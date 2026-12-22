@@ -229,7 +229,7 @@ fn a_mermaid_block_in_a_reply_is_a_diagram(cx: &mut TestAppContext) {
     assert!(diagram.size.height > px(0.));
 }
 
-/// t3code's Scroll to end: scrolled up from the end, a pill over the composer goes back
+/// t3code's Scroll to End: scrolled up from the end, a pill over the composer goes back
 /// down and follows the end again; at the end there's none.
 #[gpui::test]
 fn scrolled_up_a_pill_scrolls_to_the_end(cx: &mut TestAppContext) {

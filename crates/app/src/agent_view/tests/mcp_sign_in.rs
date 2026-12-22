@@ -38,7 +38,7 @@ fn watch_sign_ins(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Rc<Re
     opened
 }
 
-/// While the add call waits, its card sits under it with Not now, which lets the call go
+/// While the add call waits, its card sits under it with Not Now, which lets the call go
 /// on, and Sign In, which opens the sign-in; signed in, it settles to a quiet line.
 #[gpui::test]
 fn a_waiting_call_shows_its_card_under_it(cx: &mut TestAppContext) {
@@ -97,7 +97,7 @@ fn a_waiting_call_shows_its_card_under_it(cx: &mut TestAppContext) {
 }
 
 /// A sign-in that ran out mid-turn: the failed call is followed by a notice with
-/// Authenticate and no Not now, since nothing waits on it.
+/// Authenticate and no Not Now, since nothing waits on it.
 #[gpui::test]
 fn an_ended_sign_in_shows_a_notice_with_authenticate(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);

@@ -712,7 +712,7 @@ impl AgentThread {
         })
     }
 
-    /// Deletes a saved secret's files at once (its row's Delete now).
+    /// Deletes a saved secret's files at once (its row's Delete Now).
     pub fn delete_secret_files(&mut self, request: u64, cx: &mut Context<Self>) -> Task<()> {
         let response = self.request_with_answer(
             |connection| Request::DeleteSecretFiles {

@@ -101,7 +101,7 @@ fn clear_search_history_forgets_them(cx: &mut TestAppContext) {
 
     let clear = cx
         .debug_bounds("clear-search-history")
-        .expect("Clear search history is drawn");
+        .expect("Clear Search History is drawn");
     cx.simulate_click(clear.center(), Modifiers::none());
     cx.run_until_parked();
     assert!(recent(cx).is_empty());

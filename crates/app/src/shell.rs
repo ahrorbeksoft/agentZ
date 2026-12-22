@@ -181,9 +181,9 @@ enum OverlayKind {
     CommandPalette,
     GoTo,
     SaveLayout,
-    /// A project's Choose icon, from its settings.
+    /// A project's Choose Icon, from its settings.
     ProjectIcon,
-    /// A project's Choose file, from its settings.
+    /// A project's Choose File, from its settings.
     ProjectIconFile,
     /// Add Skill's Add from GitHub…, from Settings › Skills.
     GitHubSkills,

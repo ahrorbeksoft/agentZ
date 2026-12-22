@@ -148,7 +148,7 @@ fn a_name_is_the_users_and_must_be_free(cx: &mut TestAppContext) {
     let add = opened
         .cx
         .debug_bounds("add-secret-add")
-        .expect("Add to message");
+        .expect("Add to Message");
     opened
         .cx
         .simulate_click(add.center(), gpui::Modifiers::none());

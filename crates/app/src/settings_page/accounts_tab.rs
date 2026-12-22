@@ -88,7 +88,7 @@ impl SettingsPage {
                 format!("Couldn't start {agent_name}").into(),
                 failure.map(|error| (error, Color::Error)),
                 vec![
-                    ActionButton::new("account-retry", "Try Again")
+                    ActionButton::new("account-retry", "Retry")
                         .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
                         .into_any_element(),
                 ],

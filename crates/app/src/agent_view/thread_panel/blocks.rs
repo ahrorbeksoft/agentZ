@@ -398,7 +398,7 @@ pub(crate) fn set_shown(choices: &mut BTreeMap<String, bool>, block: &PanelBlock
     }
 }
 
-/// Whether "Reset to default" has nothing to reset: the default order, parts and blocks shown.
+/// Whether "Reset to Default" has nothing to reset: the default order, parts and blocks shown.
 pub(crate) fn is_default(settings: &AppSettings) -> bool {
     is_default_order(
         &resolve_order(&settings.thread_panel_order)

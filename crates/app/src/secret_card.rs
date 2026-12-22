@@ -2,7 +2,7 @@
 //! `SecretRequestCard` inside agentZ's form card frame (`elicitation_card.rs`). Its header
 //! has a lock and the request's label; its body the reason, "Open {host}" with the address
 //! under it, and a field for each value, masked with an eye to show it unless the value isn't
-//! secret; its footer where the values go, Decline, and Save securely when there are several.
+//! secret; its footer where the values go, Decline, and Save Securely when there are several.
 //!
 //! The card keeps nothing it was given: Save reads its fields, replaces them with empty ones
 //! at once (an emptied field's undo would bring the value back), and sends the values once.
@@ -270,7 +270,7 @@ impl SecretCard {
             .all(|field| !field.input.read(cx).text().trim().is_empty())
     }
 
-    /// Save securely: reads the values, empties the fields at once and sends the values.
+    /// Save Securely: reads the values, empties the fields at once and sends the values.
     pub fn save(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.sending || !self.is_filled(cx) {
             return;
@@ -383,7 +383,7 @@ impl SecretCard {
         div()
             .debug_selector(move || format!("secret-save-{id}"))
             .child(
-                ActionButton::new(("secret-save", id), "Save securely")
+                ActionButton::new(("secret-save", id), "Save Securely")
                     .style(ActionStyle::Primary)
                     .disabled(self.sending || !self.is_filled(cx))
                     .on_click(cx.listener(|this, _, window, cx| this.save(Some(window), cx))),

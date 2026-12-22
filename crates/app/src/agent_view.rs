@@ -558,7 +558,7 @@ pub struct AgentView {
     /// Whether the rows were laid out with the thinking row wanted ([`Self::thinks`]).
     laid_out_thinking: bool,
     /// Whether the conversation was scrolled to its end when it was last drawn, for the
-    /// Scroll to end pill.
+    /// Scroll to End pill.
     drawn_at_end: bool,
     /// The details in the panel at the thread's right (`render_thread_panel`): none in a
     /// workspace pane, whose header has the thread's controls.

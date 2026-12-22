@@ -148,7 +148,7 @@ async fn a_login_card_logs_the_account_in_here() {
     assert_eq!(again.value["loggedIn"], json!(true), "{}", again.value);
 }
 
-/// Not now ends a login card: its session closes, the call hears the no, and the same ask
+/// Not Now ends a login card: its session closes, the call hears the no, and the same ask
 /// is refused until the user's next message.
 #[tokio::test(flavor = "multi_thread")]
 async fn not_now_ends_a_login_card() {

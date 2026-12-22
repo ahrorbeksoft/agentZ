@@ -665,7 +665,7 @@ impl AgentView {
                     div()
                         .debug_selector(|| "verify-google-account".into())
                         .child(
-                            Button::new("verify-google-account", "Verify Google account")
+                            Button::new("verify-google-account", "Verify Google Account")
                                 .style(ButtonStyle::Filled)
                                 .label_size(LabelSize::Small)
                                 .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
@@ -766,7 +766,7 @@ impl AgentView {
 
     /// An error's text, as t3code's error banner shows it: a JSON error by its message
     /// ("Overloaded · 529"), and text with line breaks or longer than three lines cut at three,
-    /// with "Show full error", which opens the rest ("Show less" closes it). Opened, a long
+    /// with "Show Full Error", which opens the rest ("Show Less" closes it). Opened, a long
     /// error scrolls in the callout's box, as it did whole.
     fn render_error_text(
         &self,
@@ -810,9 +810,9 @@ impl AgentView {
                             Button::new(
                                 "toggle-full-error",
                                 if expanded {
-                                    "Show less"
+                                    "Show Less"
                                 } else {
-                                    "Show full error"
+                                    "Show Full Error"
                                 },
                             )
                             .style(ButtonStyle::Transparent)

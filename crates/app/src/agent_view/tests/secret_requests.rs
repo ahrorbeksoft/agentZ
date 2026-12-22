@@ -65,7 +65,7 @@ fn hover(selector: &'static str, cx: &mut VisualTestContext) {
 
 /// While its card waits, the tool call has no row, and what's typed in the card stays out
 /// of the composer; Save sends the answer over the thread's client. Answered, the row says
-/// "Asked for GitHub token" with how it ended under it, and a saved one's Delete now
+/// "Asked for GitHub token" with how it ended under it, and a saved one's Delete Now
 /// deletes its file.
 #[gpui::test]
 fn a_secret_card_stands_for_its_row_until_answered(cx: &mut TestAppContext) {

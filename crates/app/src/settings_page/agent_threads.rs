@@ -152,7 +152,7 @@ impl SettingsPage {
                 format!("Couldn't list {agent_name}'s threads").into(),
                 Some((error.clone(), Color::Error)),
                 vec![
-                    ActionButton::new("sessions-retry", "Try Again")
+                    ActionButton::new("sessions-retry", "Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.list_agent_sessions(cx)))
                         .into_any_element(),
                 ],

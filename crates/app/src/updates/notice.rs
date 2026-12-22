@@ -3,7 +3,7 @@
 //! opening the release on GitHub, and goes away by itself.
 
 use gpui::App;
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
 use super::Updates;
 use crate::controls::{ActionButton, ActionStyle};
@@ -42,6 +42,7 @@ pub(crate) fn render_updated_notice(cx: &App) -> Option<AnyElement> {
                             )
                             .child(
                                 IconButton::new("updated-notice-dismiss", IconName::Close)
+                                    .tooltip(Tooltip::text("Dismiss"))
                                     .icon_size(IconSize::XSmall)
                                     .icon_color(Color::Muted)
                                     .on_click(|_, _, cx| {

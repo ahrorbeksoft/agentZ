@@ -7,7 +7,8 @@
 use gpui::{AnyElement, Context, Window, px};
 use speech::{Pack, languages, variants};
 use ui::{
-    Checkbox, ContextMenu, DropdownMenu, IconPosition, PopoverMenu, ProgressBar, Switch, prelude::*,
+    Checkbox, ContextMenu, DropdownMenu, IconPosition, PopoverMenu, ProgressBar, Switch, Tooltip,
+    prelude::*,
 };
 
 use super::super::SettingsPage;
@@ -196,13 +197,14 @@ impl SettingsPage {
             })
         });
         let more = PopoverMenu::new(SharedString::from(format!("dictation-more-{code}")))
-            .trigger(
+            .trigger_with_tooltip(
                 IconButton::new(
                     SharedString::from(format!("dictation-more-{code}-button")),
                     IconName::Ellipsis,
                 )
                 .icon_size(IconSize::Small)
                 .icon_color(Color::Muted),
+                Tooltip::text("More"),
             )
             .menu(move |window, cx| {
                 let app_settings = app_settings.clone();

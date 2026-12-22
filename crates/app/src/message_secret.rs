@@ -1,11 +1,11 @@
 //! Adding a secret to a message (`design/upstream-features`, topic 5 A, after t3code's
 //! `AddSecretDialog`): Secret… in the composer's paperclip menu and `/secret` open "Add a
 //! secret", with the value (masked, with Show) and a name filled in from a known key shape
-//! ([`key_shapes`]). Add to message sends the value once to the thread's server, which writes
+//! ([`key_shapes`]). Add to Message sends the value once to the thread's server, which writes
 //! it to an owner-only file as a `request_secret` answer's (`secret_files.rs`), and the
 //! message gets a key chip naming the secret and its file. The agent is told only those.
 //!
-//! The dialog keeps nothing it was given: Add to message reads the value, puts an empty field
+//! The dialog keeps nothing it was given: Add to Message reads the value, puts an empty field
 //! in its place at once (an emptied field's undo would bring the value back), and sends it.
 //! [`secret_chip`] draws the secret's link in a sent message as the composer's chip.
 
@@ -141,7 +141,7 @@ impl AddSecretDialog {
             && self.name_problem(cx).is_none()
     }
 
-    /// Add to message: reads the value, empties its field at once and sends the value.
+    /// Add to Message: reads the value, empties its field at once and sends the value.
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_add(cx) {
             return;
@@ -273,7 +273,7 @@ impl Render for AddSecretDialog {
                 button.style(ActionStyle::Outline).size(ActionSize::Sheet)
             })
             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
-        let add = ActionButton::new("add-secret-add", "Add to message")
+        let add = ActionButton::new("add-secret-add", "Add to Message")
             .style(ActionStyle::Primary)
             .disabled(!can_add)
             .when(sheet, |button| button.size(ActionSize::Sheet))
@@ -303,6 +303,7 @@ impl Render for AddSecretDialog {
                     }))
                     .child(
                         IconButton::new("add-secret-close", IconName::Close)
+                            .tooltip(Tooltip::text("Close"))
                             .icon_size(IconSize::Small)
                             .icon_color(Color::Muted)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),

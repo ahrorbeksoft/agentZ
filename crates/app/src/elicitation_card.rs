@@ -298,7 +298,7 @@ impl ElicitationCard {
 
     /// Where the page is, so it can be checked before opening it: its host, large, a warning
     /// when an internationalized address could imitate another, and the whole address, wrapped,
-    /// behind "Show address".
+    /// behind "Show Address".
     fn render_url(&self, url: &str, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
         let id = self.elicitation.id;
@@ -351,9 +351,9 @@ impl ElicitationCard {
                         }))
                         .child(
                             Label::new(if shows_address {
-                                "Hide address"
+                                "Hide Address"
                             } else {
-                                "Show address"
+                                "Show Address"
                             })
                             .size(LabelSize::Small)
                             .color(Color::Muted),

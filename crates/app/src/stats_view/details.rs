@@ -273,7 +273,7 @@ impl StatsView {
                 h_flex()
                     .child(
                         div().debug_selector(|| "stats-set-price".into()).child(
-                            Button::new("stats-set-price", "Set price")
+                            Button::new("stats-set-price", "Set Price")
                                 .style(ButtonStyle::Outlined)
                                 .label_size(LabelSize::Small)
                                 .on_click(cx.listener(|view, _, window, cx| {

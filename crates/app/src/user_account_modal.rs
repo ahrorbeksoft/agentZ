@@ -436,7 +436,7 @@ impl UserAccountModal {
                         None,
                         vec![footer_button(
                             "first-sync-later",
-                            "Decide later",
+                            "Decide Later",
                             FooterRole::Cancel,
                             false,
                             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
@@ -455,7 +455,7 @@ impl UserAccountModal {
                             .border_t_1()
                             .border_color(colors.border)
                             .child(
-                                Button::new("first-sync-later", "Decide later")
+                                Button::new("first-sync-later", "Decide Later")
                                     .style(ButtonStyle::Subtle)
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                             ),

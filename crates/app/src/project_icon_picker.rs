@@ -1,6 +1,6 @@
-//! t3code's project icon dialogs, opened from a project's settings. Choose icon picks one of
+//! t3code's project icon dialogs, opened from a project's settings. Choose Icon picks one of
 //! the app's icons in a color (Zed's icons, where t3code has Lucide's), an emoji, or a
-//! monogram. Choose file picks an image file in the project, listed by its machine's server,
+//! monogram. Choose File picks an image file in the project, listed by its machine's server,
 //! or, on this Mac, any file the system's file picker opens.
 
 use std::path::PathBuf;
@@ -292,7 +292,7 @@ impl ProjectIconPicker {
         valid_monogram(self.letters.read(cx).text())
     }
 
-    /// What Save icon keeps, unless the monogram's letters aren't valid.
+    /// What Save Icon keeps, unless the monogram's letters aren't valid.
     fn chosen(&self, cx: &App) -> Option<ProjectIcon> {
         Some(match self.mode {
             Mode::Icons => ProjectIcon::Icon {
@@ -638,7 +638,7 @@ impl Render for ProjectIconPicker {
                             .debug_selector(|| "project-icon-save".into())
                             .when(sheet, |cell| cell.flex_1())
                             .child(
-                                ActionButton::new("project-icon-save", "Save icon")
+                                ActionButton::new("project-icon-save", "Save Icon")
                                     .style(ActionStyle::Primary)
                                     .disabled(!can_save)
                                     .when(sheet, |button| button.size(ActionSize::Sheet))

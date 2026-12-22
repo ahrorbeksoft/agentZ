@@ -286,7 +286,7 @@ fn a_row_dragged_into_bottom_pins_its_block_to_the_foot(cx: &mut TestAppContext)
 }
 
 /// An empty part keeps its header and a "Drag a block here" slot, which takes a dragged row;
-/// Reset to default then brings the default parts back.
+/// Reset to Default then brings the default parts back.
 #[gpui::test]
 fn an_empty_part_takes_a_row_in_its_slot(cx: &mut TestAppContext) {
     let (view, cx) = open_on_main(cx);

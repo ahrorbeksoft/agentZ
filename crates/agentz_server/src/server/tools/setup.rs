@@ -269,7 +269,7 @@ impl Server {
             answer => {
                 let outcome = match answer {
                     SetupAnswer::Deny => "You denied it",
-                    SetupAnswer::NotNow => "You chose Not now",
+                    SetupAnswer::NotNow => "You chose Not Now",
                     SetupAnswer::Cancel => "You cancelled it",
                     _ => anyhow::bail!("that answer doesn't fit this card"),
                 };

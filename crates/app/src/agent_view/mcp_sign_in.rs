@@ -1,5 +1,5 @@
 //! The conversation's sign-in cards (design/mcp-auth topics 3–4): while a tool call waits
-//! on one, a bordered card holds Not now — which lets the call go on — and Sign In, which
+//! on one, a bordered card holds Not Now — which lets the call go on — and Sign In, which
 //! opens the sign-in dialog; a grant that ended mid-thread is an amber notice with
 //! Authenticate; and a finished one settles to a quiet "Signed in to" line.
 
@@ -138,7 +138,7 @@ impl AgentView {
                                         .child(
                                             ActionButton::new(
                                                 ("mcp-sign-in-not-now", card_index),
-                                                "Not now",
+                                                "Not Now",
                                             )
                                             .style(ActionStyle::Ghost)
                                             .on_click(

@@ -348,7 +348,7 @@ impl Sidebar {
                 .h_full()
                 .px_1()
                 .cursor_pointer()
-                .tooltip(Tooltip::text("Unpin thread"))
+                .tooltip(Tooltip::text("Unpin Thread"))
                 .child(
                     svg()
                         .path(IconName::Pin.path())
@@ -412,7 +412,7 @@ impl Sidebar {
                 )
         });
         // The same badge as the draft rows, so both kinds of unsent work read the same way.
-        // Discard draft takes its place on hover.
+        // Discard Draft takes its place on hover.
         let draft_badge = has_unsent_text.then(|| {
             render_draft_badge(cx)
                 .debug_selector(|| format!("draft-badge-{}", thread_id.thread.0))
@@ -740,7 +740,7 @@ impl Sidebar {
                                 }),
                             ),
                     )
-                    // Discard draft takes the badge's place on hover, as on a card.
+                    // Discard Draft takes the badge's place on hover, as on a card.
                     .child(
                         h_flex()
                             .relative()
@@ -847,7 +847,7 @@ fn render_woke_mark(
         .flex_none()
         .gap_1()
         .cursor_pointer()
-        .tooltip(Tooltip::text("Dismiss Woke notification"))
+        .tooltip(Tooltip::text("Dismiss Woke Notification"))
         .child(
             Icon::new(IconName::AlarmClock)
                 .size(IconSize::Small)
@@ -866,7 +866,7 @@ fn render_woke_mark(
         .into_any_element()
 }
 
-/// t3code's Discard draft button: a muted × that brightens under the mouse. Clearing the
+/// t3code's Discard Draft button: a muted × that brightens under the mouse. Clearing the
 /// text is all it takes; the server removes a draft left with none.
 fn render_discard_draft_button(
     thread_id: ThreadKey,
@@ -886,7 +886,7 @@ fn render_discard_draft_button(
         .h_full()
         .px_1()
         .cursor_pointer()
-        .tooltip(Tooltip::text("Discard draft"))
+        .tooltip(Tooltip::text("Discard Draft"))
         .child(
             svg()
                 .path(IconName::Close.path())

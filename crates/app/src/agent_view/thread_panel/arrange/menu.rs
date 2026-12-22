@@ -1,6 +1,6 @@
 //! The menu that arranges the panel's blocks (`design/thread-panel-3`): Zed's context menu laid
 //! out as the panel is, a header for each part (Top, "Fills the rest" with Lineage and Chats,
-//! Bottom) over its blocks in their order, then Reset to default (topics 1 A, 3 A, 4 B and 6).
+//! Bottom) over its blocks in their order, then Reset to Default (topics 1 A, 3 A, 4 B and 6).
 //! Each row has an always-shown grip, the block's icon, its name and an eye at its right,
 //! crossed out while the block is hidden, when the row stays in place, dimmed (topic 2 C). A
 //! click on a row hides or shows its block, and dragging it moves the block, into the part of
@@ -274,7 +274,7 @@ impl Render for BlocksMenu {
                     .inset(true)
                     .disabled(is_default)
                     .on_click(|_, _, cx| update_settings(cx, blocks::reset))
-                    .child(Label::new("Reset to default").color(if is_default {
+                    .child(Label::new("Reset to Default").color(if is_default {
                         Color::Disabled
                     } else {
                         Color::Default

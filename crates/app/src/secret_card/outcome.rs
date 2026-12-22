@@ -1,6 +1,6 @@
 //! What stays of a secret request once it's answered (design/secrets, topic 5 B): the line
 //! under its tool call's row ("Asked for GitHub token"), saying how it ended and, while its
-//! file is kept, until when, with Delete now on hover.
+//! file is kept, until when, with Delete Now on hover.
 
 use std::time::SystemTime;
 
@@ -31,7 +31,7 @@ where
 }
 
 /// The line under the row of the tool call that asked, once the request has ended; `None`
-/// while its card waits. Delete now (`delete`) shows on hover while the file is kept.
+/// while its card waits. Delete Now (`delete`) shows on hover while the file is kept.
 pub fn render_secret_outcome(
     index: usize,
     request: &SecretRequest,
@@ -79,7 +79,7 @@ pub fn render_secret_outcome(
                         .visible_on_hover(group)
                         .debug_selector(move || format!("secret-delete-{index}"))
                         .child(
-                            Button::new(("secret-delete", index), "Delete now")
+                            Button::new(("secret-delete", index), "Delete Now")
                                 .label_size(LabelSize::Small)
                                 .color(Color::Muted)
                                 .on_click(move |_, window, cx| delete(window, cx)),

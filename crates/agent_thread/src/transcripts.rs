@@ -389,7 +389,7 @@ impl AgentThread {
         true
     }
 
-    /// The wait's end without a sign-in (Not now, or its time out): `tool_call_id`'s
+    /// The wait's end without a sign-in (Not Now, or its time out): `tool_call_id`'s
     /// card stops holding the call — still shown, still offering the sign-in.
     /// `notify` when the call was told the sign-in lands a message with it. Whether
     /// a card changed.

@@ -203,7 +203,7 @@ fn the_context_ring_shows_once_half_full(cx: &mut TestAppContext) {
 }
 
 /// Opening a compaction at the end of a conversation taller than the view scrolls its
-/// summary into view instead of leaving it clipped under "Scroll to end".
+/// summary into view instead of leaving it clipped under "Scroll to End".
 #[gpui::test]
 fn an_opened_compaction_scrolls_into_view(cx: &mut TestAppContext) {
     use agentz_protocol::thread::Compaction;
@@ -287,8 +287,8 @@ fn an_error_callout_copies_and_dismisses(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("dismiss-error").is_some());
 }
 
-/// A JSON error shows its message and status, cut to that until Show full error opens the
-/// rest, and Show less closes it; Copy copies all of it. A short error has nothing to open.
+/// A JSON error shows its message and status, cut to that until Show Full Error opens the
+/// rest, and Show Less closes it; Copy copies all of it. A short error has nothing to open.
 #[gpui::test]
 fn a_long_error_is_cut_until_opened(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -423,7 +423,7 @@ fn failed_messages_have_retry(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("retry-turn").is_none());
 }
 
-/// An Antigravity `VALIDATION_REQUIRED` turn failure shows a "Verify Google account" button
+/// An Antigravity `VALIDATION_REQUIRED` turn failure shows a "Verify Google Account" button
 /// alongside Retry in the error banner.
 #[gpui::test]
 fn verification_error_shows_verify_google_account_action(cx: &mut TestAppContext) {
@@ -447,7 +447,7 @@ fn verification_error_shows_verify_google_account_action(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(
         cx.debug_bounds("verify-google-account").is_some(),
-        "Verify Google account button should render when verification_url is set"
+        "Verify Google Account button should render when verification_url is set"
     );
     assert!(
         cx.debug_bounds("retry-message").is_some(),

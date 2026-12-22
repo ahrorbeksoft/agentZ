@@ -6,7 +6,7 @@
 
 use gpui::{AnyElement, App, Context, FontWeight, Window};
 use projects::Project;
-use ui::{WithScrollbar as _, prelude::*};
+use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
 use super::header::HEADER_HEIGHT;
 use super::{NAV_WIDTH, SETTINGS_CORNER_RADIUS, Section, SettingsPage};
@@ -232,6 +232,7 @@ impl SettingsPage {
                         .child(Label::new("Settings").weight(FontWeight::SEMIBOLD))
                         .child(
                             IconButton::new("mobile-close-settings", IconName::Close)
+                                .tooltip(Tooltip::text("Close"))
                                 .icon_size(IconSize::Small)
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(super::SettingsPageEvent::Close)

@@ -144,9 +144,9 @@ impl ModelPicker {
             Color::Muted
         })
         .tooltip(Tooltip::text(if is_favorite {
-            "Remove from favorites"
+            "Remove from Favorites"
         } else {
-            "Add to favorites"
+            "Add to Favorites"
         }))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.toggle_favorite(target, model.clone(), cx);
@@ -419,7 +419,7 @@ impl ModelPicker {
                             IconButton::new("model-picker-clear-search", IconName::Close)
                                 .icon_size(IconSize::XSmall)
                                 .icon_color(Color::Muted)
-                                .tooltip(Tooltip::text("Clear search"))
+                                .tooltip(Tooltip::text("Clear Search"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.clear_search(cx);
                                     this.selected_index = this.first_highlight_for_tab();

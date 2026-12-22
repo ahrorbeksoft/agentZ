@@ -431,7 +431,7 @@ impl SettingsPage {
                                 .into_any_element(),
                             wrap(
                                 "add-account-read-retry",
-                                button("add-account-read-retry", "Try Again", ActionStyle::Outline)
+                                button("add-account-read-retry", "Retry", ActionStyle::Outline)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.refresh_usage(Some(id), cx)
                                     })),
@@ -473,7 +473,7 @@ impl SettingsPage {
                         .into_any_element(),
                     wrap(
                         "add-account-retry",
-                        button("add-account-retry", "Try Again", ActionStyle::Outline).on_click(
+                        button("add-account-retry", "Retry", ActionStyle::Outline).on_click(
                             cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
                         ),
                     ),

@@ -493,7 +493,7 @@ pub enum Request {
         connection: ConnectionId,
         value: crate::thread::SecretValue,
     },
-    /// Deletes a saved secret's files at once (the row's Delete now).
+    /// Deletes a saved secret's files at once (the row's Delete Now).
     DeleteSecretFiles {
         connection: ConnectionId,
         request: u64,

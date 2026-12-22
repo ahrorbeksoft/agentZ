@@ -48,7 +48,7 @@ impl Machines {
         Self::thread_machine_filter(cx).label(&self.machine_names(cx), "All machines", "machines")
     }
 
-    /// Shows every machine's threads again, as the empty list's Show all machines does.
+    /// Shows every machine's threads again, as the empty list's Show All Machines does.
     pub fn show_all_machines(cx: &mut App) {
         Self::set_thread_machine_filter(MachineFilter::default(), cx);
     }

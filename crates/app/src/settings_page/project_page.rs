@@ -114,7 +114,7 @@ impl SettingsPage {
         }
     }
 
-    /// t3code's Choose icon: an icon, an emoji or a monogram for the whole project.
+    /// t3code's Choose Icon: an icon, an emoji or a monogram for the whole project.
     fn open_icon_picker(&mut self, key: ProjectKey, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, project)) = self.shared_copy(key, cx) else {
             return;
@@ -136,7 +136,7 @@ impl SettingsPage {
         cx.emit(SettingsPageEvent::ChooseIcon(picker));
     }
 
-    /// t3code's Choose file: an image file in the project, as its machine lists them, or, for
+    /// t3code's Choose File: an image file in the project, as its machine lists them, or, for
     /// this Mac's copies, any file.
     fn open_image_picker(&mut self, key: ProjectKey, window: &mut Window, cx: &mut Context<Self>) {
         let Some((shared_key, _)) = self.shared_copy(key, cx) else {
@@ -564,7 +564,7 @@ impl SettingsPage {
             )
             .child(
                 div().debug_selector(|| "choose-icon".into()).child(
-                    Button::new("choose-icon", "Choose icon")
+                    Button::new("choose-icon", "Choose Icon")
                         .style(ButtonStyle::Outlined)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_icon_picker(shared_key, window, cx)
@@ -573,7 +573,7 @@ impl SettingsPage {
             )
             .child(
                 div().debug_selector(|| "choose-icon-file".into()).child(
-                    Button::new("choose-icon-file", "Choose file")
+                    Button::new("choose-icon-file", "Choose File")
                         .style(ButtonStyle::Outlined)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_image_picker(shared_key, window, cx)

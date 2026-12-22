@@ -648,6 +648,7 @@ impl Render for AddProjectModal {
                                 row.child(
                                     IconButton::new("add-project-back", IconName::ArrowLeft)
                                         .icon_size(IconSize::Small)
+                                        .tooltip(Tooltip::text("Back"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if !this.adding {
                                                 this.go_to(Step::Machine, cx)

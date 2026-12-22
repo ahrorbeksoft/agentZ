@@ -306,7 +306,7 @@ impl Server {
         Ok(Response::Ok)
     }
 
-    /// The answered row's Delete now: the request's files go at once.
+    /// The answered row's Delete Now: the request's files go at once.
     pub(in crate::server) fn delete_secret_files(&mut self, connection: ConnectionId, id: u64) {
         let ConnectionId::Thread(thread_id) = connection else {
             return;

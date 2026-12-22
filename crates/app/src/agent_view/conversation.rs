@@ -502,7 +502,7 @@ impl AgentView {
         }
     }
 
-    /// t3code's Scroll to end: while the conversation is scrolled up from its end, a pill over
+    /// t3code's Scroll to End: while the conversation is scrolled up from its end, a pill over
     /// the composer that goes back down and follows the end again.
     pub(super) fn render_scroll_to_end_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.drawn_at_end {
@@ -549,7 +549,7 @@ impl AgentView {
                                 .size(IconSize::XSmall)
                                 .color(Color::Muted),
                         )
-                        .child("Scroll to end"),
+                        .child("Scroll to End"),
                 )
                 .into_any_element(),
         )

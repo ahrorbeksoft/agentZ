@@ -176,9 +176,9 @@ pub enum SettingsPageEvent {
     GitHubDialog(Entity<skills::AddFromGitHubDialog>),
     /// A server's sign-in, in the shell's modal layer (design/mcp-auth).
     OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
-    /// Show a project's Choose icon dialog, in the shell's modal layer.
+    /// Show a project's Choose Icon dialog, in the shell's modal layer.
     ChooseIcon(Entity<ProjectIconPicker>),
-    /// Show a project's Choose file picker, in the shell's modal layer.
+    /// Show a project's Choose File picker, in the shell's modal layer.
     ChooseIconFile(Entity<ProjectImagePicker>),
     /// Open the agentZ user account modal (Sign In / Create Account / Change Password).
     OpenUserAccount(crate::user_account_modal::UserAccountModalMode),

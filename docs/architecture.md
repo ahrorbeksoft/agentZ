@@ -904,7 +904,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   still lists every project. The title bar's button then adds the filter's name, "All
   projects · 2 machines" (the one shown, "2 machines" or "No machines", the Usage sheet's
   `Filter::label`). When the list is empty with the filter on, it says "No threads on the
-  selected machines" with Show all machines (`ThreadListRow::MachinesHidden`). The filter
+  selected machines" with Show All Machines (`ThreadListRow::MachinesHidden`). The filter
   keeps the machines left out (`AppSettings::thread_machines`, a `sheet_header::Filter`, so
   a machine added later shows) in the app's settings beside the picked project, so it lasts
   across launches as that does. Each
@@ -959,7 +959,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
   Recent searches (`sidebar/recent_searches.rs`; `design/upstream-features` topic 4 A,
   t3code 07d005265): focused and empty, the search shows "Recent searches" in the list's
-  place, newest first, each with ↖, and Clear search history under them; ↑ ↓ highlight one
+  place, newest first, each with ↖, and Clear Search History under them; ↑ ↓ highlight one
   (none until pressed, going round) and Enter or a click fills it in, the search keeping the
   keys. Typing shows results as before, and leaving the search brings the list back. A query
   is kept as t3code keeps one (`rememberSearchQuery`: trimmed, once, ten at most) when a
@@ -1025,7 +1025,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Pinned threads** (`sidebar/drag.rs`, `sidebar/thread_menu.rs`, `Machines::active_threads`, `projects::order_key`; t3code's
   `pinnedAt`, order keys and `planSidebarThreadDrop`, the user's picks in `design/pins/`):
   pinned cards come first, with nothing between them and the rest, each with a muted pin
-  before its time or state, which unpins it ("Unpin thread"). Pin (Unpin on a pinned thread)
+  before its time or state, which unpins it ("Unpin Thread"). Pin (Unpin on a pinned thread)
   is first in a card's menu and the title menu, and puts the thread above every pinned one on
   any machine (`Machines::pin_thread`). Shells, drafts, Workspaces threads and agent CLI cards
   can't be pinned (`Thread::can_pin`). Order keys (`Thread::{pin_order_key,
@@ -1188,11 +1188,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   newest first, with its project, a gray "Draft" badge at the end of that line
   (`render_draft_badge`, picked in `design/draft-cards/` over t3code's yellow pen and tint,
-  which read like Pending Approval), and the first line of the text, and × (Discard draft) in
+  which read like Pending Approval), and the first line of the text, and × (Discard Draft) in
   the badge's place on hover. The open draft's row is the one it had when opened
   (`Sidebar::frozen_draft`), so it doesn't repaint as you type, and a draft never left has
   none. A thread with unsent text that isn't open gets the same badge just before its state or
-  time (on the title line with one project selected) and a Discard draft × beside Archive.
+  time (on the title line with one project selected) and a Discard Draft × beside Archive.
   Discarding clears the text
   (`Request::SetUnsentText` with none), and the server then removes a draft no one has open.
 - **Shells shelf** (`sidebar/shelves.rs`): terminal threads, named after their current folder, under the
@@ -1520,9 +1520,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   other accounts, the default one first, or Nothing), which starts the session again with
   them; then the picked method's progress in the dialog (the browser page or code, the
   terminal, the key's fields with Log In), with Back (`AgentLogin::back`) and Cancel; a failed
-  login says why with Try Again (`LoginStep::Failed`). Logged in, an agent whose usage is read
+  login says why with Retry (`LoginStep::Failed`). Logged in, an agent whose usage is read
   waits for the account's first read ("Reading the account…"), which names it and finds a
-  login already listed; a read that fails says why (`Account::read_error`) with Try Again
+  login already listed; a read that fails says why (`Account::read_error`) with Retry
   (`Request::RefreshUsage`), and Done keeps the account. Then it's "Account added": a
   small card with the account's email, plan and limits, where its settings were copied from,
   and Done. Cancel, Escape or the backdrop remove an account that isn't logged in
@@ -1549,9 +1549,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   t3code's Settings › Providers › Models), lists every model the agent offers in the groups
   All and Hidden from picker: a grip that drags a row within its group (not while the list is
   filtered; the whole order shown is kept, `ModelPreferences::move_model`), a star that
-  writes the picker's global favorites ("Add to favorites"), the name (dimmed once hidden)
+  writes the picker's global favorites ("Add to Favorites"), the name (dimmed once hidden)
   and a switch ("Shown in picker" / "Hidden from picker"). Beside its heading are the counts
-  ("66 models · 3 favorites · 50 hidden", leaving out what's none) and Hide deprecated, which
+  ("66 models · 3 favorites · 50 hidden", leaving out what's none) and Hide Deprecated, which
   hides the models named "… [Deprecated]"; from nine models a Filter models field narrows it
   ("No models match."). Each row is a row of the page's list, so a long list lays out only
   what's in view, and the stars are found once for the whole list (`ModelsTarget::starred`). Its Account menu has Shared first whenever the agent lists more than one
@@ -1762,7 +1762,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     (`design/thread-callouts`, 3 D).
     `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
     (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
-    call waits on a card (Not now, Sign In), returns "added and signed in", or after Not now or
+    call waits on a card (Not Now, Sign In), returns "added and signed in", or after Not Now or
     10 minutes returns without it, and a later sign-in messages the agent.
   - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
     environment (the server's login shell's), filled when a session starts; a row names what
@@ -2435,7 +2435,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   place, dimmed; a click on a row hides or shows its block (`AppSettings::thread_panel_items`,
   only choices unlike a block's default kept), and dragging a row moves the block as a drag in
   the panel does; an empty part keeps its header and a dashed "Drag a block here" slot that
-  takes a dragged row. Reset to default ends it, dimmed while nothing differs, and brings back
+  takes a dragged row. Reset to Default ends it, dimmed while nothing differs, and brings back
   the default order, parts and every block. It stays open while arranging and closes on
   Escape (its own key context, with "menu" so the shell leaves Escape to it) or a click
   outside, as Zed's menus do. With every block hidden, the panel's only row is "Choose what to
@@ -2919,7 +2919,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   or effort of the same agent, t3code's model switch divider says only what changed ("Sonnet
   5.5 → Opus 5.5", "High → Low"; `ThreadView::model_switch`, `model_switch_label`). The
   conversation and composer are t3code's 46 rem column (`MAX_CONTENT_WIDTH`, 736 px); scrolled
-  up from the end, t3code's Scroll to end pill over the composer goes back down and follows the
+  up from the end, t3code's Scroll to End pill over the composer goes back down and follows the
   end again (`render_scroll_to_end_pill`); a click on it isn't one on the row under it. The thread is drawn as Zed's center pane,
   `editor_background`, between the sidebar and the thread panel in `panel_background`, as
   Zed's docks (`design/theme-colors` topic 1), under a header in the top bar's
@@ -3192,7 +3192,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
   breaks, or longer than 180 characters is cut at three lines with an ellipsis, with "Show
   full error" under it, which opens the whole text (scrolling past 8 rem in the callout, as
-  before) and becomes "Show less" (`AgentView::expanded_error`, by the error's text, so a new
+  before) and becomes "Show Less" (`AgentView::expanded_error`, by the error's text, so a new
   error comes in cut).
 - **Work after a turn** (`AgentThread::{agent_state_reported, start_own_work, end_own_work}`):
   on ACP v2 the agent says when it works (`state_update`): what it starts with no prompt (going
@@ -4065,7 +4065,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   `AntigravityTurnOutcome.ts`) snapshots the session's native SQLite `steps` cursor read-only
   before each prompt (rejecting symlinks), classifies new `ERROR_MESSAGE` steps (`step_type == 17`),
   suppresses the stub bubble, and exposes a strictly validated `accounts.google.com`
-  `ThreadState::verification_url` so `agent_view/notices.rs` offers "Verify Google account" beside
+  `ThreadState::verification_url` so `agent_view/notices.rs` offers "Verify Google Account" beside
   Retry.
   Qoder's description (`accounts/qoder.rs`) moves its home, login (`.auth/`) included, with
   `QODER_CONFIG_DIR`. Its login check is a session, and it has no reader: its quota is only in
@@ -4268,7 +4268,7 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   Other is a folded "Other…" line. While the card asks them, the tool call that asks has no
   row (`AgentView::is_asking_questions`). A page's card is titled with the agent's message on
   one line, then its host large with a lock (a warning for non-ASCII hosts), the whole
-  address behind Show address, and Decline, Copy link and "Open <host>". An opened page stays
+  address behind Show Address, and Decline, Copy link and "Open <host>". An opened page stays
   as "Waiting for you to finish in your browser" until the agent sends
   `elicitation/complete`. × cancels.
 - **Answers** (`ToolCall::answer`, `ToolAnswer`, `agentz_protocol::thread::form_answer`): the
@@ -4773,7 +4773,7 @@ for `t3_`.
   answer (`Response::Network(Pairing)`), never into the card, transcript or log, and
   folds to "Paired <device>" once one uses it. The MCP sign-in card is a seam
   (`start_mcp_sign_in`, `MCP_SIGN_IN_AVAILABLE`): design/mcp-auth's flow isn't here
-  yet, so the tool answers `not_available`. Not now, Deny and Cancel fold every kind
+  yet, so the tool answers `not_available`. Not Now, Deny and Cancel fold every kind
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
   conversation's end with the other requests and count for the waiting pill, a card
@@ -4911,7 +4911,7 @@ of an owner-only file holding it, to read inside the command that needs it
   exclusively and renamed into place) in `0700` folders, one a value, and
   `secrets/index.json`. Deleted after 24 hours by a sweep at the server's start and every hour
   (which also deletes files the index doesn't know), when the thread or its parent is archived
-  or deleted, or on the row's Delete now (`Request::DeleteSecretFiles`); the request is then
+  or deleted, or on the row's Delete Now (`Request::DeleteSecretFiles`); the request is then
   `Deleted`. Only on the thread's machine: the card answers over that machine's connection
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
@@ -4919,7 +4919,7 @@ of an owner-only file holding it, to read inside the command that needs it
   form card's frame: a lock and the label in its header; the reason, "Open {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
-  `secret: false`) in its body; Save securely beside a single field or in the footer for
+  `secret: false`) in its body; Save Securely beside a single field or in the footer for
   several, and a footer with the shield, where the values go, and Decline. `SecretCard` is
   standalone: it answers through a `SendSecretAnswer`, and `for_thread` sends over the
   thread's own client (`AgentThread::answer_secret_request`, whose errors are only the
@@ -4928,7 +4928,7 @@ of an owner-only file holding it, to read inside the command that needs it
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
-  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete now on hover, "Declined",
+  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete Now on hover, "Declined",
   "Request ended", "No answer in time" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
@@ -4944,7 +4944,7 @@ of an owner-only file holding it, to read inside the command that needs it
   Name, filled in from a known key shape until the user types one
   (`message_secret/key_shapes.rs`, t3code's `detectPastedSecret`: vendors' documented
   prefixes and lengths, a pasted `NAME=value` keeping its name and only the key), which must
-  be letters, digits and underscores and not already in the message. Add to message empties
+  be letters, digits and underscores and not already in the message. Add to Message empties
   the field and sends the value once (`Request::SaveMessageSecret`, a `SecretValue`) to the
   thread's server, which writes it as a card's answer is written (`save_message_secret`,
   indexed under `secret_files::MESSAGE_SECRETS`, so it goes after 24 hours or with the
@@ -6055,7 +6055,7 @@ pointed at agentZ, or rotating accounts on a 429.
   anything else connects directly, and plain HTTP is forwarded directly (a listed host over
   plain HTTP is refused). It never falls back to direct for a listed host: while the exit
   can't be reached the account's working turns fail with "<Machine>'s exit isn't reachable"
-  and Try Again (`AgentThread::fail_turn`), and the card says the same (`Account::exit_error`)
+  and Retry (`AgentThread::fail_turn`), and the card says the same (`Account::exit_error`)
   until a tunnel opens. Setting or clearing the exit restarts the account's threads and login
   sessions with the new variables (`restart_on_network_exit`).
 - **How the target learns the exit**: servers never talk to each other; the app talks to

@@ -86,7 +86,7 @@ pub struct AgentLogin {
     login_terminal: Option<(acp::AuthMethodId, Entity<TerminalView>)>,
     /// The API-key or gateway method whose details are being typed in.
     entering: Option<acp::AuthMethod>,
-    /// The method last picked, whose step shows until Back, and which Try Again tries again
+    /// The method last picked, whose step shows until Back, and which Retry tries again
     /// after it fails.
     chosen: Option<acp::AuthMethod>,
     /// Whether a login was under way when the thread last changed, to notice one finishing.

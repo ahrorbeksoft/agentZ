@@ -446,7 +446,7 @@ impl SettingsPage {
         rows
     }
 
-    /// The list's heading with its counts and Hide deprecated, the filter, then the rows in
+    /// The list's heading with its counts and Hide Deprecated, the filter, then the rows in
     /// their groups, each a row of the page's list so a long list lays out only what's in view.
     fn render_models_list(
         &self,
@@ -494,7 +494,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "models-hide-deprecated".into())
                 .child(
-                    Button::new("models-hide-deprecated", "Hide deprecated")
+                    Button::new("models-hide-deprecated", "Hide Deprecated")
                         .style(ButtonStyle::Subtle)
                         .label_size(LabelSize::Small)
                         .disabled(all_hidden)
@@ -700,9 +700,9 @@ impl SettingsPage {
             Color::Muted
         })
         .tooltip(Tooltip::text(if is_favorite {
-            "Remove from favorites"
+            "Remove from Favorites"
         } else {
-            "Add to favorites"
+            "Add to Favorites"
         }))
         .on_click({
             let (target, id) = (target.clone(), id.clone());

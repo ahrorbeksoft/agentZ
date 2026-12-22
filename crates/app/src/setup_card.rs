@@ -298,7 +298,7 @@ pub(crate) fn render_setup_outcome(card: &SetupCard, cx: &App) -> Option<AnyElem
     let outcome = card.outcome.clone()?;
     let colors = cx.theme().colors();
     let went_ahead = !(outcome.starts_with("You denied")
-        || outcome.starts_with("You chose Not now")
+        || outcome.starts_with("You chose Not Now")
         || outcome.starts_with("You cancelled")
         || outcome == "Not answered");
     let id = card.id;

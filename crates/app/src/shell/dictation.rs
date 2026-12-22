@@ -60,7 +60,7 @@ impl Shell {
                 IconButton::new("dictation-away-cancel", IconName::Close)
                     .icon_size(IconSize::XSmall)
                     .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text("Cancel voice input"))
+                    .tooltip(Tooltip::text("Cancel Voice Input"))
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
                         DictationSession::cancel(cx);
@@ -81,7 +81,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tooltip(Tooltip::text("Finish voice input"))
+                    .tooltip(Tooltip::text("Finish Voice Input"))
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
                         DictationSession::finish(cx);

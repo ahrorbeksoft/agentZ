@@ -151,7 +151,7 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
         }
     )));
 
-    // 2: its progress, with Back; then why it failed, with Try Again.
+    // 2: its progress, with Back; then why it failed, with Retry.
     let thread = connection(3, cx);
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(
@@ -177,7 +177,7 @@ fn adding_an_account_is_a_dialog_from_login_to_result(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("login-method-login").is_some());
     assert!(cx.debug_bounds("login-try-again").is_none());
 
-    // 3: logged in, its first read; then why that failed, with Try Again.
+    // 3: logged in, its first read; then why that failed, with Retry.
     click("login-method-login", cx);
     thread.update(cx, |thread, cx| {
         thread.update_state_for_test(

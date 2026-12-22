@@ -660,7 +660,7 @@ impl Sidebar {
                 )
                 .child(
                     div().debug_selector(|| "show-all-machines".into()).child(
-                        Button::new("show-all-machines", "Show all machines")
+                        Button::new("show-all-machines", "Show All Machines")
                             .style(ButtonStyle::Outlined)
                             .label_size(LabelSize::Small)
                             .on_click(|_, _, cx| crate::machines::Machines::show_all_machines(cx)),

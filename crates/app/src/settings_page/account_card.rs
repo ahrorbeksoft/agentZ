@@ -162,12 +162,9 @@ impl SettingsPage {
             let mut actions = Vec::new();
             if failure.is_some() {
                 actions.push(
-                    ActionButton::new(
-                        SharedString::from(format!("account-retry-{id}")),
-                        "Try Again",
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
-                    .into_any_element(),
+                    ActionButton::new(SharedString::from(format!("account-retry-{id}")), "Retry")
+                        .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
+                        .into_any_element(),
                 );
             }
             actions.push(
@@ -354,7 +351,7 @@ impl SettingsPage {
             actions.push(
                 ActionButton::new(
                     SharedString::from(format!("account-retry-{selector}")),
-                    "Try Again",
+                    "Retry",
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.reopen_agent(window, cx)))
                 .into_any_element(),

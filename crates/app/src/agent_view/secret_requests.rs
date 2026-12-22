@@ -121,7 +121,7 @@ impl AgentView {
             .any(|card| card.read(cx).asks_for(&tool_call.id))
     }
 
-    /// How the tool call's secret request ended, under its row, with Delete now while its
+    /// How the tool call's secret request ended, under its row, with Delete Now while its
     /// file is kept.
     pub(super) fn render_secret_outcome(
         &self,

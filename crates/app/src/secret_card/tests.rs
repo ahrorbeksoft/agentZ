@@ -116,7 +116,7 @@ fn decline_sends_decline(cx: &mut TestAppContext) {
     ));
 }
 
-/// Several values: a field each, the one that isn't secret plain, and Save securely in the
+/// Several values: a field each, the one that isn't secret plain, and Save Securely in the
 /// footer, enabled once every field has text, sending each by its name.
 #[gpui::test]
 fn several_values_save_together(cx: &mut TestAppContext) {

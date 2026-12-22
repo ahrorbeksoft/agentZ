@@ -203,9 +203,9 @@ impl SetupCardView {
                         }))
                         .child(
                             Label::new(if shows_address {
-                                "Hide address"
+                                "Hide Address"
                             } else {
-                                "Show address"
+                                "Show Address"
                             })
                             .size(LabelSize::Small)
                             .color(Color::Muted),
@@ -287,7 +287,7 @@ impl SetupCardView {
                 ),
             SetupKind::Login { session: None, .. } => footer
                 .child(div().flex_1())
-                .child(button("setup-card-not-now", "Not now", SetupAnswer::NotNow))
+                .child(button("setup-card-not-now", "Not Now", SetupAnswer::NotNow))
                 .child(
                     button("setup-card-sign-in", "Sign In", SetupAnswer::SignIn)
                         .style(ButtonStyle::Filled),
@@ -297,7 +297,7 @@ impl SetupCardView {
                 .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 .when(error.is_some(), |footer| {
                     footer.child(
-                        button("setup-card-try-again", "Try Again", SetupAnswer::TryAgain)
+                        button("setup-card-try-again", "Retry", SetupAnswer::TryAgain)
                             .style(ButtonStyle::Filled),
                     )
                 }),
@@ -339,7 +339,7 @@ impl SetupCardView {
                         )
                 } else {
                     let (label, answer) = if error.is_some() {
-                        ("Try Again", SetupAnswer::TryAgain)
+                        ("Retry", SetupAnswer::TryAgain)
                     } else {
                         ("Sign In", SetupAnswer::SignIn)
                     };

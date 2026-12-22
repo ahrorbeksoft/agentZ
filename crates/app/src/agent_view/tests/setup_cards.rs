@@ -193,7 +193,7 @@ fn a_change_that_always_asks_has_no_always_allow(cx: &mut TestAppContext) {
     assert!(answers.borrow().is_empty());
 }
 
-/// Signing in here asks first, with Not now and Sign In.
+/// Signing in here asks first, with Not Now and Sign In.
 #[gpui::test]
 fn a_login_card_asks_before_signing_in(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);

@@ -1,6 +1,6 @@
 //! The machine filter as the sidebar shows it (`design/upstream-features` topic 3 A): only the
 //! shown machines' threads, everywhere the list and search look, and when it hides every
-//! thread, a line saying so with Show all machines.
+//! thread, a line saying so with Show All Machines.
 
 use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -93,14 +93,14 @@ fn the_filter_lists_only_the_shown_machines_threads(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("machines-hidden").is_none());
 
-    // Every thread hidden: the list says so, and Show all machines shows them again.
+    // Every thread hidden: the list says so, and Show All Machines shows them again.
     set_shown(MachineId::Local, false, cx);
     assert_eq!(label(cx), "No machines");
     assert!(cx.debug_bounds("thread-card-1").is_none());
     assert!(cx.debug_bounds("machines-hidden").is_some());
     let button = cx
         .debug_bounds("show-all-machines")
-        .expect("Show all machines is drawn");
+        .expect("Show All Machines is drawn");
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
     settle(cx);
