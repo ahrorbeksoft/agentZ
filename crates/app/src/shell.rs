@@ -265,8 +265,6 @@ pub struct Shell {
     panel_bar_scrolls: HashMap<u64, gpui::ScrollHandle>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
-    /// A thread's card is held in the sidebar, which the panel takes (`design/panels`, 10 A).
-    is_thread_held: bool,
     /// A tab just opened, which takes focus once its view is made.
     focus_panel_tab: Option<crate::tabbed_panel::PanelTab>,
     /// A tab's view closed, or the panel hid, and focus goes back to the thread if it was
@@ -498,10 +496,6 @@ impl Shell {
                 }
                 SidebarEvent::FocusMain => this.focus_main(window, cx),
                 SidebarEvent::Refresh => this.mobile_refresh_all(cx),
-                SidebarEvent::ThreadHeld(is_held) => {
-                    this.is_thread_held = *is_held;
-                    cx.notify();
-                }
             }),
             // With the theme mode set to System, the theme follows macOS's appearance.
             cx.observe_window_appearance(window, |_, _, cx| {
@@ -586,7 +580,6 @@ impl Shell {
             panel_views: HashMap::default(),
             panel_bar_scrolls: HashMap::default(),
             panel_tab_drag: None,
-            is_thread_held: false,
             focus_panel_tab: None,
             refocus_after_panel_close: false,
             panel_focus: cx.focus_handle(),
@@ -775,7 +768,7 @@ impl Render for Shell {
             view.update(cx, |view, _| view.set_in_mobile_shell(is_phone_shell));
         }
         self.sync_hidden_terminal_threads(shows_workspaces || is_panel_full_screen, cx);
-        let show_panel_outline = self.is_thread_held
+        let show_panel_outline = self.takes_held_thread(cx)
             && panel.is_none()
             && matches!(active_view, Some(ThreadView::Agent(_)))
             && !shows_workspaces;
