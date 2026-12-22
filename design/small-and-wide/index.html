@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="../panels/mock-panels.css">
 <link rel="stylesheet" href="../side-and-full/kit.css">
 <link rel="stylesheet" href="stage.css">
+<link rel="stylesheet" href="tool-calls.css">
+<link rel="stylesheet" href="subthreads.css">
 <script src="../board/theme.js"></script>
 </head>
 <body data-area="small-and-wide" data-title="Small and Wide" data-dir="design" data-project="agentZ">
@@ -26,6 +28,12 @@ window.ROUND_INTRO = `<p>From you, December 22, 2026: “a smooth experience, an
 <script src="stage.js"></script>
 <script src="topics-1-parts.js"></script>
 <script src="topics-2-layout.js"></script>
+<script src="topics-3-tool-calls.js"></script>
+<script src="topics-4-subthreads.js"></script>
+<script>
+// Parts come before the screens drawn with them; the rest keeps its order.
+TOPICS.sort((a, b) => !!b.component - !!a.component);
+</script>
 <script>
 // Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a
 // request when many come at once, and that mock is then drawn without styles. Inline them once.

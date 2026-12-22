@@ -1,0 +1,141 @@
+/* Tool calls and a failed turn (topics-3-tool-calls.js), on the Panels round's kit: rows 24 px,
+   words 13 px, details 12 px, code 12 px. The gray of a row is the app's: the muted gray a
+   quarter of the way to the background. */
+@keyframes tcx-turn { to { transform: rotate(360deg); } }
+@keyframes tcx-shine { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+@keyframes tcx-lines { 0%, 22% { transform: translateY(0); } 25%, 47% { transform: translateY(-18px); } 50%, 72% { transform: translateY(-36px); } 75%, 97% { transform: translateY(-54px); } 100% { transform: translateY(-72px); } }
+@keyframes tcx-fill { from { width: 44%; } to { width: 78%; } }
+@keyframes tcx-count { from { --tcx-s: 0; } to { --tcx-s: 47; } }
+@property --tcx-s { syntax: "<integer>"; inherits: false; initial-value: 0; }
+
+/* Scrolls, as a mock keeps its height when a fold in it is opened. */
+.m .tcx-sheet { width: 100%; height: 100%; overflow-y: auto; scrollbar-width: none; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.m .tcx-sheet > * { flex: none; }
+.m .tcx-sheet.air { gap: 6px; }
+
+/* A row */
+.m .tcx-r { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 2px; border-radius: 6px; color: #8b909c; font-size: 13px; min-width: 0; }
+.m .tcx-call.can > .tcx-r { cursor: pointer; }
+.m .tcx-call.can > .tcx-r:hover { background: var(--hov); }
+.m .tcx-ri { width: 24px; flex: none; display: inline-flex; justify-content: center; }
+.m .tcx-lab { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+.m .tcx-lab > span { flex: none; }
+.m .tcx-lab > .tcx-subj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.m .tcx-code { font: 12px/18px "IBM Plex Mono", "SF Mono", Menlo, monospace; }
+.m .tcx-out { font-size: 12px; color: var(--ph); flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.m .tcx-out::before { content: "·"; margin-right: 6px; }
+.m .tcx-out.bare::before { content: none; }
+.m .tcx-srv { font-size: 12px; color: var(--ph); flex: none; }
+.m .tcx-name { color: #b9bec9; font-weight: 500; flex: none; }
+.m .tcx-end { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.m .tcx-bad { color: var(--del); display: inline-flex; flex: none; }
+.m .tcx-chev { display: inline-flex; color: var(--ph); flex: none; visibility: hidden; }
+.m .tcx-call.can:hover > .tcx-r .tcx-chev, .m .tcx-call.open > .tcx-r .tcx-chev { visibility: visible; }
+.m .tcx-call.open > .tcx-r .tcx-chev svg { transform: rotate(180deg); }
+.m .tcx-spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid rgba(169,175,188,.25); border-top-color: var(--mu); flex: none; display: inline-block; animation: tcx-turn 1s linear infinite; }
+
+/* A server's mark: its icon, or its first letter */
+.m .tcx-mark { width: 16px; height: 16px; border-radius: 4px; flex: none; display: inline-grid; place-items: center; font: 600 9.5px/1 "IBM Plex Sans", -apple-system, sans-serif; background: #3c424e; color: #c3c8d2; }
+.m .tcx-mark.linear { background: #3c4070; color: #c9cdf6; } .m .tcx-mark.postgres { background: #2d4a63; color: #b5d5ef; }
+.m .tcx-mark.sentry { background: #49395c; color: #d8c6ec; } .m .tcx-mark.stripe { background: #423f74; color: #cfcbf8; }
+.m .tcx-mark.vercel { background: #17191e; color: #fff; } .m .tcx-mark.next { background: #17191e; color: #fff; }
+.m .tcx-mark.mdn { background: #24435a; color: #a9d4f5; } .m .tcx-mark.git { background: #e6e8ec; color: #22262d; } .m .tcx-mark.web { background: #3f4b3a; color: #c3d9b0; }
+
+/* What a row opens to */
+.m .tcx-call > .tcx-block { display: none; }
+.m .tcx-call.open > .tcx-block { display: block; }
+.m .tcx-block { margin: 3px 0 8px 30px; border: 1px solid #3b414d; border-radius: 8px; background: #242831; overflow: hidden; font-size: 12px; line-height: 18px; color: #c8ccd4; }
+.m .tcx-pad { padding: 8px 12px; }
+.m .tcx-rule { border-top: 1px solid #343a45; }
+.m .tcx-pre { font: 12px/18px "IBM Plex Mono", "SF Mono", Menlo, monospace; white-space: pre; overflow: hidden; color: #c8ccd4; }
+.m .tcx-foot { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; color: var(--ph); font-size: 12px; white-space: nowrap; }
+.m .tcx-link { color: var(--ac); cursor: pointer; display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.m .tcx-sub { color: var(--ph); }
+.m .tcx-kv { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 12px; row-gap: 3px; }
+.m .tcx-kv > :nth-child(odd) { color: var(--ph); }
+.m .tcx-kv > :nth-child(even) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.m .tcx-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; height: 22px; line-height: 22px; white-space: nowrap; }
+.m .tcx-line > .n { color: var(--t); flex: none; } .m .tcx-line > .d { color: var(--ph); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m .tcx-md { font-size: 13px; line-height: 20px; color: rgba(220,224,229,.88); }
+.m .tcx-md b { color: var(--t); font-weight: 600; }
+.m .tcx-md p { margin: 0 0 7px; } .m .tcx-md p:last-child { margin: 0; } .m .tcx-md ol, .m .tcx-md ul { margin: 0 0 7px; padding-left: 19px; }
+.m .tcx-md code { font: 12px "IBM Plex Mono", "SF Mono", Menlo, monospace; background: #30353f; border-radius: 4px; padding: 1px 4px; }
+.m .tcx-fade { position: relative; overflow: hidden; }
+.m .tcx-fade::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 36px; background: linear-gradient(rgba(36,40,49,0), #242831); }
+.m .tcx-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.m .tcx-table th { font-weight: 400; color: var(--ph); text-align: left; height: 26px; padding: 0 12px; border-bottom: 1px solid #343a45; }
+.m .tcx-table td { height: 25px; padding: 0 12px; color: #c8ccd4; border-bottom: 1px solid #2d323c; }
+.m .tcx-table tr:last-child td { border-bottom: 0; }
+.m .tcx-table .r { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Tabs in a block, and the answer as sent */
+.m .tcx-tabs { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 6px 0 12px; border-bottom: 1px solid #343a45; color: var(--ph); }
+.m .tcx-tabs > .t { height: 30px; line-height: 30px; cursor: pointer; }
+.m .tcx-tabs > .t.on { color: var(--t); box-shadow: inset 0 -2px 0 var(--ac); }
+.m .tcx-two > .b { display: none; } .m .tcx-two[data-on="0"] > .b0, .m .tcx-two[data-on="1"] > .b1 { display: block; }
+.m .tcx-shape { position: relative; } .m .tcx-shape .raw { display: none; } .m .tcx-shape .raw .tcx-pre { white-space: pre-wrap; } .m .tcx-shape.json .raw { display: block; } .m .tcx-shape.json .drawn { display: none; }
+.m .tcx-toggle { font-size: 11px; color: var(--ph); border: 1px solid #3b414d; border-radius: 5px; height: 18px; line-height: 16px; padding: 0 6px; cursor: pointer; flex: none; background: #242831; }
+.m .tcx-shape.json .tcx-toggle { color: var(--t); background: var(--sel); }
+
+/* A folding tree */
+.m .tcx-tree { font: 12px/20px "IBM Plex Mono", "SF Mono", Menlo, monospace; padding: 6px 12px; }
+.m .tcx-tree details > details, .m .tcx-tree details > .leaf { margin-left: 16px; }
+.m .tcx-tree summary { overflow: hidden; list-style: none; cursor: pointer; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.m .tcx-tree summary::before { content: ""; width: 0; height: 0; border-left: 5px solid var(--ph); border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; margin: 0 4px 0 1px; flex: none; }
+.m .tcx-tree details[open] > summary::before { transform: rotate(90deg); }
+.m .tcx-tree .leaf { padding-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m .tcx-tree i { font-style: normal; color: var(--ph); }
+
+/* A linked row or thread, inside a block */
+.m .tcx-target { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; font-size: 13px; color: var(--mu); white-space: nowrap; min-width: 0; }
+.m .tcx-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--ac); display: inline-block; }
+
+/* While it runs */
+.m .tcx-live .tcx-lab { background: linear-gradient(90deg, #8b909c 42%, #eef0f4 50%, #8b909c 58%) 0 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tcx-shine 2.6s linear infinite; }
+.m .tcx-live .tcx-lab * { color: inherit; }
+.m .tcx-clock::after { counter-reset: tcxs calc(var(--tcx-s) + var(--tcx-from, 12)); content: counter(tcxs) "s"; animation: tcx-count 47s steps(47) infinite; }
+.m .tcx-stop { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; color: var(--t); background: #3d434f; flex: none; cursor: pointer; }
+.m .tcx-stop svg { color: var(--del); }
+.m .tcx-hov { background: var(--hov); }
+.m .tcx-ticker { height: 18px; margin-left: 32px; overflow: hidden; color: var(--ph); }
+.m .tcx-ticker > div { animation: tcx-lines 9s infinite; }
+.m .tcx-ticker .tcx-pre { height: 18px; color: var(--ph); text-overflow: ellipsis; }
+.m .tcx-said { height: 18px; line-height: 18px; margin-left: 32px; font-size: 12px; color: var(--ph); }
+.m .tcx-window { height: 90px; margin: 5px 0; overflow: hidden; position: relative; padding: 0 12px; }
+.m .tcx-window > div { animation: tcx-lines 9s infinite; }
+.m .tcx-window::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 26px; z-index: 1; background: linear-gradient(#242831, rgba(36,40,49,0)); }
+.m .tcx-bar { height: 2px; margin: 1px 8px 3px 32px; border-radius: 1px; background: #363c46; overflow: hidden; }
+.m .tcx-bar i { display: block; height: 100%; border-radius: 1px; background: var(--ac); animation: tcx-fill 24s linear infinite; }
+.m .tcx-dock { border: 1px solid var(--b); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--panel); margin: 0 14px; font-size: 12px; color: var(--mu); padding: 4px 4px 4px 6px; }
+.m .tcx-dock .tcx-r { height: 26px; } .m .tcx-dock .tcx-r > .grow ~ .grow { display: none; } .m .tcx-dock .tcx-chev { display: none; }
+
+/* Small calls */
+.m .tcx-dim { display: flex; align-items: center; height: 20px; padding-left: 32px; font-size: 12px; color: #6f7582; gap: 5px; white-space: nowrap; min-width: 0; }
+.m .tcx-dim .tcx-code { font-size: 11px; }
+.m .tcx-fold > .in { display: none; padding-left: 15px; } .m .tcx-fold.open > .in { display: block; }
+.m .tcx-fold > .tcx-dim { cursor: pointer; }
+.m .tcx-fold.open > .tcx-dim svg { transform: rotate(90deg); }
+.m .tcx-plus { font-size: 11px; color: var(--ph); height: 17px; line-height: 17px; padding: 0 6px; border-radius: 9px; background: #343a45; flex: none; cursor: pointer; }
+
+/* Pages */
+.m .tcx-page { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 12px; white-space: nowrap; min-width: 0; }
+.m .tcx-page:hover { background: #2b303a; }
+.m .tcx-page .n { color: var(--t); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m .tcx-page .d { color: var(--ph); flex: none; }
+.m .tcx-favs { display: inline-flex; flex: none; } .m .tcx-favs { gap: 4px; }
+.m .tcx-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px 30px; }
+.m .tcx-card { border: 1px solid #3b414d; border-radius: 8px; background: #242831; padding: 9px 11px; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; line-height: 17px; }
+.m .tcx-card .h { display: flex; align-items: center; gap: 6px; color: var(--ph); }
+.m .tcx-card .n { color: var(--t); font-weight: 500; max-height: 34px; overflow: hidden; }
+.m .tcx-card .s { color: var(--mu); max-height: 34px; overflow: hidden; }
+
+/* A failed turn */
+.m .tcx-list { width: 100%; height: 100%; background: var(--panel); padding-top: 4px; }
+.m .tcx-list .hov { background: var(--hov); }
+.m .tcx-conv { height: 100%; width: 100%; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.m .tcx-conv > .say { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; }
+.m .tcx-err { display: flex; align-items: center; gap: 8px; font-size: 13px; border: 1px solid rgba(208,114,119,.4); background: rgba(208,114,119,.08); border-radius: 8px; padding: 0 8px 0 12px; height: 40px; }
+.m .tcx-err > svg, .m .tcx-errc { color: var(--del); }
+.m .tcx-joined { border: 1px solid var(--b); border-radius: 14px; overflow: hidden; flex: none; }
+.m .tcx-joined .pn-composer { border: 0; border-radius: 0; }
+.m .tcx-callout { display: flex; align-items: flex-start; gap: 8px; background: #45343b; border-bottom: 1px solid var(--b); padding: 9px 8px 9px 11px; font-size: 13px; }
