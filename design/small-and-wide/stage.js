@@ -5,6 +5,7 @@ Object.assign(ICONS, {
   minus: '<path d="M5 12h14"/>',
   columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
   play: '<path d="m7 4 13 8-13 8Z"/>',
+  screen: '<rect width="18" height="14" x="3" y="5" rx="2"/>',
   link: '<path d="M7 17 17 7"/><path d="M8 7h9v9"/>',
 });
 
@@ -13,14 +14,17 @@ const swSub2 = { id: 'sub2', kind: 'sub', title: 'Review the pay route', state: 
 const swPay = { id: 'file', kind: 'file', title: 'pay.ts', folder: 'src/lib' };
 const swTerm = { id: 'term', kind: 'term', title: 'npm run dev', state: 'working', time: '12m' };
 const swChanges = { id: 'changes', kind: 'changes', title: 'Changes' };
-const SW_COLOR = { working: 'ac', done: 'ok', pending: 'warn', failed: 'del', queued: 'ph' };
+const SW_COLOR = { working: 'ac', done: 'ok', pending: 'warn', awaiting: 'pur', failed: 'del', queued: 'ph' };
 const swBtn = (name) => ibtn(name, 'sm');
 const swIcon = (item) => {
   if (item.kind === 'file') return pnFileIcon(item.title);
   if (item.kind === 'changes') return ic('file-diff', 'sm');
   if (item.kind === 'chat') return ic('chat', 'sm');
+  if (item.kind === 'empty') return ic('plus', 'sm');
+  if (item.kind === 'files') return ic('folder', 'sm');
+  if (item.kind === 'media') return pnFileIcon(item.title);
   const mark = item.state ? `<b class="${item.state === 'working' ? 'sw-live' : ''}" style="background:var(--${SW_COLOR[item.state]})"></b>` : '';
-  return `<span class="sw-av">${item.kind === 'term' ? ic('terminal', 'sm') : glyph('claude', 'sm')}${mark}</span>`;
+  return `<span class="sw-av">${item.kind === 'term' ? ic('terminal', 'sm') : glyph(item.agent || 'claude', 'sm')}${mark}</span>`;
 };
 const swChip = (name, line = '', cls = '') => `<span class="sw-file ${cls}">${pnFileIcon(name)}${name}${line ? `<i>:${line}</i>` : ''}</span>`;
 
@@ -79,19 +83,21 @@ const SW_DEV = `<span class="ph">~/storefront</span> <span class="purc">main</sp
 <span class="ph">10:43:02</span> POST /api/orders <span class="okc">200</span> in 38ms
 <span class="sw-cursor"></span>`;
 
+// Bodies other files add: a thread, an empty tab, a picture (stage-workspace.js).
+const swKinds = {};
 // What stands in for the component picks where there's no board (try.html).
 let swDefaults = {};
 const swUi = (ui) => ({ ...swDefaults, ...(ui || {}) });
 
-const swBody = (item, ui, opts) => item.kind === 'file' ? ui.file(ui, opts) : item.kind === 'term' ? ui.term(ui, opts) : item.kind === 'changes' ? pnChanges() : `<div class="sw-fill">${swSubTalk()}</div>`;
+const swBody = (item, ui, opts) => swKinds[item.kind] ? swKinds[item.kind](item, ui, opts) : item.kind === 'file' ? ui.file(ui, opts) : item.kind === 'term' ? ui.term(ui, opts) : item.kind === 'changes' ? pnChanges() : `<div class="sw-fill">${swSubTalk()}</div>`;
 const swPanel = (ui, items, active, opts = {}) => `${ui.bar(items, active, opts)}<div class="sw-fill">${swBody(items[active], ui, opts)}</div>`;
 
 const swSidebar = () => pnSidebar({ w: 270 });
-const swRail = () => `<div class="sw-rail" style="border-right:1px solid var(--b)">${ibtn('plus')}${PN_THREADS.map((t, i) => `<span class="it ${i === 0 ? 'on' : ''}">${t.mono ? mono(t.mono, t.color) : ic('chat', 'mu')}${STATE[t.state] && t.state !== 'idle' ? `<b style="background:var(--${{ working: 'ac', pending: 'warn', awaiting: 'pur', done: 'ok' }[t.state]})"></b>` : ''}</span>`).join('')}<span class="grow"></span>${ibtn('settings')}</div>`;
-function swDetails() {
+const swRail = (thread = 0) => `<div class="sw-rail" style="border-right:1px solid var(--b)">${ibtn('plus')}${PN_THREADS.map((t, i) => `<span class="it ${i === thread ? 'on' : ''}" data-item="t${i}">${t.mono ? mono(t.mono, t.color) : ic('chat', 'mu')}${STATE[t.state] && t.state !== 'idle' ? `<b style="background:var(--${{ working: 'ac', pending: 'warn', awaiting: 'pur', done: 'ok' }[t.state]})"></b>` : ''}</span>`).join('')}<span class="grow"></span>${ibtn('settings')}</div>`;
+function swDetails(thread = 0) {
   const row = (icon, label, end = '') => `<div class="sw-drow">${ic(icon, 'sm mu')}<span class="grow trunc">${label}</span>${end}</div>`;
   const agent = (item) => `<div class="sw-drow" style="padding-right:12px">${swIcon(item)}<span class="grow trunc">${item.title}</span><span class="xs" style="color:var(--${item.state === 'pending' ? 'warn' : 'ph'})">${item.state === 'pending' ? 'Needs you' : item.time}</span></div>`;
-  return `<div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0"><div>${row('laptop', 'This Mac')}${row('branch', 'main')}${row('commit', 'Commit')}${row('file-diff', 'Changes', '<span class="okc sm">+266</span>&nbsp;<span class="delc sm">−5</span>')}${row('folder', 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Subthreads · 1 needs you</div>${agent(swSub2)}${agent(swSub)}<span class="grow"></span>${pnMeter('5-hour', .52, '48% left', 'var(--ok)')}${pnMeter('Weekly', .29, '71% left', 'var(--ok)')}</div>`;
+  return `<div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0"><div>${row('laptop', 'This Mac')}${row('branch', 'main')}${row('commit', 'Commit')}${row('file-diff', 'Changes', '<span class="okc sm">+266</span>&nbsp;<span class="delc sm">−5</span>')}${row('folder', 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">${thread ? 'No subthreads' : 'Subthreads · 1 needs you'}</div>${thread ? '' : agent(swSub2) + agent(swSub)}<span class="grow"></span>${pnMeter('5-hour', .52, '48% left', 'var(--ok)')}${pnMeter('Weekly', .29, '71% left', 'var(--ok)')}</div>`;
 }
 
 // Where everything goes: the thread with its agent panel as one unit, then what's open. In Side
@@ -150,34 +156,37 @@ const swSearch = '<div style="padding:4px 8px 6px"><div class="field" style="hei
 const swExplorer = () => swSideCol(swSearch + swTree());
 const swChangedRow = (name, folder, plus, minus = 0, on = false) => swSideRow(pnFileIcon(name), `${name} <span class="ph sm">${folder}</span>`, `<span class="okc sm">+${plus}</span>${minus ? `&nbsp;<span class="delc sm">−${minus}</span>` : ''}`, on);
 const swCompanion = {
+  media: () => swSideCol(swSearch + swTree().replace('pn-tree-row on', 'pn-tree-row')),
   file: swExplorer,
   changes: () => swSideCol(`<div class="sw-hd">5 files changed</div>${swChangedRow('page.tsx', 'src/app/checkout', 38, 3, true)}${swChangedRow('CartSummary.tsx', 'src/components', 86)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('pay.ts', 'src/lib', 24)}${swChangedRow('package.json', '', 26, 1)}`),
   term: () => swSideCol(`<div class="sw-hd">Terminals</div>${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>', true)}${swSideRow(ic('terminal', 'sm mu'), 'zsh', '<span class="ph xs">storefront</span>')}${swSideRow(ic('plus', 'sm mu'), '<span class="mu">New Terminal</span>')}`),
   sub: () => swSideCol(`<div>${swSideRow(ic('laptop', 'sm mu'), 'This Mac')}${swSideRow(ic('branch', 'sm mu'), 'icon-picker')}${swSideRow(ic('file-diff', 'sm mu'), 'Changes', '<span class="okc sm">+182</span>')}${swSideRow(ic('folder', 'sm mu'), 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Beside it</div>${swSideRow(swIcon(swSub), swSub.title, '<span class="ph xs">6m</span>', true)}${swSideRow(swIcon(swSub2), swSub2.title, '<span class="warnc xs">Needs you</span>')}`),
 };
 
-const swTwo = (on) => `<span class="seg none" style="margin:0 2px">${['Side', 'Full'].map((l, i) => `<span class="sw-two ${i === on ? 'on' : ''}">${l}</span>`).join('')}</span>`;
 const swThreadHead = `${mono('ST', 'g')}<span class="mu">storefront</span><span class="ph">/</span><span class="trunc b5">Checkout page with pay button</span>`;
 const swBack = (label = 'Checkout page', state = '<b class="sw-live" style="background:var(--ac)"></b>') => `<span class="sw-back">${ic('chev-left', 'sm')}<span class="sw-av">${glyph('claude', 'sm')}${state}</span><span class="trunc">${label}</span></span>`;
 const swMain = (talk, foot) => `<div class="sw-conv"><div>${talk}</div></div>${foot}`;
-const swUnitHtml = (pane, ui) => ui.unit({ head: `${swThreadHead}<span class="grow"></span>${swBtn('panel-right')}${swBtn('panel-bottom')}`, main: swMain(swTalk(), swComposer()), side: swDetails(), w: pane.agent, card: pane.card });
-// Full: `foot` under what's open, `side` in place of its own list, `head` in place of Back and tabs.
-function swFullHtml(pane, ui, { foot = '', side = null, head = null, main = null } = {}) {
+const swHeadOf = (i) => i ? `${PN_THREADS[i].mono ? `${mono(PN_THREADS[i].mono, PN_THREADS[i].color)}<span class="mu">${PN_THREADS[i].project}</span>` : `${ic('chat', 'sm mu')}<span class="mu">Chat</span>`}<span class="ph">/</span><span class="trunc b5">${PN_THREADS[i].title}</span>` : swThreadHead;
+const swUnitHtml = (pane, ui, { thread = 0, text, drawer = '' } = {}) => ui.unit({ head: `${swHeadOf(thread)}<span class="grow"></span>${swBtn('panel-right')}${swBtn('panel-bottom')}`, main: `${swMain(thread ? swOther(thread) : swTalk(), swComposer(text))}${drawer}`, side: swDetails(thread), w: pane.agent, card: pane.card });
+// Full Screen: the way back is the header a subthread has today (the user's word), and there are
+// no tabs. `foot` stands under what's open, `side` in place of its own list.
+const swCrumbs = (item, thread = 0) => `<span class="sw-back" style="max-width:none;padding-right:4px">${ic('chev-left', 'sm')}<span class="sw-av">${glyph(PN_THREADS[thread].agent, 'sm')}${thread ? '' : '<b class="sw-live" style="background:var(--ac)"></b>'}</span>${PN_THREADS[thread].title}</span><span class="ph">/</span><span class="row g2" style="min-width:0;padding-left:4px">${swIcon(item)}<span class="b5 trunc">${item.title}</span>${item.folder ? `<span class="ph sm">${item.folder}</span>` : ''}</span><span class="grow"></span>${item.kind === 'file' ? `${swBtn('search')}${pnZed()}` : ''}${swBtn('more')}<span style="width:6px"></span>`;
+function swFullHtml(pane, ui, { foot = '', side = null, head = null, main = null, thread = 0 } = {}) {
   const item = pane.items[pane.active];
-  return ui.unit({ full: true, head: head ?? `${swBack()}<div class="grow" style="min-width:0">${ui.bar(pane.items, pane.active)}</div>`, main: `${main ?? `<div class="sw-fill">${swBody(item, ui, { w: pane.w - pane.agent })}</div>`}${foot}`, side: side ?? swCompanion[item.kind](), w: pane.agent });
+  return `<div class="sw-fill ${item.kind === 'file' ? 'sw-named' : ''}">${ui.unit({ full: true, head: head ?? swCrumbs(item, thread), main: `${main ?? `<div class="sw-fill">${swBody(item, ui, { w: pane.w - pane.agent })}</div>`}${foot}`, side: side ?? (swCompanion[item.kind] || swCompanion.file)(), w: pane.agent })}</div>`;
 }
 const swPaneHtml = (pane, ui, opts = {}) => {
-  if (pane.id === 'sidebar') return pane.rail ? swRail() : swSidebar();
-  if (pane.id === 'unit') return swUnitHtml(pane, ui);
+  if (pane.id === 'sidebar') return pane.rail ? swRail(opts.thread) : swSidebar();
+  if (pane.id === 'unit') return swUnitHtml(pane, ui, opts);
   if (pane.id === 'full') return swFullHtml(pane, ui, opts);
   return `${ui.bar(pane.items, pane.active, { w: pane.w })}<div class="sw-fill">${swBody(pane.items[pane.active], ui, { w: pane.w })}</div>`;
 };
 const swPaneClass = (pane) => `sw-pane ${pane.line ? 'line' : ''} ${pane.over ? 'over' : ''} ${pane.card ? 'card' : ''} ${pane.float || pane.sheet ? 'float' : ''}`;
 const swPaneStyle = (pane) => `left:${pane.x}px;width:${pane.w}px;${pane.top != null ? `top:${pane.top}px;` : ''}${pane.height ? `height:${pane.height}px;bottom:auto;` : pane.card ? 'bottom:8px;' : ''}${pane.z ? `z-index:${pane.z};` : ''}${pane.sheet ? 'top:0;border-width:0 0 0 1px;border-radius:12px 0 0 0;' : ''}`;
-const swTitlebar = (extra = '') => `<div class="titlebar">${lights()}${ic('sidebar', 'sm mu')}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}<div class="viewtabs"><span class="on">Threads</span><span>Workspaces</span></div>${extra}</div>`;
+const swTitlebar = (extra = '') => `<div class="titlebar">${lights()}${ic('sidebar', 'sm mu')}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}${extra || swModes('side')}</div>`;
 const swWindow = (body, { w, h, extra = '' }) => `<div class="m sw-win" style="width:${w}px;height:${h}px">${swTitlebar(extra)}<div class="sw-body">${body}</div></div>`;
 function swStage(how, items, { w = 1440, h = 900, ui, extra = '', over = '', full = {} } = {}) {
   const u = swUi(ui);
-  return swWindow(swLayout(how, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u, full)}</div>`).join('') + over, { w, h, extra });
+  return swWindow(swLayout(how, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u, full)}</div>`).join('') + over, { w, h, extra: extra || swModes(how.mode || 'side') });
 }
 const swCrop = (inner, w, h, style = '') => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);position:relative;overflow:hidden;${style}">${inner}</div>`, { w, h });

@@ -2,132 +2,56 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Small and Wide · Try it</title>
+<title>Three modes · Try it</title>
 <link rel="stylesheet" href="../board/mock.css">
 <link rel="stylesheet" href="../panels/mock-panels.css">
 <link rel="stylesheet" href="../side-and-full/kit.css">
 <link rel="stylesheet" href="stage.css">
+<link rel="stylesheet" href="grab.css">
+<link rel="stylesheet" href="workspace.css">
 <style>
   body { margin: 0; background: #17191d; color: #dce0e5; font: 13px/1.4 -apple-system, sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid #2c3037; }
-  header .set { display: flex; gap: 2px; background: #23262c; border-radius: 8px; padding: 2px; }
+  header .set { display: flex; gap: 2px; background: #23262c; border-radius: 8px; padding: 2px; } header .set:empty { display: none; }
   button { font: inherit; color: #a9afbc; background: none; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
   button:hover { color: #fff; } button.on { background: #3b4048; color: #fff; }
   button:focus-visible, input:focus-visible { outline: 2px solid #74ade8; outline-offset: 1px; }
   .say { color: #878a98; } output { font-variant-numeric: tabular-nums; min-width: 62px; }
-  input[type=range] { width: 260px; accent-color: #74ade8; }
+  input[type=range] { width: 200px; accent-color: #74ade8; }
   #room { flex: 1; min-height: 0; position: relative; overflow: hidden; }
-  #stage { position: absolute; left: 50%; top: 50%; }
-  #stage .sw-pane { transition: left .3s cubic-bezier(.32,.72,0,1), width .3s cubic-bezier(.32,.72,0,1), top .3s cubic-bezier(.32,.72,0,1), opacity .18s; }
-  #stage.drag .sw-pane { transition: none; }
-  #stage { cursor: default; }
-  .m .sw-tab, .m .sw-end .ibtn, .m .sw-back, .m .sw-unit .sw-file { cursor: pointer; }
+  #stage { position: absolute; left: 50%; top: 50%; cursor: default; user-select: none; -webkit-user-select: none; }
+  #stage .sw-pane { transition: left .26s cubic-bezier(.32,.72,0,1), width .26s cubic-bezier(.32,.72,0,1), top .26s cubic-bezier(.32,.72,0,1), height .26s cubic-bezier(.32,.72,0,1), opacity .16s; }
+  #stage.drag .sw-pane, #stage.drag .ws-edge { transition: none; }
+  .m .sw-tab, .m .sw-end .ibtn, .m .sw-back, .m .sw-file, .m [data-item], .m [data-mode], .m [data-new], .m [data-project], .m .sw-drow, .m .ws-st[data-face], .m .ws-st[data-card] { cursor: pointer; }
+  .m [data-item]:hover .pn-thread-card:not(.on), .m .ws-sub:not(.on):hover { background: rgba(169,175,188,.08); }
+  .m .ws-edge { position: absolute; z-index: 8; } .m .ws-edge.row { width: 9px; margin-left: -4px; cursor: col-resize; } .m .ws-edge.col { height: 9px; margin-top: -4px; cursor: row-resize; } .m .ws-edge:hover::after { content: ""; position: absolute; background: var(--ac); } .m .ws-edge.row:hover::after { left: 4px; top: 0; bottom: 0; width: 1px; } .m .ws-edge.col:hover::after { top: 4px; left: 0; right: 0; height: 1px; }
+  .m .ws-zone { transition: left .13s, top .13s, width .13s, height .13s; pointer-events: none; }
+  #held { position: fixed; z-index: 99; pointer-events: none; left: 0; top: 0; } #held.home { transition: transform .19s cubic-bezier(.3,.7,.1,1), opacity .19s; opacity: 0; }
+  #held .no { color: var(--ph); }
+  .grabbing, .grabbing * { cursor: grabbing !important; }
 </style>
 </head>
 <body>
 <header>
-  <div class="set" id="modes"><button data-mode="side">Side</button><button data-mode="full">Full</button></div>
+  <div class="set" id="modes"></div>
+  <span class="say" id="hint"></span>
   <span class="say" id="fitname"></span><div class="set" id="fits"></div>
   <label>Width <input type="range" id="width" min="1200" max="3440" step="10" value="1440"></label><output id="out"></output>
   <div class="set" id="sizes"><button data-w="1440">MacBook 13″</button><button data-w="1920">1920</button><button data-w="2560">2560</button><button data-w="3440">Ultrawide</button></div>
   <span class="say">Open:</span><div class="set" id="things"></div>
-  <span class="say">F switches Side and Full · ← → width · Esc goes back</span>
+  <button id="reset">Start over</button>
 </header>
 <div id="room"><div id="stage" class="m sw-win"></div></div>
+<div id="held" class="m" hidden></div>
 <script src="../board/mock.js"></script>
 <script>const TOPICS = [];</script>
 <script src="../panels/mock-panels.js"></script>
 <script src="../side-and-full/kit.js"></script>
 <script src="stage.js"></script>
 <script src="topics-1-parts.js"></script>
+<script src="stage-workspace.js"></script>
 <script src="topics-2-layout.js"></script>
-<script>
-const THINGS = [[swSub, 'Subthread'], [swPay, 'File'], [swTerm, 'Terminal'], [swChanges, 'Changes']];
-const start = new URLSearchParams(location.search);
-const FITS = { small: { A: 'Sidebar folds', B: 'Thread slides', C: 'Agent panel as a card' }, wide: { A: 'One panel', B: 'A column each', C: 'One over the other' } };
-// `back` is the thread alone, with everything still open behind it.
-const state = { mode: start.get('mode') || 'full', small: 'A', wide: 'B', back: false, w: Number(start.get('w')) || 1440, open: (start.get('open') ?? 'sub,file').split(',').filter(Boolean) };
-const stage = document.querySelector('#stage'), room = document.querySelector('#room');
-stage.innerHTML = `${swTitlebar()}<div class="sw-body"></div>`;
-const body = stage.querySelector('.sw-body');
-const itemOf = (id) => THINGS.map(([item]) => item).find((item) => item.id === id);
-const shown = () => state.back ? [] : state.open.map(itemOf);
-const height = () => Math.max(820, Math.round(Math.min(1400, state.w * .6)));
-function draw() {
-  const h = height(), size = state.w < SW_SMALL ? 'small' : 'wide';
-  stage.style.width = `${state.w}px`; stage.style.height = `${h}px`;
-  stage.style.transform = `translate(-50%, -50%) scale(${Math.min(1, (room.clientWidth - 32) / state.w, (room.clientHeight - 24) / h)})`;
-  const panes = swLayout(state, state.w, h, shown());
-  const seen = new Set();
-  for (const pane of panes) {
-    seen.add(pane.id);
-    let el = body.querySelector(`[data-pane="${pane.id}"]`);
-    const fresh = !el || el.dataset.gone;
-    if (!el) { el = document.createElement('div'); el.dataset.pane = pane.id; body.append(el); }
-    delete el.dataset.gone;
-    const html = swPaneHtml(pane, swDefaults);
-    if (el.html !== html) { el.innerHTML = html; el.html = html; }
-    el.className = swPaneClass(pane);
-    // What opens comes from the right; the thread, coming back, is already in its place.
-    if (fresh) { el.style.cssText = `${swPaneStyle(pane.id === 'unit' ? pane : { ...pane, x: state.w })}opacity:0`; el.getBoundingClientRect(); }
-    el.style.cssText = swPaneStyle(pane);
-  }
-  for (const el of body.querySelectorAll('[data-pane]')) if (!seen.has(el.dataset.pane) && !el.dataset.gone) {
-    el.dataset.gone = '1'; el.style.opacity = '0';
-    if (el.dataset.pane !== 'unit') el.style.left = `${state.w}px`;
-    setTimeout(() => el.dataset.gone && el.remove(), 300);
-  }
-  document.querySelector('#out').textContent = `${state.w} px`;
-  document.querySelector('#width').value = state.w;
-  document.querySelector('#fitname').textContent = size === 'small' ? 'Side, small window:' : 'Side, wide window:';
-  document.querySelector('#fits').innerHTML = Object.entries(FITS[size]).map(([key, name]) => `<button data-fit="${key}" class="${state[size] === key ? 'on' : ''}">${key} ${name}</button>`).join('');
-  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === state.mode));
-  document.querySelectorAll('#sizes button').forEach((b) => b.classList.toggle('on', Number(b.dataset.w) === state.w));
-  document.querySelectorAll('#things button').forEach((b) => b.classList.toggle('on', state.open.includes(b.dataset.id)));
-}
-const show = (id) => { state.back = false; state.open = [...state.open.filter((x) => x !== id), id]; draw(); };
-const close = (id) => { state.open = state.open.filter((x) => x !== id); draw(); };
-const setMode = (mode) => { state.mode = mode; state.back = false; draw(); };
-document.querySelector('#things').innerHTML = THINGS.map(([item, name]) => `<button data-id="${item.id}">${name}</button>`).join('');
-document.querySelector('#modes').onclick = (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); };
-document.querySelector('#fits').onclick = (e) => { const b = e.target.closest('button'); if (b) { state[state.w < SW_SMALL ? 'small' : 'wide'] = b.dataset.fit; setMode('side'); } };
-document.querySelector('#sizes').onclick = (e) => { const b = e.target.closest('button'); if (b) { state.w = Number(b.dataset.w); draw(); } };
-document.querySelector('#things').onclick = (e) => { const b = e.target.closest('button'); if (b) state.open.includes(b.dataset.id) && !state.back ? close(b.dataset.id) : show(b.dataset.id); };
-const width = document.querySelector('#width');
-width.oninput = () => { stage.classList.add('drag'); state.w = Number(width.value); draw(); };
-width.onchange = () => stage.classList.remove('drag');
-// In the window: Back returns to the thread, a tab comes to the front, × closes it, the arrows
-// switch the mode, and a file's name or a subthread in the chat opens it.
-stage.onclick = (e) => {
-  const pane = e.target.closest('[data-pane]');
-  if (!pane) return;
-  if (e.target.closest('.sw-back')) { state.back = true; return draw(); }
-  if (e.target.closest('.sw-file')) return show('file');
-  if (pane.dataset.pane === 'unit' && /Port the icon picker/.test(e.target.closest('.sw-drow, .sw-steps > div')?.textContent || '')) return show('sub');
-  if (pane.dataset.pane === 'unit' && /^\s*Changes/.test(e.target.closest('.sw-drow')?.textContent || '')) return show('changes');
-  if (pane.dataset.pane === 'unit' && /^\s*Files/.test(e.target.closest('.sw-drow')?.textContent || '')) return show('file');
-  const tab = e.target.closest('.sw-tab'), end = e.target.closest('.sw-end .ibtn');
-  const items = swLayout(state, state.w, height(), shown()).find((p) => p.id === pane.dataset.pane)?.items || [];
-  if (tab) {
-    const item = items[[...tab.parentElement.querySelectorAll('.sw-tab')].indexOf(tab)];
-    if (item) e.target.closest('.x') ? close(item.id) : show(item.id);
-  } else if (end) {
-    const at = [...end.parentElement.children].indexOf(end);
-    if (at === 1) setMode(state.mode === 'full' ? 'side' : 'full');
-    if (at === 2) { state.open = state.open.filter((id) => !items.some((item) => item.id === id)); draw(); }
-  }
-};
-addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'f') return setMode(state.mode === 'full' ? 'side' : 'full');
-  if (e.key === 'ArrowLeft' && e.target !== width) state.w = Math.max(1200, state.w - 100);
-  else if (e.key === 'ArrowRight' && e.target !== width) state.w = Math.min(3440, state.w + 100);
-  else if (e.key === 'Escape') state.back = true;
-  else return;
-  draw();
-});
-addEventListener('resize', draw);
-draw();
-</script>
+<script src="topics-5-grab.js"></script>
+<script src="try.js"></script>
 </body>
 </html>

@@ -1,7 +1,9 @@
 // Topics 1 to 4: what the panel is made of. Every window after these is drawn with the picks.
 const swSheet = (rows, w, h) => frame(`<div class="col" style="width:100%;height:100%;gap:16px;background:#22252b;padding:16px;overflow:hidden">${rows.map(([label, html, style = '']) => `<div class="none"><div class="xs mu" style="padding:0 2px 6px">${label}</div><div style="border:1px solid var(--b);border-radius:8px;overflow:hidden;background:var(--ed);${style}">${html}</div></div>`).join('')}</div>`, { w, h });
 const swEnd = `<div class="sw-end">${swBtn('plus')}${swBtn('expand2')}${swBtn('x')}</div>`;
-const swTab = (item, on) => `<div class="sw-tab ${on ? 'on' : ''}">${swIcon(item)}<span class="t">${item.title}</span>${on ? `<span class="x">${ic('x', 'xs')}</span>` : ''}</div>`;
+// A long title gives way before a short one is cut.
+const swTabFlex = (item) => `style="flex-shrink:${item.title.length > 16 ? 1 : .05}"`;
+const swTab = (item, on) => `<div class="sw-tab ${on ? 'on' : ''}" ${swTabFlex(item)}>${swIcon(item)}<span class="t">${item.title}</span>${on ? `<span class="x">${ic('x', 'xs')}</span>` : ''}</div>`;
 const swBars = {
   A: (items, active) => `<div class="sw-bar sw-pills">${items.map((item, i) => swTab(item, i === active)).join('')}${swEnd}</div>`,
   B: (items, active) => `<div class="sw-bar sw-lined">${items.map((item, i) => swTab(item, i === active)).join('')}<div style="display:flex;align-items:center;margin-left:auto;padding-right:8px">${swEnd}</div></div>`,

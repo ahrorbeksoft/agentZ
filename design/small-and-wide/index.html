@@ -12,32 +12,36 @@
 <link rel="stylesheet" href="tool-calls.css">
 <link rel="stylesheet" href="subthreads.css">
 <link rel="stylesheet" href="grab.css">
+<link rel="stylesheet" href="workspace.css">
 <script src="../board/theme.js"></script>
 </head>
 <body data-area="small-and-wide" data-title="Small and Wide" data-dir="design" data-project="agentZ">
 <script src="../board/mock.js"></script>
 <script>
 const TOPICS = [];
-window.ROUND_INTRO = `<p>From you, December 22, 2026: the agent panel should be part of the main thread, what opens comes after it, and a file can take the thread’s place “with the file explorer in place of the agent panel, with a back option … I want both modes to be available for every screen”.</p>
-<p><b>Two modes, the same on every screen:</b></p>
-<ul><li><b>Side:</b> what you open stands after the thread and its agent panel.</li><li><b>Full:</b> it takes the thread’s place, its own list takes the agent panel’s, and Back returns.</li></ul>
-<p>The agent panel itself stays as it is, docked or as a card.</p>
-<p><b>Try both live:</b> <a href="try.html" target="_blank">open and close things, switch modes and drag the window’s width</a>.</p>
-<p><b>Grabbing a thread</b> comes right after the two modes, from your recording.</p>
-<p>The rest is tool calls, failed turns and subthreads. Your first four picks are kept. Already built: what a tool call touched unfolds under its row, and only files named in messages open.</p>`;
+window.ROUND_INTRO = `<p><b>Three modes</b>, from you on December 22, 2026. <a href="try.html" target="_blank"><b>Try all three live</b></a>: switch between them, open things, and drag threads from the sidebar.</p>
+<ul><li><b>1. Full Screen:</b> a subthread, the changes, a file, a picture or a video opens in the thread’s place, with its own list where the agent panel was. The header, or the subthreads’ list, leads back. There’s no extra panel, and a thread from the sidebar can only be dropped on the message box.</li>
+<li><b>2. Workspace:</b> no main view; one workspace with tabs and panes, like Zed. A thread in the sidebar goes to its tab or opens one, and can be dropped as a tab or a split. Subthreads and chats are in the sidebar.</li>
+<li><b>3. Side:</b> the thread with its agent panel stays, and what you open stands after it.</li></ul>
+<p>What you said is drawn as settled; the topics are only what’s still open. The agent panel stays as it is. After the modes come grabbing a thread, tool calls, failed turns and subthreads. Your first four picks are kept.</p>`;
 // window.ROUND_SOURCES = 'Options say which reference they borrow from (<b>Linear</b>, <b>Stripe</b>, …) or <b>new</b>.';
 </script>
 <script src="../panels/mock-panels.js"></script>
 <script src="../side-and-full/kit.js"></script>
 <script src="stage.js"></script>
 <script src="topics-1-parts.js"></script>
+<script src="stage-workspace.js"></script>
 <script src="topics-2-layout.js"></script>
 <script src="topics-5-grab.js"></script>
+<script src="topics-6-workspace.js"></script>
 <script src="topics-3-tool-calls.js"></script>
 <script src="topics-4-subthreads.js"></script>
 <script>
 // Parts come before the screens drawn with them; the rest keeps its order.
-TOPICS.sort((a, b) => !!b.component - !!a.component);
+// The modes go in their order.
+const SW_ORDER = ['The three modes', '1. Full Screen', '2. Workspace', '3. Side', 'In every mode'];
+const swRank = (t) => (t.component ? 0 : 100) + (SW_ORDER.includes(t.section) ? SW_ORDER.indexOf(t.section) : 50);
+TOPICS.sort((a, b) => swRank(a) - swRank(b));
 </script>
 <script>
 // Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a

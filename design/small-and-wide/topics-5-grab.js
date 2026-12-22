@@ -31,7 +31,7 @@ TOPICS.push({
 const sgTile = (icon, name, note, on) => `<div class="sg-tile ${on ? 'on' : ''}">${ic(icon)}<b>${name}</b><span>${note}</span></div>`;
 TOPICS.push({
   id: 'grab-places', section: 'Grabbing a thread', title: 'Showing where it can go', size: 'wide', rec: 'A',
-  ask: 'Outside the sidebar there are two places: the message box mentions the thread, the right edge opens it in Side. Let go anywhere else, or press Esc, and nothing happens. The open thread is never offered to itself.',
+  ask: 'The message box takes a thread in every mode, as a mention. In Side the right edge opens it there, and in Workspace every pane takes it (its own topic). In Full Screen there’s nothing else. Let go anywhere else, or press Esc, and nothing happens.',
   now: 'A red outline lies over half of the agent panel the whole time, with “Open beside” on top of your subthreads, even for the thread that’s already open.',
   options: [
     { key: 'A', name: 'Only the one you’re over', from: 't3code, Finder', desc: 'The window stays as it is. Over a place, that place gets a ring and the label in your hand says what letting go does.', good: 'The calmest: nothing lights up until it means something.', cost: 'You find out about Side by moving there once.', mock: (ui) => sgWindow(ui, { lit: 'sg-on', over: sgAt(640, 806, sgCursor) + sgAt(656, 822, sgChip('Mention')) }) },
@@ -43,7 +43,7 @@ TOPICS.push({
 const sgColumn = `<div class="sg-room"><div class="sg-chip" style="box-shadow:none;border-color:transparent;background:none">${glyph('codex', 'sm')}${SG.title}</div><span>Open in Side</span></div>`;
 const sgHeld = sgAt(1300, 560, sgCursor) + sgAt(1150, 588, sgChip('Open in Side'));
 TOPICS.push({
-  id: 'grab-side', section: 'Grabbing a thread', title: 'Opening it in Side', size: 'wide', rec: 'A',
+  id: 'grab-side', section: 'Grabbing a thread', title: 'In Side: opening it beside', size: 'wide', rec: 'A',
   ask: 'You carry the thread to the window’s right edge.',
   now: 'A 240 px red box over the agent panel.',
   options: [
