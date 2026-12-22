@@ -13,6 +13,9 @@ use gpui_shared_string::SharedString;
 use crate::tool_calls::note_end;
 use crate::{AgentThread, AgentThreadEvent};
 
+/// What the ids of subagents' cards start with, before the subagent's session.
+const CARD_PREFIX: &str = "subagent:";
+
 /// One of the agent's own subagents, which it runs in a session under the thread's: ACP's
 /// subagent sessions, or the earlier draft of them Claude Agent sends JetBrains AIR
 /// (`nativeSubagentSessions`). The agent sends its steps to that session, and hears of its
@@ -257,7 +260,12 @@ impl AgentThread {
     }
 }
 
+/// The session of the agent's own subagent whose card is `card`.
+pub fn subagent_card_session(card: &acp::ToolCallId) -> Option<&str> {
+    card.0.strip_prefix(CARD_PREFIX)
+}
+
 /// The id of the card in the thread for the agent's own subagent running in `session`.
 pub(crate) fn subagent_card_id(session: &str) -> acp::ToolCallId {
-    acp::ToolCallId::new(format!("subagent:{session}"))
+    acp::ToolCallId::new(format!("{CARD_PREFIX}{session}"))
 }

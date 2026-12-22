@@ -296,7 +296,7 @@ impl Server {
     }
 
     /// The subthread of the subagent with `session` that `owner`'s agent runs.
-    fn subagent_thread(&self, owner: ThreadId, session: &str) -> Option<ThreadId> {
+    pub(super) fn subagent_thread(&self, owner: ThreadId, session: &str) -> Option<ThreadId> {
         self.projects
             .threads()
             .iter()

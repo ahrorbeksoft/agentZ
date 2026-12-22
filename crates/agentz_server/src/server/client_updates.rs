@@ -2,6 +2,9 @@
 //! stopped, tasks finished and started, queued messages sent), then each client sent what
 //! changed in what it watches. Events and answers go out to one client or all from here too.
 
+use collections::HashSet;
+
+use agent_thread::subagent_card_session;
 use agentz_protocol::accounts::AccountsUpdate;
 use agentz_protocol::{ConnectionId, Event, Response, ServerMessage};
 use futures::channel::mpsc;
@@ -52,6 +55,22 @@ impl Server {
         self.schedule_transcript_saves();
         self.refresh_new_git_heads();
         self.refresh_new_favicons();
+        // The agent asks for its own subagents in its thread, though it's the subagent that
+        // waits: its subthread shows so too.
+        let asking_subagents: HashSet<ThreadId> = self
+            .threads
+            .iter()
+            .flat_map(|(thread_id, thread)| {
+                thread
+                    .state
+                    .permission_requests
+                    .iter()
+                    .filter_map(|request| {
+                        let session = subagent_card_session(request.subagent_card.as_ref()?)?;
+                        self.subagent_thread(*thread_id, session)
+                    })
+            })
+            .collect();
         for (thread_id, thread) in &self.threads {
             // A task on another machine is as it was there when last asked.
             if self
@@ -61,8 +80,11 @@ impl Server {
             {
                 continue;
             }
-            self.projects
-                .set_thread_blocked(*thread_id, !thread.state.permission_requests.is_empty());
+            self.projects.set_thread_blocked(
+                *thread_id,
+                !thread.state.permission_requests.is_empty()
+                    || asking_subagents.contains(thread_id),
+            );
             self.projects
                 .set_thread_awaiting_input(*thread_id, thread.is_awaiting_input());
             self.projects

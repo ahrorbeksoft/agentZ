@@ -134,6 +134,11 @@ impl ProjectStore {
             .any(|id| self.secret_threads.contains(&id))
     }
 
+    /// The thread itself has a secret card waiting.
+    pub fn is_thread_asking_for_secret(&self, id: ThreadId) -> bool {
+        self.secret_threads.contains(&id)
+    }
+
     /// Marks whether the thread has a secret card waiting.
     pub fn set_thread_asking_for_secret(&mut self, id: ThreadId, asking: bool) {
         let changed = if asking {

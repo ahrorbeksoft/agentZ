@@ -49,7 +49,7 @@ pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
 };
-pub use subagents::Subagent;
+pub use subagents::{Subagent, subagent_card_session};
 pub use transcripts::{Transcript, TranscriptRef};
 
 use std::collections::{HashMap, HashSet, VecDeque};

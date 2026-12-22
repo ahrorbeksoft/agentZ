@@ -382,3 +382,62 @@ async fn acps_subagent_sessions_work_in_subthreads() {
     assert_eq!(outcome.end, projects::TaskEnd::Cancelled);
     assert!(agent_text(client.thread(connection)).ends_with("The subagent stopped."));
 }
+
+/// An agent asks for its subagent in the parent's session, yet it's the subagent that waits:
+/// its subthread shows blocked too, until the answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subagent_that_asks_is_blocked() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let parent = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(parent);
+    client.wait_until_ready(parent).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("subagents standard permission"),
+            message_id: None,
+        })
+        .await;
+    let blocked_subagents = |client: &TestClient| -> Vec<String> {
+        let Some(projects) = client.projects.as_ref() else {
+            return Vec::new();
+        };
+        projects
+            .threads
+            .iter()
+            .filter(|thread| thread.task.is_some() && projects.blocked_threads.contains(&thread.id))
+            .map(|thread| thread.title.clone())
+            .collect()
+    };
+    client
+        .wait_until(|client| {
+            !client
+                .thread(connection)
+                .state
+                .permission_requests
+                .is_empty()
+                && blocked_subagents(client) == ["Find where the login view is drawn"]
+        })
+        .await;
+    let tool_call_id = client.thread(connection).state.permission_requests[0]
+        .tool_call_id
+        .clone();
+    client
+        .ok(Request::RespondToPermission {
+            connection,
+            tool_call_id,
+            option_id: acp::PermissionOptionId::new("allow"),
+        })
+        .await;
+    client
+        .wait_until(|client| blocked_subagents(client).is_empty())
+        .await;
+}
