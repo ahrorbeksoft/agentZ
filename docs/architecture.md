@@ -249,7 +249,8 @@ window's direct scan-out held every drawable for a frame (it eased while the scr
 recorded, which turns scan-out off). Keep both when syncing the Zed crates; a sync on
 December 8, 2026 dropped them.
 `markdown`'s `MarkdownElement::image_renderer` lets the thread draw markdown images its own way,
-and `MarkdownStyle::link_chip` draws chosen links as chips (see Images).
+and `MarkdownStyle::link_chip` draws chosen links as chips (see Images, and File chips under
+Agent threads).
 `MarkdownStyle::strong` styles bold text (Zed's is always `FontWeight::BOLD`), for the
 thread's chat hierarchy (see the thread view).
 `ui`'s `ContextMenuSubmenu::handler` makes a submenu's row pick something itself when clicked or
@@ -258,8 +259,9 @@ submenu whose row the caller draws (Zed's `custom_trigger`) with the chevron aft
 picker's accounts, see Switching agents); Zed's submenu rows only open their submenu.
 `gpui`'s `CursorStyle::ZoomIn` (the image viewer's) is agentZ's, in every platform crate.
 `icons` keeps `DatabaseZap`, which Zed dropped and Settings › Storage uses. `markdown`'s
-`language.rs` is the lean part of Zed's `language` crate fenced code blocks need: tree-sitter
-grammars, Zed's highlight queries and the theme's syntax colors (see Agent threads), and its
+`language.rs` keeps the language types Zed's renderer names and no grammars: code blocks in
+messages stay one color (the user's decision of December 15, 2026), and only opened files are
+colored (`code_highlight`, see Files). Its
 mermaid diagrams take the UI font from `theme::theme_settings`, as the rest of it does, where
 Zed reads its `theme_settings` crate.
 `Markdown::request_autoscroll_to_source_index_at_top` scrolls the list holding a markdown so a
@@ -303,6 +305,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `agentz_client` | A connection to a server, and starting a local one (`native.rs`); `bare.rs` is a connection for the bare protocol, which updates a server whatever its protocol; `ssh.rs` reaches remote ones (connecting, the shared control master, forwarded ports and the proxy's stream in `ssh/`); `network.rs` connects over the network, `routes.rs` picks a machine's route, `bonjour.rs` announces and browses `_agentz._tcp`, and `tailscale.rs` runs the `tailscale` CLI. In the web app, `web.rs` reaches one over a browser WebSocket instead, and only `routes.rs`'s types and `web_address.rs` build besides. |
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; installing a release's app in place of the installed one (`app_install`), for the app's own update and a server updating its machine's app; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
+| `code_highlight` | An opened file's code in the theme's colors, as Zed gives them: tree-sitter grammars with Zed's `highlights.scm` and `injections.scm` queries (`queries/`, their provenance in `LICENSES.md` there), a file's language by its name or first line (`languages.rs`), and `highlight`, which gives up on a file over 8 MB or after 10 seconds. Native only: the web app builds without it. |
 | `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.9.0 (ACP schema 1.25.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
@@ -2169,8 +2172,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   shell acts on it as on a panel's tabs: `Shell::tabs_of` and `update_tabs_of` give the one
   thing as a panel of a single tab, so ⌘D, ⌘J, a file link and the thread panel's rows open and
   close it as they do in Side. Over it is the breadcrumb a subthread has, with the thread, which
-  goes back, the thing's name (a file's folder after it) and what acts on it: a file's Find,
-  Preview and Open in the editor and its Copy Path menu, or the terminals' menu. The thread
+  goes back, the thing's name (a file's folder after it) and what acts on it: a file's own tools
+  (`FileViewer::render_tools`, in place of its own header), or the terminals' menu. The thread
   panel's column stays, as wide, with the thing's own list: the explorer, opened to the file
   (the thread panel's own explorer, `AgentView::set_explorer_beside_file`), the changed files
   (`diff_panel/file_list.rs`, whose click goes to the file in the changes) or the shells
@@ -2204,26 +2207,32 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   what's in it, so a tab's composer doesn't also mention the thread. The tabs are each thread's own
   (`PanelLayouts::tabs`): switching threads switches the panel, and a deleted thread's tab
   goes once its machine has loaded. The tabs sit in groups split as a Workspaces tab's panes
-  (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
-  agent icon with its running dot and state dot, its title, × on the selected one and on
-  hover; tabs slide along the bar when dragged, `SlideDrag`) and + (Changes, Terminal, New
-  Subchat). What's opened is a tab of the focused group (`PanelTabs::open`, the one place that
-  says), however wide the window is: a tab gets a column of its own only by Split Right or by
-  being dragged out (the user's word of December 22, 2026). In a bar narrower than its tabs the selected one is scrolled into view, whole, and
-  stays there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
-  Workspaces' bar and the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`),
-  and a tab is never wider than its bar: its title gives, not its icon or ×. Then
-  Split Right, Split Down (the selected tab to a new group beside), Zoom with several groups,
-  Full Screen while there's room beside the thread, and Close (the group with its tabs, or the
-  last group hides the panel, keeping its tabs). A tab dragged off its bar goes into another
+  (`agentz_protocol::layout`'s `TileLayout`): each group has a line of boxed tabs
+  (`tab_line.rs`, `design/small-and-wide`, topic 5 B, made to be drawn elsewhere too): a tab's
+  icon with its state as a dot at the corner, its title, and × on the selected one and on
+  hover; tabs slide along the bar when dragged, `SlideDrag`. What's opened is a tab of the
+  focused group (`PanelTabs::open`, the one place that says), however wide the window is: a tab
+  gets a column of its own only by Split Right or by being dragged out (the user's word of
+  December 22, 2026). In a bar narrower than its tabs
+  the longest titles give way first, down to as wide as the next, never an icon or ×; past
+  that the bar scrolls, with the selected one in view, whole, and
+  staying there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
+  Workspaces' bar and the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
+  Three buttons follow: + (Changes, Terminal, New Subchat, and New Terminal once the Terminal
+  tab is there), the one that makes it large (Full Screen while there's room beside the thread,
+  else Zoom with several groups, and the way back from either), and Close (the group with its
+  tabs, or the last group hides the panel, keeping its tabs). A tab's right-click menu has Split Right and
+  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab, after
+  New Terminal and Close Terminal on the Terminal tab. A tab dragged off its bar goes into another
   group's bar, or to a group's edge as a new group there, or its middle (Workspaces'
   `pane_drop_edge`); dividers drag; the focused group has the accent outline. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place. A phone has no
   panel: threads open full screen there, and Changes over the thread.
 - **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
-  with `file_viewer/render.rs` and `find.rs`, `agent_view/files.rs`,
-  `shell/tabbed_panel/file_tabs.rs`; `design/panels`, topics 6 E and 12 to 15; Zed's project
+  with its modules in `file_viewer/`, `agent_view/files.rs`,
+  `shell/tabbed_panel/file_tabs.rs`; `design/panels`, topics 6 E and 12 to 15, and
+  `design/small-and-wide`, topics 6 C, 7 A and 17 B; Zed's project
   panel, t3code's file surface and quote selection): the thread panel's Files block (one more
   block, after Servers, draggable and hideable as the others) gives the whole panel to the
   explorer under a "‹ Details" row that goes back, as Escape in an empty field does. Its rows
@@ -2235,19 +2244,43 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   as @ ranks files (name matches before path matches), the matched letters marked, the folder
   dimmed; arrows and Enter open one. A file opens as a `PanelTab::File` tab (its icon and
   name) in a `FileViewer`: read through the machine's server
-  (`BrowserFilesRequest::ReadFile`), read-only, numbered lines that scroll sideways, read
+  (`BrowserFilesRequest::ReadFile`), read-only, its lines numbered and wrapped to the panel, read
   again as the panel's thread ends a turn and its machine reconnects while it shows, and when it
   shows again or its tab is selected, staying at its place and match; each kept thread's files
   stay as they were left (`panel_files`). A click, drag or
   shift-click selects lines, which ⌘C copies and ⌘L (Add to Prompt) mentions in the panel's
   thread's composer as `pay.ts:12–16` (`AgentView::mention_lines`: the lines go as text with
   the file's path from the thread's folder). ⌘F finds (Enter and ⇧Enter step, Escape closes),
-  ⌃G goes to a line, and the toolbar has Read-only, Find and Open in the preferred editor at
-  the line in view. A Markdown file opens as its preview (the chat's markdown), which ⇧⌘V or
-  the eye button turns to its lines; a file that isn't text offers Open in Default App. A
+  ⌃G goes to a line. The header has the file's name, its folder dim after it from the
+  project's root (`shown_folder`), and how many lines the thread added (both give way to the
+  selected lines' buttons in a narrow panel); at its right are Find,
+  Open in the preferred editor at the line in view, and a menu with Show Source or Show
+  Preview, Go to Line…, Show in Finder and Copy Path. A Markdown file opens as its preview (the chat's
+  markdown), which ⇧⌘V turns to its lines; a file that isn't text offers Open in Default App. A
   file link in a message (`AgentView::open_link` emits `OpenFile` with its line) and a
   Changes file header's View File open the file as a tab too; a workspace pane, which has no
   panel, opens links as before, and a phone opens them with the system.
+- **An opened file's page** (`file_viewer/text.rs`, `lines.rs`, `colors.rs`; `code_highlight`;
+  `checkpoints/file_changes.rs`): the text is held whole with each line's place, and wrapped
+  into rows for the panel's width as it's laid out (`gpui::container_query`), so nothing jumps
+  a frame later: plain ASCII lines by counting columns, others by each character's width, with
+  the line at the top kept there as the width changes. Only the rows in view are drawn
+  (`uniform_list`), each with only its own part of the colors and matches, so a file of one
+  huge line scrolls as any other. Reading, decoding and coloring run in the background: a file
+  shows with its colors when they come within 150 ms, else plain until they do, and one read
+  again unchanged keeps its rows and colors. The colors are the theme's syntax colors, worked
+  out again as the theme changes; the web app's files stay one color. A 3 px bar at the left
+  edge marks lines the thread added (`version_control_added`) or changed
+  (`version_control_modified`), from `Request::FileChanges`: the file as it is now against the
+  thread's first checkpoint, or nothing where the thread has none.
+- **Pictures and videos** (`file_viewer/media.rs`, `agent_view/thread_media.rs`;
+  `design/small-and-wide`, topic 17 B): a picture file opens in the viewer fitted to the space,
+  decoded in the background, with the zoom, pan and pinch of the viewer over the window
+  (`ViewerLayout`). When the thread has more, an 84 px strip under it has them all: those in
+  its messages and those its tools read, wrote or gave back, of the part of the thread that's
+  loaded, looked for again as each turn ends. ← and → go through them, the ones beside read
+  ahead, and the tab takes the shown one's name until its file is opened again. An SVG has Show
+  Source. GPUI can't play a video, so one shows as its file's icon with Open in Default App.
 
 ### Agent threads
 
@@ -2295,18 +2328,13 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   was on one, then Copy of the selection — a long press first selects the word under the
   finger, as the inputs' edit menu does, and the markdown captures what was under the pointer
   before the menu is built, since a click on it clears the selection.
-- **Syntax-highlighted code blocks** (`markdown/src/language.rs`, `markdown/src/language/highlighting.rs`,
-  `markdown/src/language/languages.rs`, `markdown/queries`, `agent_view/entries.rs`; Zed's
-  `language` and `markdown` highlighting): reply markdown shares one language registry. A fence's
-  language lazily loads its tree-sitter grammar and Zed's copied `highlights.scm` query (Rust,
-  TypeScript/TSX, JavaScript/JSX, Python, Go, JSON, TOML, YAML, bash/sh, CSS, HTML, Markdown,
-  diff, SQL, Swift and C/C++; query provenance and licenses are in `markdown/queries/LICENSES.md`).
-  Parsing and query matching run in markdown's background parse, never while rendering; nested
-  captures flatten as Zed's syntax map flattens them, the innermost capture with a theme color
-  wins, and a small per-language LRU keyed by the block's text keeps an unchanged block from
-  highlighting again on each streaming reparse or frame. The registry follows the active theme
-  and markdown reparses in the background after a theme change. Unknown, missing or unsupported
-  fences keep their plain text style, and Copy and Wrap are unchanged.
+- **File chips** (`agent_view/file_chips.rs`; `design/small-and-wide`, topic 26 A; Cursor's
+  and Notion's mentions): a link to a file whose text is the file's name or path, in an
+  agent's message or as the user mentioned it, draws as a small filled chip in the text
+  (`LinkChipLook::Filled`): the file's icon, its name, and its line dim if the link has one.
+  It lights up under the mouse, its folder shows once the mouse has rested on it, a click opens
+  it (`AgentView::open_link`), and it copies as it was written. A link with other words keeps
+  them, and a folder's stays a link.
 - **Scrollbars** (`agent_view.rs`'s `with_scrollbar`; Zed's `vertical_scrollbar_for` on its
   thread's list): the conversation has Zed's scrollbar, and so does every area in the thread
   that scrolls: a tool call's output (an edit's long lines sideways in their card), the Agents, Plan and
@@ -5420,6 +5448,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.
+  `checkpoints/file_changes.rs` compares one file as it is now with turn 0's, for the lines an
+  opened file marks (`Request::FileChanges`).
 - **Terminal agents' turns** (`terminal_requests/agent_detection.rs`, `folders.rs` there): an agent CLI in a terminal thread is
   checkpointed in the folder its shell is in, with turns read by agent detection: the baseline
   once the agent is seen or starts working, then a turn each time working ends. The thread
@@ -5588,7 +5618,10 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   Thread; Cmd-W closes one as it closes a Workspaces pane, deleting the thread and asking first
   while a program runs in front of its shell, as does the × at the right end of its header,
   "Close Terminal"); the thread's terminal drawer (`terminal_drawer.rs`, t3code's with Zed's terminal tabs,
-  picked in `design/thread-terminals/`: Cmd-J, a 30-pixel strip with a tab for each shell,
+  picked in `design/thread-terminals/`; as the panel's Terminal tab it's only the terminal, on
+  the panel's background with even margins, the tab saying what runs with a dot while it does,
+  and the strip there only with several shells (`design/small-and-wide`, topic 8 A): Cmd-J, a
+  30-pixel strip with a tab for each shell,
   named by what runs in front of it as the server reports it (`drawer_commands`, else
   "Shell"), then New Terminal and Full Screen; it opens with the shells still running
   (`Request::DrawerTerminals`), or a first one; in Full Screen the terminals have the thread's
@@ -6319,11 +6352,8 @@ leaves out): what works, how each was tried, and what's left out and why.
   page's version, the server downloading that release itself (`BareRequest::UpdateTo`; a
   browser has no binary to upload), and a server older than the app hands off to one
   already installed.
-- **Highlighting**: the tree-sitter grammars are C and build for wasm with clang against
-  `tree-sitter-language`'s wasm headers (its libc stand-ins); `build-web.sh` points the
-  crate's `links` metadata at those headers and at empty C files for its `wasm-src`, which
-  older grammars compile, and force-includes `tooling/web/wasm-libc.h` for what the headers
-  lack (`isdigit`, `wchar_t`, `static_assert`).
+- **Highlighting**: the web app builds without `code_highlight`, whose grammars are C, so an
+  opened file has one color there.
 - **Drawing**: WebGPU where the browser has it, else WebGL2 (`gpui_web`'s
   `initialize_graphics`, through wgpu's `webgl` backend). Text is drawn in the style of the
   browser's operating system (`gpui_web/src/text_style.rs`): unhinted outlines thickened as
