@@ -282,12 +282,34 @@ impl AgentView {
                 this.drawer_full_screen = false;
                 if this.is_terminal_in_panel {
                     cx.emit(AgentViewEvent::TerminalTabClosed);
+                } else {
+                    this.ended_drawer_focus = Some(drawer.focus_handle(cx));
                 }
                 cx.notify();
             }
         });
         self.drawer = Some((drawer.clone(), events));
         drawer
+    }
+
+    /// The drawer's shells all end, as their `exit` has them.
+    #[cfg(test)]
+    pub(crate) fn end_drawer_for_test(&mut self, cx: &mut Context<Self>) {
+        if let Some((drawer, _)) = &self.drawer {
+            drawer.update(cx, |drawer, cx| drawer.end_for_test(cx));
+        }
+    }
+
+    /// Gives the composer the focus that went with the drawer's last terminal, where no key
+    /// would reach the app.
+    pub(super) fn refocus_after_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .ended_drawer_focus
+            .take()
+            .is_some_and(|focus| focus.is_focused(window))
+        {
+            window.focus(&self.focus_handle(cx), cx);
+        }
     }
 
     /// The thread's terminals as a tab of the tabbed panel (`design/panels`, topic 6 F): the

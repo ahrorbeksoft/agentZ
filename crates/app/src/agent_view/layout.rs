@@ -394,6 +394,7 @@ impl Render for AgentView {
             self.open_image_viewer(images, index, composer_image, window, cx);
         }
         self.remeasure_loaded_images(window, cx);
+        self.refocus_after_drawer(window, cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer
