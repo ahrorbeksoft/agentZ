@@ -3,7 +3,7 @@
 //! title, its command and its lines, the paths it touched and its diffs' line counts, its own
 //! tools' JSON answers and how a command ended (the end of its output), so those stay as they
 //! were: JSON keeps its shape with long strings cut, a long input string keeps its line count,
-//! and a long output keeps its start and its end.
+//! a web search keeps the pages it found, and a long output keeps its start and its end.
 
 use serde_json::Value;
 
@@ -143,7 +143,11 @@ fn preview_tool_call(index: usize, tool_call: &ToolCall) -> Option<(ToolCall, El
         preview.raw_input = tool_call.raw_input.clone();
         return Some((preview, elided));
     }
-    preview.text = tool_call.text.iter().map(|text| cut_output(text)).collect();
+    preview.text = tool_call
+        .text
+        .iter()
+        .map(|text| cut_answer(tool_call, text))
+        .collect();
     preview.raw_input = tool_call.raw_input.as_deref().map(cut_input);
     if tool_call.diffs.iter().map(diff_bytes).sum::<usize>() <= INLINE_BODY_BYTES {
         preview.diffs = tool_call.diffs.clone();
@@ -218,6 +222,19 @@ fn header(tool_call: &ToolCall) -> ToolCall {
         links: links.clone(),
         sent: Vec::new(),
     }
+}
+
+/// A web search's answer keeps the pages it found, which its row counts; any other output is
+/// [`cut_output`].
+fn cut_answer(tool_call: &ToolCall, text: &str) -> String {
+    use agent_client_protocol::v1::schema::ToolKind;
+    if text.len() > TEXT_PART_BYTES
+        && matches!(tool_call.kind, ToolKind::Fetch)
+        && let Some(results) = crate::thread::web_results::kept(text)
+    {
+        return results;
+    }
+    cut_output(text)
 }
 
 /// A call's output part: JSON keeps its shape with its long strings cut, and other text its

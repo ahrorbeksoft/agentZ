@@ -234,6 +234,20 @@ fn a_long_json_answer_keeps_its_shape() {
     );
 }
 
+/// A search's row counts the pages it found, so they stay when its answer is cut.
+#[test]
+fn a_long_web_search_keeps_the_pages_it_found() {
+    let mut search = tool_call("search", acp::ToolKind::Fetch);
+    let notes = "What the pages say of it.\n".repeat(200);
+    search.text = vec![format!(
+        "Links: [{{\"title\":\"GPUI\",\"url\":\"https://gpui.rs/\"}}]\n{notes}"
+    )];
+    let (Entry::ToolCall(preview), Some(_)) = preview_entry(0, &Entry::ToolCall(search)) else {
+        panic!("a preview");
+    };
+    assert_eq!(preview.text, ["GPUI (https://gpui.rs/)"]);
+}
+
 #[test]
 fn long_diffs_keep_their_paths_and_counts() {
     let call = edit("edit", 2000);

@@ -13,6 +13,7 @@ mod secret_request;
 mod setup_card;
 mod text_edit;
 mod update;
+pub mod web_results;
 mod window;
 
 pub use edits::{EditMark, ReplacedPart, replaced_message_count};
