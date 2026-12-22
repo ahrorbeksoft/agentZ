@@ -5,9 +5,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
-use agentz_protocol::thread::{
-    ConnectionStatus, Entry, FailedMessage, LostHistory, SessionRestore,
-};
+use agentz_protocol::thread::{ConnectionStatus, Entry, LostHistory, SessionRestore};
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
 };
@@ -24,6 +22,7 @@ use crate::settings_page::account_entry;
 use crate::snooze;
 
 use super::composer::COMPOSER_RADIUS;
+use super::failed_turns::retry_label;
 use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH};
 
 mod error_text;
@@ -168,22 +167,19 @@ impl AgentView {
 
     /// Messages' "Not Delivered" under the user's last message when it didn't get through, with
     /// Retry, which sends it once the agent is ready for it: after a login, when it asked for
-    /// one (Zed's `retry_button`).
+    /// one (Zed's `retry_button`). One that got some of its reply has its Retry in the box
+    /// ending it (`failed_turns.rs`).
     pub(super) fn render_not_sent(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
-        // Without the conversation, it goes only if the user wants it to.
-        let retry_label = match thread.failed_message()? {
-            FailedMessage::LostHistory => "Resend with Context",
-            FailedMessage::NeedsLogin | FailedMessage::TurnFailed => "Retry",
-        };
+        let retry_label = retry_label(thread.failed_message()?);
         let last_message = thread
             .entries()
             .iter()
             .rposition(|entry| matches!(entry, Entry::UserMessage(_)))?;
-        if last_message != index {
+        if last_message != index || self.failed_mid_reply(cx) {
             return None;
         }
-        let can_retry = thread.status() == &ConnectionStatus::Ready && !thread.is_working();
+        let can_retry = self.can_retry_message(cx);
         Some(
             h_flex()
                 .debug_selector(|| "message-not-sent".into())
@@ -597,47 +593,32 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let line_height = window.line_height();
-        // The limit notice says it instead, even once closed.
-        let at_limit = self.limit_reached(crate::clock::now(), cx).is_some();
-        let thread = self.thread.read(cx);
-        let verification_url = thread.verification_url().cloned();
-        let can_retry = thread.failed_message().is_some()
-            && thread.status() == &ConnectionStatus::Ready
-            && !thread.is_working();
-        // A message that didn't get through has its Retry under it.
-        let (title, description, verification_link, retries): (
-            SharedString,
-            Option<SharedString>,
-            Option<SharedString>,
-            bool,
-        ) = if let ConnectionStatus::Failed(error) = thread.status() {
-            (
-                format!("{} couldn't start", self.agent_name(cx)).into(),
-                Some(error.clone()),
-                None,
-                false,
-            )
-        } else if let Some(error) = thread.turn_error().filter(|_| !at_limit) {
-            let title = if verification_url.is_some() {
-                "Google account verification required".into()
-            } else {
-                "The agent stopped with an error".into()
-            };
-            (title, Some(error.clone()), verification_url, can_retry)
-        } else if let Some(error) = &self.continue_error {
-            (error.clone(), None, None, false)
-        } else if let Some(error) = &self.replace_error {
-            (
-                "Couldn't start the thread that way".into(),
-                Some(error.clone()),
-                None,
-                false,
-            )
-        } else if let Some(error) = &self.attachment_error {
-            (error.clone(), None, None, false)
-        } else {
-            return None;
+        // A failed turn says so where its reply stopped (`failed_turns.rs`), one whose agent
+        // stopped in the middle of it too.
+        let start_error = match self.thread.read(cx).status() {
+            ConnectionStatus::Failed(error) if !self.agent_stopped_mid_turn(cx) => {
+                Some(error.clone())
+            }
+            _ => None,
         };
+        let (title, description): (SharedString, Option<SharedString>) =
+            if let Some(error) = start_error {
+                (
+                    format!("{} couldn't start", self.agent_name(cx)).into(),
+                    Some(error),
+                )
+            } else if let Some(error) = &self.continue_error {
+                (error.clone(), None)
+            } else if let Some(error) = &self.replace_error {
+                (
+                    "Couldn't start the thread that way".into(),
+                    Some(error.clone()),
+                )
+            } else if let Some(error) = &self.attachment_error {
+                (error.clone(), None)
+            } else {
+                return None;
+            };
         let error_text = description.clone().unwrap_or_else(|| title.clone());
         let key = description.as_ref().map_or_else(
             || title.clone(),
@@ -646,36 +627,8 @@ impl AgentView {
         if self.dismissed_errors.contains(&key) {
             return None;
         }
-        // On the title's line before copy and ×, as Zed's thread errors put Retry and
-        // Authenticate: Filled, 22 px, with 12 px labels (`design/thread-callouts`, 2 A).
         let actions = h_flex()
             .gap_0p5()
-            .when_some(verification_link, |actions, url| {
-                actions.child(
-                    div()
-                        .debug_selector(|| "verify-google-account".into())
-                        .child(
-                            Button::new("verify-google-account", "Verify Google Account")
-                                .style(ButtonStyle::Filled)
-                                .label_size(LabelSize::Small)
-                                .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        ),
-                )
-            })
-            .when(retries, |actions| {
-                actions.child(
-                    div().debug_selector(|| "retry-turn".into()).child(
-                        Button::new("retry-turn", "Retry")
-                            .style(ButtonStyle::Filled)
-                            .label_size(LabelSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.thread
-                                    .update(cx, |thread, cx| thread.retry_message(cx));
-                            })),
-                    ),
-                )
-            })
             .child(
                 div().debug_selector(|| "copy-error".into()).child(
                     CopyButton::new("copy-error", error_text)
@@ -700,7 +653,7 @@ impl AgentView {
             );
         let description = description.map(|description| {
             let expanded = self.expanded_error.as_ref() == Some(&key);
-            self.render_error_text(description, key, expanded, cx)
+            self.render_error_text(description, key, expanded, None, cx)
         });
         // The composer card's top section (`design/thread-callouts`, 1 C): Zed's error
         // callout drawn here rather than with `Callout`, whose square tint would stick out
@@ -757,12 +710,14 @@ impl AgentView {
     /// An error's text, as t3code's error banner shows it: a JSON error by its message
     /// ("Overloaded · 529"), and text with line breaks or longer than three lines cut at three,
     /// with "Show Full Error", which opens the rest ("Show Less" closes it). Opened, a long
-    /// error scrolls in the callout's box, as it did whole.
-    fn render_error_text(
+    /// error scrolls in the callout's box, as it did whole. In a failed turn's box, that
+    /// turn's record is `failed_turn`.
+    pub(super) fn render_error_text(
         &self,
         text: SharedString,
         key: SharedString,
         expanded: bool,
+        failed_turn: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown: SharedString = json_error_message(&text).map_or(text.clone(), Into::into);
@@ -813,6 +768,10 @@ impl AgentView {
                                     this.expanded_error = (this.expanded_error.as_ref()
                                         != Some(&key))
                                     .then(|| key.clone());
+                                    if let Some(record) = failed_turn {
+                                        this.hold_scroll_for_toggle();
+                                        this.remeasure_failure(record);
+                                    }
                                     cx.notify();
                                 },
                             )),
@@ -821,6 +780,11 @@ impl AgentView {
             })
             .into_any_element()
     }
+}
+
+/// Whether an error's text is cut until it's opened.
+pub(super) fn is_long_error(text: &str) -> bool {
+    json_error_message(text).is_some() || can_expand(text, text)
 }
 
 /// What stands in the composer's place while the thread's machine isn't connected. A thread

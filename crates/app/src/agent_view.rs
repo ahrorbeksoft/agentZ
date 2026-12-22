@@ -34,6 +34,7 @@ mod delivery;
 mod dictation;
 mod drafts;
 mod entries;
+mod failed_turns;
 mod files;
 mod find;
 mod forks;
@@ -737,6 +738,7 @@ pub struct AgentView {
     panel_usage: thread_panel::usage::PanelUsage,
     /// The limit notice was closed, until the next turn.
     limit_notice_dismissed: bool,
+    failed_turns: failed_turns::FailedTurns,
     /// Details unfolded under the background work line, and whether the line fits.
     background_work_details: background_tasks_section::BackgroundWorkDetails,
     /// The made-skill notices' Add to agentZ requests on their way, by the skill's path.
@@ -1060,6 +1062,7 @@ impl AgentView {
             using_limit_reset: None,
             panel_usage: Default::default(),
             limit_notice_dismissed: false,
+            failed_turns: Default::default(),
             background_work_details: Default::default(),
             adopting_skills: HashSet::default(),
             dismissed_errors: HashSet::default(),

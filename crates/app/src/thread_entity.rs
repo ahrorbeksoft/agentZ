@@ -519,7 +519,54 @@ impl AgentThread {
 
     #[cfg(test)]
     pub(crate) fn set_turn_error_for_test(&mut self, error: &str, cx: &mut Context<Self>) {
-        self.view.state.turn_error = Some(error.to_string().into());
+        self.fail_turn_for_test(projects::TurnFailure::Other, error, cx);
+    }
+
+    /// Ends a turn that began after the user's last message with a failure, as the server
+    /// tells it.
+    #[cfg(test)]
+    pub(crate) fn fail_turn_for_test(
+        &mut self,
+        kind: projects::TurnFailure,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use agentz_protocol::thread::{Entry, FailedMessage, FailedTurn, TurnOutcome, TurnTime};
+
+        let entries = &self.view.entries;
+        let entries_end = entries.len();
+        let entries_start = self
+            .view
+            .state
+            .finished_turns
+            .last()
+            .map_or(0, |turn| turn.entries_end)
+            .max(
+                entries
+                    .iter()
+                    .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+                    .map_or(0, |message| message + 1),
+            );
+        let state = &mut self.view.state;
+        state.turn_started_at = None;
+        state.turn_error = Some(error.to_string().into());
+        state.failed_message = Some(FailedMessage::TurnFailed);
+        state.finished_turns.push(TurnTime {
+            entries_start,
+            entries_end,
+            duration: std::time::Duration::from_secs(48),
+            agent: None,
+            model: None,
+            effort: None,
+            model_changes: Vec::new(),
+            outcome: TurnOutcome::Failed,
+            ended_at: Some(crate::clock::now()),
+            failure: Some(FailedTurn {
+                kind,
+                message: error.to_string(),
+                verification_url: None,
+            }),
+        });
         cx.notify();
     }
 

@@ -48,6 +48,11 @@ impl AgentView {
         })
     }
 
+    /// Whether the limit notice stands over the composer: it says why the turn stopped then.
+    pub(super) fn shows_limit_notice(&self, cx: &App) -> bool {
+        !self.limit_notice_dismissed && self.limit_reached(crate::clock::now(), cx).is_some()
+    }
+
     /// Use Reset, which asks first: a reset can't be given back. At the limit, the thread's
     /// last message goes again once the limits are cleared.
     pub(super) fn confirm_limit_reset(

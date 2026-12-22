@@ -38,6 +38,7 @@ fn lay_out_entries(
         opened_turns: &opened_turns,
         opened_groups: &opened_groups,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -127,6 +128,7 @@ fn a_finished_turn_without_a_reply_folds_only_the_work_before_its_last_run() {
         opened_turns: &opened,
         opened_groups: &opened,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -297,6 +299,7 @@ fn hidden_thoughts_draw_no_row() {
         opened_turns: &opened,
         opened_groups: &opened,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -347,6 +350,7 @@ fn steps_waiting_on_the_user_stay_in_view() {
         opened_turns: &opened,
         opened_groups: &opened,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -382,6 +386,7 @@ fn turn_ends_and_updates_follow_their_turns() {
         opened_groups: &opened,
         // The first turn was refused, and the second, with nothing to show, cut short.
         turn_ends: &[(0, 8), (1, 9)],
+        failed_turns: &[],
         agent_updates: &[8, 9],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -451,6 +456,7 @@ fn lay_out_steered(
         opened_turns: &opened_turns,
         opened_groups: &opened_groups,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -687,6 +693,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         opened_turns: &opened,
         opened_groups: &opened,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -720,6 +727,7 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
         opened_turns: &opened,
         opened_groups: &opened,
         turn_ends: &[],
+        failed_turns: &[],
         agent_updates: &[],
         made_skill_marks: &[],
         mcp_sign_ins: &[],
@@ -737,5 +745,146 @@ fn a_mid_turn_model_change_splits_work_and_shows_at_the_running_end() {
             Row::Thinking,
             Row::Tail,
         ]
+    );
+}
+
+fn lay_out_failed(
+    entries: &[Entry],
+    failed_turns: &[(usize, usize)],
+    is_working: bool,
+    opened_turns: &[usize],
+) -> Vec<Row> {
+    let opened_turns = opened_turns.iter().copied().collect();
+    let opened_groups = HashSet::default();
+    lay_out(&Inputs {
+        entries,
+        first_loaded: 0,
+        is_working,
+        thinks: is_working,
+        shows_thoughts: true,
+        keeps: &|_| false,
+        opened_turns: &opened_turns,
+        opened_groups: &opened_groups,
+        turn_ends: &[],
+        failed_turns,
+        agent_updates: &[],
+        made_skill_marks: &[],
+        mcp_sign_ins: &[],
+        steers: &[],
+        model_changes: &[],
+    })
+    .rows
+}
+
+/// A failure stands right under what it stopped, over the reply's footer. A Retry goes on
+/// below it, neither moving, and its turn's fold takes the failure with the reply it stopped.
+#[test]
+fn a_failure_ends_the_reply_it_stopped() {
+    let mut entries = vec![Entry::UserMessage("fix it".into()), call("a"), reply("I ")];
+    let failed = [(0, 3)];
+    let stopped = [
+        Row::Entry(2),
+        Row::TurnEnd(0),
+        Row::ReplyFooter(2),
+        Row::Tail,
+    ];
+    let rows = lay_out_failed(&entries, &failed, false, &[]);
+    assert_eq!(rows[..2], [Row::Head, Row::Entry(0)]);
+    assert_eq!(rows[3..], stopped);
+
+    let rows = lay_out_failed(&entries, &failed, true, &[]);
+    assert_eq!(
+        rows[4..],
+        [
+            Row::Entry(2),
+            Row::TurnEnd(0),
+            Row::ReplyFooter(2),
+            Row::Thinking,
+            Row::Tail,
+        ][..],
+        "the retry thinks below it"
+    );
+
+    entries.push(call("b"));
+    entries.push(reply("Fixed."));
+    let rows = lay_out_failed(&entries, &failed, false, &[]);
+    assert_eq!(
+        rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..4, false, false),
+            Row::Entry(4),
+            Row::Tail,
+        ]
+    );
+    let rows = lay_out_failed(&entries, &failed, false, &[1]);
+    assert_eq!(
+        rows,
+        [
+            Row::Head,
+            Row::Entry(0),
+            head(1, 1..4, false, true),
+            Row::Entry(1),
+            Row::Entry(2),
+            Row::TurnEnd(0),
+            Row::ReplyFooter(2),
+            Row::Entry(3),
+            Row::Entry(4),
+            Row::Tail,
+        ]
+    );
+}
+
+/// A failure in the middle of work ends its run: what a Retry did isn't one with it.
+#[test]
+fn a_failure_breaks_a_run_of_work() {
+    let entries = vec![
+        Entry::UserMessage("fix it".into()),
+        call("a"),
+        call("b"),
+        call("c"),
+        call("d"),
+    ];
+    let group = |entries: Range<usize>, is_live| {
+        Row::Group(Group {
+            entries,
+            is_open: false,
+            is_live,
+        })
+    };
+    let rows = lay_out_failed(&entries, &[(0, 3)], true, &[]);
+    assert_eq!(
+        rows[3..],
+        [
+            group(1..3, false),
+            Row::TurnEnd(0),
+            group(3..5, true),
+            Row::Tail,
+        ]
+    );
+    // The retry hasn't done anything yet.
+    let rows = lay_out_failed(&entries[..3], &[(0, 3)], true, &[]);
+    assert_eq!(
+        rows[3..],
+        [
+            group(1..3, false),
+            Row::TurnEnd(0),
+            Row::Thinking,
+            Row::Tail
+        ]
+    );
+    // It stopped with no reply: the work it stopped stays in view.
+    let rows = lay_out_failed(&entries[..3], &[(0, 3)], false, &[]);
+    assert_eq!(rows[3..], [group(1..3, false), Row::TurnEnd(0), Row::Tail]);
+}
+
+/// A message with no reply has the failure right under it.
+#[test]
+fn a_failure_with_no_reply_is_under_the_message() {
+    let entries = [Entry::UserMessage("fix it".into())];
+    assert_eq!(
+        lay_out_failed(&entries, &[(0, 1)], false, &[]),
+        [Row::Head, Row::Entry(0), Row::TurnEnd(0), Row::Tail]
     );
 }

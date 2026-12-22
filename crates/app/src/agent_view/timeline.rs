@@ -32,8 +32,9 @@ pub(super) enum Row {
     /// the reply: Zed puts a turn's controls after its last entry, and under the reply they
     /// sat above that work. Otherwise the reply's own row draws it.
     ReplyFooter(usize),
-    /// How a turn ended when the agent refused or stopped at its output limit, by its record
-    /// in `finished_turns`: a row at the end of the turn.
+    /// How a turn ended when the agent refused, stopped at its output limit or failed, by its
+    /// record in `finished_turns`: a row at the end of the turn, a failure's right where the
+    /// reply stopped.
     TurnEnd(usize),
     /// Where the agent was updated, by its mark in `agent_updates`: a divider.
     AgentUpdate(usize),
@@ -106,6 +107,9 @@ pub(super) struct Inputs<'a> {
     /// The turns that end with a row of their own (refused, or at the output limit): each
     /// one's record, and the entries it ended at.
     pub turn_ends: &'a [(usize, usize)],
+    /// The turns whose failure shows where their reply stopped, as `turn_ends`, in order. One
+    /// retried stands before the entries its Retry brought.
+    pub failed_turns: &'a [(usize, usize)],
     /// The entries before which the agent was updated, in order.
     pub agent_updates: &'a [usize],
     /// The entries each made-skill notice anchors after, by its index in `made_skills`.
@@ -123,6 +127,8 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         inputs,
         rows: vec![Row::Head],
         entry_rows: vec![0; inputs.entries.len()],
+        turn_start: 0,
+        last_footer: None,
     };
     let entries = inputs.entries;
     // A turn cut by what's fetched lays out from the first entry fetched.
@@ -141,6 +147,7 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
                 matches!(entry, Entry::UserMessage(_)) && !layout.is_steer(turn_start + offset)
             })
             .map_or(entries.len(), |offset| turn_start + offset);
+        layout.turn_start = turn_start;
         layout.turn(turn_start, turn_end);
         layout.reply_footer(turn_start, turn_end);
         layout.marks(turn_start, turn_end);
@@ -156,7 +163,8 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
         .rev()
         .find(|row| !matches!(row, Row::ModelChange(_)));
     let is_live = matches!(last_row, Some(Row::Group(group)) if group.is_live);
-    let is_writing = matches!(entries.last(), Some(Entry::AgentMessage(_)));
+    let is_writing = matches!(entries.last(), Some(Entry::AgentMessage(_)))
+        && layout.failure_at(entries.len()).is_none();
     if inputs.thinks && !is_live && !(inputs.is_working && is_writing) {
         layout.rows.push(Row::Thinking);
     }
@@ -190,12 +198,17 @@ struct Layout<'a> {
     inputs: &'a Inputs<'a>,
     rows: Vec<Row>,
     entry_rows: Vec<usize>,
+    /// The first entry of the turn being laid out.
+    turn_start: usize,
+    /// The last reply given a footer row.
+    last_footer: Option<usize>,
 }
 
 impl Layout<'_> {
     fn turn(&mut self, start: usize, end: usize) {
         let entries = self.inputs.entries;
         let is_running = self.inputs.is_working && end == entries.len();
+        self.failure(start);
         if is_running {
             self.rows.push(Row::TurnHead(TurnHead {
                 start,
@@ -249,12 +262,14 @@ impl Layout<'_> {
                 }
                 self.own_row(steer);
                 segment_start = steer + 1;
+                self.failure(segment_start);
             }
         }
     }
 
     /// A fold's head over `start..end`, which hides the work and messages there but the
-    /// replies it keeps in view, or shows them all once opened.
+    /// replies it keeps in view, or shows them all once opened. A failure in it goes with the
+    /// reply it stopped.
     fn fold(&mut self, start: usize, end: usize, kind: HeadKind, retained: &HashSet<usize>) {
         let is_open = self.inputs.opened_turns.contains(&start);
         let head = self.rows.len();
@@ -274,6 +289,7 @@ impl Layout<'_> {
                 self.entry_rows[index] = head;
             } else {
                 self.own_row(index);
+                self.failure(index + 1);
             }
         }
     }
@@ -310,12 +326,38 @@ impl Layout<'_> {
         self.inputs.model_changes.binary_search(&index).is_ok()
     }
 
+    /// The record of the turn that failed just before `entry`, if its failure shows.
+    fn failure_at(&self, entry: usize) -> Option<usize> {
+        // What stopped the last of the entries not fetched comes with them.
+        let first_loaded = self.inputs.first_loaded;
+        if entry > 0 && entry == first_loaded && entry < self.inputs.entries.len() {
+            return None;
+        }
+        let failed = self.inputs.failed_turns;
+        failed
+            .binary_search_by_key(&entry, |(_, entries_end)| *entries_end)
+            .ok()
+            .map(|index| failed[index].0)
+    }
+
+    /// The failure that stopped the reply before `entry`, if one did, then that reply's
+    /// footer: it stays there once a retry goes on below.
+    fn failure(&mut self, entry: usize) {
+        let Some(record) = self.failure_at(entry) else {
+            return;
+        };
+        self.rows.push(Row::TurnEnd(record));
+        self.footer_row(self.turn_start, entry);
+    }
+
     /// Where a replyless turn's last run of work starts, which stays in view under its head.
     fn last_run_start(&self, start: usize, end: usize) -> usize {
         let mut index = end;
         while index > start
             && (self.is_step(index - 1) || self.is_marker(index - 1))
             && !self.has_model_change(index)
+            // The turn's own end isn't a break in its work.
+            && (index == end || self.failure_at(index).is_none())
         {
             index -= 1;
         }
@@ -324,6 +366,7 @@ impl Layout<'_> {
 
     /// Lays out `start..end` as t3code lists a turn: messages and cards as rows of their own,
     /// and each run of work between them as a group, or as its step's own row when it's one.
+    /// A failure after `start`, up to `end`, stands where it stopped them.
     fn itemize(&mut self, start: usize, end: usize, is_running: bool) {
         let mut index = start;
         while index < end {
@@ -337,6 +380,7 @@ impl Layout<'_> {
                     self.own_row(index);
                 }
                 index += 1;
+                self.failure(index);
                 continue;
             }
             let mut last_step = index;
@@ -344,7 +388,8 @@ impl Layout<'_> {
             let mut run_end = index;
             while run_end < end
                 && (self.is_step(run_end) || self.is_marker(run_end))
-                && (run_end == index || !self.has_model_change(run_end))
+                && (run_end == index
+                    || !(self.has_model_change(run_end) || self.failure_at(run_end).is_some()))
             {
                 if self.is_step(run_end) {
                     last_step = run_end;
@@ -364,6 +409,8 @@ impl Layout<'_> {
             let change_at_end = self.has_model_change(end);
             let is_live = is_running
                 && run_end == end
+                // A retry's work comes after what failed.
+                && self.failure_at(end).is_none()
                 && ((self.inputs.thinks && !single_answered && !change_at_end)
                     || matches!(entries[last_step], Entry::AgentThought(_))
                     || entries[index..run_end].iter().any(|entry| {
@@ -383,6 +430,7 @@ impl Layout<'_> {
                 *entry_row = row;
             }
             index = run_end;
+            self.failure(index);
         }
         if is_running && self.has_model_change(end) {
             self.rows.push(Row::ModelChange(end));
@@ -391,17 +439,23 @@ impl Layout<'_> {
 
     /// The finished turn's footer after its last row, when that isn't its reply's.
     fn reply_footer(&mut self, start: usize, end: usize) {
-        let entries = self.inputs.entries;
-        if self.inputs.is_working && end == entries.len() {
+        if self.inputs.is_working && end == self.inputs.entries.len() {
             return;
         }
+        self.footer_row(start, end);
+    }
+
+    /// The footer of the last reply in `start..end`, unless its own row draws it or it has one.
+    fn footer_row(&mut self, start: usize, end: usize) {
+        let entries = self.inputs.entries;
         let Some(reply) = (start..end)
             .rev()
             .find(|index| matches!(entries[*index], Entry::AgentMessage(_)))
         else {
             return;
         };
-        if self.rows.last() != Some(&Row::Entry(reply)) {
+        if self.rows.last() != Some(&Row::Entry(reply)) && self.last_footer != Some(reply) {
+            self.last_footer = Some(reply);
             self.rows.push(Row::ReplyFooter(reply));
         }
     }
