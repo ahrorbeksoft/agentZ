@@ -2102,9 +2102,10 @@ Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › App
 Panels) puts every width back to its default, for every thread, and the terminals' drawers
 to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
-on the web): the sidebar's one, and the thread panel's and the tabbed panel's per thread or,
-with Settings › Appearance › Panel widths' "The same for every thread", one each for all;
-both kinds are kept, so switching loses neither. Each thread's tabs are saved there too.
+on the web), written once a drag rests or as the app quits: the sidebar's one, and the
+thread panel's and the tabbed panel's per thread or, with Settings › Appearance › Panel
+widths' "The same for every thread", one each for all; both kinds are kept, so switching
+loses neither. Each thread's tabs are saved there too.
 
 - **The tabbed panel** (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
