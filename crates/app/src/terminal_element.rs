@@ -353,7 +353,7 @@ impl Element for TerminalElement {
                     font: metrics.font.clone(),
                     minimum_contrast: MINIMUM_CONTRAST,
                 };
-                let background_color = theme.colors().terminal_background;
+                let background_color = self.view.read(cx).background(cx);
                 let player_color = theme.players().local();
                 let match_color = theme.colors().search_match_background;
 

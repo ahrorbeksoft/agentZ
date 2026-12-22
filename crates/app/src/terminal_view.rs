@@ -198,6 +198,8 @@ pub struct TerminalView {
     mouse_down_link: Option<HoveredLink>,
     /// Its owner hid it ([`Self::set_hidden`]).
     is_hidden: bool,
+    /// Drawn on the tabbed panel's own background instead of the theme's for terminals.
+    is_on_panel: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -243,6 +245,7 @@ impl TerminalView {
             link_position: None,
             mouse_down_link: None,
             is_hidden: false,
+            is_on_panel: false,
             _subscriptions: subscriptions,
         }
     }
@@ -261,6 +264,22 @@ impl TerminalView {
         self.terminal.update(cx, |terminal, cx| {
             terminal.set_view_hidden(view, hidden, cx)
         });
+    }
+
+    pub(crate) fn set_on_panel(&mut self, is_on_panel: bool, cx: &mut Context<Self>) {
+        if self.is_on_panel != is_on_panel {
+            self.is_on_panel = is_on_panel;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn background(&self, cx: &App) -> gpui::Hsla {
+        let colors = cx.theme().colors();
+        if self.is_on_panel {
+            colors.editor_background
+        } else {
+            colors.terminal_background
+        }
     }
 
     pub(crate) fn set_grid_layout(&mut self, grid: GridLayout) {

@@ -4,6 +4,10 @@
 //! runs in it, then New Terminal and Full Screen; one shell shows at a time. The tabs are this
 //! window's; the server keeps the terminals running, and lists them so a restarted app finds
 //! them again.
+//!
+//! In the tabbed panel (`design/small-and-wide`, topic 8 A) it's only the terminal, on the
+//! panel's own background: the panel's tab names what runs, and the strip shows once there are
+//! several shells to pick from.
 
 mod list;
 
@@ -19,7 +23,7 @@ use util::ResultExt as _;
 
 use crate::followed_tab::FollowedTab;
 use crate::server_client::ServerClient;
-use crate::terminal_element::TerminalMode;
+use crate::terminal_element::{TerminalMetrics, TerminalMode};
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
 
@@ -27,6 +31,9 @@ use crate::terminal_view::TerminalView;
 const STRIP_HEIGHT: Pixels = px(30.);
 /// Past this a tab's name is cut short: a long command line would push the others away.
 const MAX_TAB_NAME_WIDTH: Pixels = px(160.);
+/// Around a terminal in the panel, as in the design's mock.
+const PANEL_MARGIN_X: Pixels = px(16.);
+const PANEL_MARGIN_Y: Pixels = px(10.);
 
 pub enum TerminalDrawerEvent {
     ToggleFullScreen,
@@ -49,6 +56,8 @@ pub struct TerminalDrawer {
     is_full_screen: bool,
     /// In the thread's place, with its shells listed beside it rather than in the strip.
     is_in_place: bool,
+    /// The tabbed panel's Terminal tab has it, rather than the thread, under the conversation.
+    is_in_panel: bool,
     tab_scroll: ScrollHandle,
     shown_tab: FollowedTab<u32>,
     /// What holds the focus while there's no shell to: before the first one is known, and as
@@ -83,6 +92,7 @@ impl TerminalDrawer {
             next_number: 1,
             is_full_screen: false,
             is_in_place: false,
+            is_in_panel: false,
             tab_scroll: ScrollHandle::new(),
             shown_tab: FollowedTab::default(),
             interim_focus: cx.focus_handle(),
@@ -164,6 +174,19 @@ impl TerminalDrawer {
         }
     }
 
+    pub fn set_in_panel(&mut self, is_in_panel: bool, cx: &mut Context<Self>) {
+        if self.is_in_panel == is_in_panel {
+            return;
+        }
+        self.is_in_panel = is_in_panel;
+        for terminal in &self.terminals {
+            terminal
+                .view
+                .update(cx, |view, cx| view.set_on_panel(is_in_panel, cx));
+        }
+        cx.notify();
+    }
+
     /// Starts the next shell as the last tab and shows it. Returns its number.
     fn add_terminal(&mut self, cx: &mut Context<Self>) -> u32 {
         let number = self.next_number;
@@ -186,7 +209,12 @@ impl TerminalDrawer {
                 }
             }
         });
-        let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
+        let is_in_panel = self.is_in_panel;
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(terminal, TerminalMode::Scrollable, cx);
+            view.set_on_panel(is_in_panel, cx);
+            view
+        });
         self.terminals.push(DrawerTerminal {
             number,
             view,
@@ -197,7 +225,11 @@ impl TerminalDrawer {
         number
     }
 
-    fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn can_add_terminal(&self, cx: &App) -> bool {
+        self.has_several_terminals(cx)
+    }
+
+    pub(crate) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_terminal(cx);
         self.focus_active(window, cx);
     }
@@ -240,6 +272,11 @@ impl TerminalDrawer {
             }
         })
         .detach();
+    }
+
+    /// Close Terminal in the panel's tab's menu, where one shell has no strip with a ×.
+    pub(crate) fn request_close_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_close(self.active, window, cx);
     }
 
     /// Ends the terminal on the server. The next tab along shows, as in t3code.
@@ -310,7 +347,7 @@ impl TerminalDrawer {
             .border_color(colors.border)
             .map(|tab| {
                 if is_active {
-                    tab.bg(colors.terminal_background)
+                    tab.bg(self.background(cx))
                 } else {
                     tab.border_b_1()
                         .cursor_pointer()
@@ -389,28 +426,44 @@ impl TerminalDrawer {
                                 cx.listener(|this, _, window, cx| this.new_terminal(window, cx)),
                             ),
                     )
-                    .child(
-                        IconButton::new(
-                            "drawer-full-screen",
-                            if self.is_full_screen {
-                                IconName::Minimize
+                    // The panel's bar, right above, has its own.
+                    .when(!self.is_in_panel, |buttons| {
+                        buttons.child(
+                            IconButton::new(
+                                "drawer-full-screen",
+                                if self.is_full_screen {
+                                    IconName::Minimize
+                                } else {
+                                    IconName::Maximize
+                                },
+                            )
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text(if self.is_full_screen {
+                                "Exit Full Screen"
                             } else {
-                                IconName::Maximize
-                            },
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(if self.is_full_screen {
-                            "Exit Full Screen"
-                        } else {
-                            "Full Screen"
-                        }))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| {
+                                "Full Screen"
+                            }))
+                            .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(TerminalDrawerEvent::ToggleFullScreen)
-                            }),
-                        ),
-                    ),
+                            })),
+                        )
+                    }),
             )
+    }
+
+    /// Under the conversation always, in the tabbed panel only with several shells to pick
+    /// from, and never in the thread's place, which lists them beside.
+    fn has_strip(&self) -> bool {
+        !self.is_in_place && (!self.is_in_panel || self.terminals.len() > 1)
+    }
+
+    fn background(&self, cx: &App) -> gpui::Hsla {
+        let colors = cx.theme().colors();
+        if self.is_in_panel {
+            colors.editor_background
+        } else {
+            colors.terminal_background
+        }
     }
 }
 
@@ -429,22 +482,30 @@ impl Render for TerminalDrawer {
         let active = self
             .terminal(self.active)
             .map(|terminal| (terminal.number, terminal.view.clone()));
+        // A terminal starts a cell in from its left side by itself.
+        let margin_left = self
+            .is_in_panel
+            .then(|| (PANEL_MARGIN_X - TerminalMetrics::new(window, cx).cell_width).max(px(0.)));
         v_flex()
             .size_full()
             .when(active.is_none(), |drawer| {
                 drawer.track_focus(&self.interim_focus)
             })
-            .bg(cx.theme().colors().terminal_background)
-            .when(!self.is_in_place, |drawer| {
+            .bg(self.background(cx))
+            .when(self.has_strip(), |drawer| {
                 drawer.child(self.render_strip(cx))
             })
             .children(active.map(|(number, view)| {
                 div()
                     .id(("drawer-terminal", number as usize))
+                    .debug_selector(|| "drawer-terminal".into())
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .pt_1()
+                    .map(|terminal| match margin_left {
+                        Some(left) => terminal.pl(left).pr(PANEL_MARGIN_X).py(PANEL_MARGIN_Y),
+                        None => terminal.pt_1(),
+                    })
                     .child(view)
             }))
     }

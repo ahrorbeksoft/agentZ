@@ -405,7 +405,10 @@ impl AgentView {
         self.is_drawer_open = false;
         self.drawer_full_screen = false;
         if let Some((drawer, _)) = &self.drawer {
-            drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
+            drawer.update(cx, |drawer, cx| {
+                drawer.set_in_panel(in_panel, cx);
+                drawer.set_full_screen(false, cx)
+            });
         }
         cx.notify();
     }
