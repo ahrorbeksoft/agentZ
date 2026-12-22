@@ -28,3 +28,26 @@ picks), and what's built.
 - [x] 9, 10, 32 to 35: tool calls
 - [x] 11, 38 to 42: subthreads
 - [x] 2 to 4, 18 to 23: Workspace mode, which takes over the Workspaces view
+
+## Changed after using 0.8.0 (December 23, 2026)
+
+The user's words after trying it. They win over the picks and the decisions above.
+
+- **42, an open subthread:** back to how it was in 0.7.6. The task is the first message's card at
+  the top of the conversation, the result is only the last message, and it opens at the end. No
+  task line, no result or changed files over the work. The header (project / parent / subthread,
+  its state, time and Stop) stays as built.
+- **41, the list in the agent panel:** the groups are back: Running, Queued, and "Previous agents",
+  folded with its count. The rows keep their new look. An agent's own subagents stay, under
+  Previous agents once they end.
+- **1, the way back in the column at the right:** not in a subthread, whose Lineage has its parent.
+  It stays over files, changes and terminals, with the agent's logo in color.
+- **13, the header over what's open in Full Screen:** as a subthread's: project / thread / what's
+  open. No ‹ and no agent logo before the thread's title; a click on the title still goes back.
+- **16 and 8, terminals:** the header's terminal button goes, in every mode. The agent panel lists
+  the thread's terminals, in Full Screen and in Side. In Workspace they are under their thread in
+  the sidebar, as its subthreads are. `/terminal` starts one in any thread. ⌘J stays.
+- **38 and 39, the cards in the conversation:** stay as they are for now.
+
+- [ ] 42, 41, 1, 13
+- [ ] Terminals
