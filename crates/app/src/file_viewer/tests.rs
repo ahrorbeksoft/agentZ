@@ -222,6 +222,25 @@ fn it_reads_again_when_it_can_be_seen(cx: &mut TestAppContext) {
     assert_eq!(count(cx), 3);
 }
 
+/// An error, which names the file's path, stays inside a narrow panel.
+#[gpui::test]
+fn an_error_stays_inside_a_narrow_panel(cx: &mut TestAppContext) {
+    let (viewer, cx) = open_viewer("/tmp/demo/a.txt", "one\n", cx);
+    let bounds = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(width), px(600.)));
+        cx.run_until_parked();
+        cx.debug_bounds("file-viewer-message").expect("the error")
+    };
+    viewer.update(cx, |viewer, cx| {
+        let error = "Couldn't read the file: reading /tmp/demo/a.txt: No such file or directory";
+        viewer.set_content(Content::Error(error.into()), cx);
+    });
+    let wide = bounds(1200., cx);
+    let narrow = bounds(300., cx);
+    assert!(narrow.left() >= px(0.) && narrow.right() <= px(300.));
+    assert!(narrow.size.height > wide.size.height, "it wraps");
+}
+
 /// Lines grow with the text size, so larger text isn't cut off between them.
 #[gpui::test]
 fn lines_are_as_tall_as_their_text(cx: &mut TestAppContext) {

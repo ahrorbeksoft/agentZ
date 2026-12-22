@@ -420,7 +420,16 @@ fn message(text: impl Into<SharedString>) -> AnyElement {
         .size_full()
         .justify_center()
         .items_start()
+        .px_4()
         .py_6()
-        .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
+        .child(
+            // Wraps where the panel is narrower than an error with its path, rather than drawing
+            // over the thread.
+            div()
+                .debug_selector(|| "file-viewer-message".into())
+                .min_w_0()
+                .text_center()
+                .child(Label::new(text).size(LabelSize::Small).color(Color::Muted)),
+        )
         .into_any_element()
 }
