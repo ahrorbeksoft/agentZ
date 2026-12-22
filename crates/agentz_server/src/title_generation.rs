@@ -308,15 +308,19 @@ fn parse_codex_models(output: &[u8]) -> Option<Vec<TitleModel>> {
     )
 }
 
-/// t3code's current Claude models, with their efforts (its prompt-injected ones left out),
-/// and Haiku 4.5, its text generation default, which takes none.
+/// t3code's current Claude models, with their efforts (its prompt-injected ones left out), then
+/// the ones they replaced, so a setting that names one still shows its name and efforts, and
+/// Haiku 4.5, its text generation default, which takes none.
 fn claude_models() -> Vec<TitleModel> {
     let efforts = effort_list(&["low", "medium", "high", "xhigh", "max"]);
     let mut models: Vec<TitleModel> = [
+        ("claude-fable-5-2", "Claude Fable 5.2"),
+        ("claude-opus-5-6", "Claude Opus 5.6"),
+        ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+        ("claude-haiku-5-5", "Claude Haiku 5.5"),
         ("claude-fable-5-1", "Claude Fable 5.1"),
         ("claude-opus-5-5", "Claude Opus 5.5"),
         ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
-        ("claude-haiku-5-5", "Claude Haiku 5.5"),
     ]
     .into_iter()
     .map(|(id, name)| TitleModel {
