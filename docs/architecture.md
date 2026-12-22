@@ -3996,7 +3996,9 @@ loses neither. Each thread's tabs are saved there too.
   (its keychain entry is named after that folder), and runs Claude Code through the
   adapter's `--cli`, after the adapter's own script (`StatusCommand::after_agent_args`): its
   login check is `auth status --json`, and its reader (`Reader::ClaudeCode`, t3code's
-  capabilities probe) reads the email and plan from that, then sends Claude Code, started
+  capabilities probe) reads the email and plan from that (the plan's name, such as Ultra, from
+  the profile in the home's `.claude.json`, as the status says "max" for Max and Ultra alike,
+  `claude::plan_name`), then sends Claude Code, started
   with no prompt, its `get_usage` control request, with no session kept, no MCP servers and
   the user's hooks off. Its windows are t3code's: Session, Weekly, and a week per model;
   the outputs it's tested on are in `accounts/claude_reads/`. Codex's description

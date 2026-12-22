@@ -17,6 +17,7 @@ use super::{
     StatusCommand, TokenLogin,
 };
 
+const HOME_VARIABLE: &str = "CLAUDE_CONFIG_DIR";
 /// The adapter runs Claude Code itself with the arguments around this one, as its terminal
 /// logins do.
 const CLI: &str = "--cli";
@@ -74,7 +75,7 @@ const WEEK_LENGTH: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// login.
 pub(super) fn description() -> AgentDescription {
     AgentDescription {
-        home_variables: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), String::new())]),
+        home_variables: BTreeMap::from([(HOME_VARIABLE.into(), String::new())]),
         shared_folders: BTreeMap::new(),
         external_links: Vec::new(),
         file_storage: BTreeMap::new(),
@@ -173,10 +174,38 @@ pub(super) async fn read(agent: AgentCommand, folder: &Path) -> Result<Read> {
         });
     }
     let usage = read_usage(&agent, folder).await?;
+    let plan_name = plan_name(&agent, &status);
+    let mut status = account_status(status, usage);
+    status.plan = plan_name.or(status.plan);
     Ok(Read {
         logged_in: Some(true),
-        status: account_status(status, usage),
+        status,
     })
+}
+
+/// The plan as Claude names it now, from the profile Claude Code keeps beside its settings:
+/// since October 30, 2026 Max 5x is "Max" and Max 20x is "Ultra", while `auth status` says
+/// "max" for both, and its `planTier` stays what it was at the login. `None` when there's no
+/// profile of the account that's logged in, as with a long-lived token.
+fn plan_name(agent: &AgentCommand, status: &AuthStatus) -> Option<String> {
+    let path = Path::new(agent.env.get(HOME_VARIABLE)?).join(".claude.json");
+    let text = match std::fs::read(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            log::warn!("reading {}: {error}", path.display());
+            return None;
+        }
+    };
+    let config: ClaudeConfig = serde_json::from_slice(&text)
+        .inspect_err(|error| log::warn!("reading {}: {error}", path.display()))
+        .ok()?;
+    let profile = config.oauth_account?;
+    // One left from an earlier login says nothing about this one.
+    (profile.email_address == status.email)
+        .then_some(profile.plan_display_name)
+        .flatten()
+        .filter(|name| !name.trim().is_empty())
 }
 
 async fn read_usage(agent: &AgentCommand, folder: &Path) -> Result<Usage> {
@@ -208,6 +237,20 @@ struct AuthStatus {
     email: Option<String>,
     /// "pro", "max", "team", … for a Claude login.
     subscription_type: Option<String>,
+}
+
+/// What agentZ reads of Claude Code's `.claude.json`, which holds no login.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeConfig {
+    oauth_account: Option<Profile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Profile {
+    email_address: Option<String>,
+    plan_display_name: Option<String>,
 }
 
 /// The `get_usage` answer, as the adapter's and t3code's `/usage` read it.
@@ -648,6 +691,41 @@ with open(os.path.join(reads, "usage.jsonl")) as file:
         assert_eq!(found.logged_in, Some(false));
         assert_eq!(found.status, AccountStatus::default());
         assert!(!folder.join("run.json").exists());
+    }
+
+    #[tokio::test]
+    async fn the_plan_is_named_as_the_profile_names_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let Some(mut agent) = fake_adapter(dir.path()) else {
+            return;
+        };
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).expect("home");
+        agent
+            .env
+            .insert(HOME_VARIABLE.into(), home.to_string_lossy().into_owned());
+        let folder = dir.path().join("reader");
+        let plan = async |config: Option<&str>| {
+            if let Some(config) = config {
+                std::fs::write(home.join(".claude.json"), config).expect("write");
+            }
+            let found = read(agent.clone(), &folder).await.expect("read");
+            found.status.plan
+        };
+        // `auth status` names the plan while there's no profile.
+        assert_eq!(plan(None).await.as_deref(), Some("Pro"));
+        let ultra = r#"{"oauthAccount": {"emailAddress": "work@example.com",
+            "organizationType": "claude_max", "planDisplayName": "Ultra"}}"#;
+        assert_eq!(plan(Some(ultra)).await.as_deref(), Some("Ultra"));
+        // Another login's, an older Claude Code's, or a file being written.
+        for config in [
+            r#"{"oauthAccount": {"emailAddress": "home@example.com", "planDisplayName": "Ultra"}}"#,
+            r#"{"oauthAccount": {"emailAddress": "work@example.com"}}"#,
+            r#"{"numStartups": 3}"#,
+            r#"{"oauthAccount""#,
+        ] {
+            assert_eq!(plan(Some(config)).await.as_deref(), Some("Pro"), "{config}");
+        }
     }
 
     #[test]
