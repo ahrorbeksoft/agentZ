@@ -566,21 +566,32 @@ impl SpacesView {
                 colors.tab_inactive_background
             })
             .child(icon.size(IconSize::Small))
-            // The title fits first; the detail gives way.
+            // The title fits first; the detail gives way. In a pane too narrow even for the
+            // title and the buttons, the title gives while they show, or their × is cut off.
             .child(
-                div().flex_none().max_w(relative(0.6)).child(
-                    Label::new(title)
-                        .size(LabelSize::Small)
-                        .color(if is_focused {
-                            Color::Default
+                div()
+                    .debug_selector(|| format!("pane-title-{}", key.pane.0))
+                    .max_w(relative(0.6))
+                    .map(|title| {
+                        if is_focused {
+                            title.min_w_0()
                         } else {
-                            Color::Muted
-                        })
-                        .truncate(),
-                ),
+                            title.flex_none()
+                        }
+                    })
+                    .child(
+                        Label::new(title)
+                            .size(LabelSize::Small)
+                            .color(if is_focused {
+                                Color::Default
+                            } else {
+                                Color::Muted
+                            })
+                            .truncate(),
+                    ),
             )
             .children(detail.map(|detail| {
-                div().min_w_0().child(
+                div().min_w_0().flex_shrink(1000.).child(
                     Label::new(detail)
                         .size(LabelSize::Small)
                         .color(Color::Muted)
@@ -619,12 +630,18 @@ impl SpacesView {
                         )
                     })
                     .child(
-                        IconButton::new(key.element_id("pane-close"), IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(|_, cx| Tooltip::for_action("Close Pane", &ClosePane, cx))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.close_pane(key, window, cx)
-                            })),
+                        div()
+                            .debug_selector(|| format!("pane-close-{}", key.pane.0))
+                            .child(
+                                IconButton::new(key.element_id("pane-close"), IconName::Close)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(|_, cx| {
+                                        Tooltip::for_action("Close Pane", &ClosePane, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.close_pane(key, window, cx)
+                                    })),
+                            ),
                     ),
             )
             // Alone in its tab, or zoomed, it has nowhere to go.
@@ -884,6 +901,7 @@ fn render_divider(drag: DraggedSplit, cx: &App) -> AnyElement {
             )
             .into(),
         ))
+        .debug_selector(move || format!("pane-divider-{path_label}"))
         .flex_none()
         .flex()
         .justify_center()
@@ -891,7 +909,6 @@ fn render_divider(drag: DraggedSplit, cx: &App) -> AnyElement {
         .map(|divider| {
             if is_horizontal {
                 divider
-        .debug_selector(move || format!("pane-divider-{path_label}"))
                     .flex_row()
                     .w(DIVIDER_SIZE)
                     .h_full()

@@ -416,3 +416,39 @@ impl Render for UnderATitleBar {
             .child(div().flex_1().min_h_0().child(self.view.clone()))
     }
 }
+
+/// In a pane narrower than its header, as on a small window, the title is cut short, and the
+/// buttons aren't. Without focus the buttons are hidden, and the title keeps its place.
+#[gpui::test]
+fn a_narrow_panes_close_button_stays_in_it(cx: &mut TestAppContext) {
+    let mut state = spaces();
+    state.spaces[0].tabs[0].panes[0].program = Some("cargo-watch".to_string());
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), state, cx);
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| SpacesView::new(window, cx));
+    view.update_in(cx, |view, window, cx| view.set_visible(true, window, cx));
+    cx.simulate_resize(gpui::size(px(930.), px(700.)));
+    cx.run_until_parked();
+    let pane = cx.debug_bounds("pane-3").expect("the left pane");
+    assert!(pane.size.width < px(170.), "{pane:?}");
+    let close = cx.debug_bounds("pane-close-3").expect("its ×");
+    assert!(close.right() <= pane.right(), "{close:?} in {pane:?}");
+
+    let title = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("pane-title-3")
+            .expect("its title")
+            .size
+            .width
+    };
+    let focused = title(cx);
+    let other = PaneKey {
+        machine: MachineId::Local,
+        pane: PaneId(4),
+    };
+    view.update_in(cx, |view, window, cx| view.focus_pane(other, window, cx));
+    cx.run_until_parked();
+    assert!(title(cx) > focused);
+}
