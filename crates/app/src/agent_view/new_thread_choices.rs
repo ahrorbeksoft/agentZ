@@ -13,7 +13,8 @@ use crate::machines::{Machines, ProjectKey, ThreadKey};
 use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
-    /// Asks for the project's repository once, for the checkout picker.
+    /// Asks for the project's repository once, for the checkout picker, which shows what the
+    /// folder's last new thread was told until the answer is in.
     pub(super) fn load_new_thread_git(&mut self, cx: &mut Context<Self>) {
         if self._draft_git_load.is_some() {
             return;
@@ -22,21 +23,35 @@ impl AgentView {
         let Some(thread) = store.thread(self.thread_id) else {
             return;
         };
-        let git = if thread.in_workspaces() {
+        let (folder, git) = if thread.in_workspaces() {
             let Some(folder) = thread.starting_folder().cloned() else {
                 return;
             };
-            let checkouts = store.repository_checkouts(folder, cx);
+            let checkouts = store.repository_checkouts(folder.clone(), cx);
             // Outside git, the server answers with an error.
-            cx.spawn(async move |_, _| anyhow::Ok(checkouts.await?.git))
+            let git = cx.spawn(async move |_, _| anyhow::Ok(checkouts.await?.git));
+            (Some(folder), git)
         } else {
-            store.project_git(thread.project_id, cx)
+            let folder = store
+                .project(thread.project_id)
+                .map(|project| project.path.clone());
+            (folder, store.project_git(thread.project_id, cx))
         };
+        if self.draft_git.is_none() {
+            self.draft_git = folder
+                .as_deref()
+                .and_then(|folder| store.last_git(folder))
+                .cloned();
+        }
         self._draft_git_load = Some(cx.spawn(async move |this, cx| {
-            // An older server, or one that can't read the repository, offers only the checkout.
-            let git = git.await.unwrap_or_default();
+            let git = git.await;
             this.update(cx, |this, cx| {
-                this.draft_git = Some(git);
+                if let (Some(folder), Ok(git)) = (folder, &git) {
+                    this.store
+                        .update(cx, |store, _| store.keep_git(folder, git.clone()));
+                }
+                // A server that can't read the repository offers only the checkout.
+                this.draft_git = Some(git.unwrap_or_default());
                 cx.notify();
             })
             .ok();

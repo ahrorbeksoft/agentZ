@@ -29,6 +29,7 @@ use crate::server_client::ServerClient;
 
 mod attention;
 mod rename;
+mod repositories;
 mod task_summaries;
 mod viewed;
 
@@ -98,6 +99,7 @@ pub struct ProjectStore {
     _wake_timer: Option<Task<()>>,
     /// Subthreads' whole results, asked for where they're shown.
     task_summaries: task_summaries::TaskSummaries,
+    last_read: repositories::LastRead,
 }
 
 impl EventEmitter<ProjectStoreEvent> for ProjectStore {}
@@ -128,6 +130,7 @@ impl ProjectStore {
             _save_viewed: None,
             _wake_timer: None,
             task_summaries: Default::default(),
+            last_read: Default::default(),
         }
     }
 

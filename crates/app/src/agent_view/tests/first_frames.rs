@@ -41,3 +41,56 @@ fn messages_have_their_text_in_their_first_frame(cx: &mut TestAppContext) {
         assert_eq!(first, row_heights(&view, cx));
     }
 }
+
+/// Shows thread `id` in a view of its own in the window, as opening it anew does, drawn once
+/// and with nothing answered yet.
+fn open_anew(view: &Entity<AgentView>, id: u64, cx: &mut VisualTestContext) -> Entity<AgentView> {
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|_| None);
+        client.hold_unanswered_for_test();
+    });
+    cx.update(|window, cx| {
+        let thread = AgentThread::shared(&client, ThreadId(id), cx);
+        window.replace_root(cx, |_, cx| {
+            let agent = Some(AgentId::new("mock"));
+            AgentView::new(ThreadId(id), thread, "New thread".into(), agent, cx)
+        })
+    })
+}
+
+/// A second new thread in a folder starts with what the first was told of its repository: its
+/// picker was drawn as a plain folder's, then changed once the server answered again.
+#[gpui::test]
+fn a_new_thread_starts_with_its_folders_repository(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::RepositoryCheckouts(_) => Some(Response::RepositoryCheckouts(
+                agentz_protocol::workspace::RepositoryCheckouts {
+                    git: ProjectGit {
+                        is_repository: true,
+                        ..Default::default()
+                    },
+                    checkouts: Vec::new(),
+                    data_dir: String::new(),
+                },
+            )),
+            _ => None,
+        })
+    });
+    cx.update(|window, cx| {
+        let thread = AgentThread::shared(&client, ThreadId(4), cx);
+        window.replace_root(cx, |_, cx| {
+            let agent = Some(AgentId::new("mock"));
+            AgentView::new(ThreadId(4), thread, "New thread".into(), agent, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread-folder-menu").is_some());
+
+    open_anew(&view, 4, cx);
+    assert!(cx.debug_bounds("new-thread-folder-menu").is_some());
+    assert!(cx.debug_bounds("new-thread-folder").is_none());
+}
