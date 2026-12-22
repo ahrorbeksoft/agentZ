@@ -6,8 +6,7 @@ use crate::mcp_sign_in::McpSignInDialog;
 use agentz_protocol::artifacts::ArtifactId;
 use collections::HashMap;
 use gpui::{
-    AnyView, App, Context, Decorations, DragMoveEvent, Entity, FocusHandle, Focusable,
-    Subscription, Task, Window,
+    AnyView, App, Context, Decorations, Entity, FocusHandle, Focusable, Subscription, Task, Window,
 };
 use projects::Thread;
 use ui::{PopoverMenuHandle, prelude::*};
@@ -73,9 +72,9 @@ mod modals;
 mod model_menu_tests;
 #[cfg(test)]
 mod narrow_tests;
+mod navigation;
 #[cfg(test)]
 mod panel_resize_tests;
-mod navigation;
 mod panel_sizes;
 #[cfg(test)]
 mod panel_tests;
@@ -100,7 +99,7 @@ mod updates;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH;
 use attention::thread_from_notification_tag;
 use sheets::UsageSheet;
-use tabbed_panel::{DraggedPanelEdge, DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
+use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
 
@@ -730,34 +729,19 @@ impl Render for Shell {
         if !sidebar_is_drawer && self.tablet_drawer_open {
             self.tablet_drawer_open = false;
         }
-        let show_inline_sidebar = !shows_workspaces && !is_sidebar_hidden(cx) && !sidebar_is_drawer;
+        let show_inline_sidebar = self.shows_inline_sidebar(window, cx);
         self.prepare_panel(window, cx);
         let panel = self.shown_panel(cx);
-        let panel_width = self.panel_width(cx);
         let active_view = self
             .active_thread
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         // The panels shrink toward their minimums before anything hides (`design/panels`,
         // topic 4 B).
-        let fitted = panel_sizes::fit(
-            window.viewport_size().width,
-            if show_inline_sidebar {
-                PanelLayouts::sidebar_width(cx)
-            } else {
-                px(0.)
-            },
-            panel
-                .as_ref()
-                .filter(|(_, tabs)| !tabs.is_full_screen)
-                .map(|_| panel_width),
-            match &active_view {
-                Some(ThreadView::Agent(view)) => panel_sizes::docked_agent_panel(view, cx),
-                _ => None,
-            },
-        );
+        let widths = self.set_widths(window, cx);
+        let fitted = widths.fit();
         let sidebar_width = fitted.sidebar;
-        let content_width = window.viewport_size().width - sidebar_width;
+        let content_width = widths.window - sidebar_width;
         let panel_fits_beside =
             !shows_workspaces && content_width >= MIN_THREAD_WIDTH + MIN_TABBED_PANEL_WIDTH;
         let undo_revert_available = self
@@ -889,19 +873,7 @@ impl Render for Shell {
             .on_action(|_: &diagnostics::DumpInputLatencyHistogram, window, cx| {
                 diagnostics::dump_input_latency_histogram(window, cx)
             })
-            .on_drag_move(cx.listener(
-                move |this, event: &DragMoveEvent<DraggedPanelEdge>, _, cx| {
-                    let available = event.bounds.size.width - sidebar_width - MIN_THREAD_WIDTH;
-                    let width = (event.bounds.right() - event.event.position.x)
-                        .min(available)
-                        .max(MIN_TABBED_PANEL_WIDTH)
-                        .round();
-                    if this.panel_width(cx) != width {
-                        this.set_panel_width(Some(width), cx);
-                        cx.notify();
-                    }
-                },
-            ))
+            .on_drag_move(cx.listener(Self::drag_tabbed_panel_edge))
             // A tab let go of anywhere: where it was aimed, or back in its place.
             .on_drop(cx.listener(|this, _: &DraggedPanelTab, _, cx| this.drop_panel_tab(cx)))
             .on_drag_move(cx.listener(Self::drag_sidebar_edge))

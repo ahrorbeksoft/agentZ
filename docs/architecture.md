@@ -2092,7 +2092,8 @@ double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narr
 tabbed panel gives way toward its minimum first, then the thread panel, then the sidebar, and
 they grow back as room returns, keeping the widths set (`panel_sizes::fit`); only once the
 minimums don't fit does the thread panel hide or the tabbed panel fill the thread's area.
-The thread panel's drag is its own view's, not that of a thread in a tab beside it, and is
+An edge stops where its panel does, and a width is kept only once it's drawn: one dragged
+past the room there is would jump in later. The thread panel's drag is its own view's, not that of a thread in a tab beside it, and is
 measured from where the view was as it started, since the tabbed panel moves the view's edge
 as it takes the room (`DraggedPanelEdge`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
