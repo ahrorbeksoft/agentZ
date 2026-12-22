@@ -11,7 +11,9 @@ use super::ServerClient;
 
 pub struct MachineLoadFeed {
     client: Entity<ServerClient>,
-    /// The last sample, since the subscription this connection.
+    /// The last sample this connection, at first the one a feed before this one got: the rows
+    /// would otherwise go and come back, pushing the panel's foot, each time the window is
+    /// shown again.
     load: Option<MachineLoad>,
     /// Kept to unsubscribe on drop, when there's no context to look it up.
     server: Option<agentz_client::Connection>,
@@ -42,7 +44,7 @@ impl MachineLoadFeed {
         cx.new(|cx| {
             let mut this = Self {
                 client: client.clone(),
-                load: None,
+                load: client.read(cx).last_machine_load.clone(),
                 server: None,
                 _subscribe: Task::ready(()),
             };
@@ -92,6 +94,9 @@ impl MachineLoadFeed {
 
     #[cfg(test)]
     pub(crate) fn set_load_for_test(&mut self, load: MachineLoad, cx: &mut Context<Self>) {
+        self.client.update(cx, |client, _| {
+            client.last_machine_load = Some(load.clone())
+        });
         self.apply(load, cx);
     }
 }

@@ -2574,8 +2574,9 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   kind unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg`
   fallback wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one
   per machine, subscribes while held; the rows hold it in their element state while drawn
-  and the window can be seen (t3code stops while the document is hidden), and its last sample
-  is dropped when the connection drops, so the rows hide until a new one. macOS's available
+  and the window can be seen (t3code stops while the document is hidden), and the last
+  sample stays for the next time they're drawn (`ServerClient::last_machine_load`) until the
+  connection drops, when the rows hide until a new one. macOS's available
   memory is `sysinfo`'s (free, inactive and purgeable less compressed pages), not t3code's
   `vm_stat` sum. A chat has no folder, Open in or git rows. On the new thread screen
   the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
