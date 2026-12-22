@@ -2096,7 +2096,8 @@ What they share is the window without the frame agentZ draws on Linux
 (`window_decorations::content_width`). An edge stops where its panel does, and a width is kept only once it's drawn: one dragged
 past the room there is would jump in later. The thread panel's drag is its own view's, not that of a thread in a tab beside it, and is
 measured from where the view was as it started, since the tabbed panel moves the view's edge
-as it takes the room (`DraggedPanelEdge`).
+as it takes the room (`DraggedPanelEdge`). The terminal drawer's height is fitted to its view
+the same way, leaving the conversation 160 px (`agent_view/panes.rs`, `fit_drawer`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
 Panels) puts every width back to its default, for every thread, and the terminals' drawers
 to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`).

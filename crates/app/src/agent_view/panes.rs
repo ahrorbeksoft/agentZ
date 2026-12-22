@@ -29,6 +29,10 @@ const MIN_INSPECTOR_CONVERSATION_WIDTH: Pixels = px(560.);
 /// `DETAILS_CARD_CLEARANCE`).
 const CARD_CLEARANCE: Pixels = px(32.);
 
+const MIN_DRAWER_HEIGHT: Pixels = px(100.);
+/// What the drawer leaves of the conversation.
+const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
+
 /// The drawer's top edge, being dragged to resize it.
 pub(super) struct DraggedDrawerEdge;
 
@@ -450,7 +454,33 @@ impl AgentView {
         }
     }
 
-    /// The header's Open in Editor, before the changes (`design/open-in-editor`, topic 1A).
+    /// The drawer's height as it draws: as set, shorter in a view that has shrunk since, so the
+    /// conversation and its composer keep the room a drag leaves them.
+    fn drawn_drawer_height(&self) -> Pixels {
+        if self.view_height <= px(0.) {
+            return self.drawer_height;
+        }
+        fit_drawer(self.drawer_height, self.view_height)
+    }
+
+    /// The drawer's top edge follows the pointer.
+    pub(super) fn drag_drawer_edge(
+        &mut self,
+        event: &DragMoveEvent<DraggedDrawerEdge>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let height = fit_drawer(
+            event.bounds.bottom() - event.event.position.y,
+            event.bounds.size.height,
+        );
+        // Unmoved, it may be drawn shorter than set, which it keeps.
+        if height != self.drawn_drawer_height() {
+            self.drawer_height = height;
+            cx.notify();
+        }
+    }
+
     /// The drawer under the conversation, or filling the thread's area.
     pub(super) fn render_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (drawer, _) = self
@@ -462,6 +492,7 @@ impl AgentView {
         // The top edge drags to resize, as t3code's does.
         let resize_edge = div()
             .id("drawer-resize-edge")
+            .debug_selector(|| "drawer-resize-edge".into())
             .absolute()
             .top(-RESIZE_EDGE_SIZE / 2.)
             .left_0()
@@ -472,12 +503,13 @@ impl AgentView {
             .on_drag(DraggedDrawerEdge, |_, _, _, cx| cx.new(|_| gpui::Empty));
         Some(
             div()
+                .debug_selector(|| "terminal-drawer".into())
                 .relative()
                 .map(|this| {
                     if is_full_screen {
                         this.flex_1().min_h_0()
                     } else {
-                        this.h(self.drawer_height).flex_none()
+                        this.h(self.drawn_drawer_height()).flex_none()
                     }
                 })
                 .border_t_1()
@@ -494,6 +526,13 @@ impl AgentView {
             cx.notify();
         }
     }
+}
+
+/// The height a drawer set to `height` gets in a view `view` tall.
+fn fit_drawer(height: Pixels, view: Pixels) -> Pixels {
+    height
+        .min(view - MIN_CONVERSATION_HEIGHT)
+        .max(MIN_DRAWER_HEIGHT)
 }
 
 /// What Open in Editor's button and menu start: the view opens its thread's folder in the
