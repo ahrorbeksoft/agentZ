@@ -6,25 +6,20 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, DragMoveEvent, Pixels, Window,
-    container_query, list, pulsating_between,
+    Animation, AnimationExt as _, AnyElement, App, Context, Pixels, Window, container_query, list,
+    pulsating_between,
 };
 use ui::{LOOPING_ANIMATION_FPS, WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::LOADING_SHOWS_AFTER;
 use crate::thread_inspector::INSPECTOR_GAP;
 
-use super::panes::DraggedDrawerEdge;
 use super::thread_panel::PanelPlacement;
 use super::{
     AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
     StartSubchat, THREAD_KEY_CONTEXT, ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails,
     ToggleWholeWord,
 };
-
-const MIN_DRAWER_HEIGHT: Pixels = px(100.);
-/// What a dragged drawer leaves of the conversation.
-const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
 
 /// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
 /// (`design/thread-narrow`, topic 2C).
@@ -549,18 +544,7 @@ impl Render for AgentView {
                 this.on_action(cx.listener(Self::toggle_terminal_drawer))
                     .on_action(cx.listener(Self::open_in_editor))
             })
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<DraggedDrawerEdge>, _, cx| {
-                    let available = event.bounds.size.height - MIN_CONVERSATION_HEIGHT;
-                    let height = (event.bounds.bottom() - event.event.position.y)
-                        .min(available)
-                        .max(MIN_DRAWER_HEIGHT);
-                    if this.drawer_height != height {
-                        this.drawer_height = height;
-                        cx.notify();
-                    }
-                }),
-            )
+            .on_drag_move(cx.listener(Self::drag_drawer_edge))
             // The header and composer leave parts out as the view narrows, so its contents
             // are built for the size it was given.
             .child(container_query(move |size, window, cx| {

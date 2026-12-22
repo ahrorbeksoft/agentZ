@@ -58,7 +58,7 @@ impl Shell {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(scroll) = self.panel_bar_scrolls.get(&dragged.group) else {
+        let Some(scroll) = self.panel_bars.get(&dragged.group).map(|bar| &bar.scroll) else {
             return;
         };
         let count = self
@@ -96,7 +96,7 @@ impl Shell {
             .panel_tabs(cx)
             .and_then(|(_, tabs)| Some(tabs.group(group)?.tabs.len()))
             .unwrap_or_default();
-        let bar = self.panel_bar_scrolls.get(&group).cloned();
+        let bar = self.panel_bars.get(&group).map(|bar| bar.scroll.clone());
         let Some(drag) = self.panel_tab_drag.as_mut() else {
             return;
         };
@@ -130,7 +130,7 @@ impl Shell {
                         (0..tab_count)
                             .take_while(|index| {
                                 bar.bounds_for_item(*index)
-                                    .is_some_and(|tab| tab.center().x < position.x)
+                                    .is_some_and(|tab| tab.center().x + bar.offset().x < position.x)
                             })
                             .count()
                     })

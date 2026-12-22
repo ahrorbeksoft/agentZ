@@ -64,13 +64,13 @@ pub(super) fn open(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContex
 }
 
 /// The element's width, to the nearest 2 px: a drag lands within a pixel of the pointer.
-fn width(selector: &'static str, cx: &mut VisualTestContext) -> Option<Pixels> {
+pub(super) fn width(selector: &'static str, cx: &mut VisualTestContext) -> Option<Pixels> {
     cx.debug_bounds(selector)
         .map(|bounds| px((f32::from(bounds.size.width) / 2.).round() * 2.))
 }
 
 /// Drags the edge `by` px to the right.
-fn drag(edge: &'static str, by: f32, cx: &mut VisualTestContext) {
+pub(super) fn drag(edge: &'static str, by: f32, cx: &mut VisualTestContext) {
     let edge = cx
         .debug_bounds(edge)
         .unwrap_or_else(|| panic!("{edge} drags"));

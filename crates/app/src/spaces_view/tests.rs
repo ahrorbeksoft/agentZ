@@ -2,7 +2,9 @@
 
 use agentz_protocol::Request;
 use agentz_protocol::layout::Direction;
-use agentz_protocol::spaces::{PaneAgent, PaneAgentState, PaneTerminal, SpacesSnapshot, Tab};
+use agentz_protocol::spaces::{
+    PaneAgent, PaneAgentState, PaneTerminal, SpaceRequest, SpacesSnapshot, Tab,
+};
 use gpui::Bounds;
 use gpui::TestAppContext;
 

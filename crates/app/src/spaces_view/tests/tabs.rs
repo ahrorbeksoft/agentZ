@@ -277,3 +277,37 @@ fn unnamed_tabs_are_numbered() {
     };
     assert_eq!(tab_label(&named, 1), "server");
 }
+
+/// A tab shown by its keys, by opening it or from a search scrolls into view in a bar with more tabs than fit.
+#[gpui::test]
+fn the_shown_tab_scrolls_into_view(cx: &mut TestAppContext) {
+    let mut state = spaces();
+    for id in 10..60 {
+        state.spaces[0].tabs.push(Tab {
+            id: TabId(id),
+            name: Some(format!("tab {id}")),
+            root: Node::Pane(PaneId(id + 100)),
+            panes: vec![pane(id + 100, None)],
+        });
+    }
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), state, cx);
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| SpacesView::new(window, cx));
+    view.update_in(cx, |view, window, cx| view.set_visible(true, window, cx));
+    cx.run_until_parked();
+    let bar = view.read_with(cx, |view, _| view.tab_scroll.bounds());
+    let tab = TabKey {
+        machine: MachineId::Local,
+        tab: TabId(59),
+    };
+    view.update_in(cx, |view, window, cx| view.activate_tab(tab, window, cx));
+    cx.run_until_parked();
+    let last = cx
+        .debug_bounds("TAB-workspace-tab-local-59")
+        .expect("the last tab");
+    assert!(last.right() <= bar.right() + px(1.), "{last:?} in {bar:?}");
+    assert!(last.left() >= bar.left());
+}

@@ -2103,13 +2103,21 @@ double-click (`shell/panel_sizes.rs`, `agent_view/panes.rs`). As the window narr
 tabbed panel gives way toward its minimum first, then the thread panel, then the sidebar, and
 they grow back as room returns, keeping the widths set (`panel_sizes::fit`); only once the
 minimums don't fit does the thread panel hide or the tabbed panel fill the thread's area.
+What they share is the window without the frame agentZ draws on Linux
+(`window_decorations::content_width`). An edge stops where its panel does, and a width is
+kept only once it's drawn: one dragged past the room there is would jump in later. The thread
+panel's drag is its own view's, not that of a thread in a tab beside it, and is measured from
+where the view was as it started, since the tabbed panel moves the view's edge as it takes
+the room (`DraggedPanelEdge`). The terminal drawer's height is fitted to its view the same
+way, leaving the conversation 160 px (`agent_view/panes.rs`, `fit_drawer`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
 Panels) puts every width back to its default, for every thread, and the terminals' drawers
 to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
-on the web): the sidebar's one, and the thread panel's and the tabbed panel's per thread or,
-with Settings › Appearance › Panel widths' "The same for every thread", one each for all;
-both kinds are kept, so switching loses neither. Each thread's tabs are saved there too.
+on the web), written once a drag rests or as the app quits: the sidebar's one, and the
+thread panel's and the tabbed panel's per thread or, with Settings › Appearance › Panel
+widths' "The same for every thread", one each for all; both kinds are kept, so switching
+loses neither. Each thread's tabs are saved there too.
 
 - **The tabbed panel** (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
@@ -2133,7 +2141,10 @@ both kinds are kept, so switching loses neither. Each thread's tabs are saved th
   (`agentz_protocol::layout`'s `TileLayout`): each group has Workspaces' tab bar (a tab's
   agent icon with its running dot and state dot, its title, × on the selected one and on
   hover; tabs slide along the bar when dragged, `SlideDrag`) and + (Changes, Terminal, New
-  Subchat),
+  Subchat). In a bar narrower than its tabs the selected one is scrolled into view, whole, and
+  stays there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
+  Workspaces' bar and the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`),
+  and a tab is never wider than its bar: its title gives, not its icon or ×. Then
   Split Right, Split Down (the selected tab to a new group beside), Zoom with several groups,
   Full Screen while there's room beside the thread, and Close (the group with its tabs, or the
   last group hides the panel, keeping its tabs). A tab dragged off its bar goes into another
@@ -6353,6 +6364,10 @@ since a thread's workspace is its checkout.
   dragging, and letting go anywhere, even past the window's edge, leaves it there
   (`SpaceRequest::MoveTab`; the bar keeps that order until the server's arrives). Held near an
   end of a bar with more tabs than fit, it scrolls the bar.
+  A border between panes follows the pointer and stays where it's let go, wherever that is
+  (`SplitOverride`, `drop_split`): it's drawn there until the server's tree has it
+  (`SpaceRequest::SetSplitRatio`), or for two seconds, so other news meanwhile doesn't put it
+  back.
   A dragged workspace row does the same up and down the list (`SpaceDrag`; both slide with
   `slide_drag::SlideDrag`, as the Threads sidebar's cards do): raised (opaque in the selected row's color, with a shadow), held in the list
   however far left or right the pointer goes, and among its machine's rows. A group's parent

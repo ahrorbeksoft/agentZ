@@ -45,6 +45,15 @@ impl SpacesView {
             };
             self.ensure_view(key, &pane.content, cx);
         }
+        // A dragged tab slides over the bar as it is.
+        if self.tab_drag.is_none()
+            && let Some(index) = self
+                .shown_tabs(space_key, &space)
+                .iter()
+                .position(|tab| tab.id == tab_key.tab)
+        {
+            self.followed_tab.follow(&self.tab_scroll, tab_key, index);
+        }
         let is_phone = crate::responsive::is_phone(window);
         let phone_chrome = crate::responsive::has_phone_chrome(window);
         let focused = self.layouts.get(&tab_key).map(TileLayout::focused);

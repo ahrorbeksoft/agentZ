@@ -5,7 +5,7 @@
 //! loses neither. A thread's tabs, and whether its panel is open, are always its own.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Pixels, Task, px};
@@ -102,7 +102,7 @@ pub struct PanelLayouts {
     /// `None` in tests, which never touch the user's files.
     path: Option<PathBuf>,
     writes: projects::OrderedWrites,
-    _save: Option<Task<()>>,
+    save: Option<Task<()>>,
 }
 
 /// Every panel's size went back to its default.
@@ -121,12 +121,7 @@ pub fn init(cx: &mut App) {
         .and_then(|path| crate::storage::read(path).log_err().flatten())
         .and_then(|bytes| serde_json::from_slice(&bytes).log_err())
         .unwrap_or_default();
-    let layouts = cx.new(|_| PanelLayouts {
-        saved,
-        path,
-        writes: projects::OrderedWrites::default(),
-        _save: None,
-    });
+    let layouts = cx.new(|cx| PanelLayouts::new(saved, path, cx));
     cx.set_global(GlobalPanelLayouts(layouts));
 }
 
@@ -142,7 +137,27 @@ fn shares_widths(cx: &App) -> bool {
         == PanelWidths::Shared
 }
 
+fn write(write: projects::OrderedWrite, path: &Path, saved: &Saved) {
+    write
+        .write(|| crate::storage::write(path, &serde_json::to_vec(saved)?))
+        .log_err();
+}
+
 impl PanelLayouts {
+    fn new(saved: Saved, path: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        cx.on_app_quit(|this: &mut Self, _| {
+            this.save_before_quitting();
+            async {}
+        })
+        .detach();
+        Self {
+            saved,
+            path,
+            writes: projects::OrderedWrites::default(),
+            save: None,
+        }
+    }
+
     pub fn global(cx: &App) -> Entity<Self> {
         cx.global::<GlobalPanelLayouts>().0.clone()
     }
@@ -244,20 +259,49 @@ impl PanelLayouts {
             return;
         };
         let write = self.writes.next();
-        self._save = Some(cx.spawn(async move |this, cx| {
+        self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
             let Ok(saved) = this.read_with(cx, |this, _| this.saved.clone()) else {
                 return;
             };
-            cx.background_spawn(async move {
-                write
-                    .write(|| {
-                        let json = serde_json::to_vec(&saved)?;
-                        crate::storage::write(&path, &json)
-                    })
-                    .log_err();
-            })
-            .await;
+            cx.background_spawn(async move { self::write(write, &path, &saved) })
+                .await;
         }));
+    }
+
+    /// A change still resting would be lost with the app.
+    fn save_before_quitting(&mut self) {
+        if self.save.take().is_none_or(|save| save.is_ready()) {
+            return;
+        }
+        if let Some(path) = &self.path {
+            write(self.writes.next(), path, &self.saved);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    /// A width dragged just before the app quits is there the next time.
+    #[gpui::test]
+    fn a_width_set_just_before_quitting_is_kept(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("panel-widths.json");
+        let layouts = cx
+            .update(|cx| cx.new(|cx| PanelLayouts::new(Saved::default(), Some(path.clone()), cx)));
+        layouts.update(cx, |layouts, cx| {
+            layouts.saved.sidebar = Some(340.);
+            layouts.changed(cx);
+        });
+        cx.run_until_parked();
+        assert!(!path.exists(), "a drag isn't a write a frame");
+        cx.quit();
+        let saved: Saved =
+            serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("the widths");
+        assert_eq!(saved.sidebar, Some(340.));
     }
 }

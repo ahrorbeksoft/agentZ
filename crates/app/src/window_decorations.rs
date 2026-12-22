@@ -40,6 +40,24 @@ pub fn frame(window: &Window) -> Decorations {
     }
 }
 
+/// How wide the window's content is: what agentZ's own frame leaves of the window, whose size
+/// counts its shadow and border.
+pub fn content_width(window: &Window) -> Pixels {
+    let width = window.viewport_size().width;
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return width;
+    };
+    let mut side = theme::CLIENT_SIDE_DECORATION_BORDER;
+    if window.shows_transparency() {
+        side += theme::CLIENT_SIDE_DECORATION_SHADOW;
+    }
+    let framed_sides = [tiling.left, tiling.right]
+        .into_iter()
+        .filter(|is_tiled| !is_tiled)
+        .count();
+    width - side * framed_sides as f32
+}
+
 /// How far inside an opaque frame's edges a press resizes the window.
 const OPAQUE_GRIP: Pixels = px(5.0);
 
