@@ -1,4 +1,4 @@
-// The Workspace mode: panes with tabs, tiled as Zed's are, with the threads and what belongs to
+// The Workspace mode: panes tiled as the Workspaces tab's are, one thing in each unless you add tabs, with the threads and what belongs to
 // them in the sidebar. The same drawing for the mocks and for try.html.
 //   a tree is { tabs: [item ids], active } or { dir: 'row' | 'col', at: .5, kids: [tree, tree] }
 const WS_STATE = { working: 'working', pending: 'pending', awaiting: 'awaiting', done: 'done' };
@@ -6,7 +6,7 @@ const wsItems = Object.fromEntries([
   ...PN_THREADS.map((t, i) => ({ id: `t${i}`, kind: 'thread', thread: i, title: t.title, agent: t.agent, state: WS_STATE[t.state], project: t.project, mono: t.mono, color: t.color })),
   ...[swSub, swSub2, swPay, swTerm, swChanges, { id: 'page', kind: 'file', title: 'page.tsx', folder: 'src/app/checkout' }, { id: 'photo', kind: 'media', title: 'checkout.png', folder: 'public' }, { id: 'chat', kind: 'chat', title: 'Why the cart reloads twice', state: 'done' }].map((item) => ({ ...item, project: 'storefront', mono: 'ST', color: 'g', of: 't0' })),
   { id: 'files', kind: 'files', title: 'Files', project: 'storefront', mono: 'ST', color: 'g', of: 't0' },
-  { id: 'empty', kind: 'empty', title: 'New Tab' },
+  { id: 'empty', kind: 'empty', title: 'New Pane' },
 ].map((item) => [item.id, item]));
 
 // What the other threads say.
@@ -48,15 +48,26 @@ function wsRects(tree, x, y, w, h, out = { panes: [], edges: [] }) {
   wsRects(tree.kids[0], x, y, row ? a : w, row ? h : a, out);
   return wsRects(tree.kids[1], row ? x + a : x, row ? y : y + a, row ? w - a : w, row ? h : h - a, out);
 }
+// A pane's line when it has no tabs (topic ws-pane): what's in it, where, and its buttons.
+const wsBtn = (name, act) => `<span class="ibtn" data-act="${act}">${ic(name, 'sm')}</span>`;
+const wsActs = `<div class="ws-acts">${wsBtn('split', 'right')}${wsBtn('split-v', 'down')}${wsBtn('maximize', 'zoom')}${wsBtn('x', 'close')}</div>`;
+const wsSays = (item) => item.kind === 'thread' ? (item.agent === 'codex' ? 'Codex' : 'Claude Agent') : item.folder || (item.kind === 'sub' || item.kind === 'chat' ? 'Checkout page with pay button' : item.kind === 'empty' ? '' : item.project || '');
+const wsHeads = {
+  A: (item, { on, back }) => `<div class="ws-ph ${on ? 'on' : ''}">${back ? wsBtn('chev-left', 'back') : ''}${swIcon(item)}<span class="t">${item.title}</span><span class="d">${wsSays(item)}</span><span class="grow"></span>${wsActs}</div>`,
+  B: (item, { on, back }) => `<div class="ws-ph bare ${on ? 'on' : ''}">${back ? wsBtn('chev-left', 'back') : ''}${swIcon(item)}<span class="t">${item.title}</span><span class="grow"></span>${wsActs}</div>`,
+};
 const wsEnd = `<div class="sw-end">${swBtn('plus')}${swBtn('columns')}${swBtn('expand2')}</div>`;
-const wsPaneHtml = (leaf, ui, { text, project, head = '' } = {}) => {
+const wsPaneHtml = (leaf, ui, { text, project, head = '', on = false, tabs = false } = {}) => {
   const items = leaf.tabs.map((id) => wsItems[id]), item = items[leaf.active];
-  return `${ui.bar(items, leaf.active).replace(swEnd, wsEnd)}${head}<div class="sw-fill" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
+  const top = tabs || items.length > 1 ? ui.bar(items, leaf.active).replace(swEnd, wsEnd) : ui.pane(item, { on, back: leaf.back?.length });
+  return `${top}${head}<div class="sw-fill ${item.kind === 'file' ? 'sw-named' : ''}" style="position:relative">${swBody(item, ui, { text, project })}</div>`;
 };
 const wsPaneStyle = (r, lines = true) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;bottom:auto;${lines && r.x ? 'border-left:1px solid var(--b);' : ''}${lines && r.y ? 'border-top:1px solid var(--b);' : ''}`;
 
+Object.assign(swDefaults, { pane: wsHeads.A });
+
 // The sidebar: a card for each thread, and what belongs to it under it. `subs` says whose:
-// 'open' (threads with a tab), 'all', or 'apart' (in a section of their own).
+// 'open' (threads with a pane), 'all', or 'apart' (in a section of their own).
 const wsSubRow = (id, on, isOpen) => { const item = wsItems[id]; return `<div class="ws-sub ${on ? 'on' : ''} ${isOpen ? 'open' : ''}" data-item="${id}">${swIcon(item)}<span class="grow trunc">${item.title}</span><span class="xs none" style="color:var(--${item.state === 'pending' ? 'warn' : 'ph'})">${item.state === 'pending' ? 'Needs you' : item.time || ''}</span></div>`; };
 function wsSidebar({ focus = 't0', open = [], subs = 'open', nested = true, face = 'threads', w = 270 } = {}) {
   const rows = ['sub2', 'sub', 'chat'].map((id) => wsSubRow(id, focus === id, open.includes(id))).join('');
@@ -73,15 +84,21 @@ function wsStatus(focus = 't0', { face = 'threads', card = false } = {}) {
 const WS_STATUS = 28;
 // The whole window. `panel`: 'status' (a line along the bottom), 'dock' (docked at the right,
 // for the focused thread) or 'pane' (a line in each thread's own pane).
-function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, extra = swModes('workspace') } = {}) {
+function wsWindow(tree, ui, { w = 1440, h = 900, focus = 't0', panel = 'status', subs = 'open', face = 'threads', card = false, over = '', bar = 270, project = true, extra = swModeBtn('workspace') } = {}) {
   const u = swUi(ui), foot = panel === 'status' ? WS_STATUS : 0, dock = panel === 'dock' ? 250 : 0, H = h - 34;
   const { panes } = wsRects(tree, 0, 0, w - bar - dock, H - foot), open = panes.flatMap((p) => p.leaf.tabs);
   const line = (item) => panel === 'pane' && item.kind === 'thread' ? `<div class="ws-inpane">${ic('branch', 'xs')}${item.thread ? 'fix-login' : 'main'}<span class="okc">+${item.thread ? 9 : 266}</span>${item.thread ? '' : `<span class="row g1">${ic('bot', 'xs')}2</span>`}<span class="grow"></span>${ic('panel-right', 'xs')}</div>` : '';
-  const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
+  const html = panes.map((r) => { const on = r.leaf.tabs[r.leaf.active] === focus; return `<div class="sw-pane ${on && panes.length > 1 ? 'ws-focus' : ''}" style="${wsPaneStyle({ ...r, x: r.x })}">${wsPaneHtml(r.leaf, u, { on, project, head: line(wsItems[r.leaf.tabs[r.leaf.active]]) })}${panel === 'pane' && on && card ? `<div class="sw-card" style="top:78px">${swDetails()}</div>` : ''}</div>`; }).join('');
   return swWindow(`<div class="sw-pane" style="left:0;width:${bar}px;bottom:${foot}px">${wsSidebar({ focus, open, subs, face, nested: true })}</div><div style="position:absolute;left:${bar}px;right:${dock}px;top:0;bottom:${foot}px;overflow:hidden">${html}${over}</div>${dock ? `<div class="sw-pane line" style="right:0;width:${dock}px;--sw-side:var(--panel)">${swDetails()}</div>` : ''}${foot ? wsStatus(focus, { face, card }) : ''}${foot && card ? `<div class="sw-card" style="top:auto;bottom:${foot + 8}px">${swDetails()}</div>` : ''}`, { w, h, extra });
 }
 
 // The switch between the modes, in the title bar.
 const SW_MODES = [['full', 'screen', 'Full Screen'], ['side', 'panel-right', 'Side'], ['workspace', 'columns', 'Workspace']];
 const swModes = (on) => `<div class="viewtabs ws-modes">${SW_MODES.map(([id, icon, name]) => `<span class="${on === id ? 'on' : ''}" data-mode="${id}">${ic(icon, 'xs')}${name}</span>`).join('')}</div>`;
+// As picked: a button beside Threads and Workspaces opens the three; Workspaces stays as it is.
+const wsPic = (kind) => `<svg width="54" height="36" viewBox="0 0 54 36"><rect x=".5" y=".5" width="53" height="35" rx="4" fill="none" stroke="#59606e"/><rect x="1" y="1" width="11" height="34" rx="3" fill="#59606e" opacity=".55"/>${kind === 'full' ? '<rect x="15" y="4" width="36" height="28" rx="2" fill="#74ade8" opacity=".7"/>' : kind === 'side' ? '<rect x="15" y="4" width="17" height="28" rx="2" fill="#59606e"/><rect x="34" y="4" width="17" height="28" rx="2" fill="#74ade8" opacity=".7"/>' : '<rect x="15" y="4" width="17" height="28" rx="2" fill="#74ade8" opacity=".7"/><rect x="34" y="4" width="17" height="13" rx="2" fill="#74ade8" opacity=".7"/><rect x="34" y="19" width="17" height="13" rx="2" fill="#74ade8" opacity=".7"/>'}</svg>`;
+const wsMenu = (list, right) => `<div class="menu" style="position:absolute;z-index:5;right:${right}px;top:38px;width:250px;padding:5px">${list.map(([id, name, key, on]) => `<div class="row g3" style="height:48px;padding:0 9px;border-radius:7px;font-size:13px;${on ? 'background:var(--sel)' : ''}">${wsPic(id)}<span class="grow">${name}</span><kbd>${key}</kbd></div>`).join('')}</div>`;
+const wsOldTabs = (on, button = '') => `<div class="viewtabs"><span class="${on ? '' : 'on'}">Threads</span><span class="${on ? 'on' : ''}">Workspaces</span></div>${button}`;
+const wsModeMenu = (on, right = 14) => wsMenu(SW_MODES.map(([id, , name], i) => [id, name, `⌥${i + 1}`, id === on]), right);
+const swModeBtn = (on) => wsOldTabs(0, `<span class="ibtn on" style="margin-left:6px" data-modes>${ic(SW_MODES.find(([id]) => id === on)[1], 'sm')}</span>`);
 const wsChip = (id, verb) => `<div class="sg-chip">${swIcon(wsItems[id])}<span class="trunc">${wsItems[id].title}</span><span class="sg-verb">${verb}</span></div>`;

@@ -43,16 +43,27 @@ TOPICS.push({
 });
 
 const swFilesCrop = (side) => (ui) => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);--sw-side:var(--ed);overflow:hidden">${side(swUi(ui))}</div>`, { w: 290, h: 620 });
+const swBackSheet = (ui) => frame(`<div class="row" style="width:100%;height:100%;align-items:stretch;background:#22252b;gap:14px;padding:14px">${['file', 'changes'].map((kind) => `<div class="grow" style="min-width:0;border:1px solid var(--b);border-radius:9px;overflow:hidden">${swCompanion[kind](swUi(ui), 0)}</div>`).join('')}</div>`, { w: 600, h: 430 });
 const swThis = `<div class="sw-hd">In this thread</div>${swChangedRow('pay.ts', 'src/lib', 24, 0, true)}${swChangedRow('page.tsx', 'src/app/checkout', 38, 3)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('package.json', '', 26, 1)}`;
 const swOutline = `<div class="sw-hd">In pay.ts</div>${[['PayResult', 'type', 3], ['pay', 'function', 8, true], ['receiptFor', 'function', 24]].map(([n, k, l, on]) => swSideRow(`<span class="mono-font xs" style="width:14px;color:var(--${k === 'type' ? 'ty' : 'tb'})">${k === 'type' ? 'T' : 'ƒ'}</span>`, `<span class="mono-font sm">${n}</span>`, `<span class="ph xs">${l}</span>`, on)).join('')}`;
+// From the user's comment on the explorer: "Back button on top??"
+TOPICS.push({
+  id: 'full-back', section: '1. Full Screen', title: 'Back, in the column at the right', component: true, size: 'narrow', rec: 'A',
+  ask: 'You asked for a way back to the thread there too. It’s at the top beside a file, a picture, the changes, a terminal and a subthread alike. The header’s way back stays, and so does Esc.',
+  now: 'The explorer has a close button in the agent panel; the way back from a subthread is only in the header.',
+  options: [
+    { key: 'A', name: 'A line with the thread’s name', from: 'macOS and iPhone sidebars; t3code’s subthread header', desc: 'The first line is ‹, the agent with its state, and the thread’s name. All of it can be clicked. The search and the files start under it.', good: 'Says where it goes, is hard to miss, and shows when the agent needs you.', cost: 'One line, and the name is in the header as well.', ui: { back: swBacks.A }, mock: (ui) => swBackSheet(ui) },
+    { key: 'B', name: 'Only ‹, before the search', from: 'Safari’s and Finder’s toolbar', desc: 'A button in the first line that’s there already: before the search field, or before “5 files changed”.', good: 'Takes no height.', cost: 'You have to know what it goes back to; its name shows on hover.', ui: { back: swBacks.B }, mock: (ui) => swBackSheet(ui) },
+  ],
+});
 TOPICS.push({
   id: 'full-files', section: '1. Full Screen', title: 'The explorer beside a file', size: 'narrow', rec: 'B',
   ask: 'What stands in the agent panel’s place while a file is open. Search is at the top of each.',
   now: 'The explorer already takes over the agent panel, but the file then opens elsewhere.',
   options: [
-    { key: 'A', name: 'The whole project', from: 'Zed’s project panel', desc: 'The tree as it is today, opened to the file you’re in.', good: 'Familiar.', cost: 'What the agent touched is spread over folders.', mock: swFilesCrop(swExplorer) },
-    { key: 'B', name: 'This thread’s files, then the project', from: 'GitHub’s file list; Cursor’s changed files', desc: 'The files this thread changed or named come first with what changed, then the whole tree.', good: 'The next file you want is usually one of these.', cost: 'The tree starts lower.', mock: swFilesCrop(() => swSideCol(swSearch + swThis + `<div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:6px">All files</div>` + swTree())) },
-    { key: 'C', name: 'The project, then what’s in the file', from: 'VS Code’s and Xcode’s outline', desc: 'The tree above, and below it the open file’s functions and types; a click goes to one.', good: 'Quick ways around a long file.', cost: 'Has to read each language, so it’s the most to build.', mock: swFilesCrop(() => swSideCol(`${swSearch}<div class="col" style="height:400px;flex:none;overflow:hidden">${swTree()}</div><div style="border-top:1px solid ${PN_HAIR}">${swOutline}</div>`)) },
+    { key: 'A', name: 'The whole project', from: 'Zed’s project panel', desc: 'The tree as it is today, opened to the file you’re in.', good: 'Familiar.', cost: 'What the agent touched is spread over folders.', mock: swFilesCrop((ui) => swExplorer(ui)) },
+    { key: 'B', name: 'This thread’s files, then the project', from: 'GitHub’s file list; Cursor’s changed files', desc: 'The files this thread changed or named come first with what changed, then the whole tree.', good: 'The next file you want is usually one of these.', cost: 'The tree starts lower.', mock: swFilesCrop((ui) => swSideCol(swHeadRow(ui, swSearch) + swThis + `<div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:6px">All files</div>` + swTree())) },
+    { key: 'C', name: 'The project, then what’s in the file', from: 'VS Code’s and Xcode’s outline', desc: 'The tree above, and below it the open file’s functions and types; a click goes to one.', good: 'Quick ways around a long file.', cost: 'Has to read each language, so it’s the most to build.', mock: swFilesCrop((ui) => swSideCol(`${swHeadRow(ui, swSearch)}<div class="col" style="height:400px;flex:none;overflow:hidden">${swTree()}</div><div style="border-top:1px solid ${PN_HAIR}">${swOutline}</div>`)) },
   ],
 });
 
@@ -61,7 +72,7 @@ const swMotion = (kind) => (ui) => {
   const w = 1440, h = 900, u = swUi(ui), [side, full] = swLayout({ mode: 'full' }, w, h, [swPay]), [, unit] = swLayout({}, w, h, []);
   const click = { x: 905, y: 430 }, at = `left:${full.x}px;width:${full.w}px;`;
   return swWindow(`<div class="sw-pane" style="${swPaneStyle({ ...side, z: 4 })}">${swPaneHtml(side, u)}</div><div class="sw-pane ${kind === 'push' ? 'sw-a aside' : ''}" style="${at}">${swPaneHtml(unit, u)}</div>
-    <div class="sw-pane sw-a ${kind}" style="${at}z-index:3;--gx:${click.x - full.x}px;--gy:${click.y}px;--gs:.08">${swPaneHtml(full, u)}</div><span class="sw-click" style="left:${click.x}px;top:${click.y}px"></span>`, { w, h, extra: swModes('full') });
+    <div class="sw-pane sw-a ${kind}" style="${at}z-index:3;--gx:${click.x - full.x}px;--gy:${click.y}px;--gs:.08">${swPaneHtml(full, u)}</div><span class="sw-click" style="left:${click.x}px;top:${click.y}px"></span>`, { w, h, extra: swModeBtn('full') });
 };
 TOPICS.push({
   id: 'motion', section: '1. Full Screen', title: 'How it opens', size: 'medium', rec: 'A',

@@ -1,6 +1,12 @@
 /* The three modes and Workspace (stage-workspace.js, topics-6-workspace.js). Scoped to .m. */
 .m .ws-modes > span { display: inline-flex; align-items: center; gap: 6px; }
 .m .ws-focus::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--ac); opacity: .75; pointer-events: none; z-index: 7; }
+.m .ws-ph { height: 36px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 12px; font-size: 13px; color: var(--mu); white-space: nowrap; background: var(--panel); border-bottom: 1px solid var(--b); --sw-under: var(--panel); }
+.m .ws-ph .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; } .m .ws-ph .d { color: var(--ph); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1000 auto; font-size: 12px; } .m .ws-ph .grow { flex: 1 0 0; min-width: 0; }
+.m .ws-ph.on { background: var(--ed); --sw-under: var(--ed); } .m .ws-ph.on .t { color: var(--t); } .m .ws-ph > .ibtn { margin-left: -6px; }
+.m .ws-acts { display: flex; gap: 2px; flex: none; } .m .ws-ph:not(.on):not(:hover) .ws-acts { display: none; }
+.m .ws-ph.bare { background: var(--ed); --sw-under: var(--ed); border-bottom-color: transparent; } .m .ws-ph.bare:not(:hover) .ws-acts { display: none; }
+.m .ws-focus:has(.ws-ph.bare)::after { display: none; } .m .ws-ph.bare:not(.on) .t { color: var(--ph); }
 .m .ws-status { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-top: 1px solid var(--b); background: var(--panel); font-size: 12px; color: var(--mu); white-space: nowrap; z-index: 5; }
 .m .ws-status > i { width: 1px; height: 14px; background: var(--b); margin: 0 6px; }
 .m .ws-st { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 5px; } .m .ws-st.on { background: var(--sel); color: var(--t); }
@@ -26,3 +32,4 @@
 .m .ws-group { display: flex; gap: 2px; background: rgba(169,175,188,.08); border-radius: 9px; padding: 2px; min-width: 0; } .m .ws-group .sw-tab { height: 26px; }
 .m .ws-mono { display: inline-flex; margin-right: -1px; } .m .ws-mono .mono { width: 16px; height: 16px; font-size: 8px; }
 .m .sw-named .sw-line { display: none; } .m .sw-named .sw-code { padding-top: 14px; }
+.m .ws-switch { width: 30px; height: 18px; border-radius: 9px; background: var(--sel); position: relative; flex: none; } .m .ws-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--mu); }

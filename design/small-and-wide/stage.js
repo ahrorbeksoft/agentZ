@@ -153,14 +153,22 @@ const swSideRow = (icon, label, end = '', on = false) => `<div class="sw-drow" s
 const swSideCol = (inner) => `<div class="col" style="height:100%;background:var(--sw-side,var(--panel));--sw-under:var(--sw-side,var(--panel));padding:4px 0;overflow:hidden">${inner}</div>`;
 const swTree = () => `<div class="sw-tree">${pnTree({ kind: 'zed' })}</div>`;
 const swSearch = '<div style="padding:4px 8px 6px"><div class="field" style="height:28px">' + ic('search', 'sm mu') + '<span class="grow ph">Search files</span></div></div>';
-const swExplorer = () => swSideCol(swSearch + swTree());
+// The way back at the head of that column (topic full-back): a line of its own, or a button before
+// the column's first line. Without a pick, and outside Full Screen, there's none.
+const swBackTo = (thread, words) => `<div class="sw-return" data-back>${ic('chev-left', 'sm')}<span class="sw-av">${glyph(PN_THREADS[thread].agent, 'sm')}${thread ? '' : '<b class="sw-live" style="background:var(--ac)"></b>'}</span><span class="grow trunc">${words || PN_THREADS[thread].title}</span></div>`;
+const swBacks = {
+  A: (first, thread) => swBackTo(thread) + first,
+  B: (first) => `<div class="sw-lead"><span class="ibtn" data-back>${ic('chev-left', 'sm')}</span><div class="grow" style="min-width:0">${first}</div></div>`,
+};
+const swHeadRow = (ui, first, thread = 0) => ui?.back ? ui.back(first, thread) : first;
+const swExplorer = (ui, thread) => swSideCol(swHeadRow(ui, swSearch, thread) + swTree());
 const swChangedRow = (name, folder, plus, minus = 0, on = false) => swSideRow(pnFileIcon(name), `${name} <span class="ph sm">${folder}</span>`, `<span class="okc sm">+${plus}</span>${minus ? `&nbsp;<span class="delc sm">−${minus}</span>` : ''}`, on);
 const swCompanion = {
-  media: () => swSideCol(swSearch + swTree().replace('pn-tree-row on', 'pn-tree-row')),
+  media: (ui, thread) => swSideCol(swHeadRow(ui, swSearch, thread) + swTree().replace('pn-tree-row on', 'pn-tree-row')),
   file: swExplorer,
-  changes: () => swSideCol(`<div class="sw-hd">5 files changed</div>${swChangedRow('page.tsx', 'src/app/checkout', 38, 3, true)}${swChangedRow('CartSummary.tsx', 'src/components', 86)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('pay.ts', 'src/lib', 24)}${swChangedRow('package.json', '', 26, 1)}`),
-  term: () => swSideCol(`<div class="sw-hd">Terminals</div>${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>', true)}${swSideRow(ic('terminal', 'sm mu'), 'zsh', '<span class="ph xs">storefront</span>')}${swSideRow(ic('plus', 'sm mu'), '<span class="mu">New Terminal</span>')}`),
-  sub: () => swSideCol(`<div>${swSideRow(ic('laptop', 'sm mu'), 'This Mac')}${swSideRow(ic('branch', 'sm mu'), 'icon-picker')}${swSideRow(ic('file-diff', 'sm mu'), 'Changes', '<span class="okc sm">+182</span>')}${swSideRow(ic('folder', 'sm mu'), 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Beside it</div>${swSideRow(swIcon(swSub), swSub.title, '<span class="ph xs">6m</span>', true)}${swSideRow(swIcon(swSub2), swSub2.title, '<span class="warnc xs">Needs you</span>')}`),
+  changes: (ui, thread) => swSideCol(`${swHeadRow(ui, '<div class="sw-hd">5 files changed</div>', thread)}${swChangedRow('page.tsx', 'src/app/checkout', 38, 3, true)}${swChangedRow('CartSummary.tsx', 'src/components', 86)}${swChangedRow('PayButton.tsx', 'src/components', 92, 1)}${swChangedRow('pay.ts', 'src/lib', 24)}${swChangedRow('package.json', '', 26, 1)}`),
+  term: (ui, thread) => swSideCol(`${swHeadRow(ui, '<div class="sw-hd">Terminals</div>', thread)}${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>', true)}${swSideRow(ic('terminal', 'sm mu'), 'zsh', '<span class="ph xs">storefront</span>')}${swSideRow(ic('plus', 'sm mu'), '<span class="mu">New Terminal</span>')}`),
+  sub: (ui, thread) => swSideCol(`${swHeadRow(ui, ui?.back === swBacks.B ? '<div class="sw-hd">Subthread</div>' : '', thread)}<div>${swSideRow(ic('laptop', 'sm mu'), 'This Mac')}${swSideRow(ic('branch', 'sm mu'), 'icon-picker')}${swSideRow(ic('file-diff', 'sm mu'), 'Changes', '<span class="okc sm">+182</span>')}${swSideRow(ic('folder', 'sm mu'), 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Beside it</div>${swSideRow(swIcon(swSub), swSub.title, '<span class="ph xs">6m</span>', true)}${swSideRow(swIcon(swSub2), swSub2.title, '<span class="warnc xs">Needs you</span>')}`),
 };
 
 const swThreadHead = `${mono('ST', 'g')}<span class="mu">storefront</span><span class="ph">/</span><span class="trunc b5">Checkout page with pay button</span>`;
@@ -173,7 +181,7 @@ const swUnitHtml = (pane, ui, { thread = 0, text, drawer = '' } = {}) => ui.unit
 const swCrumbs = (item, thread = 0) => `<span class="sw-back" style="max-width:none;padding-right:4px">${ic('chev-left', 'sm')}<span class="sw-av">${glyph(PN_THREADS[thread].agent, 'sm')}${thread ? '' : '<b class="sw-live" style="background:var(--ac)"></b>'}</span>${PN_THREADS[thread].title}</span><span class="ph">/</span><span class="row g2" style="min-width:0;padding-left:4px">${swIcon(item)}<span class="b5 trunc">${item.title}</span>${item.folder ? `<span class="ph sm">${item.folder}</span>` : ''}</span><span class="grow"></span>${item.kind === 'file' ? `${swBtn('search')}${pnZed()}` : ''}${swBtn('more')}<span style="width:6px"></span>`;
 function swFullHtml(pane, ui, { foot = '', side = null, head = null, main = null, thread = 0 } = {}) {
   const item = pane.items[pane.active];
-  return `<div class="sw-fill ${item.kind === 'file' ? 'sw-named' : ''}">${ui.unit({ full: true, head: head ?? swCrumbs(item, thread), main: `${main ?? `<div class="sw-fill">${swBody(item, ui, { w: pane.w - pane.agent })}</div>`}${foot}`, side: side ?? (swCompanion[item.kind] || swCompanion.file)(), w: pane.agent })}</div>`;
+  return `<div class="sw-fill ${item.kind === 'file' ? 'sw-named' : ''}">${ui.unit({ full: true, head: head ?? swCrumbs(item, thread), main: `${main ?? `<div class="sw-fill">${swBody(item, ui, { w: pane.w - pane.agent })}</div>`}${foot}`, side: side ?? (swCompanion[item.kind] || swCompanion.file)(ui, thread), w: pane.agent })}</div>`;
 }
 const swPaneHtml = (pane, ui, opts = {}) => {
   if (pane.id === 'sidebar') return pane.rail ? swRail(opts.thread) : swSidebar();
@@ -183,10 +191,10 @@ const swPaneHtml = (pane, ui, opts = {}) => {
 };
 const swPaneClass = (pane) => `sw-pane ${pane.line ? 'line' : ''} ${pane.over ? 'over' : ''} ${pane.card ? 'card' : ''} ${pane.float || pane.sheet ? 'float' : ''}`;
 const swPaneStyle = (pane) => `left:${pane.x}px;width:${pane.w}px;${pane.top != null ? `top:${pane.top}px;` : ''}${pane.height ? `height:${pane.height}px;bottom:auto;` : pane.card ? 'bottom:8px;' : ''}${pane.z ? `z-index:${pane.z};` : ''}${pane.sheet ? 'top:0;border-width:0 0 0 1px;border-radius:12px 0 0 0;' : ''}`;
-const swTitlebar = (extra = '') => `<div class="titlebar">${lights()}${ic('sidebar', 'sm mu')}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}${extra || swModes('side')}</div>`;
+const swTitlebar = (extra = '') => `<div class="titlebar">${lights()}${ic('sidebar', 'sm mu')}<span class="sm" style="color:var(--t)">All projects</span>${ic('chev-down', 'xs mu')}${extra || swModeBtn('side')}</div>`;
 const swWindow = (body, { w, h, extra = '' }) => `<div class="m sw-win" style="width:${w}px;height:${h}px">${swTitlebar(extra)}<div class="sw-body">${body}</div></div>`;
 function swStage(how, items, { w = 1440, h = 900, ui, extra = '', over = '', full = {} } = {}) {
   const u = swUi(ui);
-  return swWindow(swLayout(how, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u, full)}</div>`).join('') + over, { w, h, extra: extra || swModes(how.mode || 'side') });
+  return swWindow(swLayout(how, w, h, items).map((pane) => `<div class="${swPaneClass(pane)}" style="${swPaneStyle(pane)}">${swPaneHtml(pane, u, full)}</div>`).join('') + over, { w, h, extra: extra || swModeBtn(how.mode || 'side') });
 }
 const swCrop = (inner, w, h, style = '') => frame(`<div class="col" style="width:100%;height:100%;background:var(--ed);position:relative;overflow:hidden;${style}">${inner}</div>`, { w, h });
