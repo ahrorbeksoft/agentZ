@@ -19,17 +19,17 @@ use crate::followed_tab::FollowedTab;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::{DEFAULT_TABBED_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::sidebar::DraggedThread;
-use crate::tabbed_panel::{PanelTab, PanelTabs};
+use crate::tabbed_panel::{PanelTab, PanelTabs, TabGroup};
 use agentz_protocol::layout::Direction;
 
 pub(super) use render::{DraggedPanelEdge, PanelPlacement};
 pub(super) use tab_drag::{DraggedPanelTab, PanelTabDrag};
 
-/// A group's tab bar: how far it's scrolled, and its selected tab, kept in view.
+/// A group's tab bar: how far it's scrolled, and its thread's selected tab, kept in view.
 #[derive(Default)]
 pub(super) struct PanelBar {
-    scroll: ScrollHandle,
-    selected: FollowedTab<PanelTab>,
+    pub(super) scroll: ScrollHandle,
+    selected: FollowedTab<(ThreadKey, PanelTab)>,
 }
 
 /// What a dragged panel leaves of the thread.
@@ -75,13 +75,43 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<R> {
         let key = self.panel_thread()?;
-        let was_shown = self.shown_panel(cx).is_some();
+        let shown = self.shown_panel(cx).map(|(_, tabs)| tabs);
         let result = PanelLayouts::update_tabs(key, update, cx);
         self.sync_panel(cx);
-        if was_shown && self.shown_panel(cx).is_none() {
-            self.refocus_after_panel_close = true;
+        if let Some(shown) = shown {
+            if self.shown_panel(cx).is_none() {
+                self.refocus_after_panel_close = true;
+            }
+            let tabs = PanelLayouts::tabs(key, cx);
+            let now_shown = tabs.shown_tabs();
+            for id in shown.visible_groups() {
+                let Some(tab) = shown.group(id).and_then(TabGroup::selected_tab) else {
+                    continue;
+                };
+                if tabs.find(tab).is_none() {
+                    self.left_panel_tabs.push((id, None));
+                } else if !now_shown.is_empty() && !now_shown.contains(&tab) {
+                    // Another tab of its group's, or, behind a zoomed group, that one's.
+                    let next = tabs
+                        .group(id)
+                        .and_then(TabGroup::selected_tab)
+                        .filter(|next| now_shown.contains(next))
+                        .or(now_shown.first().copied());
+                    self.left_panel_tabs.push((id, next.cloned()));
+                }
+            }
         }
         Some(result)
+    }
+
+    /// The last of `host`'s terminals ended, in its own panel, whichever thread is active.
+    pub(super) fn close_terminal_tab_of(&mut self, host: ThreadKey, cx: &mut Context<Self>) {
+        if self.panel_thread() == Some(host) {
+            self.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
+        } else {
+            PanelLayouts::update_tabs(host, |tabs| tabs.remove(&PanelTab::Terminal), cx);
+            self.sync_panel(cx);
+        }
     }
 
     /// Whether the thread has changes to show: a chat has none.
@@ -223,7 +253,7 @@ impl Shell {
         let open = panel
             .as_ref()
             .filter(|(key, tabs)| tabs.is_open && self.open_threads.contains_key(key));
-        // The Changes panel is kept while its tab is open, so switching tabs doesn't reload it.
+        // The Changes panel shows while its tab is open, so switching tabs doesn't reload it.
         let changes = open
             .filter(|(_, tabs)| tabs.find(&PanelTab::Changes).is_some())
             .map(|(key, _)| *key);
@@ -237,20 +267,30 @@ impl Shell {
             .unwrap_or_default();
         let before = self.panel_views.len();
         self.panel_views.retain(|key, _| wanted.contains(key));
-        let dropped_files = self.sync_panel_files(open);
+        let dropped_files = self.sync_panel_files(cx);
         if self.panel_views.len() < before || dropped_files {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
         }
-        // The terminals' tab, open or not, has the drawer.
-        let terminal_host = panel
-            .as_ref()
-            .filter(|(_, tabs)| tabs.find(&PanelTab::Terminal).is_some())
-            .map(|(key, _)| *key);
+        let shown_terminal = open.filter(|(_, tabs)| tabs.shows(&PanelTab::Terminal));
         for (key, open_thread) in &self.open_threads {
             if let ThreadView::Agent(view) = &open_thread.view {
-                let in_panel = terminal_host == Some(*key);
-                view.update(cx, |view, cx| view.set_terminal_in_panel(in_panel, cx));
+                // The terminals' tab, open or not, has the drawer, also while its thread is
+                // hidden, so it closes as its last shell ends then.
+                let in_panel = PanelLayouts::tabs(*key, cx)
+                    .find(&PanelTab::Terminal)
+                    .is_some();
+                let shown = shown_terminal
+                    .filter(|(host, _)| host == key)
+                    .map(|(_, tabs)| tabs);
+                view.update(cx, |view, cx| {
+                    view.set_terminal_in_panel(in_panel, cx);
+                    view.set_terminal_tab(
+                        shown.is_some(),
+                        shown.is_some_and(|tabs| tabs.is_full_screen),
+                        cx,
+                    );
+                });
             }
         }
         let shows_changes = open
@@ -292,15 +332,19 @@ impl Shell {
             .map(|(_, tabs)| tabs.visible_groups())
             .unwrap_or_default();
         self.panel_bars.retain(|id, _| groups.contains(id));
-        for id in groups {
-            let bar = self.panel_bars.entry(id).or_default();
+        for id in &groups {
+            self.panel_group_focus
+                .entry(*id)
+                .or_insert_with(|| cx.focus_handle());
+            let bar = self.panel_bars.entry(*id).or_default();
             // A dragged tab slides over the bar as it is.
             if self.panel_tab_drag.is_none()
-                && let Some(group) = panel.as_ref().and_then(|(_, tabs)| tabs.group(id))
+                && let Some((host, tabs)) = &panel
+                && let Some(group) = tabs.group(*id)
                 && let Some(tab) = group.selected_tab()
             {
                 bar.selected
-                    .follow(&bar.scroll, tab.clone(), group.selected);
+                    .follow(&bar.scroll, (*host, tab.clone()), group.selected);
             }
         }
         let shown: Vec<PanelTab> = panel
@@ -319,13 +363,24 @@ impl Shell {
         {
             self.file_viewer(tab, window, cx);
         }
+        self.show_panel_files(&shown, cx);
         for (key, open_thread) in &self.panel_views {
             if let ThreadView::Terminal(view) = &open_thread.view {
                 let hidden = !shown.contains(&PanelTab::thread(*key));
                 view.update(cx, |view, cx| view.set_hidden(hidden, cx));
             }
         }
-        if let Some(tab) = self.focus_panel_tab.take() {
+        // The last frame drew what had the focus in the group its tab has left.
+        let left = std::mem::take(&mut self.left_panel_tabs)
+            .into_iter()
+            .find(|(group, _)| {
+                self.panel_group_focus
+                    .get(group)
+                    .is_some_and(|focus| focus.contains_focused(window, cx))
+            })
+            .map(|(_, next)| next);
+        let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
+        if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             let focus = match &tab {
                 PanelTab::Thread { .. } => tab
                     .thread_key()
@@ -335,25 +390,27 @@ impl Shell {
                 PanelTab::Terminal => self
                     .terminal_drawer(cx)
                     .map(|drawer| drawer.focus_handle(cx)),
-                PanelTab::File { .. } => self
-                    .panel_files
-                    .get(&tab)
-                    .map(|(viewer, _)| viewer.focus_handle(cx)),
+                PanelTab::File { .. } => {
+                    self.panel_file(&tab).map(|viewer| viewer.focus_handle(cx))
+                }
             };
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
             }
         }
-        // Focus was in what closed (the last frame drew it), went with its view, or is on
-        // something no longer drawn at all, where no key would reach the shell.
-        if std::mem::take(&mut self.refocus_after_panel_close)
-            && (window.focused(cx).is_none()
-                || !self.focus_handle.contains_focused(window, cx)
-                || (self.shown_panel(cx).is_none()
-                    && self.panel_focus.contains_focused(window, cx)))
+        // Focus was in what closed, went with its view, or is on something no longer drawn at
+        // all, where no key would reach the shell.
+        let is_refocusing = std::mem::take(&mut self.refocus_after_panel_close);
+        if had_focus
+            || is_refocusing
+                && (window.focused(cx).is_none()
+                    || !self.focus_handle.contains_focused(window, cx)
+                    || (self.shown_panel(cx).is_none()
+                        && self.panel_focus.contains_focused(window, cx)))
         {
             self.focus_main(window, cx);
         }
+        self.panel_group_focus.retain(|id, _| groups.contains(id));
     }
 
     /// The terminals the Terminal tab shows: the main view's drawer.
@@ -379,7 +436,7 @@ impl Shell {
     }
 
     /// The main view's thread, for the panel's New Subchat and the lines a file's tab sends.
-    fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
+    pub(super) fn active_agent_view(&self) -> Option<gpui::Entity<AgentView>> {
         match &self.open_threads.get(&self.active_thread?)?.view {
             ThreadView::Agent(view) => Some(view.clone()),
             ThreadView::Terminal(_) => None,
@@ -398,11 +455,13 @@ impl Shell {
                 cx,
             )
             .flatten();
-        // A file shown again is read again: something else may have written it.
-        if let Some((viewer, _)) = self
+        // A click on the file already showing reads it again, as showing another does.
+        if let Some(viewer) = self
             .focus_panel_tab
             .as_ref()
-            .and_then(|tab| self.panel_files.get(tab))
+            .and_then(|tab| self.panel_file(tab))
+            .filter(|viewer| viewer.read(cx).is_shown())
+            .cloned()
         {
             viewer.update(cx, |viewer, cx| viewer.reload(cx));
         }
@@ -443,6 +502,16 @@ impl Shell {
 
     pub(super) fn toggle_panel_full_screen(&mut self, cx: &mut Context<Self>) {
         self.update_panel(|tabs| tabs.is_full_screen = !tabs.is_full_screen, cx);
+    }
+
+    /// Leaves full screen, which hides the thread, as something of the thread's takes the focus:
+    /// what's typed next would go nowhere otherwise. Returns whether the panel was full screen.
+    pub(super) fn leave_panel_full_screen(&mut self, cx: &mut Context<Self>) -> bool {
+        self.shown_panel(cx)
+            .is_some_and(|(_, tabs)| tabs.is_full_screen)
+            && self
+                .update_panel(|tabs| tabs.is_full_screen = false, cx)
+                .is_some()
     }
 
     pub(super) fn focus_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {

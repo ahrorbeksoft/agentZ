@@ -1,5 +1,6 @@
-//! The Changes tab of the tabbed panel: the one `DiffPanel` kept for the active thread while its
-//! tab is open, and what opens it at a file or at the changes against the base branch.
+//! The Changes tab of the tabbed panel: the active thread's `DiffPanel` while its tab is open,
+//! those of hidden panels and kept threads as they were left, and what opens it at a file or at
+//! the changes against the base branch.
 
 use agentz_protocol::diff::DiffScope;
 use gpui::{AppContext as _, Context, Window};
@@ -7,22 +8,45 @@ use gpui::{AppContext as _, Context, Window};
 use super::{MainView, Shell};
 use crate::diff_panel::{DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
+use crate::panel_layouts::PanelLayouts;
 use crate::tabbed_panel::PanelTab;
 
 impl Shell {
-    /// Makes the Changes panel for `key`, or drops it with `None`. Only one is kept, so hidden
-    /// threads don't reload theirs.
+    /// Shows the Changes panel for `key`, as it was left or a new one, or none. The one shown
+    /// before is kept hidden while its thread is open and has its tab, so its place, scope and
+    /// viewed files are there on coming back.
     pub(super) fn sync_diff_panel(&mut self, key: Option<ThreadKey>, cx: &mut Context<Self>) {
-        let Some(key) = key else {
-            self.diff_panel = None;
-            self._diff_panel_events = None;
-            return;
-        };
-        let is_current = self.diff_panel.as_ref().is_some_and(|panel| {
+        let current = self.diff_panel.as_ref().map(|panel| {
             let panel = panel.read(cx);
-            panel.thread_id() == key.thread && panel.client().read(cx).machine() == key.machine
+            ThreadKey {
+                machine: panel.client().read(cx).machine(),
+                thread: panel.thread_id(),
+            }
         });
-        if is_current {
+        if current != key {
+            if let (Some(current), Some(panel)) = (current, self.diff_panel.take()) {
+                panel.update(cx, |panel, cx| panel.set_hidden(true, cx));
+                let events = self._diff_panel_events.take().unwrap_or_default();
+                self.hidden_diff_panels.insert(current, (panel, events));
+            }
+            if let Some(key) = key {
+                self.show_diff_panel(key, cx);
+            }
+        }
+        let open_threads = &self.open_threads;
+        self.hidden_diff_panels.retain(|key, _| {
+            open_threads.contains_key(key)
+                && PanelLayouts::tabs(*key, cx)
+                    .find(&PanelTab::Changes)
+                    .is_some()
+        });
+    }
+
+    fn show_diff_panel(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
+        if let Some((panel, events)) = self.hidden_diff_panels.remove(&key) {
+            panel.update(cx, |panel, cx| panel.set_hidden(false, cx));
+            self.diff_panel = Some(panel);
+            self._diff_panel_events = Some(events);
             return;
         }
         let panel = self

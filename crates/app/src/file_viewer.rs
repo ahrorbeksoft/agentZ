@@ -3,9 +3,9 @@
 //! at the line in view. Lines selected (click, drag, shift-click) copy with ⌘C and go to the
 //! composer with ⌘L as a mention of the file and lines (pay.ts:12–16), as Zed's "add selection
 //! to thread" and t3code's quote selection do. A Markdown file opens as its preview, which a
-//! toggle turns back to its lines. It reads the file again as each of the thread's turns ends,
-//! so it shows what the agent wrote. `file_viewer/render.rs` draws it; `file_viewer/find.rs`
-//! finds in it.
+//! toggle turns back to its lines. While it shows, it reads the file again as each of the
+//! thread's turns ends, so it shows what the agent wrote; hidden, it does as it's shown again,
+//! in the same place. `file_viewer/render.rs` draws it; `file_viewer/find.rs` finds in it.
 
 mod find;
 mod render;
@@ -22,7 +22,7 @@ use anyhow::{Context as _, anyhow};
 use base64::Engine as _;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyBinding, ScrollStrategy, Subscription, Task, UniformListScrollHandle,
+    KeyBinding, ScrollHandle, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
 };
 use markdown::Markdown;
 use projects::ThreadId;
@@ -121,8 +121,16 @@ pub struct FileViewer {
     is_selecting: bool,
     find: Option<FindBar>,
     scroll: UniformListScrollHandle,
-    /// A line asked for before the file loaded, shown once it has.
+    /// The preview's own, which outlasts its being drawn: other tabs show in between.
+    preview_scroll: ScrollHandle,
+    /// The file is being read.
+    is_loading: bool,
+    /// A line asked for while the file was being read, shown once it has.
     pending_line: Option<usize>,
+    /// Its tab is drawn. A hidden one doesn't read the file until it's shown again.
+    is_shown: bool,
+    /// Whether the machine was connected when last heard of, to read again once it's back.
+    is_online: bool,
     /// When the thread last finished a turn, to read the file again after the next one.
     completed_at: Option<SystemTime>,
     _load: Task<()>,
@@ -149,17 +157,30 @@ impl FileViewer {
         let completed_at = thread_id
             .and_then(|thread_id| store.read(cx).thread(thread_id))
             .and_then(|thread| thread.completed_at);
-        let subscriptions = vec![cx.observe(&store, |this, store, cx| {
-            let completed_at = this
-                .thread_id
-                .and_then(|thread_id| store.read(cx).thread(thread_id))
-                .and_then(|thread| thread.completed_at);
-            if completed_at != this.completed_at {
-                this.completed_at = completed_at;
-                this.reload(cx);
-            }
-        })];
+        let subscriptions = vec![
+            cx.observe(&store, |this, store, cx| {
+                let completed_at = this
+                    .thread_id
+                    .and_then(|thread_id| store.read(cx).thread(thread_id))
+                    .and_then(|thread| thread.completed_at);
+                if completed_at != this.completed_at {
+                    this.completed_at = completed_at;
+                    if this.is_shown {
+                        this.reload(cx);
+                    }
+                }
+            }),
+            // A read fails at once while the machine is away.
+            cx.observe(&client, |this, client, cx| {
+                let was_online =
+                    std::mem::replace(&mut this.is_online, client.read(cx).is_online());
+                if this.is_online && !was_online && this.is_shown {
+                    this.reload(cx);
+                }
+            }),
+        ];
         let mut this = Self {
+            is_online: client.read(cx).is_online(),
             client,
             thread_id,
             is_preview: is_markdown(&path),
@@ -172,7 +193,10 @@ impl FileViewer {
             is_selecting: false,
             find: None,
             scroll: UniformListScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
+            is_loading: false,
             pending_line: None,
+            is_shown: true,
             completed_at,
             _load: Task::ready(()),
             _subscriptions: subscriptions,
@@ -181,8 +205,23 @@ impl FileViewer {
         this
     }
 
+    /// Its tab is drawn or not. Shown again, it reads the file: something may have written it.
+    pub fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        if self.is_shown != is_shown {
+            self.is_shown = is_shown;
+            if is_shown {
+                self.reload(cx);
+            }
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.is_shown
+    }
+
     /// Reads the file again through its machine's server.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.is_loading = true;
         let read = self
             .client
             .read(cx)
@@ -239,7 +278,8 @@ impl FileViewer {
             self.selection = None;
         }
         self.content = content;
-        self.refresh_find(cx);
+        self.is_loading = false;
+        self.refresh_matches(cx);
         if let Some(line) = self.pending_line.take() {
             self.go_to_line(line, cx);
         }
@@ -255,9 +295,9 @@ impl FileViewer {
 
     /// Shows a line, counted from 1, selected: a link to `pay.ts:12` lands there.
     pub fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
-        if self.content == Content::Loading {
+        // Read again, the file may have grown to a line it doesn't have yet.
+        if self.is_loading {
             self.pending_line = Some(line);
-            return;
         }
         let count = self.lines().len();
         if count == 0 {
@@ -357,21 +397,21 @@ impl FileViewer {
     }
 
     /// The first line in view, counted from 1, for Open in.
-    fn line_in_view(&self) -> u32 {
+    fn line_in_view(&self, window: &Window) -> u32 {
         if let Some(selection) = self.selection {
             return *selection.range().start() as u32 + 1;
         }
         let offset = self.scroll.0.borrow().base_handle.offset().y;
-        (-offset / render::LINE_HEIGHT).max(0.) as u32 + 1
+        (-offset / render::line_height(window)).max(0.) as u32 + 1
     }
 
-    fn open_in_editor(&self, cx: &mut App) {
+    fn open_in_editor(&self, window: &Window, cx: &mut App) {
         let machine = self.client.read(cx).machine();
         let choices = crate::open_in_editor::Choices::of(machine, cx);
         let Some(editor) = choices.preferred() else {
             return;
         };
-        let line = (!self.is_preview).then(|| self.line_in_view());
+        let line = (!self.is_preview).then(|| self.line_in_view(window));
         crate::open_in_editor::open_and_log(machine, &self.path, editor, line, cx);
     }
 

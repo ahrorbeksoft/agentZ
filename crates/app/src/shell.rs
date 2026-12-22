@@ -74,6 +74,8 @@ mod model_menu_tests;
 mod narrow_tests;
 mod navigation;
 #[cfg(test)]
+mod panel_places_tests;
+#[cfg(test)]
 mod panel_resize_tests;
 mod panel_sizes;
 #[cfg(test)]
@@ -248,21 +250,29 @@ pub struct Shell {
     /// A draft to open once the Threads view has no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
-    /// The active thread's changes while its Changes tab is open. Only one, so hidden threads
-    /// don't reload theirs.
+    /// The active thread's changes while its Changes tab is open.
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
+    /// The Changes of the other kept threads, and of a hidden panel, as they were left; they
+    /// don't reload until shown (`changes_panel.rs`).
+    hidden_diff_panels: HashMap<ThreadKey, (Entity<DiffPanel>, Vec<Subscription>)>,
     /// The views of the active thread's thread tabs (`tabbed_panel.rs`).
     panel_views: HashMap<ThreadKey, OpenThread>,
     /// A file Changes asked to view, opened as the panel next draws.
     pending_file_open: Option<(crate::machines::MachineId, std::path::PathBuf, Option<u32>)>,
-    /// The viewers of its file tabs (`tabbed_panel/file_tabs.rs`).
+    /// The viewers of the open threads' file tabs, by the thread whose panel has the tab
+    /// (`tabbed_panel/file_tabs.rs`).
     panel_files: HashMap<
-        crate::tabbed_panel::PanelTab,
+        (ThreadKey, crate::tabbed_panel::PanelTab),
         (Entity<crate::file_viewer::FileViewer>, Subscription),
     >,
     /// Each group's tab bar, where a dragged tab slides.
     panel_bars: HashMap<u64, tabbed_panel::PanelBar>,
+    /// Each group's content's, which holds focus while anything in it has it.
+    panel_group_focus: HashMap<u64, FocusHandle>,
+    /// The groups whose shown tab just closed, or gave way to the tab here, which takes the
+    /// focus if it was in the group.
+    left_panel_tabs: Vec<(u64, Option<crate::tabbed_panel::PanelTab>)>,
     /// A tab of the tabbed panel being dragged.
     panel_tab_drag: Option<PanelTabDrag>,
     /// A tab just opened, which takes focus once its view is made.
@@ -575,10 +585,13 @@ impl Shell {
             pending_draft: Some(DraftLanding::Latest),
             diff_panel: None,
             _diff_panel_events: None,
+            hidden_diff_panels: HashMap::default(),
             panel_files: HashMap::default(),
             pending_file_open: None,
             panel_views: HashMap::default(),
             panel_bars: HashMap::default(),
+            panel_group_focus: HashMap::default(),
+            left_panel_tabs: Vec::new(),
             panel_tab_drag: None,
             focus_panel_tab: None,
             refocus_after_panel_close: false,

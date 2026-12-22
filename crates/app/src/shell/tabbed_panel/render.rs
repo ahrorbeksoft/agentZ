@@ -300,9 +300,8 @@ impl Shell {
                 .terminal_drawer(cx)
                 .map(|drawer| drawer.into_any_element()),
             Some(tab @ PanelTab::File { .. }) => self
-                .panel_files
-                .get(tab)
-                .map(|(viewer, _)| viewer.clone().into_any_element()),
+                .panel_file(tab)
+                .map(|viewer| viewer.clone().into_any_element()),
             Some(tab) => tab
                 .thread_key()
                 .and_then(|key| self.panel_views.get(&key))
@@ -342,6 +341,9 @@ impl Shell {
             .child(
                 div()
                     .relative()
+                    .when_some(self.panel_group_focus.get(&id), |this, focus| {
+                        this.track_focus(focus)
+                    })
                     .flex_1()
                     .min_h_0()
                     .w_full()

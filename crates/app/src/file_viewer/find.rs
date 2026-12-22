@@ -77,7 +77,7 @@ impl FileViewer {
                 let query = cx.new(|cx| TextInput::new(placeholder, cx));
                 let subscription = cx.subscribe(&query, |this, _, event: &TextInputEvent, cx| {
                     if matches!(event, TextInputEvent::Changed) {
-                        this.refresh_find(cx);
+                        this.find_from_selection(cx);
                         this.reveal_match(cx);
                     }
                 });
@@ -92,7 +92,7 @@ impl FileViewer {
             }
         };
         window.focus(&query.focus_handle(cx), cx);
-        self.refresh_find(cx);
+        self.find_from_selection(cx);
         cx.notify();
     }
 
@@ -170,8 +170,30 @@ impl FileViewer {
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Finds the field's text again, keeping the current match where it can.
-    pub(super) fn refresh_find(&mut self, cx: &mut Context<Self>) {
+    /// Finds the field's text, from the selection on, as Zed starts from the cursor.
+    fn find_from_selection(&mut self, cx: &mut Context<Self>) {
+        let from = self
+            .selection
+            .map_or(0, |selection: LineSelection| *selection.range().start());
+        self.find_from((from, 0), cx);
+    }
+
+    /// Finds the field's text again in the file just read, staying at the current match where
+    /// it can.
+    pub(super) fn refresh_matches(&mut self, cx: &mut Context<Self>) {
+        let current = self
+            .find
+            .as_ref()
+            .and_then(|find| find.matches.get(find.current?))
+            .map(|(line, range)| (*line, range.start));
+        match current {
+            Some(current) => self.find_from(current, cx),
+            None => self.find_from_selection(cx),
+        }
+    }
+
+    /// Finds the field's text, the first match at or after a line and byte the current one.
+    fn find_from(&mut self, from: (usize, usize), cx: &mut Context<Self>) {
         let Some(find) = &self.find else {
             return;
         };
@@ -180,13 +202,9 @@ impl FileViewer {
         }
         let query = find.query.read(cx).plain_text();
         let matches = find_matches(self.lines(), &query);
-        // The first match at or after the selection, as Zed starts from the cursor.
-        let from = self
-            .selection
-            .map_or(0, |selection: LineSelection| *selection.range().start());
         let current = matches
             .iter()
-            .position(|(line, _)| *line >= from)
+            .position(|(line, range)| (*line, range.start) >= from)
             .or((!matches.is_empty()).then_some(0));
         if let Some(find) = &mut self.find {
             find.matches = matches;

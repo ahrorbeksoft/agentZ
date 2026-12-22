@@ -1,6 +1,7 @@
 //! A thread's changes next to its conversation, as t3code's diff panel shows them: the latest
 //! turn or all of them, file by file, and files ticked off as viewed collapse. The server
-//! computes the diff from its checkpoints; the panel reloads it whenever a turn ends.
+//! computes the diff from its checkpoints; the panel reloads it whenever a turn ends, or, while
+//! it's hidden, once it shows again.
 
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -97,6 +98,10 @@ pub struct DiffPanel {
     /// Undo Revert would put back even if a stale diff still says it's there.
     undo_revert_dropped: bool,
     working: bool,
+    /// Its thread or its panel is hidden: it keeps its place and doesn't reload.
+    is_hidden: bool,
+    /// Whether the machine was connected when last heard of, to reload once it's back.
+    is_online: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
     _load: Task<()>,
@@ -113,25 +118,37 @@ impl DiffPanel {
             .thread(thread_id)
             .and_then(|thread| thread.completed_at);
         let working = store.read(cx).is_thread_working(thread_id);
-        let subscriptions = vec![cx.observe(&store, |this, store, cx| {
-            let store = store.read(cx);
-            let completed_at = store
-                .thread(this.thread_id)
-                .and_then(|thread| thread.completed_at);
-            let working = store.is_thread_working(this.thread_id);
-            if working && !this.working {
-                this.undo_revert_dropped = true;
-                this.undo_notice = None;
-            }
-            this.working = working;
-            if completed_at != this.completed_at {
-                this.completed_at = completed_at;
-                this.reload(cx);
-            } else {
-                cx.notify();
-            }
-        })];
+        let subscriptions = vec![
+            cx.observe(&store, |this, store, cx| {
+                let store = store.read(cx);
+                let completed_at = store
+                    .thread(this.thread_id)
+                    .and_then(|thread| thread.completed_at);
+                let working = store.is_thread_working(this.thread_id);
+                if working && !this.working {
+                    this.undo_revert_dropped = true;
+                    this.undo_notice = None;
+                }
+                this.working = working;
+                if completed_at != this.completed_at && !this.is_hidden {
+                    this.completed_at = completed_at;
+                    this.reload(cx);
+                } else {
+                    cx.notify();
+                }
+            }),
+            // A load fails at once while the machine is away.
+            cx.observe(&client, |this, client, cx| {
+                let was_online =
+                    std::mem::replace(&mut this.is_online, client.read(cx).is_online());
+                if this.is_online && !was_online && !this.is_hidden {
+                    this.reload(cx);
+                }
+            }),
+        ];
         let mut this = Self {
+            is_hidden: false,
+            is_online: client.read(cx).is_online(),
             focus_handle: cx.focus_handle(),
             client,
             thread_id,
@@ -164,6 +181,25 @@ impl DiffPanel {
 
     pub fn client(&self) -> &Entity<ServerClient> {
         &self.client
+    }
+
+    /// Hidden, it stops reloading; shown again, it loads what changed meanwhile.
+    pub fn set_hidden(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_hidden == is_hidden {
+            return;
+        }
+        self.is_hidden = is_hidden;
+        if !is_hidden {
+            self.completed_at = self
+                .client
+                .read(cx)
+                .projects()
+                .read(cx)
+                .thread(self.thread_id)
+                .and_then(|thread| thread.completed_at);
+            self.reload(cx);
+        }
+        self.sync_live_refresh(cx);
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -225,7 +261,7 @@ impl DiffPanel {
     /// t3code asks again for the working tree and branch changes once they're 5 seconds old;
     /// here they're asked for every 5 seconds while shown.
     fn sync_live_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.scope.is_turns() {
+        if self.scope.is_turns() || self.is_hidden {
             self._live_refresh = None;
             return;
         }

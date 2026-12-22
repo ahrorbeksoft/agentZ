@@ -1143,3 +1143,23 @@ fn a_subchat_is_deleted_from_its_row(cx: &mut TestAppContext) {
         requests.borrow()
     );
 }
+
+/// Something running in the terminals isn't hidden while their tab shows in the panel, so the
+/// terminal's button doesn't say so.
+#[gpui::test]
+fn a_terminal_tab_that_shows_hides_nothing(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    snapshot.drawer_commands = vec![(ThreadId(2), 1, "cargo test".into())];
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let hidden = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.hidden_running_commands(cx).len())
+    };
+    assert_eq!(hidden(cx), 1);
+    view.update(cx, |view, cx| {
+        view.set_terminal_in_panel(true, cx);
+        view.set_terminal_tab(true, false, cx);
+    });
+    assert_eq!(hidden(cx), 0);
+    view.update(cx, |view, cx| view.set_terminal_tab(false, false, cx));
+    assert_eq!(hidden(cx), 1);
+}

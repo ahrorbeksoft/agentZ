@@ -91,7 +91,8 @@ impl Shell {
     }
 
     /// Cmd-J with focus outside the thread view (the Changes panel, the sidebar): the open
-    /// thread's terminal. With focus inside, the thread view handles it first.
+    /// thread's terminal. With focus inside, the thread view handles it first. A full screen
+    /// panel makes room for it, and a drawer that was open behind it shows rather than closes.
     pub(super) fn toggle_terminal_drawer(
         &mut self,
         action: &ToggleTerminalDrawer,
@@ -106,8 +107,12 @@ impl Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         if let Some(ThreadView::Agent(view)) = view {
+            let was_behind_panel =
+                view.read(cx).can_toggle_drawer(cx) && self.leave_panel_full_screen(cx);
             view.update(cx, |view, cx| {
-                view.toggle_terminal_drawer(action, window, cx)
+                if !(was_behind_panel && view.focus_open_drawer(window, cx)) {
+                    view.toggle_terminal_drawer(action, window, cx)
+                }
             });
         }
     }
@@ -427,7 +432,7 @@ impl Shell {
                 AgentViewEvent::TogglePanel => this.toggle_panel(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {
-                    this.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
+                    this.close_terminal_tab_of(key, cx);
                 }
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)

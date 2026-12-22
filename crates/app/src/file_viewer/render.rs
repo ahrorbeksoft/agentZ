@@ -9,7 +9,7 @@ use gpui::{
     uniform_list,
 };
 use markdown::MarkdownElement;
-use ui::{KeyBinding, ScrollAxes, Tooltip, WithScrollbar as _, prelude::*};
+use ui::{KeyBinding, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::shown_once_slow;
 
@@ -17,7 +17,11 @@ use super::find::{FIND_KEY_CONTEXT, FindMode};
 use super::{AddToPrompt, Content, CopyLines, FileViewer, Find, KEY_CONTEXT, TAB, TogglePreview};
 
 const TOOLBAR_HEIGHT: Pixels = px(32.);
-pub(super) const LINE_HEIGHT: Pixels = px(18.);
+
+/// A line's height, which grows with the text size as the text in it does.
+pub(super) fn line_height(window: &Window) -> Pixels {
+    rems_from_px(18_f32).to_pixels(window.rem_size())
+}
 
 impl Render for FileViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -161,7 +165,7 @@ impl FileViewer {
                     )
                     .icon_size(IconSize::Small)
                     .tooltip(Tooltip::text(tooltip))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_in_editor(window, cx))),
                 )
             })
     }
@@ -290,28 +294,29 @@ impl FileViewer {
             return message("Nothing to preview");
         };
         let style = crate::agent_view::chat_markdown_style(window, cx);
-        crate::agent_view::with_scrollbar(
-            div()
-                .id("file-viewer-preview")
-                .size_full()
-                .overflow_y_scroll()
-                .p_4()
-                .child(MarkdownElement::new(markdown, style)),
-            div().size_full(),
-            format!("file-viewer-preview-{}", self.path.display()),
-            ScrollAxes::Vertical,
-            window,
-            cx,
-        )
-        .into_any_element()
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id("file-viewer-preview")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.preview_scroll)
+                    .p_4()
+                    .child(MarkdownElement::new(markdown, style)),
+            )
+            .vertical_scrollbar_for(&self.preview_scroll, window, cx)
+            .into_any_element()
     }
 
     fn render_lines(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.lines().len();
-        let gutter = px(8. * count.max(1).to_string().len() as f32 + 20.);
+        let gutter = rems_from_px(8. * count.max(1).to_string().len() as f32 + 20.)
+            .to_pixels(window.rem_size());
+        let line_height = line_height(window);
         let render_rows = cx.processor(move |this, range: Range<usize>, _, cx| {
             range
-                .map(|index| this.render_line(index, gutter, cx))
+                .map(|index| this.render_line(index, gutter, line_height, cx))
                 .collect::<Vec<_>>()
         });
         div()
@@ -333,7 +338,13 @@ impl FileViewer {
             .into_any_element()
     }
 
-    fn render_line(&self, index: usize, gutter: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    fn render_line(
+        &self,
+        index: usize,
+        gutter: Pixels,
+        line_height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors();
         let is_selected = self
             .selection
@@ -344,11 +355,11 @@ impl FileViewer {
         h_flex()
             .id(("file-viewer-line", index))
             .debug_selector(move || format!("file-line-{}", index + 1))
-            .h(LINE_HEIGHT)
+            .h(line_height)
             .min_w_full()
             .font_buffer(cx)
             .text_size(rems_from_px(12_f32))
-            .line_height(LINE_HEIGHT)
+            .line_height(line_height)
             .when(is_selected, |row| row.bg(selection))
             .on_mouse_down(
                 MouseButton::Left,
@@ -424,7 +435,16 @@ fn in_place_of_the_file(words: impl IntoElement) -> AnyElement {
         .size_full()
         .justify_center()
         .items_start()
+        .px_4()
         .py_6()
-        .child(words)
+        .child(
+            // Wraps where the panel is narrower than an error with its path, rather than drawing
+            // over the thread.
+            div()
+                .debug_selector(|| "file-viewer-message".into())
+                .min_w_0()
+                .text_center()
+                .child(words),
+        )
         .into_any_element()
 }

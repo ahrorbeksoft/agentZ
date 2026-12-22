@@ -13,6 +13,7 @@ use gpui::{
 };
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::followed_tab::FollowedTab;
 use crate::server_client::ServerClient;
@@ -46,6 +47,9 @@ pub struct TerminalDrawer {
     is_full_screen: bool,
     tab_scroll: ScrollHandle,
     shown_tab: FollowedTab<u32>,
+    /// What holds the focus while there's no shell to: before the first one is known, and as
+    /// the shell in front closes, whose own handle this then is. The next shell takes it over.
+    interim_focus: FocusHandle,
     /// The tabs name what runs in each shell, which the server reports in the projects.
     _programs: Subscription,
 }
@@ -56,14 +60,15 @@ impl Focusable for TerminalDrawer {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.terminal(self.active) {
             Some(terminal) => terminal.view.focus_handle(cx),
-            None => cx.focus_handle(),
+            None => self.interim_focus.clone(),
         }
     }
 }
 
 impl TerminalDrawer {
-    /// Opens with the first shell, then takes in the thread's other terminals still running on
-    /// the server, each as a tab.
+    /// Opens with the thread's terminals still running on the server, each as a tab, or a first
+    /// shell when none runs. Asked first: a first shell started right away would come back,
+    /// empty and in front of the others, each time after it was closed.
     pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
         let projects = client.read(cx).projects().clone();
         let mut this = Self {
@@ -75,30 +80,41 @@ impl TerminalDrawer {
             is_full_screen: false,
             tab_scroll: ScrollHandle::new(),
             shown_tab: FollowedTab::default(),
+            interim_focus: cx.focus_handle(),
             _programs: cx.observe(&projects, |_, _, cx| cx.notify()),
         };
-        this.add_terminal(cx);
-        if this.has_several_terminals(cx) {
-            let running = client.read(cx).request(Request::DrawerTerminals(thread_id));
-            cx.spawn(async move |this, cx| {
-                let Ok(Response::DrawerTerminals(numbers)) = running.await else {
-                    return;
-                };
-                this.update(cx, |this, cx| {
-                    let active = this.active;
-                    for number in numbers {
-                        if this.terminal(number).is_none() {
-                            this.next_number = this.next_number.max(number);
-                            this.add_terminal(cx);
-                        }
-                    }
-                    this.active = active;
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
+        if !this.has_several_terminals(cx) {
+            this.add_terminal(cx);
+            return this;
         }
+        let running = client.read(cx).request(Request::DrawerTerminals(thread_id));
+        cx.spawn(async move |this, cx| {
+            let numbers = match running.await.log_err() {
+                Some(Response::DrawerTerminals(numbers)) => numbers,
+                _ => Vec::new(),
+            };
+            this.update(cx, |this, cx| {
+                // One the user started meanwhile stays in front.
+                let active = this.terminals.first().map(|_| this.active);
+                for number in numbers {
+                    if this.terminal(number).is_none() {
+                        this.next_number = this.next_number.max(number);
+                        this.add_terminal(cx);
+                    }
+                }
+                if this.terminals.is_empty() {
+                    this.add_terminal(cx);
+                }
+                if let Some(active) =
+                    active.or(this.terminals.first().map(|terminal| terminal.number))
+                {
+                    this.active = active;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         this
     }
 
@@ -121,6 +137,18 @@ impl TerminalDrawer {
             terminal
                 .view
                 .update(cx, |view, cx| view.set_hidden(hidden, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_full_screen(&self) -> bool {
+        self.is_full_screen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn end_for_test(&mut self, cx: &mut Context<Self>) {
+        while let Some(terminal) = self.terminals.first() {
+            self.close_terminal(terminal.number, cx);
         }
     }
 
@@ -212,7 +240,10 @@ impl TerminalDrawer {
         else {
             return;
         };
-        self.terminals.remove(position);
+        let closed = self.terminals.remove(position);
+        if self.active == number {
+            self.interim_focus = closed.view.focus_handle(cx);
+        }
         self.client.read(cx).send(
             Request::CloseTerminal(TerminalKey::drawer(self.thread_id, number)),
             cx,
@@ -375,7 +406,7 @@ impl TerminalDrawer {
 }
 
 impl Render for TerminalDrawer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(index) = self
             .terminals
             .iter()
@@ -383,11 +414,17 @@ impl Render for TerminalDrawer {
         {
             self.shown_tab.follow(&self.tab_scroll, self.active, index);
         }
+        if self.interim_focus.is_focused(window) {
+            self.focus_active(window, cx);
+        }
         let active = self
             .terminal(self.active)
             .map(|terminal| (terminal.number, terminal.view.clone()));
         v_flex()
             .size_full()
+            .when(active.is_none(), |drawer| {
+                drawer.track_focus(&self.interim_focus)
+            })
             .bg(cx.theme().colors().terminal_background)
             .child(self.render_strip(cx))
             .children(active.map(|(number, view)| {
@@ -578,5 +615,61 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(drawer.read_with(cx, |drawer, _| numbers(drawer)), vec![1]);
         assert_eq!(closes(&client, cx), 2);
+    }
+
+    /// Opened again, it shows the shells still running, and no first one that was closed.
+    #[gpui::test]
+    fn only_running_shells_come_back(cx: &mut TestAppContext) {
+        for (running, expected) in [(vec![2, 3], vec![2, 3]), (vec![], vec![1])] {
+            let (client, _, cx) = open(cx);
+            client.update(cx, |client, _| {
+                client.add_capability_for_test(CAPABILITY_DRAWER_TERMINALS);
+                client.answer_for_test(move |request| match request {
+                    Request::DrawerTerminals(_) => Some(Response::DrawerTerminals(running.clone())),
+                    _ => None,
+                });
+            });
+            let (drawer, cx) =
+                cx.add_window_view(|_, cx| TerminalDrawer::new(client, ThreadId(1), cx));
+            // Focused before it knows its shells, it hands the focus to the one it shows.
+            drawer.update_in(cx, |drawer, window, cx| {
+                window.focus(&drawer.focus_handle(cx), cx)
+            });
+            cx.run_until_parked();
+            drawer.update_in(cx, |drawer, window, cx| {
+                assert_eq!(numbers(drawer), expected);
+                assert_eq!(drawer.active, expected[0]);
+                assert!(shell_has_focus(drawer, window, cx));
+            });
+        }
+    }
+
+    fn shell_has_focus(drawer: &TerminalDrawer, window: &Window, cx: &App) -> bool {
+        drawer
+            .terminal(drawer.active)
+            .is_some_and(|terminal| terminal.view.focus_handle(cx).is_focused(window))
+    }
+
+    /// The shell that shows as the focused one closes takes its focus, and only then.
+    #[gpui::test]
+    fn the_next_shell_takes_the_focus(cx: &mut TestAppContext) {
+        let (_, drawer, cx) = open(cx);
+        drawer.update_in(cx, |drawer, window, cx| {
+            drawer.new_terminal(window, cx);
+            drawer.new_terminal(window, cx);
+            drawer.close_terminal(3, cx);
+        });
+        cx.run_until_parked();
+        drawer.update_in(cx, |drawer, window, cx| {
+            assert_eq!(drawer.active, 2);
+            assert!(shell_has_focus(drawer, window, cx));
+            window.blur(cx);
+            drawer.close_terminal(2, cx);
+        });
+        cx.run_until_parked();
+        drawer.update_in(cx, |drawer, window, cx| {
+            assert_eq!(drawer.active, 1);
+            assert!(!shell_has_focus(drawer, window, cx));
+        });
     }
 }
