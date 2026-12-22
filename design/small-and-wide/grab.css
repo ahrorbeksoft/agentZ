@@ -1,0 +1,30 @@
+/* Grabbing a thread (topics-5-grab.js). Everything is scoped to .m. */
+.m .sg-on .pn-composer { background: #333e4b; box-shadow: 0 0 0 1.5px rgba(116,173,232,.75); }
+.m .sg-chip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px 0 10px; border-radius: 9px; background: #3a404b; border: 1px solid #535968; box-shadow: 0 10px 26px rgba(0,0,0,.45); font-size: 13px; color: var(--t); white-space: nowrap; }
+.m .sg-verb { color: var(--ac); padding-left: 8px; border-left: 1px solid #535968; }
+.m .sg-card { width: 262px; border-radius: 8px; border: 1px solid #535968; background: #3a404b; box-shadow: 0 14px 34px rgba(0,0,0,.5); position: relative; }
+.m .sg-card.small { transform: scale(.68) rotate(-2.5deg); transform-origin: 40% 40%; }
+.m .sg-badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; color: var(--ac); background: rgba(116,173,232,.14); }
+.m .sg-badge + i + * { display: none; }
+.m .sg-cursor { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 1px rgba(0,0,0,.8)); }
+.m .sg-dim .pn-thread-card:nth-child(2), .m .sg-ghost { opacity: .35; }
+.m .sg-go { position: absolute; z-index: 30; animation: sg-go 6s cubic-bezier(.5,.05,.3,1) infinite; }
+.m .sg-go.y { animation-name: sg-go-y; }
+@keyframes sg-go { 0%, 10% { transform: none; } 38%, 74% { transform: translate(520px, 640px); } 96%, 100% { transform: none; } }
+@keyframes sg-go-y { 0%, 10% { transform: none; } 38%, 74% { transform: translateY(640px); } 96%, 100% { transform: none; } }
+.m .sg-lit .pn-composer { animation: sg-lit 6s infinite; } @keyframes sg-lit { 0%, 33%, 79%, 100% { box-shadow: none; } 36%, 76% { background: #333e4b; box-shadow: 0 0 0 1.5px rgba(116,173,232,.75); } }
+.m .sg-morph-card { transform-origin: 55% 50%; animation: sg-morph-card 6s infinite; } @keyframes sg-morph-card { 0%, 15% { opacity: 1; transform: none; } 20%, 90% { opacity: 0; transform: scale(.55); } 94%, 100% { opacity: 1; transform: none; } }
+.m .sg-morph-chip { transform-origin: 0 0; animation: sg-morph-chip 6s infinite; } @keyframes sg-morph-chip { 0%, 15% { opacity: 0; transform: scale(1.3); } 20%, 90% { opacity: 1; transform: none; } 94%, 100% { opacity: 0; transform: scale(1.3); } }
+.m .sg-faint { position: absolute; z-index: 19; border: 1.5px dashed rgba(116,173,232,.4); border-radius: 12px; display: grid; place-items: center; font-size: 12px; color: var(--mu); background: rgba(40,44,51,.82); }
+.m .sg-dim-all { position: absolute; z-index: 19; background: rgba(28,31,37,.82); display: flex; align-items: center; justify-content: center; gap: 18px; }
+.m .sg-tile { width: 250px; height: 200px; border-radius: 14px; border: 1.5px solid var(--b); background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 14px; color: var(--t); }
+.m .sg-tile b { font-weight: 500; } .m .sg-tile span { color: var(--mu); font-size: 12px; } .m .sg-tile.on { border-color: var(--ac); background: rgba(116,173,232,.16); }
+.m .sg-room { margin: 10px; flex: 1; border-radius: 12px; border: 1.5px solid rgba(116,173,232,.6); background: rgba(116,173,232,.08); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; color: var(--ac); }
+.m .sg-label { height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; font-weight: 500; color: var(--mu); }
+.m .sg-label i { flex: 1; height: 1px; background: var(--b); } .m .sg-label.on { color: var(--ac); } .m .sg-label.on i { background: rgba(116,173,232,.5); }
+.m .sg-slot { height: 74px; margin: 4px; border-radius: 6px; background: rgba(0,0,0,.14); }
+.m .sg-line { height: 2px; margin: 0 8px; border-radius: 1px; background: var(--ac); }
+.m .sg-hand { position: absolute; z-index: 31; }
+.m .sg-back { position: absolute; z-index: 30; animation: 4s infinite; }
+.m .sg-back.home { animation-name: sg-home; } @keyframes sg-home { 0%, 35% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(.3,.7,.1,1); } 49% { opacity: 1; } 52%, 100% { transform: translate(-625px, -236px); opacity: 0; } }
+.m .sg-back.fade { animation-name: sg-fade; } @keyframes sg-fade { 0%, 35% { opacity: 1; transform: none; } 41%, 100% { opacity: 0; transform: scale(.92); } }

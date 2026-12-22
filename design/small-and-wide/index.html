@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="stage.css">
 <link rel="stylesheet" href="tool-calls.css">
 <link rel="stylesheet" href="subthreads.css">
+<link rel="stylesheet" href="grab.css">
 <script src="../board/theme.js"></script>
 </head>
 <body data-area="small-and-wide" data-title="Small and Wide" data-dir="design" data-project="agentZ">
@@ -20,7 +21,9 @@ const TOPICS = [];
 window.ROUND_INTRO = `<p>From you, December 22, 2026: the agent panel should be part of the main thread, what opens comes after it, and a file can take the thread’s place “with the file explorer in place of the agent panel, with a back option … I want both modes to be available for every screen”.</p>
 <p><b>Two modes, the same on every screen:</b></p>
 <ul><li><b>Side:</b> what you open stands after the thread and its agent panel.</li><li><b>Full:</b> it takes the thread’s place, its own list takes the agent panel’s, and Back returns.</li></ul>
+<p>The agent panel itself stays as it is, docked or as a card.</p>
 <p><b>Try both live:</b> <a href="try.html" target="_blank">open and close things, switch modes and drag the window’s width</a>.</p>
+<p><b>Grabbing a thread</b> comes right after the two modes, from your recording.</p>
 <p>The rest is tool calls, failed turns and subthreads. Your first four picks are kept. Already built: what a tool call touched unfolds under its row, and only files named in messages open.</p>`;
 // window.ROUND_SOURCES = 'Options say which reference they borrow from (<b>Linear</b>, <b>Stripe</b>, …) or <b>new</b>.';
 </script>
@@ -29,6 +32,7 @@ window.ROUND_INTRO = `<p>From you, December 22, 2026: the agent panel should be 
 <script src="stage.js"></script>
 <script src="topics-1-parts.js"></script>
 <script src="topics-2-layout.js"></script>
+<script src="topics-5-grab.js"></script>
 <script src="topics-3-tool-calls.js"></script>
 <script src="topics-4-subthreads.js"></script>
 <script>

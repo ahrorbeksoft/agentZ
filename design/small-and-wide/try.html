@@ -44,7 +44,7 @@
 <script>
 const THINGS = [[swSub, 'Subthread'], [swPay, 'File'], [swTerm, 'Terminal'], [swChanges, 'Changes']];
 const start = new URLSearchParams(location.search);
-const FITS = { small: { A: 'Sidebar folds', B: 'Thread slides', C: 'Agent panel folds', D: 'Covers the agent panel' }, wide: { A: 'One panel', B: 'A column each', C: 'One over the other' } };
+const FITS = { small: { A: 'Sidebar folds', B: 'Thread slides', C: 'Agent panel as a card' }, wide: { A: 'One panel', B: 'A column each', C: 'One over the other' } };
 // `back` is the thread alone, with everything still open behind it.
 const state = { mode: start.get('mode') || 'full', small: 'A', wide: 'B', back: false, w: Number(start.get('w')) || 1440, open: (start.get('open') ?? 'sub,file').split(',').filter(Boolean) };
 const stage = document.querySelector('#stage'), room = document.querySelector('#room');

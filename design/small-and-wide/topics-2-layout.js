@@ -1,28 +1,11 @@
 // Side and Full: the thread with its agent panel is one unit; what you open stands after it (Side)
 // or takes its place (Full), on every screen. From the user's words of December 22, 2026.
-const swUnits = {
-  A: ({ head, main, side, w, full }) => `<div class="sw-unit" style="--sw-side:var(--ed)"><div class="sw-uh ${full ? 'full' : ''}">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w}px">${side}</div>` : ''}</div></div>`,
-  B: ({ head, main, side, w, full }) => `<div class="sw-unit" style="--sw-side:var(--ed)"><div class="sw-uh ${full ? 'full' : ''}" style="border-bottom:1px solid var(--b)">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w}px;border-left:1px solid var(--b)">${side}</div>` : ''}</div></div>`,
-  C: ({ head, main, side, w, full }) => `<div class="sw-unit"><div class="sw-uh ${full ? 'full' : ''}">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w - 10}px;margin:2px 10px 14px 0;border:1px solid var(--b);border-radius:10px">${side}</div>` : ''}</div></div>`,
-  D: ({ head, main, side, w, full, strip }) => full || strip ? swUnits.A({ head, main, side, w, full }) : `<div class="sw-unit"><div class="sw-uh">${head}</div><div class="row none" style="height:32px;padding:0 14px;gap:14px;font-size:12px;color:var(--mu);border-bottom:1px solid var(--bv);overflow:hidden;white-space:nowrap">${[`${ic('branch', 'xs')}main`, `${ic('file-diff', 'xs')}<span class="okc">+266</span><span class="delc">−5</span>`, `${ic('folder', 'xs')}Files`, `${swIcon(swSub2)}<span class="warnc">1 needs you</span>`, `${swIcon(swSub)}1 working`].map((x) => `<span class="row g15 none">${x}</span>`).join('')}<span class="grow"></span>${ic('chev-down', 'xs')}</div><div class="sw-um" style="min-height:0">${main}</div></div>`,
-};
-Object.assign(swDefaults, { unit: swUnits.A });
+// The agent panel is as it is in the app, docked or as its card (the user's word: it's already
+// great, and needs no round).
+Object.assign(swDefaults, { unit: ({ head, main, side, w, full, card }) => `<div class="sw-unit" style="--sw-side:var(--panel)"><div class="sw-uh ${full ? 'full' : ''}">${head}</div><div class="sw-ub"><div class="sw-um">${main}</div>${w ? `<div class="sw-us" style="width:${w}px;border-left:1px solid var(--b)">${side}</div>` : ''}</div>${card ? `<div class="sw-card">${side}</div>` : ''}</div>` });
 const swSmall = { w: 1440, h: 900 }, swWide = { w: 2560, h: 1300 };
 const swTry = 'Try it on the <a href="try.html" target="_blank">live page</a>.';
 const swShow = (how, items, size, full) => (ui) => swStage(how, items, { ...size, ui, full });
-TOPICS.push({
-  id: 'unit', section: 'Side and Full', title: 'The agent panel, part of the thread', component: true, size: 'wide', rec: 'A',
-  ask: 'Machine, branch, changes, files, subthreads and usage. It always stays with the thread; nothing opens between the two. Every window after this is drawn with your pick.',
-  now: 'A column in another color with a line before it. What you open goes between the thread and it, or hides it.',
-  nowImg: '../side-and-full/img/now-subthread-1600.png',
-  options: [
-    { key: 'A', name: 'One surface', from: 'Linear’s issue page, Notion’s', desc: 'One header over both, the same background and no line between them. The agent panel reads as the thread’s right margin.', good: 'It’s plainly one thing, and the quietest.', cost: 'Only space separates the two.', ui: { unit: swUnits.A }, mock: swShow({}, [], swSmall) },
-    { key: 'B', name: 'One header, a thin line', from: 'GitHub’s pull request sidebar', desc: 'As A, with a line under the header and one before the agent panel.', good: 'A clear edge to drag.', cost: 'More lines, closer to today.', ui: { unit: swUnits.B }, mock: swShow({}, [], swSmall) },
-    { key: 'C', name: 'A card inside the thread', from: 'Arc, macOS’ inset sidebars', desc: 'The agent panel is a rounded card lying in the thread’s own area.', good: 'Belongs to the thread, still easy to find.', cost: 'A frame, and 10 px of margin around it.', ui: { unit: swUnits.C }, mock: swShow({}, [], swSmall) },
-    { key: 'D', name: 'A line under the header', from: 'Conductor’s and GitHub Desktop’s top bar', desc: 'No column: branch, changes, files and subthreads are one line under the title. The arrow opens the full list below it.', good: 'The thread gets all the width, on any screen.', cost: 'Usage and the names of subthreads are a click away.', ui: { unit: swUnits.D }, mock: swShow({}, [], swSmall) },
-  ],
-});
-
 TOPICS.push({
   id: 'side-small', section: 'Side and Full', title: 'Side, on a 13-inch MacBook', size: 'wide', rec: 'A',
   ask: `What you open stands after the agent panel. 1,440 px can’t hold everything whole, so something gives. ${swTry}`,
@@ -31,8 +14,7 @@ TOPICS.push({
   options: [
     { key: 'A', name: 'The sidebar folds', from: 'macOS Mail, Linear', desc: 'Your threads become a 56 px strip of marks with their states while something is open. The thread, its agent panel and the file all stay.', good: 'Everything about this thread is in view.', cost: 'Other threads’ titles need a hover.', mock: swShow({ small: 'A' }, [swSub, swPay], swSmall) },
     { key: 'B', name: 'The thread slides left', from: 'niri, PaperWM', desc: 'Nothing gets narrower. The thread moves partly under the sidebar and the file comes in after it; two fingers slide back and forth.', good: 'No text reflows, and any number of things fit.', cost: 'You see only the end of the chat’s lines until you slide back.', mock: swShow({ small: 'B' }, [swSub, swPay], swSmall) },
-    { key: 'C', name: 'The agent panel folds to marks', from: 'VS Code’s activity bar', desc: 'The agent panel becomes a 44 px strip: branch, changes, files, each subthread with its state. A click opens it over the file.', good: 'The sidebar stays whole.', cost: 'Subthreads lose their names.', mock: swShow({ small: 'C' }, [swSub, swPay], swSmall) },
-    { key: 'D', name: 'It covers the agent panel', from: 'Slack’s thread view', desc: 'What you open comes over the agent panel’s place. Close it and the agent panel is there again.', good: 'The simplest, with the most room for both.', cost: 'You can’t see subthreads while a file is open.', mock: swShow({ small: 'D' }, [swSub, swPay], swSmall) },
+    { key: 'C', name: 'The agent panel goes to card view', from: 'agentZ today, in a narrow window', desc: 'While something is open the agent panel is its card, shown here open: the header’s button brings it over the thread, and a click outside puts it away.', good: 'The sidebar stays whole, and it uses what’s there.', cost: 'Subthreads are a click away while a file is open.', mock: swShow({ small: 'C' }, [swSub, swPay], swSmall) },
   ],
 });
 TOPICS.push({
@@ -134,7 +116,7 @@ const swWithOpen = () => swDetails().replace('<span class="grow"></span><div cla
 const swMiniCard = (item, lines, right, bottom) => `<div class="sw-mini" style="position:absolute;right:${right}px;bottom:${bottom}px;width:252px;--sw-under:var(--panel);z-index:5"><div class="h">${swIcon(item)}<span class="grow trunc">${item.title}</span>${swBtn('expand2')}${swBtn('x')}</div><div class="b">${lines}</div></div>`;
 const swEnds = `${swBtn('panel-right')}${swBtn('panel-bottom')}`;
 TOPICS.push({
-  id: 'kept', section: 'Side and Full', title: 'What’s open once you’re back', size: 'wide', rec: 'A',
+  id: 'kept', section: 'Side and Full', title: 'What’s open once you’re back', size: 'wide', rec: 'B',
   ask: 'You went back to the thread. The file is still open and a server still runs.',
   now: 'Nothing shows it. You open the panel again to see what’s in it.',
   options: [

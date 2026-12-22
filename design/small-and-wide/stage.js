@@ -98,8 +98,8 @@ function swDetails() {
 // it stands after the unit; in Full it takes the unit's place, with its own list where the agent
 // panel was. Gives panes in pixels, below a 34 px title bar.
 //   mode   side | full
-//   small  how Side fits a laptop: A the sidebar folds, B the unit slides, C the agent panel
-//          folds to marks, D the panel covers the agent panel
+//   small  how Side fits a laptop: A the sidebar folds, B the unit slides, C the agent
+//          panel goes to its card view
 //   wide   how Side uses a wide window: A one panel, B a column each, C one over the other
 const SW_SMALL = 1640;
 function swLayout({ mode = 'side', small = 'A', wide = 'B' } = {}, w, h, items) {
@@ -121,9 +121,9 @@ function swLayout({ mode = 'side', small = 'A', wide = 'B' } = {}, w, h, items) 
       add('panel', w - panel, panel, { items, active: last, line: true });
       add('sidebar', 0, bar, { z: 2 });
     } else {
-      const strip = small === 'C' ? 44 : 0, unit = 550 + strip;
+      const unit = 560;
       add('sidebar', 0, bar);
-      add('unit', bar, unit, { agent: strip, strip: strip > 0 });
+      add('unit', bar, unit, { agent: 0, card: true });
       add('panel', bar + unit, w - bar - unit, { items, active: last, line: true });
     }
   } else {
@@ -155,13 +155,12 @@ const swCompanion = {
   term: () => swSideCol(`<div class="sw-hd">Terminals</div>${swSideRow(swIcon(swTerm), 'npm run dev', '<span class="ph xs">:5173</span>', true)}${swSideRow(ic('terminal', 'sm mu'), 'zsh', '<span class="ph xs">storefront</span>')}${swSideRow(ic('plus', 'sm mu'), '<span class="mu">New Terminal</span>')}`),
   sub: () => swSideCol(`<div>${swSideRow(ic('laptop', 'sm mu'), 'This Mac')}${swSideRow(ic('branch', 'sm mu'), 'icon-picker')}${swSideRow(ic('file-diff', 'sm mu'), 'Changes', '<span class="okc sm">+182</span>')}${swSideRow(ic('folder', 'sm mu'), 'Files')}</div><div class="sw-hd" style="border-top:1px solid ${PN_HAIR};margin-top:4px">Beside it</div>${swSideRow(swIcon(swSub), swSub.title, '<span class="ph xs">6m</span>', true)}${swSideRow(swIcon(swSub2), swSub2.title, '<span class="warnc xs">Needs you</span>')}`),
 };
-const swStrip = () => `<div class="sw-rail" style="background:var(--ed);padding-top:4px">${ibtn('branch')}${ibtn('file-diff')}${ibtn('folder')}<span style="height:1px;width:22px;background:${PN_HAIR}"></span>${[swSub2, swSub].map((item) => `<span class="it" style="width:32px;height:30px">${swIcon(item)}</span>`).join('')}<span class="grow"></span></div>`;
 
 const swTwo = (on) => `<span class="seg none" style="margin:0 2px">${['Side', 'Full'].map((l, i) => `<span class="sw-two ${i === on ? 'on' : ''}">${l}</span>`).join('')}</span>`;
 const swThreadHead = `${mono('ST', 'g')}<span class="mu">storefront</span><span class="ph">/</span><span class="trunc b5">Checkout page with pay button</span>`;
 const swBack = (label = 'Checkout page', state = '<b class="sw-live" style="background:var(--ac)"></b>') => `<span class="sw-back">${ic('chev-left', 'sm')}<span class="sw-av">${glyph('claude', 'sm')}${state}</span><span class="trunc">${label}</span></span>`;
 const swMain = (talk, foot) => `<div class="sw-conv"><div>${talk}</div></div>${foot}`;
-const swUnitHtml = (pane, ui) => ui.unit({ head: `${swThreadHead}<span class="grow"></span>${swBtn('panel-right')}${swBtn('panel-bottom')}`, main: swMain(swTalk(), swComposer()), side: pane.strip ? swStrip() : swDetails(), w: pane.agent, strip: pane.strip });
+const swUnitHtml = (pane, ui) => ui.unit({ head: `${swThreadHead}<span class="grow"></span>${swBtn('panel-right')}${swBtn('panel-bottom')}`, main: swMain(swTalk(), swComposer()), side: swDetails(), w: pane.agent, card: pane.card });
 // Full: `foot` under what's open, `side` in place of its own list, `head` in place of Back and tabs.
 function swFullHtml(pane, ui, { foot = '', side = null, head = null, main = null } = {}) {
   const item = pane.items[pane.active];
