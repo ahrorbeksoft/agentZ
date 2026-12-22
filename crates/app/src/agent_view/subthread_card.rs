@@ -869,19 +869,25 @@ fn render_line(
 ) -> impl IntoElement {
     let mut text = String::new();
     let mut code = Vec::new();
+    // All between the commands, spaces too: a font goes to a whole run of the text or none.
     let mut words = Vec::new();
+    let mut words_start = 0;
     for part in parts {
         if !text.is_empty() {
             text.push(' ');
         }
         let start = text.len();
         text.push_str(&part.text);
-        let range = start..text.len();
         if part.is_code {
-            code.push(range);
-        } else {
-            words.push(range);
+            if words_start < start {
+                words.push(words_start..start);
+            }
+            words_start = text.len();
+            code.push(start..text.len());
         }
+    }
+    if words_start < text.len() {
+        words.push(words_start..text.len());
     }
     let has_code = !code.is_empty();
     let code_style = HighlightStyle::color(cx.theme().colors().text_muted);
