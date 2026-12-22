@@ -49,10 +49,10 @@ TOPICS.push({
 const wsSideMock = (opts) => () => frame(`<div style="height:100%">${wsSidebar({ w: 300, focus: 't0', open: ['t0', 't2', 'sub'], ...opts })}</div>`, { w: 300, h: 640 });
 TOPICS.push({
   id: 'ws-sidebar', section: '2. Workspace', title: 'Subthreads and chats in the sidebar', size: 'narrow', rec: 'A',
-  ask: 'The thread you’re in is highlighted, and a thin mark shows which ones have a pane. A click goes to it, or opens the thread. All of them can be dragged.',
+  ask: 'A thread or subthread is highlighted only while its own pane has the focus; in a file or a terminal, nothing is. A thin mark shows which ones have a pane. A click goes to it, or opens the thread. All of them can be dragged.',
   now: 'The sidebar has only threads; what belongs to one is in its agent panel.',
   options: [
-    { key: 'A', name: 'Under the threads you have open', from: 'Zed’s project panel, Slack’s threads', desc: 'A thread with a pane shows its subthreads and chats, a line each. The others only show how many they have; a click on the number unfolds them.', good: 'The list stays short and shows what you’re working on.', cost: 'The list grows as you open a thread.', mock: wsSideMock({ subs: 'open' }) },
+    { key: 'A', name: 'Under the threads you have open', from: 'Zed’s project panel, Slack’s threads', desc: 'A thread with a pane shows its subthreads and chats, a line each. The others only show how many they have; a click on the number unfolds them. The highlight is only on the thread, subthread or chat whose pane really has the focus: a focused subthread doesn’t light up its thread, and a file or a terminal lights up nothing.', good: 'The list stays short and shows what you’re working on.', cost: 'The list grows as you open a thread.', mock: wsSideMock({ subs: 'open' }) },
     { key: 'B', name: 'Under every thread, always', from: 'VS Code’s file tree', desc: 'Every thread shows everything that belongs to it.', good: 'Nothing hidden.', cost: 'Ten threads with five subthreads each is a very long list.', mock: wsSideMock({ subs: 'all', open: ['t2'], focus: 't2' }) },
     { key: 'C', name: 'In their own part below', from: 'Mail’s sidebar', desc: 'The threads stay as they are. Below them is a part with the subthreads and chats of the thread you’re in.', good: 'The threads never move.', cost: 'Your eye goes to the bottom for them.', mock: wsSideMock({ subs: 'apart' }) },
   ],
