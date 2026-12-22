@@ -627,3 +627,30 @@ async fn thread_list_pages_fit_an_mcp_result() {
     assert!(pages > 1, "the size cut the page");
     assert_eq!(listed, created);
 }
+
+/// Retrying a send with its `clientRequestId` sends nothing more, but the same id with another
+/// message, or to another thread, is refused rather than answered as if it was sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_id_reused_for_another_message_is_refused() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let sender = client.create_thread(&server).await;
+    let worker = client.create_thread(&server).await;
+    let other = client.create_thread(&server).await;
+    let send = |thread: ThreadId, message: &str| json!({"threadId": thread.0, "message": message, "clientRequestId": "send-1"});
+    let first = client
+        .tool(sender, "agentz_thread_send", send(worker, "hello"))
+        .await;
+    let retried = client
+        .tool(sender, "agentz_thread_send", send(worker, "hello"))
+        .await;
+    assert_eq!(first, retried);
+    for arguments in [send(worker, "something else"), send(other, "hello")] {
+        let code = client
+            .tool_failure(ToolCaller::Thread(sender), "agentz_thread_send", arguments)
+            .await;
+        assert_eq!(code, "invalid_request");
+    }
+}

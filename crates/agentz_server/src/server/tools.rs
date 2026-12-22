@@ -118,17 +118,34 @@ pub(super) struct PendingToolCall {
 /// The answers to mutations by `clientRequestId`, oldest dropped first.
 #[derive(Default)]
 pub(super) struct ToolResults {
-    results: HashMap<String, Value>,
+    results: HashMap<String, KeptResult>,
     order: VecDeque<String>,
 }
 
+struct KeptResult {
+    /// The message it sent, and to which thread, for a call that sends one ([`sent_message`]).
+    sent: Option<(Value, Value)>,
+    value: Value,
+}
+
+/// The thread or task a call sends a message to, and the message.
+fn sent_message(name: &str, arguments: &Arguments) -> Option<(Value, Value)> {
+    let target = match name {
+        "agentz_thread_send" => "threadId",
+        "task_send" => "taskId",
+        _ => return None,
+    };
+    let argument = |name: &str| arguments.0.get(name).cloned().unwrap_or_default();
+    Some((argument(target), argument("message")))
+}
+
 impl ToolResults {
-    fn get(&self, key: &str) -> Option<&Value> {
+    fn get(&self, key: &str) -> Option<&KeptResult> {
         self.results.get(key)
     }
 
-    fn insert(&mut self, key: String, value: Value) {
-        if self.results.insert(key.clone(), value).is_none() {
+    fn insert(&mut self, key: String, result: KeptResult) {
+        if self.results.insert(key.clone(), result).is_none() {
             self.order.push_back(key);
             if self.order.len() > MAX_TOOL_RESULTS_KEPT
                 && let Some(oldest) = self.order.pop_front()
@@ -557,10 +574,18 @@ impl Server {
         // A delegation finds its own earlier tasks, whose status may have changed since.
         let request_key =
             request_key.filter(|_| !matches!(name, "delegate_task" | "delegate_tasks"));
+        let sent = sent_message(name, &arguments);
         if let Some(key) = &request_key
-            && let Some(value) = self.tool_results.get(key)
+            && let Some(result) = self.tool_results.get(key)
         {
-            return Ok(Step::Done(value.clone()));
+            // The first answer would drop another message unseen (t3code's 13ddcf369).
+            if result.sent != sent {
+                return Err(invalid(
+                    "This clientRequestId was already used for a different message, so this \
+                     message was not sent. Use a new clientRequestId.",
+                ));
+            }
+            return Ok(Step::Done(result.value.clone()));
         }
         let step = match name {
             "orchestrator_capabilities" => self.capabilities(caller).map(|step| match step {
@@ -634,7 +659,11 @@ impl Server {
         }?;
         Ok(match (request_key, step) {
             (Some(key), Step::Done(value)) => {
-                self.tool_results.insert(key, value.clone());
+                let result = KeptResult {
+                    sent,
+                    value: value.clone(),
+                };
+                self.tool_results.insert(key, result);
                 Step::Done(value)
             }
             // Remembered once the work is done.
@@ -644,7 +673,11 @@ impl Server {
                     Box::new(move |server: &mut Server| {
                         let outcome = then(server);
                         if let Ok(Step::Done(value)) = &outcome {
-                            server.tool_results.insert(key, value.clone());
+                            let result = KeptResult {
+                                sent,
+                                value: value.clone(),
+                            };
+                            server.tool_results.insert(key, result);
                         }
                         outcome
                     }) as Continuation
