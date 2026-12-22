@@ -132,9 +132,10 @@ box_prelude() { # name
 set -euo pipefail
 . /root/.cargo/env
 export CARGO_INCREMENTAL=1 GIT_CONFIG_GLOBAL=/dev/null
-# When the disk runs low, the targets of the folders used longest ago go.
+# When the disk runs low, the targets of the folders used longest ago go. With only this
+# folder's there, grep finds none and fails, which must not end the run.
 while [ "\$(df --output=avail -k /root | tail -1)" -lt 15000000 ]; do
-  oldest=\$(ls -td /root/work/*/target 2>/dev/null | grep -v "^$dir/target\$" | tail -1)
+  oldest=\$(ls -td /root/work/*/target 2>/dev/null | grep -v "^$dir/target\$" | tail -1 || true)
   [ -n "\$oldest" ] || break
   echo "== removing \$oldest (low disk)" >&2; rm -rf "\$oldest"
 done
