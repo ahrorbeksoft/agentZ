@@ -2174,19 +2174,19 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `render_home_crumb` and `render_thread_crumb`): the project, a subthread's parent, the
   thread, whose title goes back, the thing's name (a file's folder after it) and what acts on
   it: a file's own tools (`FileViewer::render_tools`, in place of its own header), or the
-  terminals' menu. The thread
-  panel's column stays, as wide, with the thing's own list: the explorer, opened to the file
-  (the thread panel's own explorer, `AgentView::set_explorer_beside_file`), the changed files
-  (`diff_panel/file_list.rs`, whose click goes to the file in the changes) or the shells
-  (`terminal_drawer/list.rs`, in place of the drawer's strip). It starts with the line back
-  (‹, the agent's logo in its color with its state's dot, the thread's name), and Escape goes back
-  too, except in a terminal, whose programs need it; a search or menu open there closes first.
-  Where the column has no 240 px beside 560 px of content, the header's button floats it over the
-  content. What opens fades in over what it replaces in 180 ms, and out the same way; turned back
-  halfway it goes on from there. Reduce Motion, going from file to file, and another thread from
-  the sidebar are at once. The thread it covers keeps its view, so its place and draft are there
-  on the way back, and what finishes meanwhile counts as unread. A thread held from the sidebar
-  can only be dropped on its message box (`Shell::side_width`).
+  terminals' menu. The thread panel's column stays, as wide, with the thing's own list: the
+  explorer, opened to the file (the thread panel's own explorer,
+  `AgentView::set_explorer_beside_file`), the changed files (`diff_panel/file_list.rs`, whose
+  click goes to the file in the changes) or the shells (`terminal_drawer/list.rs`, in place of the
+  drawer's strip). It starts with the line back (‹, the agent's logo in its color with its state's
+  dot, the thread's name), and Escape goes back too, except in a terminal, whose programs need it;
+  a search or menu open there closes first. Where the column has no 240 px beside 560 px of
+  content, the header's button floats it over the content. What opens fades in over what it
+  replaces in 180 ms, and out the same way; turned back halfway it goes on from there. Reduce
+  Motion, going from file to file, and another thread from the sidebar are at once. The thread it
+  covers keeps its view, so its place and draft are there on the way back, and what finishes
+  meanwhile counts as unread. A thread held from the sidebar can only be dropped on its message
+  box (`Shell::side_width`).
 
 - **The tabbed panel**, in Side (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
@@ -2538,195 +2538,184 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
   and folder, Open in editor, Branch, Commit, Changes, Servers, Terminals, Files, Lineage,
-  Chats, Usage limits
-  and Machine load (the context window is the composer's ring), each with its id (kept in the
-  settings, never renamed), its name and icon (in the menu), its group, whether it takes the
-  room left, whether it's a meter (28 px rows, starting in Bottom), whether its first row leads
-  with an icon, whether it shows by default, and the `AgentView` method that draws it (a new
-  block is one line there). The panel has three parts, drawn top to bottom
+  Chats, Usage limits and Machine load (the context window is the composer's ring), each with its
+  id (kept in the settings, never renamed), its name and icon (in the menu), its group, whether it
+  takes the room left, whether it's a meter (28 px rows, starting in Bottom), whether its first
+  row leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a
+  new block is one line there). The panel has three parts, drawn top to bottom
   (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
-  room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`),
-  and only they go there; and Bottom, pinned to the panel's foot under a line
-  (`thread-panel-foot`). Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`,
-  `ThreadPanelPart`, keeping only a part unlike the block's default: the meters start in
-  Bottom, the rest in Top, and a meter in Top is an ordinary section). Within its part a block
-  follows the user's order (`AppSettings::thread_panel_order`, t3code's `threadDetailsOrder`;
-  empty is the default, and a block the saved order doesn't name keeps its default neighbor);
-  neighbors of one group (Workspace, Version control, Meters: Usage limits) share a section,
-  and Machine load is a section of its own, with a faint line (the border at 65%) between
-  sections; Servers and Terminals scroll past 190 px. Each section has a 10 px gutter at its left (t3code's
-  `px-2`), where each block has a grip clear of its rows, clear until the block is hovered
-  (t3code's `opacity-0`), that drags it, as does the icon its first row leads with (the user's
-  ask of December 9, 2026: it takes the press, so letting go where it started doesn't click
-  the row) (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent
-  line (`theme_colors::action_colors`) marks where it lands, and the drop saves it
-  (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it
-  moves down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the
-  other part, it joins that part, above or below by the half of the block the pointer is over;
-  Lineage and Chats move only among themselves (topic 5 A). A right-click in the panel opens
-  the menu that arranges the blocks (`arrange/menu.rs`, `BlocksMenu`; topics 1 A, 2 C and 6),
-  at the pointer's height beside the panel's left edge, so the panel stays in view and redraws
-  as each change saves: laid out as the panel is, headers Top, "Fills the rest" and Bottom
-  (Zed's `ListSubHeader`) over their blocks' rows, each with an always-shown grip, the block's
-  icon, its name and an eye at its right, crossed out while it's hidden, when the row stays in
-  place, dimmed; a click on a row hides or shows its block (`AppSettings::thread_panel_items`,
-  only choices unlike a block's default kept), and dragging a row moves the block as a drag in
-  the panel does; an empty part keeps its header and a dashed "Drag a block here" slot that
-  takes a dragged row. Reset to Default ends it, dimmed while nothing differs, and brings back
-  the default order, parts and every block. It stays open while arranging and closes on
-  Escape (its own key context, with "menu" so the shell leaves Escape to it) or a click
-  outside, as Zed's menus do. With every block hidden, the panel's only row is "Choose what to
-  show", which opens the menu. The rows are t3code's
-  (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px medium text at 80%
-  of the text's color, one muted 16 px icon, the text at 8% on hover on a dark theme (black at
-  3.5% on a light one), 8 px corners. Open in is t3code's split row, its divider shown only
-  while the row is hovered or its menu open, and Visual Studio Code's logo in its colors
-  (`assets/images/editor_vs_code.svg`, from t3code's `Icons.tsx`); other editors' marks are in
-  the text's color. A thread with no turns of its own (a fresh fork) and no changes against
-  its base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's
-  `quietEmptyDraft`, PR #25251); "Show 12 more" has a chevron, as the plus means "add".
-  agentZ has no pull request rows, so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's Reveal in Finder (this Mac
-  only), and "Open in <editor>" (`open_in_editor::render_panel_row`, below); the branch, whose
-  menu lists the checkout's branches (`Request::ListBranches`) to switch to, with a field that
-  makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a message and commits, or
-  commits and pushes (`Request::GitCommit`, then `Request::GitPush`), saying how it went under
-  the row. While it pushes, the buttons give way to "Pushing… 6s" and Stop
-  (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
-  Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already
-  took isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs
-  origin/main" with the lines added and removed (`DiffScope::AgainstBase`, asked again as each
-  turn ends), which opens the diff panel at that scope
-  (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or with the diff panel
-  open hides it (`ToggleDiff`); and t3code's lineage (`ThreadRelationshipsControl` and
-  `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
-  `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage" over the parent
-  (t3code's corner-up arrow, a one-line row), then this thread's own subthreads (not, inside a
-  subthread, its siblings or its parent's other children) in groups
+  room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`), and
+  only they go there; and Bottom, pinned to the panel's foot under a line (`thread-panel-foot`).
+  Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`, `ThreadPanelPart`,
+  keeping only a part unlike the block's default: the meters start in Bottom, the rest in Top, and
+  a meter in Top is an ordinary section). Within its part a block follows the user's order
+  (`AppSettings::thread_panel_order`, t3code's `threadDetailsOrder`; empty is the default, and a
+  block the saved order doesn't name keeps its default neighbor); neighbors of one group
+  (Workspace, Version control, Meters: Usage limits) share a section, and Machine load is a
+  section of its own, with a faint line (the border at 65%) between sections; Servers and
+  Terminals scroll past 190 px. Each section has a 10 px gutter at its left (t3code's `px-2`),
+  where each block has a grip clear of its rows, clear until the block is hovered (t3code's
+  `opacity-0`), that drags it, as does the icon its first row leads with (the user's ask of
+  December 9, 2026: it takes the press, so letting go where it started doesn't click the row)
+  (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
+  (`theme_colors::action_colors`) marks where it lands, and the drop saves it
+  (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it moves
+  down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the other part,
+  it joins that part, above or below by the half of the block the pointer is over; Lineage and
+  Chats move only among themselves (topic 5 A). A right-click in the panel opens the menu that
+  arranges the blocks (`arrange/menu.rs`, `BlocksMenu`; topics 1 A, 2 C and 6), at the pointer's
+  height beside the panel's left edge, so the panel stays in view and redraws as each change
+  saves: laid out as the panel is, headers Top, "Fills the rest" and Bottom (Zed's
+  `ListSubHeader`) over their blocks' rows, each with an always-shown grip, the block's icon, its
+  name and an eye at its right, crossed out while it's hidden, when the row stays in place,
+  dimmed; a click on a row hides or shows its block (`AppSettings::thread_panel_items`, only
+  choices unlike a block's default kept), and dragging a row moves the block as a drag in the
+  panel does; an empty part keeps its header and a dashed "Drag a block here" slot that takes a
+  dragged row. Reset to Default ends it, dimmed while nothing differs, and brings back the default
+  order, parts and every block. It stays open while arranging and closes on Escape (its own key
+  context, with "menu" so the shell leaves Escape to it) or a click outside, as Zed's menus do.
+  With every block hidden, the panel's only row is "Choose what to show", which opens the menu.
+  The rows are t3code's (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px
+  medium text at 80% of the text's color, one muted 16 px icon, the text at 8% on hover on a dark
+  theme (black at 3.5% on a light one), 8 px corners. Open in is t3code's split row, its divider
+  shown only while the row is hovered or its menu open, and Visual Studio Code's logo in its
+  colors (`assets/images/editor_vs_code.svg`, from t3code's `Icons.tsx`); other editors' marks are
+  in the text's color. A thread with no turns of its own (a fresh fork) and no changes against its
+  base has no Commit (with its Push) and no "+0 −0" Changes row (t3code's `quietEmptyDraft`, PR
+  #25251); "Show 12 more" has a chevron, as the plus means "add". agentZ has no pull request rows,
+  so t3code's Merge and Fix pills have no place here. The place: the machine, with the folder's
+  Reveal in Finder (this Mac only), and "Open in <editor>" (`open_in_editor::render_panel_row`,
+  below); the branch, whose menu lists the checkout's branches (`Request::ListBranches`) to switch
+  to, with a field that makes a new one (`Request::SwitchBranch`); Commit, whose menu takes a
+  message and commits, or commits and pushes (`Request::GitCommit`, then `Request::GitPush`),
+  saying how it went under the row. While it pushes, the buttons give way to "Pushing… 6s" and
+  Stop (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
+  Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already took
+  isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs origin/main"
+  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
+  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
+  `DiffPanel::set_scope`), or with the diff panel open hides it (`ToggleDiff`); and t3code's
+  lineage (`ThreadRelationshipsControl` and `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`,
+  `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
+  one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
+  own subthreads (not, inside a subthread, its siblings or its parent's other children) in groups
   (`render_subthread_groups`): Running, with how many need you and work, oldest start first so
-  rows don't jump; Queued, the ones waiting their turn in the order they'll start, labeled
-  Next, #2 and so on; and the ended ones folded under "Previous agents", with its count, how
-  many failed, newest first, folded by default, six at first and twelve more a click. The
-  agent's own subagents are among them, also once they end. A row is a 28 px line
-  (`design/small-and-wide`, topic 41 B): the subthread's mark (see Subthreads),
-  its title, a muted "Subagent" on an agent's own, and at its right how long it has worked
-  ("8m") or took, or the state in a word; Stop takes its place on hover. Within a group a child
-  sits under its parent, 30 px in for each of up to three levels, on a corner line from its
-  parent's mark, and one that started others has a chevron that folds them away, and then says
-  how many it hides (`folded_subthreads`); one whose parent is in another group is at its
-  group's top level. The rows of the threads shown beside this one are lit
-  (`set_open_beside`). The subchats are in a section of their own, "Chats" (one-line rows; a
+  rows don't jump; Queued, the ones waiting their turn in the order they'll start, labeled Next,
+  #2 and so on; and the ended ones folded under "Previous agents", with its count, how many
+  failed, newest first, folded by default, six at first and twelve more a click. The agent's own
+  subagents are among them, also once they end. A row is a 28 px line (`design/small-and-wide`,
+  topic 41 B): the subthread's mark (see Subthreads), its title, a muted "Subagent" on an agent's
+  own, and at its right how long it has worked ("8m") or took, or the state in a word; Stop takes
+  its place on hover. Within a group a child sits under its parent, 30 px in for each of up to
+  three levels, on a corner line from its parent's mark, and one that started others has a chevron
+  that folds them away, and then says how many it hides (`folded_subthreads`); one whose parent is
+  in another group is at its group's top level. The rows of the threads shown beside this one are
+  lit (`set_open_beside`). The subchats are in a section of their own, "Chats" (one-line rows; a
   right-click offers Delete…, the only place a subchat is deleted from, and one started with
-  nothing sent isn't listed until its first message), which shows six rows, then "Show 12
-  more". Servers (t3code's
-  `ThreadServersPanel`) lists the local servers the thread's agent and terminals left
-  listening, "localhost:3000" alone, which opens the page in the browser (this Mac
-  only: another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The
-  server finds them every 3 seconds while an app is open (`local_servers.rs`,
+  nothing sent isn't listed until its first message), which shows six rows, then "Show 12 more".
+  Servers (t3code's `ThreadServersPanel`) lists the local servers the thread's agent and terminals
+  left listening, "localhost:3000" alone, which opens the page in the browser (this Mac only:
+  another machine's localhost is its own), with Stop (`Request::StopLocalServer`). The server
+  finds them every 3 seconds while an app is open (`local_servers.rs`,
   `server/local_server_scans.rs`; t3code's `PortScanner.ts`): the processes listening on a
   loopback or wildcard port whose environment has `AGENTZ_THREAD_ID` and this server's
-  `AGENTZ_SOCKET`, as every agent and terminal it starts has and what they start inherits
-  (`lsof` and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the
-  server's children, and its agents by their process ids (`AgentThread::agent_pid`), since an
-  agent handed over from an older server is launchd's child, and Claude Agent listens on a
-  port of its own (`ProjectsSnapshot::local_servers`). Stop signals the server's process group,
-  its job, unless that holds the server, an ancestor or a child of it, then the process alone,
-  and kills it after 3 seconds. Terminals (`thread_panel/terminals.rs`,
-  `agent_view/open_terminal.rs`; the user's ask of December 23, 2026, in place of the header's
-  terminal button) has a row for each of the thread's shells, idle ones too, with the running
-  dot, what runs in it or "Shell", and × under the mouse, which asks first while something
-  runs; the one on screen is lit. Its last row is New Terminal, alone when there are none. A
-  click shows the shell, focused, where ⌘J has the terminals in the mode: the thread's place in
-  Full Screen, the Terminal tab or the drawer under the conversation in Side, and a pane of its
-  own in Workspace. A chat has no Terminals.
-  Half a second's hover on a lineage row shows a card at the row's left, top-aligned (t3code's
+  `AGENTZ_SOCKET`, as every agent and terminal it starts has and what they start inherits (`lsof`
+  and `ps -E` on macOS, `/proc` on Linux), but not an agent or shell itself: the server's
+  children, and its agents by their process ids (`AgentThread::agent_pid`), since an agent handed
+  over from an older server is launchd's child, and Claude Agent listens on a port of its own
+  (`ProjectsSnapshot::local_servers`). Stop signals the server's process group, its job, unless
+  that holds the server, an ancestor or a child of it, then the process alone, and kills it after
+  3 seconds. Terminals (`thread_panel/terminals.rs`, `agent_view/open_terminal.rs`; the user's ask
+  of December 23, 2026, in place of the header's terminal button) has a row for each of the
+  thread's shells, idle ones too, with the running dot, what runs in it or "Shell", and × under
+  the mouse, which asks first while something runs; the one on screen is lit. Its last row is New
+  Terminal, alone when there are none. A click shows the shell, focused, where ⌘J has the
+  terminals in the mode: the thread's place in Full Screen, the Terminal tab or the drawer under
+  the conversation in Side, and a pane of its own in Workspace. A chat has no Terminals. Half a
+  second's hover on a lineage row shows a card at the row's left, top-aligned (t3code's
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
-  model, its state and time, and its latest line or its result's first (`followed`); the parent's and subchats' the title
-  and what a click does ("Open parent agent in this chat"). Clicking a subthread row or subchat opens
-  it where the layout mode says (An open subthread, under Subthreads); clicking the parent opens
-  it in the main view. The foot
-  has t3code's context bar (`agent_view/thread_panel/context.rs`, the "context" block, back
-  on the user's word of December 16, 2026 after it was dropped for the ring on December 12):
-  "Context ─── 170k / 1M" in the meters' columns, its fill in the accent, amber from 80% and
-  red from 90% (`thread_inspector::context_color`, which the ring shares), "Compacting…" in
-  its value while the agent compacts, "Context: 42% used" in its tooltip. Under it the
-  account's usage (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with
-  `usage/meters.rs` and `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`):
-  a heading that reads as the rows' title, starting where their labels do: the thread's
-  account (its color avatar when the agent has several, else the agent's logo) in the rows'
-  text color, medium weight; on its right, in 11 px placeholder, a clock and "40m" once its
-  read is over 15 minutes old ("Read 40m ago" in its tooltip), the pool it spends when the
-  account has several ("Claude & GPT", plain text over a dashed underline, nothing to click,
-  its tooltip with the other pools' numbers), and a spinner while a Refresh reads it again
-  (the rows stay as they are). The plan is the popover's. Then a 28 px row per window that
-  limits the composer's model (the session's, or the one the account would start on: a
-  model's own window, Claude's "Weekly · Fable", shows only while that model is in use),
-  laid out in columns as Machine load's so the bars start at one place: the window's name, a
-  calm bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at
-  20%, `rows::bar_track`, which shows on every theme where `element.background` can be the
-  panel's own color; the fill in the rows' text color while there's room, amber or red only
-  when it warns; a 1 px tick 9 px tall where even spending would be), and "63%" in the same
-  color, in a value column just wide enough for "100%" (`USAGE_VALUE_WIDTH`, so the bar runs
-  on where the load's wider values begin). The tiers are `model_limits::usage_tone`'s: red
-  at 10% or less, amber at 15% or less or ahead of pace. A used-up window fades to half with
-  no tick, its reset ("15h 48m") in red where the value goes; Use Reset and Switch Account
-  are the popover's and the model picker's, not the panel's (the user's word on that round).
-  Past its reset a row says "Resetting" across its bar, with no stale figure, until the next
-  read. Hovering a row draws on its bar where spending at this rate lands by the reset (a
-  hatched span over what will be spent, red when it runs out), with a short tooltip beside the
-  panel (an anchored element, as GPUI's own follow the pointer over the rows): the pace ("Runs
-  out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens the account's windows
-  (`UsagePopover`) beside the panel, its foot at the row's; its Refresh turns the heading's
-  spinner. The section lists no other accounts (their line was removed on the user's word of
-  December 12, 2026). With no windows it says what it is: "Logged out" (no Log In: the
-  user's word), "API key · no limits" and "Not reported" as quiet text; a read that failed
-  as "Couldn't read usage" in amber with Retry, its error in the tooltip, the spinner
-  turning till the read lands or fails again (the server clears the error while it reads);
-  and the first read as two grey placeholder rows, OpenUsage's skeleton without its shimmer.
-  Under them, the Machine load block, shown by default (the
-  user asked for it), t3code's Machine load rows (`ThreadDetailsMachineLoad.tsx`;
-  `agent_view/thread_panel/machine_load.rs`, `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk
-  "839 GB / 1.50 TB" for the thread's machine, as high as the other meters, muted labels at
-  their label width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track
-  (`rows::BAR_HEIGHT`, `rows::bar_track`) that turn amber or red only under pressure, values in
-  the rows' text color (`thread_inspector/rows.rs`, as its hover fill) in one column sized by
-  the widest and at least `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so
-  the load's bars end at one place; the usage's start with them and run on to their narrower
-  values. The foot's rows are
-  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut,
-  and the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips as
-  t3code's: the CPU count, the memory available, and the disk's free space with its
-  warning and, with several disks or one that isn't the gauge's, each disk
-  (`summarizeHostStorage`). The machine's server samples it (`agentz_server/src/machine_load.rs`,
-  t3code's `HostResources.ts`) every 5 s only while a client subscribes
-  (`Request::SubscribeMachineLoad`, `Event::MachineLoad`; `server/machine_load_requests.rs`),
-  so it works over SSH too: CPU and memory through `sysinfo`, the gauge's disk with `statvfs`
-  (`statfs` on macOS) on the data folder (where worktrees and pastures are), the other local
-  disks from `/proc/self/mountinfo` or `getfsstat` filtered and deduplicated as t3code's
-  `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's `nextPressureLevels`
-  (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or macOS's
-  `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), CPU from Linux PSI while
-  the CPUs are nearly all busy (the CPU row carries storage stalls too), the disk elevated
-  under min(20 GiB, 15%) free and severe under min(5 GiB, 5%), left with 1.25 times that; a
-  kind unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg`
-  fallback wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one
-  per machine, subscribes while held; the rows hold it in their element state while drawn
-  and the window can be seen (t3code stops while the document is hidden), and the last
-  sample stays for the next time they're drawn (`ServerClient::last_machine_load`) until the
-  connection drops, when the rows hide until a new one. macOS's available
-  memory is `sysinfo`'s (free, inactive and purgeable less compressed pages), not t3code's
-  `vm_stat` sum. A chat has no folder, Open in or git rows. On the new thread screen
-  the panel has the pickers the strip under the composer had (`render_panel_pickers`), drawn as
-  the sent thread's rows (`ChipStyle::PanelRow`; the strip's chips are `ChipStyle::Strip`):
-  the machine, the checkout (Local, New Worktree, New Pasture; a Workspaces thread's folder)
-  and Open in, then the branch (a planned worktree's "From"); the composer then has no strip.
-  There's no agent row (the
-  user's word: agents change, and the options aren't wanted there). Where the panel would
-  leave the conversation narrower than 560 px (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides,
-  and the header's details button (t3code's square menu) floats it over the conversation as a card, which a click outside
-  or Escape closes (Escape closes it first, without stopping the turn). The button (`agent::ToggleThreadDetails`) otherwise shows or hides it. Subchats start
-  from `/btw` (below), and Start Subchat (`agent::StartSubchat`) under each finished reply;
-  the title's menu has none (the user's word).
+  model, its state and time, and its latest line or its result's first (`followed`); the parent's
+  and subchats' the title and what a click does ("Open parent agent in this chat"). Clicking a
+  subthread row or subchat opens it where the layout mode says (An open subthread, under
+  Subthreads); clicking the parent opens it in the main view. The foot has t3code's context bar
+  (`agent_view/thread_panel/context.rs`, the "context" block, back on the user's word of December
+  16, 2026 after it was dropped for the ring on December 12): "Context ─── 170k / 1M" in the
+  meters' columns, its fill in the accent, amber from 80% and red from 90%
+  (`thread_inspector::context_color`, which the ring shares), "Compacting…" in its value while the
+  agent compacts, "Context: 42% used" in its tooltip. Under it the account's usage
+  (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with `usage/meters.rs` and
+  `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`): a heading that reads as
+  the rows' title, starting where their labels do: the thread's account (its color avatar when the
+  agent has several, else the agent's logo) in the rows' text color, medium weight; on its right,
+  in 11 px placeholder, a clock and "40m" once its read is over 15 minutes old ("Read 40m ago" in
+  its tooltip), the pool it spends when the account has several ("Claude & GPT", plain text over a
+  dashed underline, nothing to click, its tooltip with the other pools' numbers), and a spinner
+  while a Refresh reads it again (the rows stay as they are). The plan is the popover's. Then a 28
+  px row per window that limits the composer's model (the session's, or the one the account would
+  start on: a model's own window, Claude's "Weekly · Fable", shows only while that model is in
+  use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
+  calm bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
+  `rows::bar_track`, which shows on every theme where `element.background` can be the panel's own
+  color; the fill in the rows' text color while there's room, amber or red only when it warns; a 1
+  px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
+  just wide enough for "100%" (`USAGE_VALUE_WIDTH`, so the bar runs on where the load's wider
+  values begin). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
+  less or ahead of pace. A used-up window fades to half with no tick, its reset ("15h 48m") in red
+  where the value goes; Use Reset and Switch Account are the popover's and the model picker's, not
+  the panel's (the user's word on that round). Past its reset a row says "Resetting" across its
+  bar, with no stale figure, until the next read. Hovering a row draws on its bar where spending
+  at this rate lands by the reset (a hatched span over what will be spent, red when it runs out),
+  with a short tooltip beside the panel (an anchored element, as GPUI's own follow the pointer
+  over the rows): the pace ("Runs out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens
+  the account's windows (`UsagePopover`) beside the panel, its foot at the row's; its Refresh
+  turns the heading's spinner. The section lists no other accounts (their line was removed on the
+  user's word of December 12, 2026). With no windows it says what it is: "Logged out" (no Log In:
+  the user's word), "API key · no limits" and "Not reported" as quiet text; a read that failed as
+  "Couldn't read usage" in amber with Retry, its error in the tooltip, the spinner turning till
+  the read lands or fails again (the server clears the error while it reads); and the first read
+  as two grey placeholder rows, OpenUsage's skeleton without its shimmer. Under them, the Machine
+  load block, shown by default (the user asked for it), t3code's Machine load rows
+  (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`,
+  `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk "839 GB /
+  1.50 TB" for the thread's machine, as high as the other meters, muted labels at their label
+  width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track (`rows::BAR_HEIGHT`,
+  `rows::bar_track`) that turn amber or red only under pressure, values in the rows' text color
+  (`thread_inspector/rows.rs`, as its hover fill) in one column sized by the widest and at least
+  `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so the load's bars end at one
+  place; the usage's start with them and run on to their narrower values. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut, and
+  the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips
+  as t3code's: the CPU count, the memory available, and the disk's free space with its warning
+  and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
+  machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
+  every 5 s only while a client subscribes (`Request::SubscribeMachineLoad`, `Event::MachineLoad`;
+  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`,
+  the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
+  pastures are), the other local disks from `/proc/self/mountinfo` or `getfsstat` filtered and
+  deduplicated as t3code's `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's
+  `nextPressureLevels` (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or
+  macOS's `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), CPU from Linux PSI
+  while the CPUs are nearly all busy (the CPU row carries storage stalls too), the disk elevated
+  under min(20 GiB, 15%) free and severe under min(5 GiB, 5%), left with 1.25 times that; a kind
+  unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg` fallback
+  wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one per machine,
+  subscribes while held; the rows hold it in their element state while drawn and the window can be
+  seen (t3code stops while the document is hidden), and the last sample stays for the next time
+  they're drawn (`ServerClient::last_machine_load`) until the connection drops, when the rows hide
+  until a new one. macOS's available memory is `sysinfo`'s (free, inactive and purgeable less
+  compressed pages), not t3code's `vm_stat` sum. A chat has no folder, Open in or git rows. On the
+  new thread screen the panel has the pickers the strip under the composer had
+  (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
+  chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture; a
+  Workspaces thread's folder) and Open in, then the branch (a planned worktree's "From"); the
+  composer then has no strip. There's no agent row (the user's word: agents change, and the
+  options aren't wanted there). Where the panel would leave the conversation narrower than 560 px
+  (`MIN_INSPECTOR_CONVERSATION_WIDTH`) it hides, and the header's details button (t3code's square
+  menu) floats it over the conversation as a card, which a click outside or Escape closes (Escape
+  closes it first, without stopping the turn). The button (`agent::ToggleThreadDetails`) otherwise
+  shows or hides it. Subchats start from `/btw` (below), and Start Subchat (`agent::StartSubchat`)
+  under each finished reply; the title's menu has none (the user's word).
 - **Composer** (`agent_view/composer.rs`, `who_answers.rs`, `send_button.rs`,
   `model_picker.rs` with `model_picker/data.rs`, `model_picker/render.rs`,
   `model_picker/render/controls.rs` and `model_picker/devin.rs`,
@@ -3570,11 +3559,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   to the thread (in the sidebar, to the main area, `SidebarEvent::FocusMain`, as does Escape
   in its emptied search). Then
   the panel's toggle (`design/thread-panel`, topic 2 A; `design/thread-panel-2`, topic 1 A).
-  The branch, Open in Editor, the changes and the terminals are in the panel (Thread panel). A workspace pane keeps its own header with the title and the agent's options. A fork
-  has its source's title in a pill before the buttons, opening Open Source Thread and Merge
-  Back (below). A Workspaces thread has its folder (icon and name, the path in its tooltip)
-  where the project goes, and no Archive. A chat has Chat there (a click starts another), and
-  only the toggle at the right.
+  The branch, Open in Editor, the changes and the terminals are in the panel (Thread panel). A
+  workspace pane keeps its own header with the title and the agent's options. A fork has its
+  source's title in a pill before the buttons, opening Open Source Thread and Merge Back (below).
+  A Workspaces thread has its folder (icon and name, the path in its tooltip) where the project
+  goes, and no Archive. A chat has Chat there (a click starts another), and only the toggle at the
+  right.
 - **Open in Editor** (`open_in_editor.rs`, `agentz_protocol::editors`, `agentz_server::editors`;
   t3code's OpenInPicker and `launchEditor`; design round `design/open-in-editor/`, 1 A, 2 B,
   3 C, 4 B; `design/thread-panel`, 3 A): a row in the thread's panel under the machine,
@@ -3743,9 +3733,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and what a subchat is with the parent's activity since, within 8,000 bytes
   (`HandoffSource::Subchat`). In the app, `/btw <question>` in a thread's composer (t3code's
   `/side` and `/btw`; listed in its slash menu with agentZ's `/fork`, `/secret` and
-  `/terminal`, unless the agent has its own `/btw`) starts one
-  with the question sent, which opens full screen as a subthread does (`AgentView::btw_question`,
-  `ThreadInspector::new_subchat`; `design/thread-panel-2`, topics 5 and 6).
+  `/terminal`, unless the agent has its own `/btw`) starts one with the question sent, which opens
+  full screen as a subthread does (`AgentView::btw_question`, `ThreadInspector::new_subchat`;
+  `design/thread-panel-2`, topics 5 and 6).
 - **Model switches** (`agentz_protocol::thread::model_switch`, `ThreadView::model_switch`,
   t3code's `modelSwitchSince`; `design/composer-subthreads`, topic 5 A): every turn records
   the model and effort it started on (`TurnTime::started_on`) and the user's changes while it
@@ -5347,33 +5337,30 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   Side as a tab of the tabbed panel beside its parent, or with ⌘/Ctrl-click or middle-click in
   the main view, and in Full Screen or from a workspace pane always in the main view. In Full
   Screen Escape goes back to its parent, once nothing it would stop or close is there. In the
-  main view it shows t3code's
-  breadcrumb in the
-  header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
-  the project, the parent's title, which a click opens, "/", its own title with a pill for its
-  kind — "Subthread", "Subagent" for an agent's own (`Task::is_agents_own`, topic 10 A), or
-  "Subchat" — and at its end the state, the time and Stop (`design/small-and-wide`, topic 42 A;
-  `agent_view/subthread_head.rs`), an agent's own subagent's Stop only when its agent allows it.
-  In a tab or a workspace pane, which has no header, the same is a line over the conversation
-  (`render_crumb_line`). Under it is the conversation as any other's: its task is the first
-  message and its result the last, where it opens. As t3code's subagent (the
-  user's screenshot of December 8, 2026), the conversation opens with t3code's divider
-  (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
-  parent" for an agent's own subagent, and a subchat's "Context from · parent"), a pill that
-  opens the parent. Messages from other threads' agents fold to t3code's one-line bubble (`FoldedMessageHeader`,
-  `render_folded_bubble`): speech bubbles, the sender's title, the first line as plain text (see
-  Previews without Markdown) and ⌄, which opens the whole message under it (replacing
-  `design/subthreads-machines` topic 6's four-line fold). A subthread has a composer, as
-  t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`): the server takes
-  the user's messages to it (`Server::ensure_takes_messages`), without telling its parent, and
-  an ended task keeps its result while the lineage shows it running again. An agent's own
-  subagent is read-only and shows t3code's `ReadOnlyComposerBar` in the composer's place
-  (`render_read_only_bar` in `agent_view/subthreads.rs`; topic 10 A): a lock icon, "<agent>
+  main view it shows t3code's breadcrumb in the header (`ChatHeader.tsx`'s parent link;
+  `render_lineage_crumbs`, `agent_view/subthreads.rs`): the project, the parent's title, which a
+  click opens, "/", its own title with a pill for its kind — "Subthread", "Subagent" for an
+  agent's own (`Task::is_agents_own`, topic 10 A), or "Subchat" — and at its end the state, the
+  time and Stop (`design/small-and-wide`, topic 42 A; `agent_view/subthread_head.rs`), an agent's
+  own subagent's Stop only when its agent allows it. In a tab or a workspace pane, which has no
+  header, the same is a line over the conversation (`render_crumb_line`). Under it is the
+  conversation as any other's: its task is the first message and its result the last, where it
+  opens. As t3code's subagent (the user's screenshot of December 8, 2026), the conversation opens
+  with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of ·
+  parent" ("Subagent of · parent" for an agent's own subagent, and a subchat's "Context from ·
+  parent"), a pill that opens the parent. Messages from other threads' agents fold to t3code's
+  one-line bubble (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's
+  title, the first line as plain text (see Previews without Markdown) and ⌄, which opens the whole
+  message under it (replacing `design/subthreads-machines` topic 6's four-line fold). A subthread
+  has a composer, as t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`):
+  the server takes the user's messages to it (`Server::ensure_takes_messages`), without telling
+  its parent, and an ended task keeps its result while the lineage shows it running again. An
+  agent's own subagent is read-only and shows t3code's `ReadOnlyComposerBar` in the composer's
+  place (`render_read_only_bar` in `agent_view/subthreads.rs`; topic 10 A): a lock icon, "<agent>
   runs this subagent itself, so it takes no messages. Message its parent instead." and Open
   Parent. A queued task and one running on another machine stay bar-less without a composer.
-  Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread
-  or subchat, which the command palette lists there, and the parent's crumb shows it in its
-  tooltip.
+  Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
+  subchat, which the command palette lists there, and the parent's crumb shows it in its tooltip.
 - **On another machine** (`Machines::working_thread`, `Machines::root_thread`): a task
   delegated to another machine is a row like any other, with the machine after its model.
   Opening it opens its thread on that machine, with the sidebar marking the parent. Its Stop,
@@ -5670,10 +5657,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   30-pixel strip with a tab for each shell,
   named by what runs in front of it, else "Shell", then New Terminal and Full Screen; it opens
   with the shells still running, or a first one, and follows them as they come and go; in Full
-  Screen the terminals have the thread's
-  place and a list instead of the strip (Panels); a tab's × asks first while a program runs, and
-  the focus goes to the next shell, or the composer after the last); ACP
-  client terminals, shown live in tool calls; terminal logins, under the login buttons.
+  Screen the terminals have the thread's place and a list instead of the strip (Panels); a tab's ×
+  asks first while a program runs, and the focus goes to the next shell, or the composer after the
+  last); ACP client terminals, shown live in tool calls; terminal logins, under the login buttons.
 - **A thread's terminals** (`server/terminal_requests/drawer_terminals.rs`,
   `app/src/thread_terminals.rs`): the drawer's shells are the same in every mode, and the server
   says which a thread has and what runs in each, idle ones too
@@ -5683,9 +5669,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   next number no terminal or pane of the thread has had, from 1 again once it has none left. A
   shell that exits leaves the list, and the server closes it. `/terminal` in a composer
   (`agent_view/sending.rs`, "Start a terminal in this thread's folder"; not in a chat, and an
-  agent's own wins) starts one and shows it as New Terminal does, also while the agent works. In
-  a subthread's tab of the tabbed panel it opens under the conversation there, where ⌘J then
-  hides it.
+  agent's own wins) starts one and shows it as New Terminal does, also while the agent works. In a
+  subthread's tab of the tabbed panel it opens under the conversation there, where ⌘J then hides
+  it.
 - **Agent detection** (`detect.rs`, `detect/`): herdr's manifests read the bottom of the screen;
   the foreground process (via `tcgetpgrp`, since a pane's `/usr/bin/login` runs as root) names
   the agent. Each agent CLI maps to the ACP Registry agent whose icon stands for it
@@ -6552,9 +6538,9 @@ terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothin
   pane (`RemoteThread`). A thread's terminal can be too (`DrawerTerminal`): closing its pane
   leaves the shell, and a shell that exits closes its panes, by the workspace's server, or by
   the app for one on another machine (`spaces_view/thread_terminals.rs`). After a restart of
-  the server its shell starts again in the thread's folder. One that's gone, or on a machine this window doesn't know, says so
-  with Close Pane. Panes themselves don't go between servers: a thread whose pane is in
-  another machine's workspace, dropped here, gets a pane of its own here.
+  the server its shell starts again in the thread's folder. One that's gone, or on a machine this
+  window doesn't know, says so with Close Pane. Panes themselves don't go between servers: a
+  thread whose pane is in another machine's workspace, dropped here, gets a pane of its own here.
 - **The view** (`spaces_view.rs` with its modules in `spaces_view/`): the tab bar
   (`tabs.rs`), the panes (`panes.rs`, what they show in `pane_views.rs`), opening (`open.rs`),
   what's asked of the server (`requests.rs`), keys and Go To (`actions.rs`). Which tab shows,
@@ -6588,28 +6574,28 @@ terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothin
   (`SetSplitRatio`), or for two seconds. A terminal shown in two places takes the size of the
   view last interacted with (herdr).
 - **Dropping** (`places.rs`, topic 21 A): a pane held by its header, a tab, or a thread or a
-  thread's terminal from the sidebar (`Shell::thread_places` lists the panes' places with its own). A quarter of the
-  pane at each side splits it there, unless a half would be under 320 × 160; the middle opens a
-  thread in place of what's there, or swaps two panes of a tab; the bar takes it as a tab. The
-  half or pane it would take lights up, and the label in the hand says which ("Split Right",
-  "Open Here", "Swap", "New Tab"). A thread that has a pane moves it. Letting go anywhere
-  else, or Escape, changes nothing.
+  thread's terminal from the sidebar (`Shell::thread_places` lists the panes' places with its
+  own). A quarter of the pane at each side splits it there, unless a half would be under 320 ×
+  160; the middle opens a thread in place of what's there, or swaps two panes of a tab; the bar
+  takes it as a tab. The half or pane it would take lights up, and the label in the hand says
+  which ("Split Right", "Open Here", "Swap", "New Tab"). A thread that has a pane moves it.
+  Letting go anywhere else, or Escape, changes nothing.
 - **The sidebar** (`sidebar/sub_rows.rs`, topic 19 A; `Shell::prepare_sidebar`) is Threads',
   with, in this mode only, a line for each subthread and chat, then each terminal, under a
   thread when it or one of them has a pane, six at first, then Show More. Every card with some
-  has a chevron and their count, chats, terminals and nested ones included, down while the lines show and right while they're
-  folded; a click on it only folds or unfolds them (`render_sub_rows_fold`). What the user
-  folded or unfolded stays so, whatever opens, starts or gets the focus: the thread keeps it
-  (`Thread::shows_children`, `Request::ShowChildren`) on its server, as Archived's shelf is
-  kept. Folded, the count takes the warning's color while one of them needs the user. The other
-  modes keep their badge of running subthreads. What has a pane has a thin mark at the sidebar's
-  left edge, and only what has the real focus is highlighted, so a focused subthread doesn't
-  light up its parent, a thread's terminal only its own line, and a file or a workspace's shell
-  nothing. A subthread's line has its mark and its
-  time, or its word when it needs the user or failed. A terminal's has its icon with the running
-  dot, what runs in it or "Shell", and × under the mouse, which ends it. A click on it goes to
-  its pane, or opens it in a tab of its own (`SidebarEvent::OpenTerminal`). A line is part of its card's row in the
-  list, and can be dragged into a pane as a card can.
+  has a chevron and their count, chats, terminals and nested ones included, down while the lines
+  show and right while they're folded; a click on it only folds or unfolds them
+  (`render_sub_rows_fold`). What the user folded or unfolded stays so, whatever opens, starts or
+  gets the focus: the thread keeps it (`Thread::shows_children`, `Request::ShowChildren`) on its
+  server, as Archived's shelf is kept. Folded, the count takes the warning's color while one of
+  them needs the user. The other modes keep their badge of running subthreads. What has a pane has
+  a thin mark at the sidebar's left edge, and only what has the real focus is highlighted, so a
+  focused subthread doesn't light up its parent, a thread's terminal only its own line, and a file
+  or a workspace's shell nothing. A subthread's line has its mark and its time, or its word when
+  it needs the user or failed. A terminal's has its icon with the running dot, what runs in it or
+  "Shell", and × under the mouse, which ends it. A click on it goes to its pane, or opens it in a
+  tab of its own (`SidebarEvent::OpenTerminal`). A line is part of its card's row in the list, and
+  can be dragged into a pane as a card can.
 - **As files** (`shell/files_face.rs`, topic 20 A): two buttons at the left of the status line
   turn the sidebar from threads to the tree of the checkout the focused thread works in, or of
   a project picked in its row, and back. ⌘⇧E does too. A file opens in a pane.
@@ -6618,8 +6604,7 @@ terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothin
   need the user (`ThreadStatus::needs_user`), and what's left of its account's usage; each does
   on a click what it does in the agent panel. Then Settings, and the button that shows the
   agent panel as its card above the line, where the subthreads and terminals in other panes on
-  screen are lit
-  (`Shell::prepare_agent_panel`). With no thread in focus it has the workspace's
+  screen are lit (`Shell::prepare_agent_panel`). With no thread in focus it has the workspace's
   machine and branch. The Threads sidebar has no foot in this mode.
 - **The workspaces' menu** (`workspace_menu.rs`) at the left of the bar lists the workspaces,
   each with its name, where it is and its state, New Workspace…, the saved
