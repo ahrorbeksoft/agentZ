@@ -185,20 +185,15 @@ fn backgrounds_work_reported_after_a_message_came() {
 #[test]
 fn a_returned_tool_call_takes_its_message_in() {
     let mut state = State::default();
-    let tool_use = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
-        "content": [{"type": "tool_use", "id": "call1"}]}});
-    assert!(note_work(&mut state, &tool_use).is_none());
+    note_work(&mut state, &tool_use("msg1", "call1"));
     assert!(
         message_arrived(&mut state).is_none(),
         "nothing reported yet"
     );
-    let result = json!({"type": "user", "parent_tool_use_id": null, "message": {
-        "content": [{"type": "tool_result", "tool_use_id": "call1"}]}});
-    assert!(note_work(&mut state, &result).is_none());
-    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t2",
-                         "is_backgrounded": false});
+    note_work(&mut state, &tool_result("call1"));
+    note_work(&mut state, &tool_use("msg2", "call2"));
     assert!(
-        note_work(&mut state, &started).is_none(),
+        note_work(&mut state, &task_started("t2", "call2")).is_none(),
         "no message waits"
     );
 
@@ -208,6 +203,70 @@ fn a_returned_tool_call_takes_its_message_in() {
         "message": {"content": [{"type": "tool_use", "id": "call2"}]}});
     note_work(&mut state, &subagent_call);
     assert!(state.running_tools.is_empty());
+}
+
+/// A message that comes while Claude writes waits behind the command it writes next, which
+/// moves once it's reported; the step after that took the message in.
+#[test]
+fn moves_a_command_started_after_the_message_came() {
+    let text = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "id": "msg1", "content": [{"type": "text", "text": "Building it."}]}});
+    // Whether some of what Claude writes has come by then or none of it.
+    for written_before in [true, false] {
+        let mut state = State::default();
+        message_arrived(&mut state);
+        if written_before {
+            note_work(&mut state, &text);
+        }
+        assert!(message_arrived(&mut state).is_none(), "nothing runs yet");
+        note_work(&mut state, &text);
+        note_work(&mut state, &tool_use("msg1", "build"));
+        let request = note_work(&mut state, &task_started("t1", "build"))
+            .expect("the message waits on the command");
+        assert!(request.contains("background_tasks"), "{request}");
+        note_work(
+            &mut state,
+            &json!({"type": "system", "subtype": "task_updated", "task_id": "t1",
+                    "patch": {"is_backgrounded": true}}),
+        );
+        note_work(&mut state, &tool_result("build"));
+        note_work(&mut state, &tool_use("msg2", "test"));
+        assert!(note_work(&mut state, &task_started("t2", "test")).is_none());
+    }
+}
+
+/// The message that starts a turn waits on nothing: its commands run in the foreground.
+#[test]
+fn a_turns_first_message_moves_nothing() {
+    let mut state = State::default();
+    for turn in ["first", "second"] {
+        assert!(message_arrived(&mut state).is_none());
+        note_work(&mut state, &tool_use(turn, turn));
+        assert!(
+            note_work(&mut state, &task_started(turn, turn)).is_none(),
+            "the {turn} turn"
+        );
+        note_work(&mut state, &json!({"type": "result", "subtype": "success"}));
+    }
+}
+
+/// Commands of a batch that run at once wait on nothing in it, so a message moves them all.
+#[test]
+fn moves_commands_that_run_side_by_side() {
+    let mut state = State::default();
+    note_work(&mut state, &tool_use("msg1", "first"));
+    note_work(&mut state, &tool_use("msg1", "second"));
+    note_work(&mut state, &task_started("t1", "first"));
+    note_work(&mut state, &task_started("t2", "second"));
+    assert!(message_arrived(&mut state).is_some());
+
+    // One that comes before the second is reported goes once it is.
+    let mut state = State::default();
+    note_work(&mut state, &tool_use("msg1", "first"));
+    note_work(&mut state, &tool_use("msg1", "second"));
+    note_work(&mut state, &task_started("t1", "first"));
+    assert!(message_arrived(&mut state).is_none());
+    assert!(note_work(&mut state, &task_started("t2", "second")).is_some());
 }
 
 /// Other lines and messages to an idle turn pass as they are.
@@ -248,6 +307,18 @@ fn passes_everything_else_unchanged() {
 fn tool_use(batch: &str, id: &str) -> Value {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
         "id": batch, "content": [{"type": "tool_use", "id": id}]}})
+}
+
+/// The main conversation's call `id` returning.
+fn tool_result(id: &str) -> Value {
+    json!({"type": "user", "parent_tool_use_id": null, "message": {
+        "content": [{"type": "tool_result", "tool_use_id": id}]}})
+}
+
+/// Claude Code reporting the call `tool`'s command as foreground work.
+fn task_started(task: &str, tool: &str) -> Value {
+    json!({"type": "system", "subtype": "task_started", "task_id": task,
+           "tool_use_id": tool, "is_backgrounded": false})
 }
 
 /// A command that a later call in its batch waits on, such as a read of the file it writes,

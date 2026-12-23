@@ -283,6 +283,9 @@ impl Server {
         {
             anyhow::bail!(reason);
         }
+        if let Some(reason) = self.folder_is_gone(thread_id) {
+            anyhow::bail!(reason);
+        }
         let Some(task) = &thread.task else {
             return Ok(());
         };

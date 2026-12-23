@@ -125,6 +125,21 @@ impl Server {
             })
     }
 
+    /// Why a thread takes no messages when its worktree or pasture was removed for good, by
+    /// hand or by an agent: its project forgot it, so there's nothing to make again. Its
+    /// agent can't start in a folder that isn't there, and the system blames the agent's
+    /// program for it.
+    pub(super) fn folder_is_gone(&self, thread_id: ThreadId) -> Option<String> {
+        let folder = self.projects.thread(thread_id)?.workspace.as_deref()?;
+        if folder.exists() || self.projects.thread_workspace(thread_id).is_some() {
+            return None;
+        }
+        Some(format!(
+            "The folder this thread works in is gone: {}. Start a new thread to go on.",
+            folder.display()
+        ))
+    }
+
     /// The thread with no agent running, while its workspace is gone or for good: its
     /// conversation as kept.
     pub(super) fn restored_thread(

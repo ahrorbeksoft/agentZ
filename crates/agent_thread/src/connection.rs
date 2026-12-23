@@ -124,7 +124,14 @@ async fn connect_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("starting {}", command.path.display()))?;
+        .with_context(|| {
+            // The system says "No such file or directory" of the program then too.
+            if cwd.is_dir() {
+                format!("starting {}", command.path.display())
+            } else {
+                format!("the folder {} is gone", cwd.display())
+            }
+        })?;
     let pid = child.id().context("the agent exited at once")?;
     #[cfg(windows)]
     let job = util::process::JobObject::new()

@@ -179,7 +179,10 @@ impl Server {
             account = self.accounts.get(&agent_id).new_thread_account();
             self.projects.set_thread_account(thread_id, account);
         }
-        if let Some(reason) = self.kept_to_read(&agent_id, account, is_draft) {
+        if let Some(reason) = self
+            .kept_to_read(&agent_id, account, is_draft)
+            .or_else(|| self.folder_is_gone(thread_id))
+        {
             let agent_thread = AgentThread::read_only(self.agent_name(&agent_id), cwd, reason);
             return Ok(self.restored_thread(thread_id, &agent_id, account, agent_thread));
         }

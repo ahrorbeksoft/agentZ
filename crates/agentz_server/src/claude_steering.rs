@@ -10,7 +10,8 @@
 //! whose foreground work runs, it asks the CLI to move that work to the background. The work
 //! goes on, and the turn takes the message in at once. Claude Code reports a command as
 //! foreground work only some seconds after it starts it, so a message that comes before then
-//! waits on the tool calls in progress, and the command is moved once it's reported. Claude
+//! waits on the step it came in, the assistant message being written or whose tool calls run,
+//! and that step's commands are moved once they're reported, those it starts later too. Claude
 //! Code starts the next call of a batch (an assistant message's tool calls) as soon as one moves
 //! to the background, so work that a later call in its batch waits on, such as a read of the
 //! file a command writes, stays in the foreground until that call no longer waits.
@@ -131,7 +132,7 @@ pub fn proxy(
 type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 
 /// What the proxy knows of the CLI's turn: its foreground work, the tool calls in progress,
-/// and the requests it sent.
+/// the message waiting to be taken in, and the requests it sent.
 #[derive(Default)]
 struct State {
     /// The tasks running in the foreground (Claude Code's `task_started` with
@@ -140,10 +141,19 @@ struct State {
     foreground: HashMap<String, Option<String>>,
     /// The main conversation's tool calls that haven't returned, in the order they came.
     running_tools: Vec<RunningTool>,
-    /// The tool calls a user message waits on, which ran when it came but weren't reported as
-    /// foreground work yet: the work any of them reports goes to the background at once.
-    message_waits_on: HashSet<String>,
+    /// Whether a turn runs, so a user message comes into it rather than starting one.
+    turn_runs: bool,
+    /// The user message that came into the turn and isn't taken in yet: the foreground work
+    /// its step reports goes to the background at once.
+    waiting_message: Option<WaitingMessage>,
     requests_sent: u64,
+}
+
+/// A user message Claude Code takes in once the step it came in ends.
+struct WaitingMessage {
+    /// The assistant message whose tool calls it waits on. Unknown while none of it has come,
+    /// as when the message arrives while Claude is still writing it.
+    step: Option<String>,
 }
 
 /// A tool call of the main conversation that hasn't returned.
@@ -154,9 +164,11 @@ struct RunningTool {
 }
 
 impl State {
-    /// Whether a later call in a foreground task's batch hasn't returned: Claude Code would run
-    /// it as soon as the task moved to the background, before what it waits on is done.
+    /// Whether a later call in a foreground task's batch hasn't started: Claude Code would run
+    /// it as soon as the task moved to the background, before what it waits on is done. One
+    /// that's foreground work itself runs beside the task and waits on nothing.
     fn batch_waits_on_foreground(&self) -> bool {
+        let started: HashSet<&String> = self.foreground.values().flatten().collect();
         self.foreground.values().flatten().any(|tool_id| {
             let Some(position) = self
                 .running_tools
@@ -169,14 +181,14 @@ impl State {
             batch.is_some()
                 && self.running_tools[position + 1..]
                     .iter()
-                    .any(|later| &later.batch == batch)
+                    .any(|later| &later.batch == batch && !started.contains(&later.id))
         })
     }
 
     /// The request to background the foreground work a waiting message needs moved, once
     /// nothing in its batch waits on it.
     fn request_for_waiting_message(&mut self) -> Option<String> {
-        if self.message_waits_on.is_empty()
+        if self.waiting_message.is_none()
             || self.foreground.is_empty()
             || self.batch_waits_on_foreground()
         {
@@ -184,11 +196,26 @@ impl State {
         }
         Some(background_request(self))
     }
+
+    /// Follows the step a waiting message came in, as a block of the assistant message `step`
+    /// comes: the one Claude was writing then, or a later one, whose request took the message
+    /// in.
+    fn note_step(&mut self, step: Option<&str>) {
+        self.turn_runs = true;
+        let Some(waiting) = &mut self.waiting_message else {
+            return;
+        };
+        match &waiting.step {
+            None => waiting.step = step.map(String::from),
+            Some(waits_on) if Some(waits_on.as_str()) != step => self.waiting_message = None,
+            Some(_) => {}
+        }
+    }
 }
 
 /// The adapter's lines, to the CLI. A user message that finds foreground work running is
-/// followed by the request to move it to the background; one that finds tool calls running
-/// that aren't reported yet waits on them (see [`note_work`]).
+/// followed by the request to move it to the background; one that comes before its step's
+/// commands are reported, or even started, has them moved as they are (see [`note_work`]).
 fn pass_input(input: impl Read, to_cli: &ToCli, state: &Mutex<State>) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
@@ -236,19 +263,21 @@ fn write_to_cli(to_cli: &ToCli, line: &[u8], request: Option<&str>) -> std::io::
 }
 
 /// A user message for the CLI: the request to background the foreground work, if any runs
-/// and nothing later in its batch waits on it. Otherwise the message waits on the tool calls
-/// running, whose commands Claude Code may not have reported yet or a later call needs done.
+/// and nothing later in its batch waits on it. The message waits on its step until it's taken
+/// in, whose commands Claude Code may not have reported yet, or not even started: one that
+/// comes while Claude writes would otherwise sit behind the command it writes next. A message
+/// that starts a turn waits on nothing.
 fn message_arrived(state: &mut State) -> Option<String> {
-    if state.foreground.is_empty() || state.batch_waits_on_foreground() {
-        let running: Vec<String> = state
-            .running_tools
-            .iter()
-            .map(|tool| tool.id.clone())
-            .collect();
-        state.message_waits_on.extend(running);
+    if !std::mem::replace(&mut state.turn_runs, true) {
         return None;
     }
-    Some(background_request(state))
+    state.waiting_message = Some(WaitingMessage {
+        step: state
+            .running_tools
+            .last()
+            .and_then(|tool| tool.batch.clone()),
+    });
+    state.request_for_waiting_message()
 }
 
 /// The request that moves every foreground task to the background (Ctrl-B).
@@ -336,6 +365,7 @@ fn note_work(state: &mut State, message: &Value) -> Option<String> {
                 .pointer("/message/id")
                 .and_then(Value::as_str)
                 .map(String::from);
+            state.note_step(batch.as_deref());
             for id in content_ids(message, "tool_use", "id") {
                 if !state.running_tools.iter().any(|tool| tool.id == id) {
                     state.running_tools.push(RunningTool {
@@ -353,8 +383,6 @@ fn note_work(state: &mut State, message: &Value) -> Option<String> {
             let was_held = state.batch_waits_on_foreground();
             for id in returned {
                 state.running_tools.retain(|tool| tool.id != id);
-                // The message is taken in once its step's tool calls return.
-                state.message_waits_on.remove(&id);
             }
             // The last call waiting on the foreground work returned while it still runs.
             if was_held {
@@ -369,6 +397,7 @@ fn note_work(state: &mut State, message: &Value) -> Option<String> {
                     .get("tool_use_id")
                     .and_then(Value::as_str)
                     .map(String::from);
+                state.turn_runs = true;
                 state.foreground.insert(task_id, tool_id);
                 return state.request_for_waiting_message();
             }
@@ -392,7 +421,8 @@ fn note_work(state: &mut State, message: &Value) -> Option<String> {
         (Some("result"), _) => {
             state.foreground.clear();
             state.running_tools.clear();
-            state.message_waits_on.clear();
+            state.turn_runs = false;
+            state.waiting_message = None;
         }
         _ => {}
     }

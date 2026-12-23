@@ -232,6 +232,32 @@ async fn threads_work_in_worktrees_and_pastures() {
             .all(|workspace| workspace.path != worktree)
     );
 
+    // A thread that worked there says its folder is gone, in place of failing to start its
+    // agent in it, and so does a message to it.
+    let ended = ConnectionId::Thread(thread);
+    client.subscribe_thread(ended).await;
+    let gone = format!(
+        "The folder this thread works in is gone: {}. Start a new thread to go on.",
+        worktree.display()
+    );
+    client
+        .wait_until(|client| {
+            matches!(
+                client.thread(ended).status(),
+                ConnectionStatus::Failed(reason) if **reason == *gone
+            )
+        })
+        .await;
+    let refused = client
+        .request(Request::Prompt {
+            connection: ended,
+            prompt: PromptPart::text("hello"),
+            message_id: None,
+        })
+        .await
+        .expect_err("its folder is gone");
+    assert_eq!(refused.message, gone);
+
     // Any linked worktree goes too, one the project never made (herdr's Delete worktree
     // checkout), keeping its branch.
     let outside = tempfile::tempdir().expect("tempdir");
