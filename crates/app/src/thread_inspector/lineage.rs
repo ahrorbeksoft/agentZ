@@ -1,5 +1,6 @@
-//! The thread's lineage, as t3code's: its parent, its subthreads as a tree
-//! (`lineage_tree.rs`) and its subchats, each a row with a card beside it on hover.
+//! The thread's lineage, as t3code's: its parent, its subthreads in Running, Queued and
+//! Previous agents groups (`lineage_tree.rs`) and its subchats, each a row with a card beside
+//! it on hover.
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, anchored, deferred, px};
@@ -56,8 +57,8 @@ impl ThreadInspector {
     }
 
     /// t3code's lineage (`ThreadRelationshipsControl`): the parent, which a click goes back
-    /// to, and the subchats, which have a block of their own, "Chats". The subthreads' tree is
-    /// in `lineage_tree.rs`.
+    /// to, and the subchats, which have a block of their own, "Chats". The subthreads' groups
+    /// are in `lineage_tree.rs`.
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let project_store = self.store.read(cx);
         let store = project_store;
@@ -96,11 +97,11 @@ impl ThreadInspector {
     }
 
     /// The lineage's block: the parent under "Lineage", inside a subthread or a subchat, then
-    /// the subthreads' tree under its counts (`design/small-and-wide`, topic 41 B).
+    /// the subthreads in their groups.
     pub(crate) fn render_lineage_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let related = self.lineage_rows(cx).related;
-        let tree = self.render_subthread_tree(cx);
-        if related.is_empty() && tree.is_none() {
+        let groups = self.render_subthread_groups(cx);
+        if related.is_empty() && groups.is_none() {
             return None;
         }
         Some(
@@ -110,7 +111,7 @@ impl ThreadInspector {
                     block.child(lineage_heading("Lineage"))
                 })
                 .children(self.render_lineage_group(LineageGroup::Related, related, cx))
-                .children(tree)
+                .children(groups)
                 .into_any_element(),
         )
     }
@@ -175,28 +176,30 @@ impl ThreadInspector {
                         .children(rows),
                 )
                 .when(hidden > 0, |list| {
-                    list.child(
-                        Self::render_row(group.show_more_id(), cx)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                *this.shown_rows.entry(group).or_insert(LINEAGE_INITIAL_ROWS) +=
-                                    LINEAGE_PAGE_ROWS;
-                                cx.notify();
-                            }))
-                            // A chevron, as the plus means "add" in the panel (t3code PR
-                            // #25251).
-                            .child(rows::row_chevron(IconName::ChevronDown))
-                            .child(
-                                rows::row_label(
-                                    format!("Show {} more", hidden.min(LINEAGE_PAGE_ROWS)),
-                                    cx,
-                                )
-                                .color(Color::Muted),
-                            ),
-                    )
+                    list.child(self.render_show_more(group, hidden, cx))
                 })
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn render_show_more(
+        &self,
+        group: LineageGroup,
+        hidden: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        Self::render_row(group.show_more_id(), cx)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                *this.shown_rows.entry(group).or_insert(LINEAGE_INITIAL_ROWS) += LINEAGE_PAGE_ROWS;
+                cx.notify();
+            }))
+            // A chevron, as the plus means "add" in the panel (t3code PR #25251).
+            .child(rows::row_chevron(IconName::ChevronDown))
+            .child(
+                rows::row_label(format!("Show {} more", hidden.min(LINEAGE_PAGE_ROWS)), cx)
+                    .color(Color::Muted),
+            )
     }
 
     /// Hides any open or pending lineage hover card (e.g. when a row is clicked or the view is
@@ -409,7 +412,7 @@ fn counted_heading(label: &str, running: usize) -> SharedString {
 }
 
 /// A group's heading.
-fn lineage_heading(label: impl Into<SharedString>) -> Div {
+pub(super) fn lineage_heading(label: impl Into<SharedString>) -> Div {
     let label = label.into();
     let selector = format!("inspector-heading-{label}");
     h_flex()
@@ -556,6 +559,9 @@ pub(super) fn render_card_beside(card: AnyElement) -> AnyElement {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LineageGroup {
     Related,
+    Running,
+    Queued,
+    Previous,
     Chats,
 }
 
@@ -563,6 +569,9 @@ impl LineageGroup {
     fn show_more_id(self) -> &'static str {
         match self {
             Self::Related => "inspector-related-more",
+            Self::Running => "inspector-running-more",
+            Self::Queued => "inspector-queued-more",
+            Self::Previous => "inspector-previous-more",
             Self::Chats => "inspector-chats-more",
         }
     }

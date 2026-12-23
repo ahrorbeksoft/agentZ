@@ -2597,16 +2597,19 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`, `thread_inspector/lineage_tree.rs`;
   `design/composer-subthreads`, topic 7 A), only when there is one: "Lineage" over the parent
   (t3code's corner-up arrow, a one-line row), then this thread's own subthreads (not, inside a
-  subthread, its siblings or its parent's other children) as a tree that never moves
-  (`design/small-and-wide`, topic 41 B; `render_subthread_tree`): "8 subthreads", with how many
-  need you or work, then a 28 px line each in the order they started, for good, the agent's own
-  subagents among them, also once they end. A line has the subthread's mark (see Subthreads),
+  subthread, its siblings or its parent's other children) in groups
+  (`render_subthread_groups`): Running, with how many need you and work, oldest start first so
+  rows don't jump; Queued, the ones waiting their turn in the order they'll start, labeled
+  Next, #2 and so on; and the ended ones folded under "Previous agents", with its count, how
+  many failed, newest first, folded by default, six at first and twelve more a click. The
+  agent's own subagents are among them, also once they end. A row is a 28 px line
+  (`design/small-and-wide`, topic 41 B): the subthread's mark (see Subthreads),
   its title, a muted "Subagent" on an agent's own, and at its right how long it has worked
-  ("8m") or took, or the state in a word; Stop takes its place on hover. A child sits under its
-  parent, 30 px in for each of up to three levels, on a corner line from its parent's mark, and
-  one that started others has a chevron that folds them away, and then says how many it hides
-  (`folded_subthreads`). From two dozen on, the earliest are behind "Show 12 earlier", in whole
-  pages, but for those at work or open. The rows of the threads shown beside this one are lit
+  ("8m") or took, or the state in a word; Stop takes its place on hover. Within a group a child
+  sits under its parent, 30 px in for each of up to three levels, on a corner line from its
+  parent's mark, and one that started others has a chevron that folds them away, and then says
+  how many it hides (`folded_subthreads`); one whose parent is in another group is at its
+  group's top level. The rows of the threads shown beside this one are lit
   (`set_open_beside`). The subchats are in a section of their own, "Chats" (one-line rows; a
   right-click offers Delete…, the only place a subchat is deleted from, and one started with
   nothing sent isn't listed until its first message), which shows six rows, then "Show 12
