@@ -153,7 +153,7 @@ async fn a_pane_shows_a_drawer_terminal() {
         })
         .await
         .space;
-    let mut open = async |client: &mut TestClient, number: u32| {
+    let open = async |client: &mut TestClient, number: u32| {
         client
             .space_pane(SpaceRequest::OpenPane {
                 content: drawer_pane(thread_id, number),

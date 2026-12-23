@@ -51,4 +51,4 @@ The user's words after trying it. They win over the picks and the decisions abov
 
 - [x] 42, 41, 1, 13. Opened from a subthread, a thing's header has its parent too: project /
   parent / subthread / what's open.
-- [ ] Terminals
+- [x] Terminals
