@@ -78,7 +78,7 @@ impl AgentView {
             .when(!is_compact, |toolbar| {
                 toolbar.children(self.render_artifacts_pill(cx))
             })
-            .child(self.render_toolbar_buttons(is_chat, is_compact, cx))
+            .child(self.render_toolbar_buttons(is_compact, cx))
     }
 
     /// Chat where a thread's project is; a click starts another chat, as the project starts

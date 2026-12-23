@@ -19,6 +19,7 @@ use super::{Shelf, Sidebar};
 use crate::controls::AgentIcon;
 use crate::machines::ThreadKey;
 use crate::slide_drag::eased_progress;
+use crate::thread_terminals::{ThreadTerminalKey, thread_terminal};
 
 /// How opaque the held card's place in the list is while it's carried outside.
 pub(super) const GHOST_OPACITY: f32 = 0.35;
@@ -32,19 +33,37 @@ const LABEL_RADIUS: Pixels = px(9.);
 const LABEL_TITLE_WIDTH: Pixels = px(220.);
 const CARD_RADIUS: Pixels = px(6.);
 
-/// A thread card or archived row being dragged. The sidebar draws it (`ThreadDrag`), so
+/// What can be dragged out of the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarLine {
+    /// A thread's card or row, or the line of a subthread or chat under one.
+    Thread(ThreadKey),
+    /// The line of a thread's terminal, which only a workspace's panes take.
+    Terminal(ThreadTerminalKey),
+}
+
+impl SidebarLine {
+    pub(crate) fn thread(self) -> Option<ThreadKey> {
+        match self {
+            Self::Thread(thread) => Some(thread),
+            Self::Terminal(_) => None,
+        }
+    }
+}
+
+/// A thread card, archived row or line under a card being dragged. The sidebar draws it (`ThreadDrag`), so
 /// nothing is drawn under the pointer by GPUI.
 #[derive(Clone)]
 pub(crate) struct DraggedThread {
-    pub(crate) thread: ThreadKey,
-    /// Where the pointer last was over a place outside the sidebar that takes the thread.
+    pub(crate) line: SidebarLine,
+    /// Where the pointer last was over a place outside the sidebar that takes it.
     pub(super) over_place: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
 impl DraggedThread {
-    pub(super) fn new(thread: ThreadKey) -> Self {
+    pub(super) fn new(line: SidebarLine) -> Self {
         Self {
-            thread,
+            line,
             over_place: Rc::default(),
         }
     }
@@ -95,9 +114,9 @@ impl HeldShape {
     }
 }
 
-/// The label of a thread let go, fading where it was.
+/// The label of what was let go, fading where it was.
 pub(super) struct FadingLabel {
-    thread: ThreadKey,
+    line: SidebarLine,
     pointer: Point<Pixels>,
     does: Option<&'static str>,
     started: Instant,
@@ -159,9 +178,9 @@ impl Sidebar {
         self.carried_place = does;
     }
 
-    pub(super) fn fade_label(&mut self, thread: ThreadKey, pointer: Point<Pixels>, now: Instant) {
+    pub(super) fn fade_label(&mut self, line: SidebarLine, pointer: Point<Pixels>, now: Instant) {
         self.fading_label = Some(FadingLabel {
-            thread,
+            line,
             pointer,
             does: self.carried_place.take(),
             started: now,
@@ -173,21 +192,30 @@ impl Sidebar {
     pub(super) fn returning_opacity(&self, key: ThreadKey, cx: &App) -> f32 {
         self.fading_label
             .as_ref()
-            .filter(|label| label.thread == key && !cx.reduce_motion())
+            .filter(|label| label.line == SidebarLine::Thread(key) && !cx.reduce_motion())
             .map_or(1., |label| {
                 let faded = eased_progress(label.started, cx.background_executor().now());
                 GHOST_OPACITY + (1. - GHOST_OPACITY) * faded
             })
     }
 
-    /// The held thread's agent and title, and what letting go would do.
+    /// The held thread's agent and title, or the terminal's name, and what letting go would do.
     fn render_held_label(
         &self,
-        key: ThreadKey,
+        line: SidebarLine,
         does: Option<&'static str>,
         opacity: f32,
         cx: &App,
     ) -> Option<AnyElement> {
+        let key = match line {
+            SidebarLine::Thread(key) => key,
+            SidebarLine::Terminal(ThreadTerminalKey { thread, number }) => {
+                let store = self.store(thread.machine, cx)?;
+                let name = thread_terminal(store.read(cx), thread.thread, number).name();
+                let icon = Icon::new(IconName::Terminal).color(Color::Muted).into();
+                return Some(render_held_label(icon, name, does, opacity, cx));
+            }
+        };
         let store = self.store(key.machine, cx)?;
         let store = store.read(cx);
         let thread = store.thread(key.thread)?;
@@ -256,13 +284,13 @@ impl Sidebar {
             } else if self.thread_drag.is_none() && self.held_sub_row.is_none() {
                 window.request_animation_frame();
                 let (pointer, opacity) = (label.pointer, 1. - faded);
-                let content = self.render_held_label(label.thread, label.does, opacity, cx)?;
+                let content = self.render_held_label(label.line, label.does, opacity, cx)?;
                 return Some(render_held(None, Some(content), pointer, 1., opacity, cx));
             }
         }
         if let Some(held) = &self.held_sub_row {
             let does = self.carried_place.filter(|_| held.is_outside);
-            let content = self.render_held_label(held.dragged.thread, does, 1., cx)?;
+            let content = self.render_held_label(held.dragged.line, does, 1., cx)?;
             return Some(render_held(None, Some(content), held.pointer, 1., 1., cx));
         }
         let drag = self.thread_drag.as_ref()?;
@@ -285,7 +313,7 @@ impl Sidebar {
         let content = (label > 0.)
             .then(|| {
                 self.render_held_label(
-                    drag.thread,
+                    SidebarLine::Thread(drag.thread),
                     self.carried_place,
                     (label * 2. - 1.).max(0.),
                     cx,

@@ -58,7 +58,7 @@ impl ProjectStore {
             git_heads: BTreeMap::new(),
             favicons: BTreeMap::new(),
             copy_statuses: BTreeMap::new(),
-            drawer_commands: BTreeMap::new(),
+            drawer_terminals: BTreeMap::new(),
             local_servers: BTreeMap::new(),
             revision: 0,
             saved_revision: 0,
@@ -348,7 +348,7 @@ impl ProjectStore {
             .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
         self.terminal_folders
             .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.drawer_commands
+        self.drawer_terminals
             .retain(|(thread_id, _), _| threads.iter().any(|thread| thread.id == *thread_id));
         self.local_servers
             .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
@@ -419,8 +419,8 @@ impl ProjectStore {
                 .iter()
                 .map(|(id, status)| (*id, status.clone()))
                 .collect(),
-            drawer_commands: self
-                .drawer_commands
+            drawer_terminals: self
+                .drawer_terminals
                 .iter()
                 .map(|((id, number), command)| (*id, *number, command.clone()))
                 .collect(),
@@ -464,8 +464,8 @@ impl ProjectStore {
         self.git_heads = snapshot.git_heads.into_iter().collect();
         self.favicons = snapshot.favicons.into_iter().collect();
         self.copy_statuses = snapshot.copy_statuses.into_iter().collect();
-        self.drawer_commands = snapshot
-            .drawer_commands
+        self.drawer_terminals = snapshot
+            .drawer_terminals
             .into_iter()
             .map(|(id, number, command)| ((id, number), command))
             .collect();

@@ -199,6 +199,14 @@ impl Server {
                 }
                 Ok(PaneContent::Changes(changes))
             }
+            PaneContent::DrawerTerminal(terminal) => {
+                if terminal.machine.is_none() {
+                    self.projects
+                        .thread(terminal.thread)
+                        .context("no such thread")?;
+                }
+                Ok(PaneContent::DrawerTerminal(terminal))
+            }
             PaneContent::File(file) => {
                 anyhow::ensure!(file.path.is_absolute(), "a file is named by its whole path");
                 Ok(PaneContent::File(file))
@@ -298,6 +306,7 @@ impl Server {
         }
         self.start_next_agent_resume();
         self.close_orphaned_panes();
+        self.restore_drawer_terminals();
         self.refresh_spaces_git();
         let inputs = self.inputs.clone();
         self.runtime.spawn(async move {
@@ -478,6 +487,7 @@ impl Server {
             PaneContent::RemoteThread(_)
             | PaneContent::File(_)
             | PaneContent::Changes(_)
+            | PaneContent::DrawerTerminal(_)
             | PaneContent::Empty
             | PaneContent::Unknown(_) => None,
         }

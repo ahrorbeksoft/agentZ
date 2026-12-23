@@ -14,6 +14,7 @@ use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
 use crate::sidebar::ThreadsInPanes;
 use crate::spaces_view::{AfterOpen, PaneItem};
+use crate::thread_terminals::ThreadTerminalKey;
 
 /// The space between the agent panel's card, the window's edge and the status line.
 const CARD_GAP: Pixels = px(8.);
@@ -33,10 +34,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_page = None;
-        self.usage_sheet = None;
-        self.sheet_previous_focus = None;
-        self.tablet_drawer_open = false;
+        self.uncover_workspace();
         if self
             ._starting_draft
             .as_ref()
@@ -54,18 +52,45 @@ impl Shell {
         cx.notify();
     }
 
-    /// Tells the sidebar which threads have panes and which pane's has the focus, before it
+    /// Opens a thread's terminal in a pane, or focuses the one it has.
+    pub(super) fn open_terminal_in_workspace(
+        &mut self,
+        terminal: ThreadTerminalKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.uncover_workspace();
+        self.spaces_view.update(cx, |view, cx| {
+            view.open_item(PaneItem::ThreadTerminal(terminal), window, cx)
+        });
+        cx.notify();
+    }
+
+    fn uncover_workspace(&mut self) {
+        self.settings_page = None;
+        self.usage_sheet = None;
+        self.sheet_previous_focus = None;
+        self.tablet_drawer_open = false;
+    }
+
+    /// Tells the sidebar which threads and terminals have panes and which pane's has the focus, before it
     /// draws. In the other modes it marks the open thread.
     pub(super) fn prepare_sidebar(&mut self, cx: &mut Context<Self>) {
         let threads = self.in_workspace(cx).then(|| {
             let spaces = self.spaces_view.read(cx);
-            ThreadsInPanes {
-                focused: match spaces.focused_item(cx) {
-                    Some(PaneItem::Thread(thread)) => Some(thread),
-                    _ => None,
-                },
+            let mut threads = ThreadsInPanes {
                 open: spaces.threads_in_panes(cx),
+                open_terminals: spaces.terminals_in_panes(cx),
+                ..Default::default()
+            };
+            match spaces.focused_item(cx) {
+                Some(PaneItem::Thread(thread)) => threads.focused = Some(thread),
+                Some(PaneItem::ThreadTerminal(terminal)) => {
+                    threads.focused_terminal = Some(terminal)
+                }
+                _ => {}
             }
+            threads
         });
         let is_leaving = threads.is_none() && self.sidebar.read(cx).is_in_workspace();
         let active = self.active_thread;
@@ -77,8 +102,8 @@ impl Shell {
         });
     }
 
-    /// Lights the threads in other panes on screen in the agent panel's list, as the tabbed
-    /// panel does for its tabs.
+    /// Lights the threads and terminals in other panes on screen in the agent panel's lists, as
+    /// the tabbed panel does for its tabs.
     pub(super) fn prepare_agent_panel(&mut self, cx: &mut Context<Self>) {
         if !self.in_workspace(cx) {
             return;
@@ -93,8 +118,17 @@ impl Shell {
             .filter(|thread| thread.machine == focused.machine && *thread != focused)
             .map(|thread| thread.thread)
             .collect();
+        let terminals = spaces
+            .drawn_terminals(cx)
+            .into_iter()
+            .filter(|terminal| terminal.thread == focused)
+            .map(|terminal| terminal.number)
+            .collect();
         if let Some(view) = self.pane_view(focused, cx) {
-            view.update(cx, |view, cx| view.set_open_beside(beside, cx));
+            view.update(cx, |view, cx| {
+                view.set_open_beside(beside, cx);
+                view.set_terminals_in_panes(terminals, cx);
+            });
         }
     }
 

@@ -349,7 +349,7 @@ impl AgentView {
     }
 
     /// The thread's terminals, made the first time they're asked for.
-    fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
+    pub(super) fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
         if let Some((drawer, _)) = &self.drawer {
             return drawer.clone();
         }

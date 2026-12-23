@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::project_store::ProjectStore;
+use crate::thread_terminals::ThreadTerminalKey;
 use collections::HashMap;
 use gpui::{
     App, Context, ElementId, Entity, EventEmitter, KeyBinding, ListState, MouseButton,
@@ -77,7 +78,7 @@ pub(crate) use drag::CarriedThread;
 use drag::ThreadDrag;
 use drag_rows::{LetGo, ShelvesSlide};
 use held_thread::FadingLabel;
-pub(crate) use held_thread::{DraggedThread, render_carried_label, render_held_label};
+pub(crate) use held_thread::{DraggedThread, SidebarLine, render_carried_label, render_held_label};
 pub(crate) use parts::{
     AWAITING_INPUT_COLOR, format_relative_time, listed_subthreads, regenerate_title,
     render_agent_with_state, render_chat_icon, render_folder_icon, render_sidebar_foot,
@@ -142,6 +143,8 @@ pub fn init(cx: &mut App) {
 
 pub enum SidebarEvent {
     OpenThread(ThreadKey),
+    /// A thread's terminal, in Workspace mode, where it's a line under its card.
+    OpenTerminal(ThreadTerminalKey),
     /// Pull-to-refresh on the phone home: reconnect every machine and refresh account state.
     Refresh,
     OpenProjectSettings(ProjectKey),

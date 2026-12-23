@@ -171,11 +171,10 @@ impl Server {
                     self.projects
                         .set_terminal_command(thread_id, command.or(program));
                 }
-                TerminalKey::Drawer(thread_id) => {
-                    self.projects.set_drawer_command(thread_id, 1, program)
-                }
-                TerminalKey::DrawerTerminal { thread_id, number } => {
-                    self.projects.set_drawer_command(thread_id, number, program)
+                TerminalKey::Drawer(_) | TerminalKey::DrawerTerminal { .. } => {
+                    if let Some((thread_id, number)) = key.drawer_terminal() {
+                        self.projects.set_drawer_command(thread_id, number, program);
+                    }
                 }
                 TerminalKey::Pane(pane) => self.spaces.set_pane_program(
                     pane,

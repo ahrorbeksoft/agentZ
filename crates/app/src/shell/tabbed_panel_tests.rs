@@ -9,6 +9,7 @@ use super::panel_tests::{open, open_shell};
 use super::*;
 use crate::ToggleDiff;
 use crate::tabbed_panel::PanelTab;
+use crate::thread_terminals::numbers_from;
 
 fn key(thread: u64) -> ThreadKey {
     ThreadKey {
@@ -460,7 +461,7 @@ fn the_terminal_tab_is_only_the_terminal(cx: &mut TestAppContext) {
             .expect("This Mac");
         projects.update(cx, |store, cx| {
             let mut snapshot = store.snapshot();
-            snapshot.drawer_commands = vec![(ThreadId(5), 1, "npm run dev".into())];
+            snapshot.drawer_terminals = vec![(ThreadId(5), 1, Some("npm run dev".into()))];
             store.set_snapshot(snapshot, cx);
         });
     });
@@ -469,9 +470,11 @@ fn the_terminal_tab_is_only_the_terminal(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("panel-tab-terminal-state").is_some());
 
     // A second shell brings the strip, to pick from.
-    shell.update_in(cx, |shell, window, cx| {
+    shell.update(cx, |shell, cx| {
+        let client = Machines::local(cx);
+        client.update(cx, |client, _| client.answer_for_test(numbers_from(2)));
         let drawer = shell.terminal_drawer(cx).expect("the terminals");
-        drawer.update(cx, |drawer, cx| drawer.new_terminal(window, cx));
+        drawer.update(cx, |drawer, cx| drawer.new_terminal(cx));
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("drawer-tab-1").is_some());

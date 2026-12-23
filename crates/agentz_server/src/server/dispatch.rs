@@ -1063,7 +1063,7 @@ impl Server {
             | Request::GitCommit { .. }
             | Request::GitPush { .. }
             | Request::StopGitPush { .. } => Err(anyhow!("git requests are handled separately")),
-            request @ (Request::DrawerTerminals(_)
+            request @ (Request::StartTerminal(_)
             | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
             | Request::TerminalInput { .. }

@@ -3,14 +3,13 @@
 
 use super::*;
 
-/// The header keeps the title, the panel's toggle and then the terminal's
-/// (`design/thread-panel`, topic 2; `design/thread-panel-2`, topic 1 A): the rest is in the
-/// panel docked at the right, which floats from the toggle where it would leave the
-/// conversation too narrow, and closes on a click outside it (topic 5 A). The terminal's
-/// toggle has a dot while something runs in the hidden drawer. As the thread narrows the
-/// title keeps at least 120 px, and at 360 and under the project shows only its icon.
+/// The header keeps the title and the panel's toggle (`design/thread-panel`, topic 2;
+/// `design/thread-panel-2`, topic 1 A): the rest, the terminals too, is in the panel docked at
+/// the right, which floats from the toggle where it would leave the conversation too narrow,
+/// and closes on a click outside it (topic 5 A). As the thread narrows the title keeps at least
+/// 120 px, and at 360 and under the project shows only its icon.
 #[gpui::test]
-fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
+fn the_header_keeps_the_title_and_the_panel_has_the_rest(cx: &mut TestAppContext) {
     // Its small window stands for a narrow pane of a desktop window.
     crate::responsive::stand_in_for_a_desktop_pane();
 
@@ -22,7 +21,7 @@ fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext)
             worktree: None,
         },
     )];
-    snapshot.drawer_commands = vec![(ThreadId(2), 1, "cargo test".into())];
+    snapshot.drawer_terminals = vec![(ThreadId(2), 1, Some("cargo test".into()))];
     let (view, cx) = open_in(snapshot, 2, false, cx);
     view.update(cx, |view, cx| {
         view.title = "Fix the login redirect loop after OAuth sign-in".into();
@@ -65,31 +64,25 @@ fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext)
         "inspector-branch",
         "inspector-commit",
         "inspector-changes",
+        "panel-terminal-1",
     ] {
         assert!(panel.contains(&bounds(row, cx).center()), "{row}");
     }
     assert!(bounds("inspector-machine", cx).bottom() <= bounds("panel-open", cx).top());
     assert!(bounds("panel-open", cx).bottom() <= bounds("inspector-branch", cx).top());
-    // No Terminal or agent rows: the terminal is the header's, the agent's options the
-    // title's menu's.
-    for gone in ["panel-terminal", "panel-agent", "thread-options"] {
+    // No agent rows: the agent's options are the title's menu's.
+    for gone in ["panel-agent", "thread-options"] {
         assert!(cx.debug_bounds(gone).is_none(), "{gone}");
     }
-    // The header: no Open, changes or ⋯, only Terminal and the panel's toggle.
+    // The header: no Open, changes, Terminal or ⋯, only the panel's toggle.
     for gone in [
         "thread-header-open",
         "thread-header-changes",
         "thread-header-branch",
+        "thread-header-terminal",
     ] {
         assert!(cx.debug_bounds(gone).is_none(), "{gone}");
     }
-    assert!(
-        bounds("thread-header-details", cx).right() <= bounds("thread-header-terminal", cx).left()
-    );
-    click("thread-header-terminal", cx);
-    assert!(view.read_with(cx, |view, _| view.is_drawer_open));
-    click("thread-header-terminal", cx);
-    assert!(!view.read_with(cx, |view, _| view.is_drawer_open));
 
     // Narrower, the docked panel gives way to its 240 px minimum first.
     resize(820., cx);
@@ -115,7 +108,7 @@ fn the_header_keeps_terminal_and_the_panel_has_the_rest(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("thread-inspector").is_none());
 
     resize(440., cx);
-    assert!(cx.debug_bounds("thread-header-terminal").is_some());
+    assert!(cx.debug_bounds("thread-header-details").is_some());
     assert_eq!(
         width_of("thread-header-project-name", cx),
         Some(project_name)
@@ -1140,26 +1133,4 @@ fn a_subchat_is_deleted_from_its_row(cx: &mut TestAppContext) {
         "{:?}",
         requests.borrow()
     );
-}
-
-/// Something running in the terminals isn't hidden while their tab shows in the panel, so the
-/// terminal's button doesn't say so.
-#[gpui::test]
-fn a_terminal_tab_that_shows_hides_nothing(cx: &mut TestAppContext) {
-    let mut snapshot = snapshot(Some("Fix the login"));
-    snapshot.drawer_commands = vec![(ThreadId(2), 1, "cargo test".into())];
-    let (view, cx) = open_in(snapshot, 2, false, cx);
-    let hidden = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, cx| view.hidden_running_commands(cx).len())
-    };
-    assert_eq!(hidden(cx), 1);
-    view.update(cx, |view, cx| {
-        view.set_terminal_in_panel(true, true, cx);
-        view.set_terminal_tab(true, false, false, cx);
-    });
-    assert_eq!(hidden(cx), 0);
-    view.update(cx, |view, cx| {
-        view.set_terminal_tab(false, false, false, cx)
-    });
-    assert_eq!(hidden(cx), 1);
 }

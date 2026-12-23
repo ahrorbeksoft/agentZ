@@ -162,9 +162,10 @@ pub enum Request {
         #[serde(default)]
         workspace: WorkspaceChoice,
     },
-    /// The numbers of the thread's drawer terminals running now:
-    /// [`Response::DrawerTerminals`].
-    DrawerTerminals(ThreadId),
+    /// Starts another drawer terminal in the thread's folder, the first if it has none:
+    /// [`Response::TerminalStarted`]. The server numbers it, so devices starting one at once
+    /// don't get the same.
+    StartTerminal(ThreadId),
     /// A terminal's screen: a full [`Response::TerminalFrame`], then [`Event::TerminalFrame`]s
     /// while it changes. A thread's terminal or drawer starts if it isn't running.
     SubscribeTerminal(TerminalKey),

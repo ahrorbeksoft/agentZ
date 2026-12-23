@@ -36,6 +36,7 @@ mod open_subthread;
 mod opening_choices;
 mod panel_blocks;
 mod panel_card;
+mod panel_terminals;
 mod panel_usage;
 mod paused_accounts;
 mod permissions;

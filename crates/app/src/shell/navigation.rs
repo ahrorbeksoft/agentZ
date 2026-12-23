@@ -433,6 +433,11 @@ impl Shell {
                     this.leave_full_place(cx);
                 }
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
+                AgentViewEvent::ShowTerminalTab => {
+                    this.open_in_panel(PanelTab::Terminal, window, cx)
+                }
+                // Only a workspace pane's view asks for one in a pane.
+                AgentViewEvent::OpenTerminal(_) => {}
                 AgentViewEvent::TogglePanel => this.toggle_panel(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {

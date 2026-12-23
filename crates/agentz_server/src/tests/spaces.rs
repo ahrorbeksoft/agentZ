@@ -4,14 +4,14 @@
 use super::*;
 
 impl TestClient {
-    async fn space_pane(&mut self, request: SpaceRequest) -> PaneLocation {
+    pub(super) async fn space_pane(&mut self, request: SpaceRequest) -> PaneLocation {
         match self.ok(Request::Spaces(request)).await {
             Response::SpacePane(location) => location,
             response => panic!("unexpected response: {response:?}"),
         }
     }
 
-    fn space_snapshot(&self) -> SpacesSnapshot {
+    pub(super) fn space_snapshot(&self) -> SpacesSnapshot {
         self.events
             .iter()
             .rev()

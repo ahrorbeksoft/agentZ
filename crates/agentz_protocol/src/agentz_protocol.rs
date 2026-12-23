@@ -76,7 +76,7 @@ pub use projects::ThreadId;
 /// Raised by hand when frames change in a way the other side would refuse (a request, response
 /// or event it doesn't know, a field changed or removed). A client and server whose versions
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].
 pub const CAPABILITY_THREAD_DIFF: &str = "thread_diff";
@@ -98,9 +98,6 @@ pub const CAPABILITY_SPACES: &str = "spaces";
 /// [`ServerWelcome::capabilities`]: the server detects its machine's kind and keeps the icon
 /// chosen for it ([`SessionSnapshot::machine_icon`], [`Request::SetMachineIcon`]).
 pub const CAPABILITY_MACHINE_ICON: &str = "machine_icon";
-/// [`ServerWelcome::capabilities`]: a thread's drawer holds several terminals
-/// ([`terminal::TerminalKey::DrawerTerminal`], [`Request::DrawerTerminals`]).
-pub const CAPABILITY_DRAWER_TERMINALS: &str = "drawer_terminals";
 /// [`ServerWelcome::capabilities`]: the server can hand its terminals to the binary installed
 /// now and exit ([`Request::HandOff`]), so updating it keeps them running.
 pub const CAPABILITY_HAND_OFF: &str = "hand_off";

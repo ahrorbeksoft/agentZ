@@ -70,6 +70,7 @@ mod phone_sheet;
 
 pub(crate) use phone_sheet::PhoneSheet;
 mod open_subthread;
+mod open_terminal;
 mod prompt_history;
 mod prompt_suggestion;
 mod read_lines;
@@ -289,6 +290,12 @@ pub enum AgentViewEvent {
     BackToThread,
     /// The header's panel button: the tabbed panel shows or hides.
     TogglePanel,
+    /// In a workspace pane: one of the thread's terminals is asked for by its number, or a new
+    /// one, in a pane of its own.
+    OpenTerminal(Option<u32>),
+    /// One of the thread's terminals was asked for while they're in the tabbed panel or the
+    /// thread's place: they show there, focused.
+    ShowTerminalTab,
     /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.
     ToggleTerminalTab,
     /// The terminals' Full Screen, as a tab: the panel's.
@@ -548,6 +555,8 @@ pub struct AgentView {
     is_terminal_in_panel: bool,
     /// That tab shows, so nothing in its terminals runs out of sight.
     is_terminal_tab_shown: bool,
+    /// The thread's terminals in panes on screen, in Workspace mode.
+    terminals_in_panes: HashSet<u32>,
     /// The terminals the agent runs its commands in, by the ids it got, shown in their tool
     /// calls.
     tool_terminals: HashMap<String, Entity<TerminalView>>,
@@ -926,6 +935,7 @@ impl AgentView {
             drawer_full_screen: false,
             is_terminal_in_panel: false,
             is_terminal_tab_shown: false,
+            terminals_in_panes: HashSet::default(),
             tool_terminals: HashMap::default(),
             login,
             login_dialog: None,

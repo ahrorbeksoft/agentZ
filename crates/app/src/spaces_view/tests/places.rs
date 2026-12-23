@@ -1,6 +1,7 @@
 //! Where a held thread or pane can go (`design/small-and-wide`, topic 21 A), what letting go
 //! there does, and Escape.
 
+use crate::sidebar::SidebarLine;
 use gpui::{Modifiers, Point, VisualTestContext, point};
 
 use super::*;
@@ -45,7 +46,7 @@ fn offer(
     cx: &mut VisualTestContext,
 ) -> Option<(PaneTarget, &'static str)> {
     view.read_with(cx, |view, cx| {
-        view.places_for_thread(thread_key(thread), cx)
+        view.places_for_line(SidebarLine::Thread(thread_key(thread)), cx)
             .into_iter()
             .find(|offer| offer.bounds.contains(&at))
             .map(|offer| (offer.target, offer.does))
@@ -86,15 +87,25 @@ fn a_thread_can_go_in_a_pane_beside_it_or_in_a_tab(cx: &mut TestAppContext) {
     );
 
     view.update_in(cx, |view, window, cx| {
-        view.drop_thread(
-            thread_key(6),
+        view.drop_line(
+            SidebarLine::Thread(thread_key(6)),
             PaneTarget::Split(PaneId(4), NavDirection::Right),
             window,
             cx,
         );
         // One with a pane already moves with it.
-        view.drop_thread(thread_key(7), PaneTarget::Middle(PaneId(4)), window, cx);
-        view.drop_thread(thread_key(5), PaneTarget::Middle(PaneId(4)), window, cx);
+        view.drop_line(
+            SidebarLine::Thread(thread_key(7)),
+            PaneTarget::Middle(PaneId(4)),
+            window,
+            cx,
+        );
+        view.drop_line(
+            SidebarLine::Thread(thread_key(5)),
+            PaneTarget::Middle(PaneId(4)),
+            window,
+            cx,
+        );
     });
     cx.run_until_parked();
     assert_eq!(

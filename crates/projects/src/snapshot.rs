@@ -50,9 +50,9 @@ pub struct ProjectsSnapshot {
     /// How each project with copies on other machines stands in git, read with the branches.
     /// Other projects aren't listed.
     pub copy_statuses: Vec<(ProjectId, CopyStatus)>,
-    /// Drawer terminals running a program in front of their shell: thread, terminal number,
-    /// program.
-    pub drawer_commands: Vec<(ThreadId, u32, String)>,
+    /// The threads' drawer terminals running now, by thread and number, each with the program
+    /// in front of its shell, `None` while that's the shell itself.
+    pub drawer_terminals: Vec<(ThreadId, u32, Option<String>)>,
     /// The local servers each thread's agent and terminals started that are listening, by
     /// port (t3code's thread Servers).
     pub local_servers: Vec<(ThreadId, LocalServer)>,
@@ -162,7 +162,7 @@ impl ProjectsSnapshot {
             git_heads: self.git_heads.clone(),
             favicons: self.favicons.clone(),
             copy_statuses: self.copy_statuses.clone(),
-            drawer_commands: self.drawer_commands.clone(),
+            drawer_terminals: self.drawer_terminals.clone(),
             local_servers: self.local_servers.clone(),
         }
     }

@@ -7,7 +7,7 @@ use ui::{Tooltip, prelude::*, right_click_menu};
 
 use super::details::render_details_popover;
 use super::drag::DropVerb;
-use super::held_thread::{DraggedThread, render_drop_badge};
+use super::held_thread::{DraggedThread, SidebarLine, render_drop_badge};
 use super::parts::{
     folder_branch_label, format_relative_time, is_listed_in_sidebar, render_folder_icon,
 };
@@ -338,7 +338,7 @@ impl Sidebar {
             .when(
                 is_archived && !is_renaming && raised.is_none() && thread.can_arrange(),
                 |row| {
-                    row.on_drag(DraggedThread::new(thread_id), {
+                    row.on_drag(DraggedThread::new(SidebarLine::Thread(thread_id)), {
                         let this = cx.entity().downgrade();
                         move |dragged, grab: gpui::Point<Pixels>, window, cx| {
                             let pointer = window.mouse_position();

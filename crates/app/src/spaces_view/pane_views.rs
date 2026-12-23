@@ -28,6 +28,7 @@ use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
 use crate::thread_entity::AgentThread;
+use crate::thread_terminals::thread_terminal;
 
 #[derive(Clone)]
 pub(super) enum PaneView {
@@ -116,6 +117,14 @@ impl SpacesView {
             // too, would redraw the window.
             PaneItem::Terminal => {
                 let terminal = Terminal::shared(&client, TerminalKey::Pane(key.pane), cx);
+                let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
+                (PaneView::Terminal(view), Vec::new())
+            }
+            PaneItem::ThreadTerminal(terminal) => {
+                let thread = terminal.thread.thread;
+                client.read(cx).projects().read(cx).thread(thread)?;
+                let key = TerminalKey::drawer(thread, terminal.number);
+                let terminal = Terminal::shared(&client, key, cx);
                 let view = cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
                 (PaneView::Terminal(view), Vec::new())
             }
@@ -295,8 +304,12 @@ impl SpacesView {
                     place: place.clone(),
                 })
             }
+            AgentViewEvent::OpenTerminal(number) => {
+                self.open_thread_terminal(thread, *number, window, cx)
+            }
             // Of the tabbed panel and of Full Screen: a pane has neither, nor a drawer.
-            AgentViewEvent::ToggleTerminalTab
+            AgentViewEvent::ShowTerminalTab
+            | AgentViewEvent::ToggleTerminalTab
             | AgentViewEvent::TogglePanel
             | AgentViewEvent::TerminalTabFullScreen
             | AgentViewEvent::TerminalTabClosed
@@ -359,7 +372,10 @@ impl SpacesView {
                 .client(machine, cx)?
                 .read(cx)
                 .pane_agent_status(pane),
-            PaneItem::File { .. } | PaneItem::Changes(_) | PaneItem::Empty => None,
+            PaneItem::File { .. }
+            | PaneItem::Changes(_)
+            | PaneItem::ThreadTerminal(_)
+            | PaneItem::Empty => None,
         }
     }
 
@@ -420,7 +436,8 @@ impl SpacesView {
             PaneContent::Thread(_)
             | PaneContent::RemoteThread(_)
             | PaneContent::File(_)
-            | PaneContent::Changes(_) => {}
+            | PaneContent::Changes(_)
+            | PaneContent::DrawerTerminal(_) => {}
         }
         match machines.pane_item(key.machine, &pane.content, cx) {
             Some(PaneItem::Thread(thread)) => {
@@ -486,6 +503,16 @@ impl SpacesView {
                 detail: thread_title(thread),
                 ..plain(IconName::Diff, "Changes")
             },
+            Some(PaneItem::ThreadTerminal(terminal)) => {
+                let name = machines.projects(terminal.thread.machine, cx).map(|store| {
+                    thread_terminal(store.read(cx), terminal.thread.thread, terminal.number).name()
+                });
+                PaneTitle {
+                    detail: thread_title(terminal.thread),
+                    title: name.unwrap_or_else(|| "Shell".into()),
+                    ..plain(IconName::Terminal, "Shell")
+                }
+            }
             Some(PaneItem::Terminal | PaneItem::Empty) => plain(IconName::Screen, "Pane"),
             // On a machine this window doesn't have.
             None => match &pane.content {
@@ -493,6 +520,7 @@ impl SpacesView {
                     plain(IconName::File, "File").named(file_viewer::file_name(&file.path))
                 }
                 PaneContent::Changes(_) => plain(IconName::Diff, "Changes"),
+                PaneContent::DrawerTerminal(_) => plain(IconName::Terminal, "Shell"),
                 _ => plain(IconName::Chat, "Thread"),
             },
         }

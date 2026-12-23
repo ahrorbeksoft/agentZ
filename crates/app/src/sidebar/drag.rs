@@ -13,7 +13,7 @@ use gpui::{App, Bounds, Context, CursorStyle, DragMoveEvent, MouseButton, Point,
 use projects::{Thread, ThreadOrder, ThreadSection, order_key};
 use ui::prelude::*;
 
-use super::held_thread::{DraggedThread, HeldShape};
+use super::held_thread::{DraggedThread, HeldShape, SidebarLine};
 use super::thread_list_rows::{ThreadListRowKey, is_working_card};
 use super::{ARCHIVED_ROW_HEIGHT, Sidebar, SidebarEvent};
 use crate::machines::{MachineId, ThreadKey, by_latest_activity};
@@ -372,19 +372,19 @@ impl ThreadDrag {
     }
 }
 
-/// A thread held out of the sidebar, and where.
+/// A thread or a thread's terminal held out of the sidebar, and where.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CarriedThread {
-    pub(crate) thread: ThreadKey,
+    pub(crate) line: SidebarLine,
     pub(crate) pointer: Point<Pixels>,
 }
 
 impl Sidebar {
-    /// The thread held out of the sidebar, until it's let go.
+    /// What's held out of the sidebar, until it's let go.
     pub(crate) fn carried_thread(&self, cx: &App) -> Option<CarriedThread> {
         if let Some(held) = &self.held_sub_row {
             return (held.is_outside && cx.has_active_drag()).then_some(CarriedThread {
-                thread: held.dragged.thread,
+                line: held.dragged.line,
                 pointer: held.pointer,
             });
         }
@@ -392,7 +392,7 @@ impl Sidebar {
             .as_ref()
             .filter(|drag| drag.is_outside && cx.has_active_drag())
             .map(|drag| CarriedThread {
-                thread: drag.thread,
+                line: SidebarLine::Thread(drag.thread),
                 pointer: drag.pointer,
             })
     }
@@ -433,7 +433,9 @@ impl Sidebar {
         rem: Pixels,
         cx: &mut Context<Self>,
     ) {
-        let key = dragged.thread;
+        let SidebarLine::Thread(key) = dragged.line else {
+            return;
+        };
         let pointer = position.y;
         let Some(thread) = self
             .store(key.machine, cx)
@@ -816,10 +818,10 @@ impl Sidebar {
         if let Some(held) = self.held_sub_row.take() {
             cx.notify();
             if held.is_outside {
-                let thread = held.dragged.thread;
-                self.fade_label(thread, held.pointer, cx.background_executor().now());
+                let line = held.dragged.line;
+                self.fade_label(line, held.pointer, cx.background_executor().now());
                 cx.emit(SidebarEvent::LetGoOutside(CarriedThread {
-                    thread,
+                    line,
                     pointer: held.pointer,
                 }));
             }
@@ -831,7 +833,7 @@ impl Sidebar {
         cx.notify();
         if drag.is_outside {
             cx.emit(SidebarEvent::LetGoOutside(CarriedThread {
-                thread: drag.thread,
+                line: SidebarLine::Thread(drag.thread),
                 pointer: drag.pointer,
             }));
             return;

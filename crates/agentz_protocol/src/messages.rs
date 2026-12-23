@@ -185,7 +185,8 @@ pub enum Response {
     WorkspaceRemoval(WorkspaceRemoval),
     WorkspaceCreated(PathBuf),
     RepositoryCheckouts(RepositoryCheckouts),
-    DrawerTerminals(Vec<u32>),
+    /// The number the thread's new drawer terminal got ([`crate::terminal::TerminalKey::drawer`]).
+    TerminalStarted(u32),
     TerminalFrame(TerminalFrame),
     TerminalMatches(TerminalMatches),
     Directories(DirectoryListing),

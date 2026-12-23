@@ -22,6 +22,7 @@ use crate::terminals::{Terminal, TerminalSize, TerminalSpawn, frame_changes};
 mod agent_detection;
 mod agent_resume;
 mod agent_terminals;
+mod drawer_terminals;
 mod folders;
 
 use agent_resume::AgentWatch;
@@ -74,6 +75,10 @@ pub(super) struct Terminals {
     next_serial: u64,
     /// The last theme colors a client sent, for terminals started later.
     pub(super) palette: Option<Vec<[u8; 3]>>,
+    /// The highest number each thread's drawer terminals had since it last had none, so one
+    /// that ended while others run doesn't lend its number to the next: clients that show it
+    /// would take the new one for it.
+    highest_numbers: HashMap<ThreadId, u32>,
     /// Terminals whose screens may have changed since they were last sent.
     dirty: Vec<TerminalKey>,
     frames_sent_at: Option<Instant>,
@@ -105,24 +110,9 @@ impl Server {
         request: Request,
     ) -> Result<Response> {
         match request {
-            Request::DrawerTerminals(thread) => {
-                let mut numbers: Vec<u32> = self
-                    .terminals
-                    .running
-                    .keys()
-                    .filter_map(|key| match key {
-                        TerminalKey::Drawer(thread_id) if *thread_id == thread => Some(1),
-                        TerminalKey::DrawerTerminal { thread_id, number }
-                            if *thread_id == thread =>
-                        {
-                            Some(*number)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                numbers.sort_unstable();
-                Ok(Response::DrawerTerminals(numbers))
-            }
+            Request::StartTerminal(thread_id) => self
+                .start_drawer_terminal(thread_id)
+                .map(Response::TerminalStarted),
             Request::SubscribeTerminal(key) => {
                 self.client(client)?;
                 self.ensure_terminal(&key)?;
@@ -394,6 +384,7 @@ impl Server {
                 agent_watch: AgentWatch::default(),
             },
         );
+        self.drawer_terminal_started(&key);
         self.terminal_changed(key);
         self.schedule_agent_detection(detect::TICK_NO_AGENT);
         Ok(())
@@ -528,6 +519,7 @@ impl Server {
                     agent_watch: AgentWatch::default(),
                 },
             );
+            self.drawer_terminal_started(&key);
             self.terminal_changed(key);
         }
         self.schedule_agent_detection(detect::TICK_NO_AGENT);
@@ -549,9 +541,8 @@ impl Server {
                 self.projects.set_terminal_folder(*thread_id, None);
             }
             TerminalKey::Pane(pane) => self.spaces.set_pane_agent(*pane, None),
-            TerminalKey::Drawer(thread_id) => self.projects.set_drawer_command(*thread_id, 1, None),
-            TerminalKey::DrawerTerminal { thread_id, number } => {
-                self.projects.set_drawer_command(*thread_id, *number, None)
+            TerminalKey::Drawer(_) | TerminalKey::DrawerTerminal { .. } => {
+                self.drawer_terminal_ended(key)
             }
             TerminalKey::Agent { .. } => {}
             TerminalKey::Login(connection) => {
@@ -606,6 +597,9 @@ impl Server {
                 TerminalKey::Pane(pane) => running.terminal.exit().is_some().then_some(pane),
                 _ => None,
             };
+            let ended_drawer_terminal = (key.drawer_terminal().is_some()
+                && running.terminal.exit().is_some())
+            .then(|| key.clone());
             let long_lived_login = match &key {
                 TerminalKey::LongLivedLogin { agent_id, account } => running
                     .terminal
@@ -631,6 +625,10 @@ impl Server {
             // herdr closes a pane when its process ends.
             if let Some(pane) = pane_exited {
                 self.close_space_pane(pane);
+            }
+            // As a pane does, whichever clients show it: it's listed only while it runs.
+            if let Some(key) = ended_drawer_terminal {
+                self.close_terminal(&key);
             }
             if let Some(connection) = logged_in {
                 self.terminal_login_finished(connection);

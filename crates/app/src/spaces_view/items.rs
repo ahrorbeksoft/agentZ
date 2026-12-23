@@ -4,11 +4,14 @@
 
 use std::path::PathBuf;
 
-use agentz_protocol::spaces::{PaneChanges, PaneContent, PaneFile, PaneTerminal, RemotePaneThread};
+use agentz_protocol::spaces::{
+    PaneChanges, PaneContent, PaneDrawerTerminal, PaneFile, PaneTerminal, RemotePaneThread,
+};
 use gpui::App;
 use projects::ThreadId;
 
 use crate::machines::{MachineId, Machines, ThreadKey};
+use crate::thread_terminals::ThreadTerminalKey;
 
 /// Something to open in a pane, or open in one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +25,8 @@ pub(crate) enum PaneItem {
     },
     /// A thread's changes.
     Changes(ThreadKey),
+    /// One of a thread's terminals, the same shell its drawer has.
+    ThreadTerminal(ThreadTerminalKey),
     /// A shell in the workspace's folder.
     Terminal,
     /// Links to what a pane could show.
@@ -47,6 +52,7 @@ impl PaneItem {
     pub fn thread(&self) -> Option<ThreadKey> {
         match self {
             Self::Thread(key) | Self::Changes(key) => Some(*key),
+            Self::ThreadTerminal(terminal) => Some(terminal.thread),
             Self::File {
                 machine, thread, ..
             } => thread.map(|thread| ThreadKey {
@@ -61,16 +67,18 @@ impl PaneItem {
     pub fn machine(&self) -> Option<MachineId> {
         match self {
             Self::Thread(key) | Self::Changes(key) => Some(key.machine),
+            Self::ThreadTerminal(terminal) => Some(terminal.thread.machine),
             Self::File { machine, .. } => Some(*machine),
             Self::Terminal | Self::Empty => None,
         }
     }
 
     /// Whether the two are one thing to go to: a file is, whichever thread it was opened from.
-    /// Two shells never are.
+    /// Two shells of workspaces never are.
     pub fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Thread(a), Self::Thread(b)) | (Self::Changes(a), Self::Changes(b)) => a == b,
+            (Self::ThreadTerminal(a), Self::ThreadTerminal(b)) => a == b,
             (
                 Self::File { machine, path, .. },
                 Self::File {
@@ -115,6 +123,13 @@ impl Machines {
                 machine: on(&changes.machine)?,
                 thread: changes.thread,
             }),
+            PaneContent::DrawerTerminal(terminal) => PaneItem::ThreadTerminal(ThreadTerminalKey {
+                thread: ThreadKey {
+                    machine: on(&terminal.machine)?,
+                    thread: terminal.thread,
+                },
+                number: terminal.number,
+            }),
             PaneContent::Terminal(_) => PaneItem::Terminal,
             PaneContent::Empty => PaneItem::Empty,
             PaneContent::Unknown(_) => return None,
@@ -149,6 +164,11 @@ impl Machines {
             PaneItem::Changes(key) => PaneContent::Changes(PaneChanges {
                 machine: other,
                 thread: key.thread,
+            }),
+            PaneItem::ThreadTerminal(terminal) => PaneContent::DrawerTerminal(PaneDrawerTerminal {
+                machine: other,
+                thread: terminal.thread.thread,
+                number: terminal.number,
             }),
             // The server fills in the folder.
             PaneItem::Terminal => PaneContent::Terminal(PaneTerminal {

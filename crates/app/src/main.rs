@@ -105,6 +105,7 @@ mod thread_find;
 mod thread_inspector;
 mod thread_markdown;
 mod thread_place;
+mod thread_terminals;
 mod tool_calls;
 mod touch_controls;
 mod touch_pan;

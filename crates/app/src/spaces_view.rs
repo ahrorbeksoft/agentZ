@@ -21,6 +21,7 @@ mod tab_drag;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod thread_terminals;
 mod workspace_menu;
 
 use std::cell::{Cell, RefCell};
@@ -46,6 +47,7 @@ use crate::followed_tab::FollowedTab;
 use crate::machines::{MachineId, Machines, ProjectKey, ThreadKey};
 use crate::new_space_picker::NewSpacePicker;
 use crate::save_layout_modal::LayoutPane;
+use crate::thread_terminals::ListedTerminals;
 use crate::touch_pan::TouchPan;
 use crate::worktree_modal::WorktreeModalMode;
 use crate::{BrowseFiles, ToggleDiff};
@@ -288,6 +290,8 @@ pub struct SpacesView {
     /// What was typed in a new thread that another replaced in its pane, for the
     /// replacement's composer once the pane shows it.
     replaced_composer_drafts: HashMap<ThreadKey, ComposerDraft>,
+    /// The threads' terminals each machine listed last, for the panes that show them.
+    listed_terminals: HashMap<MachineId, ListedTerminals<(projects::ThreadId, u32)>>,
     /// A pane the server is making, focused once it arrives.
     pending_focus: Option<PaneKey>,
     /// What to do with something being opened, once its pane shows it.
@@ -365,6 +369,7 @@ impl SpacesView {
             zoomed: HashSet::default(),
             panes: HashMap::default(),
             replaced_composer_drafts: HashMap::default(),
+            listed_terminals: HashMap::default(),
             pending_focus: None,
             after_open: None,
             gathering: None,
@@ -623,8 +628,10 @@ impl SpacesView {
         // The view of a thread that was deleted goes too.
         let machines = self.machines.read(cx);
         let is_gone = |item: &PaneItem| {
-            let (PaneItem::Thread(thread) | PaneItem::Changes(thread)) = item else {
-                return false;
+            let thread = match item {
+                PaneItem::Thread(thread) | PaneItem::Changes(thread) => thread,
+                PaneItem::ThreadTerminal(terminal) => &terminal.thread,
+                _ => return false,
             };
             machines.projects(thread.machine, cx).is_some_and(|store| {
                 let store = store.read(cx);
@@ -702,6 +709,7 @@ impl SpacesView {
             });
         }
 
+        self.close_ended_terminals(cx);
         self.gather_tabs(cx);
         self.apply_pending_focus(window, cx);
         // Focus goes to the pane that takes the closed one's place, as Zed's does, and to the

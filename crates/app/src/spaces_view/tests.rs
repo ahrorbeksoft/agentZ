@@ -20,6 +20,7 @@ mod panes;
 mod phone;
 mod places;
 mod tabs;
+mod thread_terminals;
 
 fn pane(id: u64, agent: Option<PaneAgent>) -> Pane {
     Pane {

@@ -16,6 +16,8 @@ const BTW_COMMAND: &str = "btw";
 const FORK_COMMAND: &str = "fork";
 /// agentZ's command adding a secret to the message (t3code's `/secret`, topic 5 A).
 const SECRET_COMMAND: &str = "secret";
+/// Starts a terminal in the thread's folder and shows it.
+const TERMINAL_COMMAND: &str = "terminal";
 
 impl AgentView {
     /// agentZ's own commands this thread offers now, each yielding to an agent's command of
@@ -38,6 +40,11 @@ impl AgentView {
                 self.can_add_secret(cx),
                 "Add a key or password, kept out of chat",
             ),
+            (
+                TERMINAL_COMMAND,
+                self.can_have_terminals(cx),
+                "Start a terminal in this thread's folder",
+            ),
         ]
         .into_iter()
         .filter(|(name, offered, _)| {
@@ -54,21 +61,28 @@ impl AgentView {
             .any(|command| command.name == name)
     }
 
-    /// `/fork` and `/secret` run as they're picked: they take nothing after them. Whether
-    /// `name` was one of them.
+    /// `/fork`, `/secret` and `/terminal` run as they're picked: they take nothing after them.
+    /// Whether `name` was one of them.
     fn run_own_command(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        if !matches!(name, FORK_COMMAND | SECRET_COMMAND) || !self.is_own_command(name, cx) {
+        let run: fn(&mut Self, &mut Context<Self>) = match name {
+            FORK_COMMAND => Self::fork_last_reply,
+            SECRET_COMMAND => Self::add_secret,
+            TERMINAL_COMMAND => |this, cx| this.open_terminal(None, cx),
+            _ => return false,
+        };
+        if !self.is_own_command(name, cx) {
             return false;
         }
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
-        if name == FORK_COMMAND {
-            self.fork_last_reply(cx);
-        } else {
-            self.add_secret(cx);
-        }
+        run(self, cx);
         cx.notify();
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_command_for_test(&mut self, name: &str, cx: &mut Context<Self>) {
+        assert!(self.run_own_command(name, cx), "/{name} is offered");
     }
 
     /// Agent commands matching a `/name` being typed at the start of the message.

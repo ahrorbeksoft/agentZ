@@ -314,7 +314,8 @@ impl SpaceStore {
         Ok(previous)
     }
 
-    /// Closes the panes showing threads that no longer exist, or their changes, returning them.
+    /// Closes the panes showing threads that no longer exist, or their changes or
+    /// terminals, returning them.
     pub(crate) fn close_thread_panes(&mut self, exists: impl Fn(ThreadId) -> bool) -> Vec<Pane> {
         let gone: Vec<PaneId> = self
             .panes()
@@ -322,6 +323,9 @@ impl SpaceStore {
                 PaneContent::Thread(thread_id) => !exists(*thread_id),
                 PaneContent::Changes(changes) => {
                     changes.machine.is_none() && !exists(changes.thread)
+                }
+                PaneContent::DrawerTerminal(terminal) => {
+                    terminal.machine.is_none() && !exists(terminal.thread)
                 }
                 _ => false,
             })

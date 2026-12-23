@@ -4,12 +4,12 @@
 //! New Terminal.
 
 use gpui::{AnyElement, Context, Stateful};
-use ui::{ContextMenu, PopoverMenu, Tooltip, prelude::*};
+use ui::{ContextMenu, PopoverMenu, prelude::*};
 
 use super::TerminalDrawer;
 use crate::diff_panel::file_list::{ROW_HEIGHT, ROW_INSET, list_heading};
-use crate::subthread_rows::render_agent_avatar;
 use crate::thread_inspector::rows;
+use crate::thread_terminals::{fill_row, row_group};
 
 impl TerminalDrawer {
     /// In the thread's place, where the list stands beside the shell and the shell needs no
@@ -23,15 +23,14 @@ impl TerminalDrawer {
 
     /// What the shell in front is called, for the header over it.
     pub fn active_name(&self, cx: &App) -> SharedString {
-        self.name(self.active, cx)
+        self.listed_terminal(self.active, cx).name()
     }
 
     pub fn is_active_running(&self, cx: &App) -> bool {
-        self.running_program(self.active, cx).is_some()
+        self.listed_terminal(self.active, cx).is_running()
     }
 
     pub(crate) fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let can_add = self.has_several_terminals(cx);
         let terminals = self
             .terminals
             .iter()
@@ -44,53 +43,45 @@ impl TerminalDrawer {
             .overflow_y_scroll()
             .child(list_heading("Terminals"))
             .children(terminals)
-            .when(can_add, |list| {
-                list.child(
-                    row("terminal-list-new".into(), false, cx)
-                        .debug_selector(|| "terminal-list-new".into())
-                        .child(rows::row_icon(IconName::Plus).size(IconSize::Small))
-                        .child(rows::row_label("New Terminal", cx).color(Color::Muted))
-                        .on_click(cx.listener(|this, _, window, cx| this.new_terminal(window, cx))),
-                )
-            })
+            .child(
+                row("terminal-list-new".into(), false, cx)
+                    .debug_selector(|| "terminal-list-new".into())
+                    .child(rows::row_icon(IconName::Plus).size(IconSize::Small))
+                    .child(rows::row_label("New Terminal", cx).color(Color::Muted))
+                    .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
+            )
             .into_any_element()
     }
 
     fn render_list_row(&self, number: u32, cx: &mut Context<Self>) -> AnyElement {
-        let is_running = self.running_program(number, cx).is_some();
+        let terminal = self.listed_terminal(number, cx);
         // An idle shell is only told from another by where it is.
-        let folder = (!is_running)
+        let folder = (!terminal.is_running())
             .then(|| {
                 let store = self.client.read(cx).projects().read(cx);
                 let folder = store.thread_folder(self.thread_id)?;
                 Some(folder.file_name()?.to_string_lossy().into_owned())
             })
             .flatten();
-        let group = SharedString::from(format!("terminal-list-{number}"));
-        row(
+        let list = "terminal-list";
+        let row = row(
             ("terminal-list-row", number as usize).into(),
             number == self.active,
             cx,
-        )
-        .debug_selector(move || format!("terminal-list-{number}"))
-        .group(group.clone())
-        .child(render_agent_avatar(
-            rows::row_icon(IconName::Terminal),
-            is_running,
-            IconSize::Small,
-            cx,
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(rows::row_label(self.name(number, cx), cx).truncate()),
+        );
+        fill_row(
+            row,
+            list,
+            number,
+            terminal.render_icon(IconSize::Small, cx),
+            rows::row_label(terminal.name(), cx),
+            cx.listener(move |this, _, window, cx| this.request_close(number, window, cx)),
         )
         .children(folder.map(|folder| {
             div()
                 .min_w_0()
                 .max_w(relative(0.5))
-                .group_hover(group.clone(), |folder| folder.invisible())
+                .group_hover(row_group(list, number), |folder| folder.invisible())
                 .child(
                     Label::new(folder)
                         .size(LabelSize::XSmall)
@@ -98,23 +89,6 @@ impl TerminalDrawer {
                         .truncate(),
                 )
         }))
-        .child(
-            div()
-                .debug_selector(move || format!("terminal-list-close-{number}"))
-                .absolute()
-                .right(ROW_INSET)
-                .visible_on_hover(group)
-                .child(
-                    IconButton::new(("terminal-list-close", number as usize), IconName::Close)
-                        .icon_size(IconSize::XSmall)
-                        .icon_color(Color::Muted)
-                        .tooltip(Tooltip::text("Close Terminal"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.request_close(number, window, cx)
-                        })),
-                ),
-        )
         .on_click(cx.listener(move |this, _, window, cx| this.activate(number, window, cx)))
         .into_any_element()
     }
@@ -122,7 +96,6 @@ impl TerminalDrawer {
     /// The header's ⋯: what the strip's buttons do, for the shell in front.
     pub(crate) fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
-        let can_add = self.has_several_terminals(cx);
         div()
             .debug_selector(|| "terminal-menu".into())
             .child(
@@ -136,11 +109,8 @@ impl TerminalDrawer {
                         let add = this.clone();
                         let close = this.clone();
                         Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            menu.when(can_add, |menu| {
-                                menu.entry("New Terminal", None, move |window, cx| {
-                                    add.update(cx, |this, cx| this.new_terminal(window, cx))
-                                        .ok();
-                                })
+                            menu.entry("New Terminal", None, move |_, cx| {
+                                add.update(cx, |this, cx| this.new_terminal(cx)).ok();
                             })
                             .entry(
                                 "Close Terminal",

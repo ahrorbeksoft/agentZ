@@ -339,8 +339,8 @@ pub struct ProjectStore {
     favicons: BTreeMap<ProjectId, PathBuf>,
     /// [`ProjectsSnapshot::copy_statuses`]. Not persisted either.
     copy_statuses: BTreeMap<ProjectId, CopyStatus>,
-    /// Drawer terminals running a program in front of their shell. Not persisted either.
-    drawer_commands: BTreeMap<(ThreadId, u32), String>,
+    /// [`ProjectsSnapshot::drawer_terminals`]. Not persisted either.
+    drawer_terminals: BTreeMap<(ThreadId, u32), Option<String>>,
     /// [`ProjectsSnapshot::local_servers`]. Not persisted either.
     local_servers: BTreeMap<ThreadId, Vec<LocalServer>>,
     /// Counts changes, so the owner can tell whether a call changed anything.

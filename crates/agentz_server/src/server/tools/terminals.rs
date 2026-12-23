@@ -269,7 +269,17 @@ impl Server {
             result["timedOut"] = json!(false);
             return Ok(Step::Done(result));
         }
-        let key = self.terminal_target(caller, arguments)?;
+        let key = self.named_terminal(caller, arguments)?;
+        // A drawer's terminal closes as its shell ends too, and waiting doesn't start another.
+        if key.drawer_terminal().is_some() && !self.terminals.running.contains_key(&key) {
+            let mut result = self.terminal_summary(&key);
+            result["status"] = json!("exited");
+            result["text"] = json!("");
+            result["matched"] = json!(false);
+            result["timedOut"] = json!(false);
+            return Ok(Step::Done(result));
+        }
+        self.ensure_target(&key)?;
         let source = source(arguments)?;
         let pattern = arguments.string("match", MAX_MATCH_CHARS)?;
         let timeout = arguments
@@ -293,11 +303,30 @@ impl Server {
         Ok(Step::Done(result))
     }
 
-    /// The terminal the call names, started if it isn't running: a workspace pane's, a
-    /// terminal thread's own, or an agent thread's drawer. Without `threadId` or `paneId`, the
-    /// caller's.
+    /// The terminal the call names ([`Self::named_terminal`]), started if it isn't running.
     fn terminal_target(
         &mut self,
+        caller: Caller,
+        arguments: &Arguments,
+    ) -> Result<TerminalKey, Failure> {
+        let key = self.named_terminal(caller, arguments)?;
+        self.ensure_target(&key)?;
+        Ok(key)
+    }
+
+    /// Starts a thread's terminal or drawer if it isn't running. A pane's runs while it's open.
+    fn ensure_target(&mut self, key: &TerminalKey) -> Result<(), Failure> {
+        if matches!(key, TerminalKey::Pane(_)) {
+            return Ok(());
+        }
+        self.ensure_terminal(key)
+            .map_err(|error| failure("orchestration_error", format!("{error:#}")))
+    }
+
+    /// The terminal the call names: a workspace pane's, a terminal thread's own, or an agent
+    /// thread's drawer. Without `threadId` or `paneId`, the caller's.
+    fn named_terminal(
+        &self,
         caller: Caller,
         arguments: &Arguments,
     ) -> Result<TerminalKey, Failure> {
@@ -311,6 +340,10 @@ impl Server {
                 Some(PaneContent::Thread(_)) => Err(invalid(format!(
                     "Pane {} shows a thread; pass its threadId instead.",
                     pane.0
+                ))),
+                Some(PaneContent::DrawerTerminal(terminal)) => Err(invalid(format!(
+                    "Pane {} shows a terminal of thread {}; pass its threadId instead.",
+                    pane.0, terminal.thread.0
                 ))),
                 Some(_) => Err(invalid(format!("Pane {} has no terminal.", pane.0))),
                 // herdr closes a pane once its process ends.
@@ -339,15 +372,12 @@ impl Server {
                 "A chat reaches only the terminals it opened.",
             ));
         }
-        let key = terminal_key(
+        Ok(terminal_key(
             thread_id,
             self.projects
                 .thread(thread_id)
                 .is_some_and(|thread| thread.terminal.is_some()),
-        );
-        self.ensure_terminal(&key)
-            .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
-        Ok(key)
+        ))
     }
 
     fn terminal_text(&self, key: &TerminalKey, source: &Source) -> String {
@@ -423,6 +453,16 @@ impl Server {
             ),
             PaneContent::Changes(_) => "Changes".into(),
             PaneContent::RemoteThread(_) => "Thread".into(),
+            PaneContent::DrawerTerminal(terminal) => terminal
+                .machine
+                .is_none()
+                .then(|| {
+                    self.projects
+                        .drawer_commands(terminal.thread)
+                        .find(|(number, _)| *number == terminal.number)
+                })
+                .flatten()
+                .map_or_else(|| "Shell".into(), |(_, command)| command.to_string()),
             PaneContent::Empty | PaneContent::Unknown(_) => "New Tab".into(),
         }
     }

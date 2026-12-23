@@ -557,9 +557,14 @@ impl Render for AgentView {
             })
             .size_full()
             .bg(thread_background)
+            // In a tab of the panel, ⌘J is the main thread's, but for a drawer `/terminal`
+            // opened here, which it closes.
+            .when(
+                !self.is_in_pane || self.is_panel_tab && self.is_drawer_open,
+                |this| this.on_action(cx.listener(Self::toggle_terminal_drawer)),
+            )
             .when(!self.is_in_pane, |this| {
-                this.on_action(cx.listener(Self::toggle_terminal_drawer))
-                    .on_action(cx.listener(Self::open_in_editor))
+                this.on_action(cx.listener(Self::open_in_editor))
             })
             .on_drag_move(cx.listener(Self::drag_drawer_edge))
             // The header and composer leave parts out as the view narrows, so its contents

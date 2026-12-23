@@ -740,6 +740,7 @@ fn pane_agent_state(pane: &Pane) -> Option<PaneAgentState> {
         | PaneContent::RemoteThread(_)
         | PaneContent::File(_)
         | PaneContent::Changes(_)
+        | PaneContent::DrawerTerminal(_)
         | PaneContent::Empty
         | PaneContent::Unknown(_) => None,
     }

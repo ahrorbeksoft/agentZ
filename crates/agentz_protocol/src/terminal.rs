@@ -46,6 +46,15 @@ impl TerminalKey {
         }
     }
 
+    /// The thread and number of a drawer terminal, `None` for the others.
+    pub fn drawer_terminal(&self) -> Option<(ThreadId, u32)> {
+        match self {
+            Self::Drawer(thread_id) => Some((*thread_id, 1)),
+            Self::DrawerTerminal { thread_id, number } => Some((*thread_id, *number)),
+            _ => None,
+        }
+    }
+
     /// The thread it belongs to; a pane's belongs to none.
     pub fn thread_id(&self) -> Option<ThreadId> {
         match self {

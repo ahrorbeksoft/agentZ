@@ -1,5 +1,5 @@
-//! Where a thread carried out of the sidebar can go (`design/small-and-wide`, topics 21, 28, 29
-//! and 31): the places that take it ([`Shell::thread_places`], the one list of them), how they
+//! Where a thread, or a thread's terminal, carried out of the sidebar can go
+//! (`design/small-and-wide`, topics 21, 28, 29 and 31): the places that take it ([`Shell::thread_places`], the one list of them), how they
 //! show, the room that opens beside the thread while it's held at the right, and what letting
 //! it go in one does.
 
@@ -17,7 +17,7 @@ use super::{MainView, Shell, ThreadView};
 use crate::agent_view::AgentView;
 use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
-use crate::sidebar::{CarriedThread, DraggedThread, thread_agent_icon};
+use crate::sidebar::{CarriedThread, DraggedThread, SidebarLine, thread_agent_icon};
 use crate::slide_drag::eased_progress;
 use crate::spaces_view::PaneTarget;
 use crate::tabbed_panel::PanelTab;
@@ -103,10 +103,10 @@ impl Shell {
     }
 
     /// Every place that takes `held`, and where, the one on top first. The open thread is never
-    /// offered to itself.
+    /// offered to itself, and a terminal goes only to a pane.
     fn thread_places(
         &self,
-        held: ThreadKey,
+        held: SidebarLine,
         window: &Window,
         cx: &App,
     ) -> Vec<(ThreadPlace, Bounds<Pixels>)> {
@@ -120,15 +120,17 @@ impl Shell {
         }
         if self.view(cx) == MainView::Workspaces {
             let spaces_view = self.spaces_view.read(cx);
+            if let Some(held) = held.thread() {
+                places.extend(
+                    spaces_view
+                        .drawn_threads(cx)
+                        .into_iter()
+                        .filter_map(|key| self.message_box(key, held, cx)),
+                );
+            }
             places.extend(
                 spaces_view
-                    .drawn_threads(cx)
-                    .into_iter()
-                    .filter_map(|key| self.message_box(key, held, cx)),
-            );
-            places.extend(
-                spaces_view
-                    .places_for_thread(held, cx)
+                    .places_for_line(held, cx)
                     .into_iter()
                     .map(|offer| {
                         let place = ThreadPlace::Pane {
@@ -140,6 +142,9 @@ impl Shell {
             );
             return places;
         }
+        let Some(held) = held.thread() else {
+            return places;
+        };
         let side = self
             .side_width(held, window, cx)
             .zip(self.thread_places.area.get())
@@ -254,7 +259,7 @@ impl Shell {
 
     fn place_at(
         &self,
-        held: ThreadKey,
+        held: SidebarLine,
         pointer: Point<Pixels>,
         window: &Window,
         cx: &App,
@@ -275,7 +280,7 @@ impl Shell {
     ) {
         let pointer = event.event.position;
         let dragged = event.drag(cx);
-        if self.place_at(dragged.thread, pointer, window, cx).is_some() {
+        if self.place_at(dragged.line, pointer, window, cx).is_some() {
             dragged.held_over_place(pointer);
         }
     }
@@ -296,7 +301,7 @@ impl Shell {
             .carried_thread(cx)
             .filter(|_| shows_sidebar && !self.has_sheet());
         let places = carried
-            .map(|carried| self.thread_places(carried.thread, window, cx))
+            .map(|carried| self.thread_places(carried.line, window, cx))
             .unwrap_or_default();
         let over = carried.and_then(|carried| {
             places
@@ -323,18 +328,18 @@ impl Shell {
         let state = &mut self.thread_places;
         state.over = over;
         state.offered = places.iter().map(|(place, _)| *place).collect();
-        state.thread = carried.map(|carried| carried.thread);
+        state.thread = carried.and_then(|carried| carried.line.thread());
         state.came_up = carried.and(state.came_up.or(Some(now)));
         if has_panel {
             state.room = None;
         } else if let Some(room) = &mut state.room {
             room.turn(opens_room, now, cx);
-            if let Some(carried) = carried {
-                room.thread = carried.thread;
+            if let Some(thread) = state.thread {
+                room.thread = thread;
             }
-        } else if let (true, Some(carried)) = (opens_room, carried) {
+        } else if let (true, Some(thread)) = (opens_room, state.thread) {
             state.room = Some(SideRoom {
-                thread: carried.thread,
+                thread,
                 is_open: true,
                 turned: (0., now),
             });
@@ -534,7 +539,7 @@ impl Shell {
             )
     }
 
-    /// A thread let go of out of the sidebar goes where the place under it says, if one is.
+    /// A thread or terminal let go of out of the sidebar goes where the place under it says, if one is.
     pub(super) fn drop_carried_thread(
         &mut self,
         carried: CarriedThread,
@@ -542,21 +547,21 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        match self.place_at(carried.thread, carried.pointer, window, cx) {
-            Some(ThreadPlace::MessageBox(key)) => {
+        let place = self.place_at(carried.line, carried.pointer, window, cx);
+        match (place, carried.line) {
+            (Some(ThreadPlace::MessageBox(key)), SidebarLine::Thread(thread)) => {
                 if let Some(view) = self.drawn_agent_view(key, cx) {
-                    view.update(cx, |view, cx| {
-                        view.take_dropped_thread(carried.thread, window, cx)
-                    });
+                    view.update(cx, |view, cx| view.take_dropped_thread(thread, window, cx));
                 }
             }
-            Some(ThreadPlace::Side) => {
-                self.open_in_panel(PanelTab::thread(carried.thread), window, cx)
+            (Some(ThreadPlace::Side), SidebarLine::Thread(thread)) => {
+                self.open_in_panel(PanelTab::thread(thread), window, cx)
             }
-            Some(ThreadPlace::Pane { target, .. }) => self.spaces_view.update(cx, |view, cx| {
-                view.drop_thread(carried.thread, target, window, cx)
-            }),
-            None => {}
+            (Some(ThreadPlace::Pane { target, .. }), line) => self
+                .spaces_view
+                .update(cx, |view, cx| view.drop_line(line, target, window, cx)),
+            // No other place takes a terminal.
+            (_, SidebarLine::Terminal(_)) | (None, _) => {}
         }
     }
 }

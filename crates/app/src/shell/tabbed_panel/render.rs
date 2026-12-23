@@ -543,25 +543,20 @@ impl Shell {
             let toggle_zoom = act(|this, group, _, cx| this.toggle_panel_zoom(group, cx));
             let close = act(|this, group, index, cx| this.close_panel_tab(group, index, cx));
             let drawer = drawer.clone();
-            ContextMenu::build(window, cx, move |menu, _, cx| {
+            ContextMenu::build(window, cx, move |menu, _, _| {
                 menu.when_some(drawer, |menu, drawer| {
-                    let can_add = drawer.read(cx).can_add_terminal(cx);
                     let new_terminal = {
                         let drawer = drawer.clone();
-                        move |window: &mut Window, cx: &mut App| {
-                            drawer.update(cx, |drawer, cx| drawer.new_terminal(window, cx))
+                        move |_: &mut Window, cx: &mut App| {
+                            drawer.update(cx, |drawer, cx| drawer.new_terminal(cx))
                         }
                     };
                     let close_terminal = move |window: &mut Window, cx: &mut App| {
                         drawer.update(cx, |drawer, cx| drawer.request_close_shown(window, cx))
                     };
-                    menu.item(
-                        ContextMenuEntry::new("New Terminal")
-                            .disabled(!can_add)
-                            .handler(new_terminal),
-                    )
-                    .entry("Close Terminal", None, close_terminal)
-                    .separator()
+                    menu.entry("New Terminal", None, new_terminal)
+                        .entry("Close Terminal", None, close_terminal)
+                        .separator()
                 })
                 .item(
                     ContextMenuEntry::new("Split Right")
@@ -670,9 +665,7 @@ impl Shell {
         let this = cx.entity().downgrade();
         let can_subchat = self.can_start_subchat_in_panel(cx);
         // Its strip, with a + of its own, shows only with several shells.
-        let can_add_terminal = self
-            .terminal_drawer(cx)
-            .is_some_and(|drawer| drawer.read(cx).can_add_terminal(cx));
+        let can_add_terminal = self.terminal_drawer(cx).is_some();
         let has_changes = self
             .panel_thread(cx)
             .is_some_and(|key| self.has_changes(key, cx));
@@ -720,9 +713,7 @@ impl Shell {
                                         this.focus_panel_group(id, cx);
                                         this.open_in_panel(PanelTab::Terminal, window, cx);
                                         if let Some(drawer) = this.terminal_drawer(cx) {
-                                            drawer.update(cx, |drawer, cx| {
-                                                drawer.new_terminal(window, cx)
-                                            });
+                                            drawer.update(cx, |drawer, cx| drawer.new_terminal(cx));
                                         }
                                     })
                                     .ok();

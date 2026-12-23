@@ -252,7 +252,6 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             agentz_protocol::CAPABILITY_RELAY.to_string(),
             agentz_protocol::CAPABILITY_SPACES.to_string(),
             agentz_protocol::CAPABILITY_MACHINE_ICON.to_string(),
-            agentz_protocol::CAPABILITY_DRAWER_TERMINALS.to_string(),
             agentz_protocol::CAPABILITY_IMPORT_SESSIONS.to_string(),
             agentz_protocol::CAPABILITY_USAGE_STATS.to_string(),
         ]

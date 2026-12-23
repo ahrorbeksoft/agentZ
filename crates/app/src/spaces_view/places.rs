@@ -15,8 +15,7 @@ use super::items::PaneItem;
 use super::requests::running_program;
 use super::{PaneKey, SpaceKey, SpacesView};
 use crate::agent_view::TOOLBAR_HEIGHT;
-use crate::machines::ThreadKey;
-use crate::sidebar::{render_carried_label, render_held_label};
+use crate::sidebar::{SidebarLine, render_carried_label, render_held_label};
 
 /// How near a pane's edge something held splits it there, as a share of the pane.
 const EDGE_SHARE: f32 = 0.25;
@@ -73,9 +72,10 @@ pub(crate) struct PanePlaceOffer {
 }
 
 /// What's held.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Held {
-    Thread(ThreadKey),
+    /// Something without a pane here.
+    Item(PaneItem),
     Pane(PaneKey),
 }
 
@@ -165,21 +165,25 @@ impl SpacesView {
         .size_full()
     }
 
-    /// Every place here that takes a thread held from the sidebar, the one on top first. One
-    /// that has a pane already moves with it.
-    pub(crate) fn places_for_thread(&self, thread: ThreadKey, cx: &App) -> Vec<PanePlaceOffer> {
-        self.places_for(self.held_thread(thread, cx), cx)
+    /// Every place here that takes a thread or terminal held from the sidebar, the one on top
+    /// first. One that has a pane already moves with it.
+    pub(crate) fn places_for_line(&self, line: SidebarLine, cx: &App) -> Vec<PanePlaceOffer> {
+        self.places_for(&self.held_line(line, cx), cx)
     }
 
-    fn held_thread(&self, thread: ThreadKey, cx: &App) -> Held {
+    fn held_line(&self, line: SidebarLine, cx: &App) -> Held {
         let machine = self.active_space.map(|space| space.machine);
-        self.pane_with(&PaneItem::Thread(thread), cx)
+        let item = match line {
+            SidebarLine::Thread(thread) => PaneItem::Thread(thread),
+            SidebarLine::Terminal(terminal) => PaneItem::ThreadTerminal(terminal),
+        };
+        self.pane_with(&item, cx)
             // Another machine's workspace keeps its pane: panes don't go between servers.
             .filter(|pane| Some(pane.machine) == machine)
-            .map_or(Held::Thread(thread), Held::Pane)
+            .map_or(Held::Item(item), Held::Pane)
     }
 
-    fn places_for(&self, held: Held, cx: &App) -> Vec<PanePlaceOffer> {
+    fn places_for(&self, held: &Held, cx: &App) -> Vec<PanePlaceOffer> {
         let mut places = Vec::new();
         let Some((_, space, tab_key)) = self.visible_tab(cx) else {
             if let Some(bounds) = self.bar_bounds.get() {
@@ -192,8 +196,8 @@ impl SpacesView {
             return places;
         };
         let held_pane = match held {
-            Held::Pane(pane) => Some(pane),
-            Held::Thread(_) => None,
+            Held::Pane(pane) => Some(*pane),
+            Held::Item(_) => None,
         };
         let held_tab = held_pane
             .and_then(|pane| self.find_pane(pane, cx))
@@ -313,7 +317,7 @@ impl SpacesView {
 
     fn held_offer(&self, cx: &App) -> Option<PanePlaceOffer> {
         let held = self.held_pane?;
-        self.places_for(Held::Pane(held.pane), cx)
+        self.places_for(&Held::Pane(held.pane), cx)
             .into_iter()
             .find(|offer| offer.bounds.contains(&held.pointer))
     }
@@ -340,16 +344,16 @@ impl SpacesView {
         cx.notify();
     }
 
-    /// A thread held from the sidebar goes where it was let go.
-    pub(crate) fn drop_thread(
+    /// A thread or terminal held from the sidebar goes where it was let go.
+    pub(crate) fn drop_line(
         &mut self,
-        thread: ThreadKey,
+        line: SidebarLine,
         target: PaneTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.target = None;
-        self.let_go(self.held_thread(thread, cx), target, window, cx);
+        self.let_go(self.held_line(line, cx), target, window, cx);
     }
 
     fn let_go(
@@ -360,8 +364,8 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         let Some(SpaceKey { machine, space }) = self.active_space else {
-            if let Held::Thread(thread) = held {
-                self.open_item(PaneItem::Thread(thread), window, cx);
+            if let Held::Item(item) = held {
+                self.open_item(item, window, cx);
             }
             return;
         };
@@ -374,7 +378,7 @@ impl SpacesView {
             PaneTarget::Split(target, edge) => PanePlace::Beside { target, edge },
             PaneTarget::With(target, index) => PanePlace::With {
                 target,
-                index: Some(self.index_without(held, target, index, cx)),
+                index: Some(self.index_without(&held, target, index, cx)),
             },
             PaneTarget::Middle(target) => {
                 let target_key = PaneKey {
@@ -384,11 +388,11 @@ impl SpacesView {
                 let Some((_, target_tab, pane)) = self.find_pane(target_key, cx) else {
                     return;
                 };
-                if let Held::Pane(held) = held
-                    && self.find_pane(held, cx).map(|(_, tab, _)| tab) == Some(target_tab)
+                if let Held::Pane(held) = &held
+                    && self.find_pane(*held, cx).map(|(_, tab, _)| tab) == Some(target_tab)
                 {
                     self.send(machine, SpaceRequest::SwapPanes(held.pane, target), cx);
-                    self.focus_pane(held, window, cx);
+                    self.focus_pane(*held, window, cx);
                     return;
                 }
                 // What it takes the place of ends, so a program there is asked about, as
@@ -399,7 +403,13 @@ impl SpacesView {
                         "It's still running, and opening something in its place ends it."
                             .to_string(),
                         move |this, window, cx| {
-                            this.put_held(held, machine, PanePlace::InPlaceOf(target), window, cx)
+                            this.put_held(
+                                held.clone(),
+                                machine,
+                                PanePlace::InPlaceOf(target),
+                                window,
+                                cx,
+                            )
                         },
                         window,
                         cx,
@@ -421,9 +431,7 @@ impl SpacesView {
         cx: &mut Context<Self>,
     ) {
         match held {
-            Held::Thread(thread) => {
-                self.open_at(machine, &PaneItem::Thread(thread), at, window, cx)
-            }
+            Held::Item(item) => self.open_at(machine, &item, at, window, cx),
             Held::Pane(pane) => self.request(
                 machine,
                 SpaceRequest::MovePane {
@@ -437,7 +445,7 @@ impl SpacesView {
     }
 
     /// The tabs' order the server puts a held one into is without it.
-    fn index_without(&self, held: Held, target: PaneId, index: usize, cx: &App) -> usize {
+    fn index_without(&self, held: &Held, target: PaneId, index: usize, cx: &App) -> usize {
         let Held::Pane(held) = held else {
             return index;
         };

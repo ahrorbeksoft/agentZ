@@ -257,6 +257,10 @@ pub enum PaneContent {
     File(PaneFile),
     /// A thread's changes.
     Changes(PaneChanges),
+    /// One of a thread's drawer terminals, the same shell the other modes show in its drawer.
+    /// Closing the pane doesn't end it, and once it ends the pane closes. After a server
+    /// restart it starts again in the thread's folder.
+    DrawerTerminal(PaneDrawerTerminal),
     /// Nothing yet: links to what it could show.
     Empty,
     /// From a newer version.
@@ -290,6 +294,16 @@ pub struct PaneChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     pub thread: ThreadId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneDrawerTerminal {
+    /// The id of the thread's machine, `None` for the workspace's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    pub thread: ThreadId,
+    /// Its number in the drawer ([`crate::terminal::TerminalKey::drawer`]).
+    pub number: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

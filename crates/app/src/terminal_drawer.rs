@@ -1,9 +1,10 @@
 //! A thread's terminals: t3code's terminal drawer (`ThreadTerminalDrawer.tsx`) with Zed's
 //! terminal panel's tabs in place of its groups and splits, as picked in
 //! `design/thread-terminals/`. A strip across the top has a tab for each shell, named by what
-//! runs in it, then New Terminal and Full Screen; one shell shows at a time. The tabs are this
-//! window's; the server keeps the terminals running, and lists them so a restarted app finds
-//! them again.
+//! runs in it, then New Terminal and Full Screen; one shell shows at a time. The server keeps the
+//! terminals running and lists them (`thread_terminals.rs`), and the tabs follow its list: one
+//! started or closed on another device, in the agent panel or in the sidebar comes and goes
+//! here too.
 //!
 //! In the tabbed panel (`design/small-and-wide`, topic 8 A) it's only the terminal, on the
 //! panel's own background: the panel's tab names what runs, and the strip shows once there are
@@ -11,11 +12,12 @@
 
 mod list;
 
+use std::collections::BTreeSet;
+
+use agentz_protocol::Request;
 use agentz_protocol::terminal::TerminalKey;
-use agentz_protocol::{CAPABILITY_DRAWER_TERMINALS, Request, Response};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, PromptLevel, ScrollHandle,
-    Subscription, Window,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Window,
 };
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
@@ -26,6 +28,7 @@ use crate::server_client::ServerClient;
 use crate::terminal_element::{TerminalMetrics, TerminalMode};
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
+use crate::thread_terminals::{self, ListedTerminals, ThreadTerminal};
 
 /// The strip's height, as in the design's mock.
 const STRIP_HEIGHT: Pixels = px(30.);
@@ -44,15 +47,22 @@ pub enum TerminalDrawerEvent {
 struct DrawerTerminal {
     number: u32,
     view: Entity<TerminalView>,
-    _exit: Subscription,
 }
 
 pub struct TerminalDrawer {
     client: Entity<ServerClient>,
     thread_id: ThreadId,
+    /// By number.
     terminals: Vec<DrawerTerminal>,
     active: u32,
-    next_number: u32,
+    listed: ListedTerminals<u32>,
+    /// Those closed here that the server still lists.
+    closing: BTreeSet<u32>,
+    /// How many were asked for and haven't come yet.
+    starting: usize,
+    /// The shell in front takes the focus as it's drawn.
+    takes_focus: bool,
+    is_hidden: bool,
     is_full_screen: bool,
     /// In the thread's place, with its shells listed beside it rather than in the strip.
     is_in_place: bool,
@@ -63,8 +73,8 @@ pub struct TerminalDrawer {
     /// What holds the focus while there's no shell to: before the first one is known, and as
     /// the shell in front closes, whose own handle this then is. The next shell takes it over.
     interim_focus: FocusHandle,
-    /// The tabs name what runs in each shell, which the server reports in the projects.
-    _programs: Subscription,
+    /// The shells, and what runs in each, which the server reports in the projects.
+    _listed: Subscription,
 }
 
 impl EventEmitter<TerminalDrawerEvent> for TerminalDrawer {}
@@ -79,65 +89,59 @@ impl Focusable for TerminalDrawer {
 }
 
 impl TerminalDrawer {
-    /// Opens with the thread's terminals still running on the server, each as a tab, or a first
-    /// shell when none runs. Asked first: a first shell started right away would come back,
-    /// empty and in front of the others, each time after it was closed.
+    /// Opens with the thread's terminals running on the server, or a first shell when none
+    /// runs.
     pub fn new(client: Entity<ServerClient>, thread_id: ThreadId, cx: &mut Context<Self>) -> Self {
         let projects = client.read(cx).projects().clone();
         let mut this = Self {
-            client: client.clone(),
+            client,
             thread_id,
             terminals: Vec::new(),
             active: 1,
-            next_number: 1,
+            listed: ListedTerminals::default(),
+            closing: BTreeSet::new(),
+            starting: 0,
+            takes_focus: false,
+            is_hidden: false,
             is_full_screen: false,
             is_in_place: false,
             is_in_panel: false,
             tab_scroll: ScrollHandle::new(),
             shown_tab: FollowedTab::default(),
             interim_focus: cx.focus_handle(),
-            _programs: cx.observe(&projects, |_, _, cx| cx.notify()),
+            _listed: cx.observe(&projects, |this, _, cx| this.follow_list(cx)),
         };
-        if !this.has_several_terminals(cx) {
-            this.add_terminal(cx);
-            return this;
+        this.follow_list(cx);
+        if this.terminals.is_empty() {
+            // The server starts it as it's asked for its screen.
+            this.add_view(1, cx);
         }
-        let running = client.read(cx).request(Request::DrawerTerminals(thread_id));
-        cx.spawn(async move |this, cx| {
-            let numbers = match running.await.log_err() {
-                Some(Response::DrawerTerminals(numbers)) => numbers,
-                _ => Vec::new(),
-            };
-            this.update(cx, |this, cx| {
-                // One the user started meanwhile stays in front.
-                let active = this.terminals.first().map(|_| this.active);
-                for number in numbers {
-                    if this.terminal(number).is_none() {
-                        this.next_number = this.next_number.max(number);
-                        this.add_terminal(cx);
-                    }
-                }
-                if this.terminals.is_empty() {
-                    this.add_terminal(cx);
-                }
-                if let Some(active) =
-                    active.or(this.terminals.first().map(|terminal| terminal.number))
-                {
-                    this.active = active;
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
         this
     }
 
-    /// Whether the server can run more than the drawer's first terminal.
-    fn has_several_terminals(&self, cx: &App) -> bool {
-        self.client
+    /// Takes in the shells the server lists now, and drops those that ended.
+    fn follow_list(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.read(cx);
+        let listed: BTreeSet<u32> = client
+            .projects()
             .read(cx)
-            .has_capability(CAPABILITY_DRAWER_TERMINALS)
+            .drawer_terminals(self.thread_id)
+            .map(|(number, _)| number)
+            .collect();
+        let ended = self.listed.update(client, listed.clone());
+        self.closing.retain(|number| listed.contains(number));
+        for number in listed
+            .difference(&self.closing)
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.add_view(number, cx);
+        }
+        // After those that came, or the drawer would close as empty in between.
+        for number in ended {
+            self.remove_view(number, cx);
+        }
+        cx.notify();
     }
 
     fn terminal(&self, number: u32) -> Option<&DrawerTerminal> {
@@ -148,6 +152,7 @@ impl TerminalDrawer {
 
     /// Its thread's view is kept hidden, or shown again: hidden terminals stop streaming.
     pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        self.is_hidden = hidden;
         for terminal in &self.terminals {
             terminal
                 .view
@@ -187,84 +192,119 @@ impl TerminalDrawer {
         cx.notify();
     }
 
-    /// Starts the next shell as the last tab and shows it. Returns its number.
-    fn add_terminal(&mut self, cx: &mut Context<Self>) -> u32 {
-        let number = self.next_number;
-        self.next_number += 1;
+    /// Adds a tab for the shell, unless it has one. The first to come shows.
+    fn add_view(&mut self, number: u32, cx: &mut Context<Self>) {
+        let position = self
+            .terminals
+            .partition_point(|terminal| terminal.number < number);
+        if self
+            .terminals
+            .get(position)
+            .is_some_and(|terminal| terminal.number == number)
+        {
+            return;
+        }
         let key = TerminalKey::drawer(self.thread_id, number);
         let terminal = Terminal::shared(&self.client, key, cx);
-        // A shell that exits closes its tab, as in t3code. One that had ended before the
-        // drawer opened starts again instead, so opening the drawer always shows a shell.
-        let mut was_running = false;
-        let exit = cx.observe(&terminal, move |this, terminal, cx| {
-            let Some(frame) = terminal.read(cx).frame() else {
-                return;
-            };
-            match (frame.exited.is_some(), was_running) {
-                (false, _) => was_running = true,
-                (true, true) => this.close_terminal(number, cx),
-                (true, false) => {
-                    was_running = true;
-                    terminal.update(cx, |terminal, cx| terminal.restart(cx));
-                }
-            }
-        });
-        let is_in_panel = self.is_in_panel;
+        let (is_in_panel, is_hidden) = (self.is_in_panel, self.is_hidden);
         let view = cx.new(|cx| {
             let mut view = TerminalView::new(terminal, TerminalMode::Scrollable, cx);
             view.set_on_panel(is_in_panel, cx);
+            view.set_hidden(is_hidden, cx);
             view
         });
-        self.terminals.push(DrawerTerminal {
-            number,
-            view,
-            _exit: exit,
-        });
-        self.active = number;
+        if self.terminals.is_empty() {
+            self.active = number;
+        }
+        self.terminals
+            .insert(position, DrawerTerminal { number, view });
         cx.notify();
-        number
     }
 
-    pub(crate) fn can_add_terminal(&self, cx: &App) -> bool {
-        self.has_several_terminals(cx)
+    /// Drops the shell's tab. The next one along shows, as in t3code.
+    fn remove_view(&mut self, number: u32, cx: &mut Context<Self>) {
+        let Some(position) = self
+            .terminals
+            .iter()
+            .position(|terminal| terminal.number == number)
+        else {
+            return;
+        };
+        let removed = self.terminals.remove(position);
+        if self.active == number {
+            self.interim_focus = removed.view.focus_handle(cx);
+            let next = position.min(self.terminals.len().saturating_sub(1));
+            if let Some(terminal) = self.terminals.get(next) {
+                self.active = terminal.number;
+            }
+        }
+        self.emit_if_empty(cx);
+        cx.notify();
     }
 
-    pub(crate) fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_terminal(cx);
-        self.focus_active(window, cx);
+    fn emit_if_empty(&self, cx: &mut Context<Self>) {
+        if self.terminals.is_empty() && self.starting == 0 {
+            cx.emit(TerminalDrawerEvent::Empty);
+        }
     }
 
-    /// What runs in front of the shell, as the server reports it.
-    fn running_program(&self, number: u32, cx: &App) -> Option<String> {
-        self.client
-            .read(cx)
-            .projects()
-            .read(cx)
-            .drawer_commands(self.thread_id)
-            .find(|(candidate, _)| *candidate == number)
-            .map(|(_, command)| command.to_string())
+    /// Starts another shell in the thread's folder and shows it, focused.
+    pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) {
+        self.starting += 1;
+        let started = thread_terminals::start_terminal(&self.client, self.thread_id, cx);
+        cx.spawn(async move |this, cx| {
+            let number = started.await.log_err();
+            this.update(cx, |this, cx| {
+                this.starting -= 1;
+                if let Some(number) = number {
+                    this.closing.remove(&number);
+                    this.add_view(number, cx);
+                    this.show(number, cx);
+                }
+                this.emit_if_empty(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    /// What a shell is called: what runs in it, as a workspace pane names it.
-    fn name(&self, number: u32, cx: &App) -> SharedString {
-        self.running_program(number, cx)
-            .map_or_else(|| "Shell".into(), SharedString::from)
+    /// Shows the shell, focused, for a click outside the drawer.
+    pub(crate) fn show(&mut self, number: u32, cx: &mut Context<Self>) {
+        if self.terminal(number).is_some() {
+            self.active = number;
+            self.focus_when_drawn(cx);
+        }
     }
 
-    /// A tab's × ends an idle shell at once, and asks first while a program runs in it, as
-    /// closing a workspace pane does.
-    fn request_close(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(program) = self.running_program(number, cx) else {
+    /// Focuses the shell in front once it's drawn, for what opens the drawer without a window.
+    pub(crate) fn focus_when_drawn(&mut self, cx: &mut Context<Self>) {
+        self.takes_focus = true;
+        cx.notify();
+    }
+
+    /// The number of the shell in front.
+    pub(crate) fn active(&self) -> u32 {
+        self.active
+    }
+
+    /// The shell and what runs in it, as the server reports it.
+    fn listed_terminal(&self, number: u32, cx: &App) -> ThreadTerminal {
+        let store = self.client.read(cx).projects().read(cx);
+        thread_terminals::thread_terminal(store, self.thread_id, number)
+    }
+
+    /// × ends an idle shell at once, and asks first while a program runs in it.
+    pub(crate) fn request_close(
+        &mut self,
+        number: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(program) = self.listed_terminal(number, cx).program else {
             self.close_terminal(number, cx);
             return;
         };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Close “{program}”?"),
-            Some("It's still running, and closing the terminal ends it."),
-            &["Close", "Cancel"],
-            cx,
-        );
+        let answer = thread_terminals::ask_to_close(&program, window, cx);
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
                 this.update(cx, |this, cx| this.close_terminal(number, cx))
@@ -279,33 +319,19 @@ impl TerminalDrawer {
         self.request_close(self.active, window, cx);
     }
 
-    /// Ends the terminal on the server. The next tab along shows, as in t3code.
+    /// Ends the terminal on the server. Its tab goes at once, before the server's list says so.
     fn close_terminal(&mut self, number: u32, cx: &mut Context<Self>) {
-        let Some(position) = self
-            .terminals
-            .iter()
-            .position(|terminal| terminal.number == number)
-        else {
+        if self.terminal(number).is_none() {
             return;
-        };
-        let closed = self.terminals.remove(position);
-        if self.active == number {
-            self.interim_focus = closed.view.focus_handle(cx);
         }
         self.client.read(cx).send(
             Request::CloseTerminal(TerminalKey::drawer(self.thread_id, number)),
             cx,
         );
-        if self.active == number {
-            let next = position.min(self.terminals.len().saturating_sub(1));
-            if let Some(terminal) = self.terminals.get(next) {
-                self.active = terminal.number;
-            }
+        if self.listed.contains(&number) {
+            self.closing.insert(number);
         }
-        if self.terminals.is_empty() {
-            cx.emit(TerminalDrawerEvent::Empty);
-        }
-        cx.notify();
+        self.remove_view(number, cx);
     }
 
     fn activate(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -332,7 +358,7 @@ impl TerminalDrawer {
         } else {
             Color::Muted
         };
-        let name = self.name(number, cx);
+        let name = self.listed_terminal(number, cx).name();
         let group = SharedString::from(format!("drawer-tab-{number}"));
         h_flex()
             .id(("drawer-tab", number as usize))
@@ -386,7 +412,6 @@ impl TerminalDrawer {
 
     /// Zed's terminal panel's strip: the tabs, then New Terminal and Full Screen at its end.
     fn render_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_add = self.has_several_terminals(cx);
         let tabs = self
             .terminals
             .iter()
@@ -420,11 +445,8 @@ impl TerminalDrawer {
                     .child(
                         IconButton::new("drawer-new-terminal", IconName::Plus)
                             .icon_size(IconSize::XSmall)
-                            .disabled(!can_add)
                             .tooltip(Tooltip::text("New Terminal"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.new_terminal(window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
                     )
                     // The panel's bar, right above, has its own.
                     .when(!self.is_in_panel, |buttons| {
@@ -476,7 +498,9 @@ impl Render for TerminalDrawer {
         {
             self.shown_tab.follow(&self.tab_scroll, self.active, index);
         }
-        if self.interim_focus.is_focused(window) {
+        if self.interim_focus.is_focused(window)
+            || (std::mem::take(&mut self.takes_focus) && !self.terminals.is_empty())
+        {
             self.focus_active(window, cx);
         }
         let active = self
@@ -512,236 +536,4 @@ impl Render for TerminalDrawer {
 }
 
 #[cfg(test)]
-mod tests {
-    use agentz_protocol::spaces::SpacesSnapshot;
-    use gpui::{TestAppContext, VisualTestContext};
-    use projects::ProjectsSnapshot;
-
-    use super::*;
-    use crate::machines::MachineId;
-
-    fn open(
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<ServerClient>,
-        Entity<TerminalDrawer>,
-        &mut VisualTestContext,
-    ) {
-        let client = cx.update(|cx| {
-            crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
-        });
-        let (drawer, cx) = cx.add_window_view({
-            let client = client.clone();
-            |_, cx| TerminalDrawer::new(client, ThreadId(1), cx)
-        });
-        (client, drawer, cx)
-    }
-
-    /// What the server says runs in front of each shell.
-    fn set_running(client: &Entity<ServerClient>, running: &[(u32, &str)], cx: &mut App) {
-        let projects = client.read(cx).projects().clone();
-        projects.update(cx, |store, cx| {
-            store.set_snapshot(
-                ProjectsSnapshot {
-                    drawer_commands: running
-                        .iter()
-                        .map(|(number, command)| (ThreadId(1), *number, command.to_string()))
-                        .collect(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
-    }
-
-    fn numbers(drawer: &TerminalDrawer) -> Vec<u32> {
-        drawer
-            .terminals
-            .iter()
-            .map(|terminal| terminal.number)
-            .collect()
-    }
-
-    fn closes(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> usize {
-        client.read_with(cx, |client, _| {
-            client
-                .sent_for_test()
-                .into_iter()
-                .filter(|request| matches!(request, Request::CloseTerminal(_)))
-                .count()
-        })
-    }
-
-    /// A new shell is the last tab and shows; closing the one in front shows the next along,
-    /// and closing the last empties the drawer.
-    #[gpui::test]
-    fn shells_are_tabs(cx: &mut TestAppContext) {
-        let (_, drawer, cx) = open(cx);
-        let emptied = std::rc::Rc::new(std::cell::Cell::new(false));
-        cx.update(|_, cx| {
-            let emptied = emptied.clone();
-            cx.subscribe(&drawer, move |_, event, _| {
-                if matches!(event, TerminalDrawerEvent::Empty) {
-                    emptied.set(true);
-                }
-            })
-            .detach();
-        });
-        drawer.update(cx, |drawer, cx| {
-            assert_eq!(numbers(drawer), vec![1]);
-            drawer.add_terminal(cx);
-            drawer.add_terminal(cx);
-            assert_eq!(numbers(drawer), vec![1, 2, 3]);
-            assert_eq!(drawer.active, 3);
-            drawer.active = 2;
-            drawer.close_terminal(2, cx);
-            assert_eq!(numbers(drawer), vec![1, 3]);
-            assert_eq!(drawer.active, 3);
-            drawer.close_terminal(3, cx);
-            assert_eq!(drawer.active, 1);
-        });
-        assert!(!emptied.get());
-        drawer.update(cx, |drawer, cx| drawer.close_terminal(1, cx));
-        assert!(emptied.get());
-    }
-
-    /// Each tab names what runs in its shell, and a click on one shows it.
-    #[gpui::test]
-    fn tabs_name_what_runs_and_switch_shells(cx: &mut TestAppContext) {
-        let (client, drawer, cx) = open(cx);
-        drawer.update(cx, |drawer, cx| {
-            drawer.add_terminal(cx);
-        });
-        cx.update(|_, cx| set_running(&client, &[(2, "npm run dev")], cx));
-        cx.run_until_parked();
-        let tab = |cx: &mut VisualTestContext, number: u32| {
-            cx.debug_bounds(&*format!("drawer-tab-{number}").leak())
-                .expect("a tab")
-        };
-        assert!(tab(cx, 1).size.width < tab(cx, 2).size.width);
-        let names = drawer.read_with(cx, |drawer, cx| {
-            [1, 2].map(|number| drawer.running_program(number, cx))
-        });
-        assert_eq!(names, [None, Some("npm run dev".to_string())]);
-
-        let first = tab(cx, 1);
-        cx.simulate_click(first.center(), gpui::Modifiers::none());
-        assert_eq!(drawer.read_with(cx, |drawer, _| drawer.active), 1);
-    }
-
-    /// With more shells than the strip has room for, a new one's tab scrolls into view.
-    #[gpui::test]
-    fn a_new_shells_tab_scrolls_into_view(cx: &mut TestAppContext) {
-        let (_, drawer, cx) = open(cx);
-        cx.simulate_resize(gpui::size(px(400.), px(300.)));
-        drawer.update(cx, |drawer, cx| {
-            for _ in 0..12 {
-                drawer.add_terminal(cx);
-            }
-        });
-        cx.run_until_parked();
-        let strip = drawer.read_with(cx, |drawer, _| drawer.tab_scroll.bounds());
-        let last = cx.debug_bounds("drawer-tab-13").expect("the new tab");
-        assert!(last.right() <= strip.right() + px(1.), "{last:?} {strip:?}");
-        assert!(strip.right() < px(400.));
-    }
-
-    /// An idle shell's × ends it at once; while a program runs, it asks first.
-    #[gpui::test]
-    fn closing_a_busy_shell_asks_first(cx: &mut TestAppContext) {
-        let (client, drawer, cx) = open(cx);
-        drawer.update(cx, |drawer, cx| {
-            drawer.add_terminal(cx);
-            drawer.add_terminal(cx);
-        });
-        cx.update(|_, cx| set_running(&client, &[(2, "npm run dev")], cx));
-        cx.run_until_parked();
-
-        cx.update(|window, cx| drawer.update(cx, |drawer, cx| drawer.request_close(3, window, cx)));
-        cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
-        assert_eq!(closes(&client, cx), 1);
-
-        cx.update(|window, cx| drawer.update(cx, |drawer, cx| drawer.request_close(2, window, cx)));
-        assert_eq!(
-            cx.pending_prompt(),
-            Some((
-                "Close “npm run dev”?".to_string(),
-                "It's still running, and closing the terminal ends it.".to_string()
-            ))
-        );
-        cx.simulate_prompt_answer("Cancel");
-        cx.run_until_parked();
-        assert_eq!(
-            drawer.read_with(cx, |drawer, _| numbers(drawer)),
-            vec![1, 2]
-        );
-        cx.update(|window, cx| drawer.update(cx, |drawer, cx| drawer.request_close(2, window, cx)));
-        cx.simulate_prompt_answer("Close");
-        cx.run_until_parked();
-        assert_eq!(drawer.read_with(cx, |drawer, _| numbers(drawer)), vec![1]);
-        assert_eq!(closes(&client, cx), 2);
-    }
-
-    /// Opened again, it shows the shells still running, and no first one that was closed.
-    #[gpui::test]
-    fn only_running_shells_come_back(cx: &mut TestAppContext) {
-        for (running, expected) in [(vec![2, 3], vec![2, 3]), (vec![], vec![1])] {
-            let (client, _, cx) = open(cx);
-            client.update(cx, |client, _| {
-                client.add_capability_for_test(CAPABILITY_DRAWER_TERMINALS);
-                client.answer_for_test(move |request| match request {
-                    Request::DrawerTerminals(_) => Some(Response::DrawerTerminals(running.clone())),
-                    _ => None,
-                });
-            });
-            let (drawer, cx) =
-                cx.add_window_view(|_, cx| TerminalDrawer::new(client, ThreadId(1), cx));
-            // Focused before it knows its shells, it hands the focus to the one it shows.
-            drawer.update_in(cx, |drawer, window, cx| {
-                window.focus(&drawer.focus_handle(cx), cx)
-            });
-            cx.run_until_parked();
-            drawer.update_in(cx, |drawer, window, cx| {
-                assert_eq!(numbers(drawer), expected);
-                assert_eq!(drawer.active, expected[0]);
-                assert!(shell_has_focus(drawer, window, cx));
-            });
-        }
-    }
-
-    fn shell_has_focus(drawer: &TerminalDrawer, window: &Window, cx: &App) -> bool {
-        drawer
-            .terminal(drawer.active)
-            .is_some_and(|terminal| terminal.view.focus_handle(cx).is_focused(window))
-    }
-
-    /// The shell that shows as the focused one closes takes its focus, and only then.
-    #[gpui::test]
-    fn the_next_shell_takes_the_focus(cx: &mut TestAppContext) {
-        let (_, drawer, cx) = open(cx);
-        drawer.update_in(cx, |drawer, window, cx| {
-            drawer.new_terminal(window, cx);
-            drawer.new_terminal(window, cx);
-            drawer.close_terminal(3, cx);
-        });
-        cx.run_until_parked();
-        drawer.update_in(cx, |drawer, window, cx| {
-            assert_eq!(drawer.active, 2);
-            assert!(shell_has_focus(drawer, window, cx));
-            window.blur(cx);
-            drawer.close_terminal(2, cx);
-        });
-        cx.run_until_parked();
-        drawer.update_in(cx, |drawer, window, cx| {
-            assert_eq!(drawer.active, 1);
-            assert!(!shell_has_focus(drawer, window, cx));
-        });
-    }
-}
+mod tests;

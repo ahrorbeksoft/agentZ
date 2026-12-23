@@ -1,4 +1,4 @@
-//! Server terminals: agents running commands and driving terminals, drawers, and ending
+//! Server terminals: agents running commands and driving terminals, and ending
 //! what a terminal thread started.
 
 use super::*;
@@ -313,65 +313,4 @@ async fn deleting_a_terminal_thread_ends_everything_it_started() {
     })
     .await;
     assert!(ended.is_ok(), "process {pid} outlived its terminal");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_drawer_holds_several_terminals() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    let thread_id = client.create_thread(&server).await;
-    let drawer_terminals = |response: Response| match response {
-        Response::DrawerTerminals(numbers) => numbers,
-        response => panic!("unexpected response: {response:?}"),
-    };
-    assert_eq!(
-        drawer_terminals(client.ok(Request::DrawerTerminals(thread_id)).await),
-        Vec::<u32>::new()
-    );
-
-    // Terminal 1 is the drawer's own; split and new terminals are numbered after it.
-    for number in [1, 2, 3] {
-        let key = TerminalKey::drawer(thread_id, number);
-        client.subscribe_terminal(key.clone()).await;
-        client
-            .type_into(&key, &format!("echo terminal-{number}\n"))
-            .await;
-        client
-            .wait_for_screen(&key, &format!("terminal-{number}"))
-            .await;
-    }
-    assert_eq!(
-        drawer_terminals(client.ok(Request::DrawerTerminals(thread_id)).await),
-        vec![1, 2, 3]
-    );
-
-    // What runs in front of a drawer terminal's shell is reported, for the hidden drawer's
-    // indicator.
-    let running = move |client: &TestClient| {
-        client
-            .projects
-            .as_ref()
-            .map(|projects| projects.drawer_commands.clone())
-            .unwrap_or_default()
-    };
-    let third = TerminalKey::drawer(thread_id, 3);
-    client.type_into(&third, "sleep 30\n").await;
-    client
-        .wait_until(move |client| running(client) == vec![(thread_id, 3, "sleep".to_string())])
-        .await;
-    client.type_into(&third, "\x03").await;
-    client
-        .wait_until(move |client| running(client).is_empty())
-        .await;
-
-    client
-        .ok(Request::CloseTerminal(TerminalKey::drawer(thread_id, 2)))
-        .await;
-    assert_eq!(
-        drawer_terminals(client.ok(Request::DrawerTerminals(thread_id)).await),
-        vec![1, 3]
-    );
 }

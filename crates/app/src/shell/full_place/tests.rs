@@ -13,6 +13,7 @@ use super::*;
 use crate::machines::{MachineId, Machines};
 use crate::shell::modal_tests::demo_project;
 use crate::shell::panel_tests::{open, open_shell, width};
+use crate::thread_terminals::{list_for_test, numbers_from};
 use crate::{ToggleDiff, ToggleTerminalDrawer};
 
 const PATCH: &str = "\
@@ -132,8 +133,8 @@ fn open_full_screen(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestC
     let client = cx.update(|_, cx| Machines::local(cx));
     client.update(cx, |client, cx| {
         client.set_online_for_test(cx);
-        client.add_capability_for_test(agentz_protocol::CAPABILITY_DRAWER_TERMINALS);
-        client.answer_for_test(|request| match request {
+        let start_terminal = numbers_from(2);
+        client.answer_for_test(move |request| match request {
             Request::ListFiles(_) => Some(Response::Files(FileListing {
                 root: "/tmp/demo".into(),
                 entries: [
@@ -168,7 +169,7 @@ fn open_full_screen(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestC
                 removed: 1,
                 undo_revert: false,
             })),
-            _ => None,
+            _ => start_terminal(request),
         });
     });
     let projects = client.read_with(cx, |client, _| client.projects().clone());
@@ -361,6 +362,46 @@ fn the_terminals_list_switches_shells(cx: &mut TestAppContext) {
     assert!(is_shown("full-place", cx));
     press(ToggleTerminalDrawer, cx);
     assert_thread_shows("⌘J", cx);
+}
+
+/// A click on a terminal in the thread's panel gives it the thread's place, focused, and a new
+/// one from there or from `/terminal` too. The list beside it marks the same one.
+#[gpui::test]
+fn the_panels_terminals_take_the_threads_place(cx: &mut TestAppContext) {
+    let (shell, cx) = open_full_screen(cx);
+    cx.update(|_, cx| {
+        let client = Machines::local(cx);
+        list_for_test(&client, ThreadId(5), &[(1, None), (2, Some("cargo"))], cx);
+    });
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            let drawer = shell.terminal_drawer(cx)?;
+            let is_focused = drawer.focus_handle(cx).is_focused(window);
+            Some((drawer.read(cx).active(), is_focused))
+        })
+    };
+    click("panel-terminal-2", cx);
+    assert!(is_shown("terminal-list-2", cx));
+    assert!(!is_shown("agent-conversation", cx));
+    assert_eq!(shown(cx), Some((2, true)));
+
+    click("back-line", cx);
+    assert_thread_shows("a terminal", cx);
+    let is_lit = view(&shell, cx).read_with(cx, |view, cx| view.is_terminal_shown(2, cx));
+    assert!(!is_lit, "none is on screen");
+    click("panel-terminal-new", cx);
+    assert!(is_shown("full-place", cx));
+    assert_eq!(shown(cx).map(|(_, focused)| focused), Some(true));
+    let new = shown(cx).map(|(number, _)| number);
+
+    click("back-line", cx);
+    view(&shell, cx).update(cx, |view, cx| view.run_command_for_test("terminal", cx));
+    cx.run_until_parked();
+    settle(cx);
+    assert!(is_shown("full-place", cx));
+    let newer = shown(cx).map(|(number, _)| number);
+    assert!(newer > new, "{newer:?} {new:?}");
 }
 
 /// A subthread has its parent's place, with the way back over its own panel, and Escape goes

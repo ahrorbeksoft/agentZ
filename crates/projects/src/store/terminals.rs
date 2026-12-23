@@ -44,23 +44,46 @@ impl ProjectStore {
         }
     }
 
+    /// The thread's drawer terminals running now, by number, each with the program in front of
+    /// its shell.
+    pub fn drawer_terminals(&self, id: ThreadId) -> impl Iterator<Item = (u32, Option<&str>)> {
+        self.drawer_terminals
+            .range((id, 0)..=(id, u32::MAX))
+            .map(|((_, number), command)| (*number, command.as_deref()))
+    }
+
+    /// Every thread's drawer terminals running now.
+    pub fn all_drawer_terminals(&self) -> impl Iterator<Item = (ThreadId, u32)> {
+        self.drawer_terminals.keys().copied()
+    }
+
     /// The thread's drawer terminals running a program in front of their shell, by number.
     pub fn drawer_commands(&self, id: ThreadId) -> impl Iterator<Item = (u32, &str)> {
-        self.drawer_commands
-            .range((id, 0)..=(id, u32::MAX))
-            .map(|((_, number), command)| (*number, command.as_str()))
+        self.drawer_terminals(id)
+            .filter_map(|(number, command)| Some((number, command?)))
+    }
+
+    /// Records that a drawer terminal runs, its shell in front until
+    /// [`Self::set_drawer_command`] says otherwise.
+    pub fn add_drawer_terminal(&mut self, id: ThreadId, number: u32) {
+        if self.thread(id).is_some() && self.drawer_terminals.insert((id, number), None).is_none() {
+            self.runtime_changed();
+        }
+    }
+
+    /// Records that a drawer terminal ended.
+    pub fn remove_drawer_terminal(&mut self, id: ThreadId, number: u32) {
+        if self.drawer_terminals.remove(&(id, number)).is_some() {
+            self.runtime_changed();
+        }
     }
 
     /// Records the program a drawer terminal runs in front of its shell, or that the shell is.
     pub fn set_drawer_command(&mut self, id: ThreadId, number: u32, command: Option<String>) {
-        let changed = match command {
-            Some(command) if self.thread(id).is_some() => {
-                self.drawer_commands.insert((id, number), command.clone()) != Some(command)
-            }
-            Some(_) => false,
-            None => self.drawer_commands.remove(&(id, number)).is_some(),
-        };
-        if changed {
+        if let Some(current) = self.drawer_terminals.get_mut(&(id, number))
+            && *current != command
+        {
+            *current = command;
             self.runtime_changed();
         }
     }

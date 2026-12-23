@@ -20,14 +20,14 @@ use crate::layout_mode::LayoutMode;
 use crate::server_client::ServerClient;
 use crate::spaces_view::PaneItem;
 
-fn key(thread: u64) -> ThreadKey {
+pub(super) fn key(thread: u64) -> ThreadKey {
     ThreadKey {
         machine: MachineId::Local,
         thread: ThreadId(thread),
     }
 }
 
-fn shell_content() -> PaneContent {
+pub(super) fn shell_content() -> PaneContent {
     PaneContent::Terminal(PaneTerminal {
         folder: "/tmp/demo".into(),
         command: None,
@@ -35,7 +35,7 @@ fn shell_content() -> PaneContent {
 }
 
 /// A tab with a pane for each content, side by side, numbered from `first`.
-fn tab(id: u64, first: u64, contents: &[PaneContent]) -> Tab {
+pub(super) fn tab(id: u64, first: u64, contents: &[PaneContent]) -> Tab {
     let panes: Vec<Pane> = contents
         .iter()
         .enumerate()
@@ -59,7 +59,7 @@ fn tab(id: u64, first: u64, contents: &[PaneContent]) -> Tab {
 
 /// Threads 5, with subthreads 10 and 11 and a chat 12, and 6 with a subthread 13, over a
 /// workspace of `tabs`.
-fn open_workspace(
+pub(super) fn open_workspace(
     tabs: Vec<Tab>,
     cx: &mut TestAppContext,
 ) -> (Entity<Shell>, Entity<ServerClient>, &mut VisualTestContext) {
@@ -131,7 +131,7 @@ fn open_workspace(
     (shell, client, cx)
 }
 
-fn switch(shell: &Entity<Shell>, mode: LayoutMode, cx: &mut VisualTestContext) {
+pub(super) fn switch(shell: &Entity<Shell>, mode: LayoutMode, cx: &mut VisualTestContext) {
     shell.update_in(cx, |shell, window, cx| shell.switch_mode(mode, window, cx));
     cx.run_until_parked();
 }
@@ -143,11 +143,11 @@ fn open(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn focused(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<PaneItem> {
+pub(super) fn focused(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<PaneItem> {
     shell.read_with(cx, |shell, cx| shell.spaces_view.read(cx).focused_item(cx))
 }
 
-fn focus(shell: &Entity<Shell>, pane: u64, cx: &mut VisualTestContext) {
+pub(super) fn focus(shell: &Entity<Shell>, pane: u64, cx: &mut VisualTestContext) {
     let pane = PaneKey {
         machine: MachineId::Local,
         pane: PaneId(pane),
@@ -160,7 +160,10 @@ fn focus(shell: &Entity<Shell>, pane: u64, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn requests(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> Vec<SpaceRequest> {
+pub(super) fn requests(
+    client: &Entity<ServerClient>,
+    cx: &mut VisualTestContext,
+) -> Vec<SpaceRequest> {
     client.read_with(cx, |client, _| {
         client
             .sent_for_test()
@@ -173,16 +176,16 @@ fn requests(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> Vec<Sp
     })
 }
 
-fn bounds(name: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+pub(super) fn bounds(name: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.debug_bounds(name)
         .unwrap_or_else(|| panic!("{name} is drawn"))
 }
 
-fn is_drawn(name: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn is_drawn(name: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(name).is_some()
 }
 
-fn click(name: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn click(name: &'static str, cx: &mut VisualTestContext) {
     let at = bounds(name, cx).center();
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
@@ -289,7 +292,7 @@ fn the_sidebar_shows_what_belongs_to_threads_with_panes(cx: &mut TestAppContext)
 }
 
 /// Changes what the server says of its threads.
-fn change(
+pub(super) fn change(
     client: &Entity<ServerClient>,
     change: impl FnOnce(&mut ProjectsSnapshot),
     cx: &mut VisualTestContext,
@@ -537,7 +540,7 @@ fn the_status_line_opens_the_agent_panel(cx: &mut TestAppContext) {
 }
 
 /// Presses on a row of the sidebar and carries it to `at`.
-fn carry(row: &'static str, at: Point<Pixels>, cx: &mut VisualTestContext) {
+pub(super) fn carry(row: &'static str, at: Point<Pixels>, cx: &mut VisualTestContext) {
     let start = bounds(row, cx).center();
     let none = Modifiers::none();
     cx.simulate_mouse_down(start, MouseButton::Left, none);

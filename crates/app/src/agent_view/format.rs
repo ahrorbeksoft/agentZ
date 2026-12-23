@@ -34,17 +34,6 @@ pub(crate) fn humanize_token_count(count: u64) -> String {
     }
 }
 
-/// The dot in a toolbar button's corner that says something is behind it.
-pub(super) fn indicator_dot(cx: &App) -> Div {
-    div()
-        .absolute()
-        .top(px(3.))
-        .right(px(3.))
-        .size_1p5()
-        .rounded_full()
-        .bg(Color::Accent.color(cx))
-}
-
 /// t3code's durations: "45s", "1m 12s", "1h 3m".
 /// A finished turn's length, as t3code words it: milliseconds under a second,
 /// tenths under ten seconds, then whole units ("1h 3m", "2m 5s").

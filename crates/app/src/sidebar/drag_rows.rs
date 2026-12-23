@@ -10,7 +10,7 @@ use ui::prelude::*;
 
 use super::card_motion::LeavingCard;
 use super::drag::{DRAG_LABEL_HEIGHT, DragItem, DragSection, ThreadDrag};
-use super::held_thread::GHOST_OPACITY;
+use super::held_thread::{GHOST_OPACITY, SidebarLine};
 use super::shelves::HeaderTone;
 use super::sub_rows::sub_rows_height;
 use super::thread_list_rows::ThreadListRowKey;
@@ -49,7 +49,7 @@ impl Sidebar {
         let drag = self.thread_drag.take()?;
         let now = cx.background_executor().now();
         if drag.is_outside {
-            self.fade_label(drag.thread, drag.pointer, now);
+            self.fade_label(SidebarLine::Thread(drag.thread), drag.pointer, now);
         }
         let mut tops = HashMap::default();
         for (index, row) in self.thread_list_row_keys.iter().enumerate() {

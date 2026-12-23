@@ -60,6 +60,8 @@ mod browser_files;
 mod catalog;
 mod compacted_switch;
 mod diffs;
+#[cfg(unix)]
+mod drawer_terminals;
 mod failed_turns;
 mod fusion;
 mod github_skills;

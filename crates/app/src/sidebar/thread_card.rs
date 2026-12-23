@@ -9,7 +9,7 @@ use ui::{CommonAnimationExt as _, Tooltip, prelude::*, right_click_menu};
 use super::details::{describe_folder, render_details_popover};
 use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
-use super::held_thread::{DraggedThread, render_drop_badge};
+use super::held_thread::{DraggedThread, SidebarLine, render_drop_badge};
 use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
     running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
@@ -516,7 +516,7 @@ impl Sidebar {
                         card.hover(|card| card.bg(hover_background))
                     })
                     .on_click(self.thread_click_handler(thread_id, title.clone(), cx))
-                    .on_drag(DraggedThread::new(thread_id), {
+                    .on_drag(DraggedThread::new(SidebarLine::Thread(thread_id)), {
                         let this = cx.entity().downgrade();
                         move |dragged, _, window, cx| {
                             let pointer = window.mouse_position();

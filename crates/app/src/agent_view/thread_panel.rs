@@ -1,5 +1,5 @@
 //! The thread's panel (`design/thread-panel`): its toolbar buttons, the blocks it shows (where
-//! the thread works, its git, servers, lineage, context and account's usage), and the agent's
+//! the thread works, its git, servers, terminals, lineage, context and account's usage), and the agent's
 //! options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides them;
 //! `usage` draws the account's usage at the foot.
 
@@ -7,6 +7,7 @@ mod arrange;
 pub(crate) mod blocks;
 mod context;
 mod machine_load;
+mod terminals;
 pub(super) mod usage;
 
 use std::time::Duration;
@@ -22,11 +23,11 @@ use ui::{
 use crate::controls::AgentIcon;
 use crate::server_client::ServerClient;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width, rows};
-use crate::{ToggleDiff, ToggleTerminalDrawer, open_in_editor};
+use crate::{ToggleDiff, open_in_editor};
 
 use super::agent_picker::with_agent_options;
 use super::composer::ChipStyle;
-use super::format::{diff_stat, indicator_dot};
+use super::format::diff_stat;
 use super::panes::open_with;
 use super::{AgentView, AgentViewEvent, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
 use arrange::ArrangedBlocks;
@@ -53,26 +54,10 @@ pub(super) enum PanelPlacement {
 }
 
 impl AgentView {
-    /// The changes, terminal and agent options buttons; a chat's agent options alone.
-    /// The commands still running in the thread's terminals while its drawer is hidden.
-    pub(super) fn hidden_running_commands(&self, cx: &App) -> Vec<String> {
-        if self.is_drawer_open || self.is_terminal_tab_shown {
-            return Vec::new();
-        }
-        self.client
-            .read(cx)
-            .projects()
-            .read(cx)
-            .drawer_commands(self.thread_id)
-            .map(|(_, command)| command.to_string())
-            .collect()
-    }
-
-    /// Terminal and the panel's toggle: the rest is in the panel (`design/thread-panel`,
-    /// topic 2 A with B's Terminal). Narrow, the artifacts pill's artifacts are in ⋯.
+    /// The panel's toggles: the rest is in the panel (`design/thread-panel`, topic 2 A). Narrow,
+    /// the artifacts pill's artifacts are in ⋯.
     pub(super) fn render_toolbar_buttons(
         &self,
-        is_chat: bool,
         is_compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -82,54 +67,15 @@ impl AgentView {
             .when(is_compact, |this| {
                 this.children(self.render_artifacts_menu(cx))
             })
-            // The details' toggle, then the tabbed panel's and the drawer's
-            // (`design/thread-panel-2`, topic 1 A): the right panel, then the bottom one.
+            // The details' toggle, then the tabbed panel's (`design/thread-panel-2`, topic 1 A).
             .children(self.render_details_toggle(cx))
             .children(self.render_panel_toggle(cx))
-            .when(!is_chat, |this| this.child(self.render_terminal_button(cx)))
-    }
-
-    fn render_terminal_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        // With the drawer hidden, a dot says something still runs in its terminals.
-        let running = self.hidden_running_commands(cx);
-        let tooltip: SharedString = match running.as_slice() {
-            [] => "Toggle Terminal".into(),
-            [command] => format!("Toggle Terminal · {command} running").into(),
-            commands => format!("Toggle Terminal · {} running", commands.join(", ")).into(),
-        };
-        div()
-            .debug_selector(|| "thread-header-terminal".into())
-            .relative()
-            .child(
-                IconButton::new(
-                    "toggle-terminal-drawer",
-                    if self.is_drawer_open {
-                        IconName::ThreadsBottomPanelOpen
-                    } else {
-                        IconName::ThreadsBottomPanelClosed
-                    },
-                )
-                .icon_size(IconSize::Small)
-                .toggle_state(self.is_drawer_open)
-                .tooltip(move |_, cx| {
-                    Tooltip::for_action(tooltip.clone(), &ToggleTerminalDrawer, cx)
-                })
-                // Directly: dispatched, the action would start wherever focus is,
-                // which may be outside this view.
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-                })),
-            )
-            .when(!running.is_empty(), |button| {
-                button.child(indicator_dot(cx))
-            })
-            .into_any_element()
     }
 
     /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A; `design/thread-panel-2`),
     /// docked at its right or floating over it, the same blocks for a new thread and a sent
     /// one, in the order the user dragged them to (`blocks::PANEL_BLOCKS`): where it works with
-    /// Open in, its git, its servers and its lineage, which scrolls, over a foot that stays
+    /// Open in, its git, its servers, its terminals and its lineage, which scrolls, over a foot that stays
     /// with its context and its account's usage.
     pub(super) fn render_thread_panel(
         &self,
@@ -510,7 +456,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// The header's button for the panel, before the terminal's.
+    /// The header's button for the panel.
     fn render_details_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.inspector.as_ref()?;
         let is_shown = self.shows_inspector();

@@ -108,6 +108,8 @@ mod title_bar;
 mod updates;
 mod workspace;
 #[cfg(test)]
+mod workspace_terminal_tests;
+#[cfg(test)]
 mod workspace_tests;
 
 use attention::thread_from_notification_tag;
@@ -517,6 +519,9 @@ impl Shell {
             }),
             cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| match event {
                 SidebarEvent::OpenThread(thread_id) => this.open_thread(*thread_id, window, cx),
+                SidebarEvent::OpenTerminal(terminal) => {
+                    this.open_terminal_in_workspace(*terminal, window, cx)
+                }
                 SidebarEvent::OpenProjectSettings(project_id) => {
                     this.open_project_settings(*project_id, window, cx)
                 }

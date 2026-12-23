@@ -483,7 +483,7 @@ impl ProjectStore {
                 self.terminal_agents.remove(&id);
                 self.terminal_commands.remove(&id);
                 self.terminal_folders.remove(&id);
-                self.drawer_commands
+                self.drawer_terminals
                     .retain(|(thread_id, _), _| *thread_id != id);
                 self.local_servers.remove(&id);
             }
