@@ -265,12 +265,6 @@ impl SpacesView {
                 window,
                 cx,
             ),
-            AgentViewEvent::OpenChanges => self.open_item_then(
-                PaneItem::Changes(thread),
-                AfterOpen::Scope(DiffScope::All),
-                window,
-                cx,
-            ),
             AgentViewEvent::Confirm(request) => cx.emit(SpacesViewEvent::Confirm(request.clone())),
             AgentViewEvent::OpenMcpSignIn(dialog) => {
                 cx.emit(SpacesViewEvent::OpenMcpSignIn(dialog.clone()))

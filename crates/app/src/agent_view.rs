@@ -43,7 +43,7 @@ mod find;
 mod forks;
 mod format;
 mod handoffs;
-mod header;
+pub(crate) mod header;
 mod images;
 mod keeping;
 mod key_bindings;
@@ -261,8 +261,6 @@ pub enum AgentViewEvent {
     OpenThreadOn(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
-    /// An open subthread's result: show everything the thread changed.
-    OpenChanges,
     /// Ask before a destructive action, in the shell's modal layer.
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
@@ -537,8 +535,6 @@ pub struct AgentView {
     opened_results: HashSet<(usize, ThreadId)>,
     /// The subthreads whose question is open under their line in the card, to be answered.
     answering_subthreads: HashSet<ThreadId>,
-    /// An open subthread's task line and result, over its work.
-    subthread_head: subthread_head::SubthreadHead,
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
@@ -728,7 +724,6 @@ impl AgentView {
                 this.sync_blocked_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
-                this.sync_subthread_head(cx);
                 this.follow_discarded_unsent_text(cx);
                 cx.notify();
             }),
@@ -926,7 +921,6 @@ impl AgentView {
             delegated_subthreads: BTreeMap::new(),
             opened_results: HashSet::default(),
             answering_subthreads: HashSet::default(),
-            subthread_head: Default::default(),
             shown_subthreads: HashMap::default(),
             drawer: None,
             is_drawer_open: false,
@@ -1020,7 +1014,6 @@ impl AgentView {
         this.sync_secret_cards(cx);
         this.sync_blocked_subthreads(cx);
         this.load_subthread_changes(cx);
-        this.sync_subthread_head(cx);
         this
     }
 

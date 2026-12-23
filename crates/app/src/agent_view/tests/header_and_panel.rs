@@ -836,6 +836,9 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         inspector.set_base_changes_for_test(Some("origin/main"), 12, 3, cx)
     });
     cx.run_until_parked();
+    // The ended one is in Previous agents, folded until it's opened.
+    assert!(cx.debug_bounds("inspector-subthread-11").is_none());
+    click_on("inspector-previous", cx);
 
     let card = cx.debug_bounds("thread-inspector").expect("the card");
     for row in [
@@ -873,7 +876,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
             <= foot.top()
     );
     assert!(cx.debug_bounds("inspector-new-subchat").is_none());
-    // The subthreads are in the order they started; the subchat is in Chats, a section of its
+    // The running subthread is over the ended one; the subchat is in Chats, a section of its
     // own.
     assert!(
         cx.debug_bounds("inspector-subthread-10")

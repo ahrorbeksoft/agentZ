@@ -16,12 +16,21 @@ use crate::subthread_rows::{result_line, subthread_ran, thread_agent_icon};
 use crate::subthread_state::{SubthreadMark, SubthreadState};
 
 use super::format::format_duration;
-use super::subthread_head::no_result_line;
 use super::{AgentView, summary_part};
 
 /// The strip in the state's color down a result's side.
 const RESULT_STRIP_WIDTH: Pixels = px(3.);
 const RESULT_RADIUS: Pixels = px(8.);
+
+/// What a result says when its subthread left none.
+fn no_result_line(state: SubthreadState) -> SharedString {
+    match state {
+        SubthreadState::Failed => "It failed without saying why.",
+        SubthreadState::Stopped => "It was stopped before it finished.",
+        _ => "It finished without a message.",
+    }
+    .into()
+}
 
 impl AgentView {
     /// Where this thread heard its subthreads ended, in place of the notice its agent got: a

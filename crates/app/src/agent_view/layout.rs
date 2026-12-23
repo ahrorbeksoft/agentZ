@@ -101,7 +101,6 @@ impl AgentView {
                         // The column moves left to stay clear of the card.
                         .pr(card_clearance)
                         .children(self.render_crumb_line(cx))
-                        .children(self.render_task_line(window, cx))
                         .children(self.render_find_bar(cx))
                         .children(self.render_restore_notice(cx))
                         .children((self.renaming && self.is_phone()).then(|| {
@@ -312,10 +311,6 @@ impl AgentView {
         self.view_width > px(0.) && self.view_width < width
     }
 
-    pub(super) fn is_at_most(&self, width: Pixels) -> bool {
-        self.view_width > px(0.) && self.view_width <= width
-    }
-
     pub(super) fn is_header_compact(&self) -> bool {
         self.is_narrower_than(COMPACT_HEADER_WIDTH)
     }
@@ -411,8 +406,7 @@ impl Render for AgentView {
         // The thread is Zed's center pane: the editor's color, between the docks' panel color.
         let thread_background = cx.theme().colors().editor_background;
         let entry_count = self.thread.read(cx).entries().len();
-        let has_rows =
-            entry_count > 0 || self.shows_result() || !self.render_tail_rows(cx).is_empty();
+        let has_rows = entry_count > 0 || !self.render_tail_rows(cx).is_empty();
         let is_connecting = self.thread.read(cx).status() == &ConnectionStatus::Connecting;
         let needs_login = self.needs_login(cx);
 

@@ -132,11 +132,7 @@ impl AgentView {
         let moving_row = (!self.fold_motions.is_empty()).then(|| row.clone());
         let content = match row {
             Row::Head => match self.render_parent_divider(cx) {
-                Some(divider) => v_flex()
-                    .w_full()
-                    .children(self.render_open_result(window, cx))
-                    .child(divider)
-                    .into_any_element(),
+                Some(divider) => divider,
                 None => div().pt_2().into_any_element(),
             },
             Row::Older => self.render_older_row(cx),
@@ -621,7 +617,7 @@ impl AgentView {
                 {
                     window.defer(cx, move |_, cx| {
                         view.update(cx, |view, cx| {
-                            view.set_conversation_width(width);
+                            view.conversation_width = width;
                             view.drawn_at_end = is_at_end;
                             cx.notify();
                         })

@@ -469,7 +469,7 @@ fn a_subthreads_request_counts_once(cx: &mut TestAppContext) {
     assert_eq!(waiting(vec![ThreadId(5), ThreadId(10)], cx), 2);
 }
 
-/// Changes in a subthread's result opens everything it changed, in a tab of its own.
+/// A thread's changes open in a tab of their own.
 #[gpui::test]
 fn a_panes_changes_open_in_a_tab(cx: &mut TestAppContext) {
     let tabs = vec![tab(2, 3, &[PaneContent::Thread(ThreadId(10))])];
@@ -478,7 +478,7 @@ fn a_panes_changes_open_in_a_tab(cx: &mut TestAppContext) {
     let view = shell.read_with(cx, |shell, cx| {
         shell.pane_view(key(10), cx).expect("its pane's view")
     });
-    view.update(cx, |_, cx| cx.emit(AgentViewEvent::OpenChanges));
+    view.update(cx, |_, cx| cx.emit(AgentViewEvent::OpenChangesAgainstBase));
     cx.run_until_parked();
     assert_eq!(
         requests(&client, cx),

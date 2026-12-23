@@ -49,5 +49,6 @@ The user's words after trying it. They win over the picks and the decisions abov
   the sidebar, as its subthreads are. `/terminal` starts one in any thread. ⌘J stays.
 - **38 and 39, the cards in the conversation:** stay as they are for now.
 
-- [ ] 42, 41, 1, 13
+- [x] 42, 41, 1, 13. Opened from a subthread, a thing's header has its parent too: project /
+  parent / subthread / what's open.
 - [ ] Terminals

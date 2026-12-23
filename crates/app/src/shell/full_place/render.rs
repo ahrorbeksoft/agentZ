@@ -1,7 +1,7 @@
 //! Drawing the thread's area, and in Full Screen what has the thread's place there: the header
-//! a subthread has (the thread, which goes back, then what's open), its contents, and the
-//! column with the way back over its own list, as wide as the thread's panel. While something
-//! fades in, what it replaces is drawn under it.
+//! a subthread has (the project, the thread, which goes back, and what's open), its contents,
+//! and the column with the way back over its own list, as wide as the thread's panel. While
+//! something fades in, what it replaces is drawn under it.
 
 use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Window};
 use ui::{Tooltip, prelude::*};
@@ -9,10 +9,14 @@ use ui::{Tooltip, prelude::*};
 use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
 use super::Shown;
+use crate::agent_view::header::{
+    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_crumb_slash, render_home_crumb,
+    render_thread_crumb,
+};
 use crate::agent_view::{RESIZE_EDGE_SIZE, TOOLBAR_HEIGHT};
-use crate::back_line::{BackTo, render_back_line};
+use crate::back_line::render_back_line;
 use crate::layout_mode::FULL_PLACE_KEY_CONTEXT;
-use crate::machines::ThreadKey;
+use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::subthread_rows::render_agent_avatar;
 use crate::tabbed_panel::PanelTab;
@@ -144,7 +148,7 @@ impl Shell {
                     .on_action(cx.listener(Self::escape_full_place))
             })
             .on_drag_move(cx.listener(Self::drag_column_edge))
-            .child(self.render_place_header(host, tab, has_column, cx))
+            .child(self.render_place_header(host, tab, width, has_column, cx))
             .child(
                 h_flex()
                     .relative()
@@ -290,19 +294,52 @@ impl Shell {
         }
     }
 
-    /// The breadcrumb a subthread has: the thread, which goes back, then what's open, and at
-    /// the right what acts on it.
+    /// The breadcrumb a subthread has: the project, the thread, which goes back, then what's
+    /// open, and at the right what acts on it. Over a subthread's things its parent is before
+    /// it, as in its own header.
     fn render_place_header(
         &mut self,
         host: ThreadKey,
         tab: &PanelTab,
+        width: Pixels,
         has_column: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
-        let hover = colors.ghost_element_hover;
-        let back = BackTo::thread(host, cx);
-        let thread_title = back.title.clone();
+        let title_of = |key: ThreadKey, cx: &App| {
+            let store = self.machines.read(cx).projects(key.machine, cx)?;
+            let title = store.read(cx).thread(key.thread)?.title.clone();
+            Some(SharedString::from(title))
+        };
+        let thread_title = title_of(host, cx).unwrap_or_else(|| "Thread".into());
+        let parent = self
+            .parent_of(host, cx)
+            .and_then(|parent| Some((parent, title_of(parent, cx)?)));
+        // The project is the parent's, as in a subthread's own header.
+        let top = parent.as_ref().map_or(host, |(parent, _)| *parent);
+        let shell = cx.entity().downgrade();
+        let store = self.machines.read(cx).projects(top.machine, cx);
+        let home = store.and_then(|store| {
+            let new_thread = move |project, window: &mut Window, cx: &mut App| {
+                let project = ProjectKey {
+                    machine: top.machine,
+                    project,
+                };
+                shell
+                    .update(cx, |this, cx| this.start_draft(project, None, window, cx))
+                    .ok();
+            };
+            render_home_crumb(&store, top.thread, width, new_thread, cx)
+        });
+        let parent = parent.map(|(parent, title)| {
+            render_thread_crumb("full-place-parent", None, title, cx)
+                .min_w(MIN_THREAD_CRUMB_WIDTH)
+                .max_w(MAX_THREAD_CRUMB_WIDTH)
+                .tooltip(Tooltip::text("Open Parent Thread"))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open_thread(parent, window, cx)),
+                )
+        });
         let Name {
             icon,
             title,
@@ -330,32 +367,14 @@ impl Shell {
             .border_b_1()
             .border_color(colors.border)
             .bg(colors.title_bar_background)
+            .children(home)
+            .when_some(parent, |header, parent| {
+                header.child(parent).child(render_crumb_slash())
+            })
             .child(
-                h_flex()
-                    .id("full-place-back")
-                    .debug_selector(|| "full-place-back".into())
-                    .min_w(px(48.))
-                    .pl_0p5()
-                    .pr_1()
-                    .py_0p5()
-                    .gap(px(7.))
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .child(
-                        Icon::new(IconName::ChevronLeft)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(back.render_agent(cx))
-                    .child(
-                        div().min_w_0().child(
-                            Label::new(thread_title)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
-                    )
+                render_thread_crumb("full-place-back", None, thread_title, cx)
+                    .min_w(MIN_THREAD_CRUMB_WIDTH)
+                    .max_w(MAX_THREAD_CRUMB_WIDTH)
                     .tooltip(move |_, cx| {
                         Tooltip::for_action_in("Back to Thread", &menu::Cancel, &focus, cx)
                     })
@@ -363,7 +382,7 @@ impl Shell {
                         this.leave_full_place(cx);
                     })),
             )
-            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+            .child(render_crumb_slash())
             .child(
                 h_flex()
                     .debug_selector(|| "full-place-name".into())

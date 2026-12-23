@@ -1,28 +1,7 @@
-//! Tests of an open subthread (`design/small-and-wide`, topic 42 A): its breadcrumb's state,
-//! time and Stop, its task on a line, and its result with the files it changed over its work.
+//! Tests of an open subthread: its breadcrumb's state, time and Stop (`design/small-and-wide`,
+//! topic 42 A), over a conversation like any other, from its task to its result.
 
 use super::*;
-
-/// [`subthreads_snapshot`] with 10 done, with a result of several lines and two files changed.
-fn done_snapshot() -> ProjectsSnapshot {
-    let mut snapshot = subthreads_snapshot(&[]);
-    if let Some(task) = snapshot
-        .threads
-        .iter_mut()
-        .find(|thread| thread.id == ThreadId(10))
-        .and_then(|thread| thread.task.as_mut())
-    {
-        task.changes = Some(projects::TaskChanges {
-            files: 2,
-            additions: 6,
-            deletions: 2,
-        });
-        if let Some(outcome) = task.outcome.as_mut() {
-            outcome.summary = Some("Added **nine** tests; all pass.\n\n- The cart\n- Pay".into());
-        }
-    }
-    snapshot
-}
 
 fn work(steps: usize) -> Vec<Entry> {
     [Entry::UserMessage(
@@ -48,196 +27,21 @@ fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<gp
         .unwrap_or_else(|| panic!("{selector} is shown"))
 }
 
-/// The task is one line under the header, in plain text, that opens to the whole task, and no
-/// message of the conversation's.
+/// The task is the conversation's first message, folded to a line like any other from another
+/// thread's agent, and an ended subthread opens at its end, where its result is, with nothing
+/// over its work.
 #[gpui::test]
-fn the_task_is_a_line_that_opens(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
+fn an_ended_subthread_opens_at_its_last_message(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[]), 10, false, cx);
     set_work(&view, 2, cx);
-    let line = bounds("subthread-task-line", cx);
-    assert_eq!(line.size.height, px(32.));
-    assert!(line.bottom() <= bounds("agent-conversation", cx).top());
-    assert!(cx.debug_bounds("subthread-task-body").is_none());
-    assert!(cx.debug_bounds("folded-message-0").is_none());
-
-    // The line answers the pointer over its whole width.
-    cx.simulate_mouse_move(
-        gpui::point(px(-10.), px(-10.)),
-        None,
-        gpui::Modifiers::none(),
-    );
-    cx.run_until_parked();
-    let before = painted_hovers(cx, "subthread-task-line");
-    hover("subthread-task-line", cx);
-    assert!(painted_hovers(cx, "subthread-task-line") > before);
-
-    click_on("subthread-task-line", cx);
-    let body = bounds("subthread-task-body", cx);
-    assert!(body.top() >= line.bottom());
-    assert!(body.size.height > line.size.height);
-    assert_eq!(bounds("subthread-task-line", cx), line);
-    click_on("subthread-task-line", cx);
-    assert!(cx.debug_bounds("subthread-task-body").is_none());
-}
-
-/// While the message that brought the task isn't fetched, the line asks the server for it.
-#[gpui::test]
-fn a_long_subthreads_task_is_fetched_for_its_line(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 2, false, cx);
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    client.update(cx, |client, _| {
-        client.answer_for_test(|request| match request {
-            Request::TaskDetails(threads) => Some(Response::TaskDetails(
-                threads
-                    .iter()
-                    .map(|thread| {
-                        let details = agentz_protocol::TaskDetails {
-                            prompt: "Look into it".into(),
-                            summary: None,
-                        };
-                        (*thread, details)
-                    })
-                    .collect(),
-            )),
-            _ => None,
-        })
-    });
-    let store = view.read_with(cx, |view, _| view.store.clone());
-    store.update(cx, |store, cx| store.fetch_task_prompt(ThreadId(10), cx));
-    cx.run_until_parked();
-    store.read_with(cx, |store, _| {
-        assert_eq!(store.task_prompt(ThreadId(10)), Some("Look into it"));
-    });
-}
-
-/// Once done, the result comes over the work, with its files under it in a narrow
-/// conversation and beside it in a wide one, and the conversation opens at it.
-#[gpui::test]
-fn an_ended_subthread_opens_at_its_result(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(done_snapshot(), 10, false, cx);
+    assert!(bounds("folded-message-0", cx).top() >= bounds("agent-conversation", cx).top());
     set_work(&view, 60, cx);
-    let result = bounds("subthread-result-Done", cx);
-    assert!(bounds("subthread-task", cx).bottom() <= result.top());
-    assert!(result.bottom() <= bounds("parent-divider", cx).top());
+    let last_row = view.read_with(cx, |view, _| view.entry_row(60));
+    let last = bounds(format!("conversation-row-{last_row}").leak(), cx);
+    let conversation = bounds("agent-conversation", cx);
+    assert!(last.top() >= conversation.top() && last.bottom() <= conversation.bottom());
     assert!(cx.debug_bounds("subthread-state-Done").is_some());
     assert!(cx.debug_bounds("subthread-stop").is_none());
-    // Rows hold the files' place until the server says which.
-    let place = bounds("subthread-result-file-1", cx);
-    view.update(cx, |view, cx| {
-        view.changed_files_for_test(&["tests/checkout.test.tsx", "tests/fixtures/cart.ts"], cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(bounds("subthread-result-file-1", cx), place);
-    assert_eq!(bounds("subthread-result-Done", cx), result);
-
-    for (width, place, other) in [
-        (1440., "beside", "under"),
-        (3440., "beside", "under"),
-        (560., "under", "beside"),
-    ] {
-        cx.simulate_resize(gpui::size(px(width), px(900.)));
-        cx.run_until_parked();
-        let shown = format!("subthread-result-files-{place}").leak();
-        let hidden = format!("subthread-result-files-{other}").leak();
-        let files = bounds(shown, cx);
-        assert!(cx.debug_bounds(hidden).is_none(), "at {width}");
-        let text = bounds("subthread-result-text", cx);
-        if place == "beside" {
-            assert!(text.right() <= files.left(), "at {width}");
-        } else {
-            assert!(text.bottom() <= files.top(), "at {width}");
-        }
-        let card = bounds("subthread-result-Done", cx);
-        assert!(card.right() >= files.right(), "at {width}");
-    }
-}
-
-/// Changes opens everything the subthread changed, from a workspace pane too.
-#[gpui::test]
-fn a_results_changes_open(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(done_snapshot(), 10, false, cx);
-    set_work(&view, 2, cx);
-    let opened: Rc<std::cell::Cell<bool>> = Rc::default();
-    cx.update(|_, cx| {
-        let opened = opened.clone();
-        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
-            if matches!(event, AgentViewEvent::OpenChanges) {
-                opened.set(true);
-            }
-        })
-        .detach();
-    });
-    click_on("subthread-result-changes", cx);
-    assert!(opened.take());
-    view.update(cx, |view, cx| view.show_in_pane(cx));
-    cx.run_until_parked();
-    click_on("subthread-result-changes", cx);
-    assert!(opened.get());
-}
-
-/// A running subthread is followed at its end; as it ends there, its result comes in over the
-/// work and what's read stays where it is.
-#[gpui::test]
-fn a_result_coming_in_moves_nothing_in_view(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
-    set_work(&view, 60, cx);
-    assert!(cx.debug_bounds("subthread-state-Working").is_some());
-    assert!(cx.debug_bounds("subthread-stop").is_some());
-    let last_row = view.read_with(cx, |view, _| view.entry_row(60));
-    let last = format!("conversation-row-{last_row}").leak();
-    let before = bounds(last, cx);
-    let store = view.read_with(cx, |view, _| view.store.clone());
-    store.update(cx, |store, cx| store.set_snapshot(done_snapshot(), cx));
-    cx.run_until_parked();
-    settle_motion(cx);
-    assert!(cx.debug_bounds("subthread-state-Done").is_some());
-    assert_eq!(bounds(last, cx), before);
-    assert!(view.read_with(cx, |view, _| view.shows_result()));
-    // Sent more work, it has no result until it ends again.
-    let mut again = done_snapshot();
-    again.working_threads.push(ThreadId(10));
-    store.update(cx, |store, cx| store.set_snapshot(again, cx));
-    cx.run_until_parked();
-    assert!(!view.read_with(cx, |view, _| view.shows_result()));
-}
-
-/// The work under the result is fetched whole, and the result stays where it is as it comes.
-#[gpui::test]
-fn older_work_comes_in_under_the_result(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(done_snapshot(), 10, false, cx);
-    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
-    let all = work(200);
-    client.update(cx, |client, _| {
-        let all = all.clone();
-        client.answer_for_test(move |request| match request {
-            Request::ThreadEntries { before, from, .. } => {
-                let start = from.unwrap_or_else(|| before.saturating_sub(40));
-                Some(Response::ThreadEntries(
-                    agentz_protocol::thread::EntryPage {
-                        start,
-                        entries: all[start..*before].to_vec(),
-                        elided: Vec::new(),
-                        turns: Vec::new(),
-                        revision: 0,
-                    },
-                ))
-            }
-            _ => None,
-        })
-    });
-    thread.update(cx, |thread, cx| {
-        thread.set_entries_for_test(all.clone(), cx);
-        thread.hold_from_for_test(150, Vec::new(), Vec::new());
-        cx.notify();
-    });
-    cx.run_until_parked();
-    let result = bounds("subthread-result-Done", cx);
-    assert_eq!(thread.read_with(cx, |thread, _| thread.first_loaded()), 0);
-    assert!(result.top() < bounds("agent-conversation", cx).center().y);
-    assert_eq!(
-        view.read_with(cx, |view, _| view.list_state.logical_scroll_top().item_ix),
-        0
-    );
 }
 
 /// In a tab, which has no header, the breadcrumb is a line over the conversation, at the
@@ -255,7 +59,7 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
         let line = bounds("subthread-crumb-line", cx);
         assert_eq!(line.size.width, px(width));
         assert_eq!(line.size.height, px(34.));
-        assert!(line.bottom() <= bounds("subthread-task-line", cx).top());
+        assert!(line.bottom() <= bounds("agent-conversation", cx).top());
         let (parent, title) = (
             bounds("thread-header-parent", cx),
             bounds("thread-header-child-title", cx),
