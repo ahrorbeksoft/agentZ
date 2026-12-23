@@ -34,7 +34,15 @@ use super::work_groups::is_work;
 impl AgentView {
     /// Whether the message is a subthread's first, the task its parent sent.
     fn is_task_message(&self, index: usize, cx: &App) -> bool {
-        self.task_entry(cx) == Some(index)
+        self.is_subthread(cx)
+            && self
+                .thread
+                .read(cx)
+                .entries()
+                .iter()
+                // Not fetched, the first entry is the task.
+                .position(|entry| matches!(entry, Entry::UserMessage(_) | Entry::Unloaded))
+                == Some(index)
     }
 
     /// Who sent a message from another thread's agent: a subthread's task comes from its
@@ -176,16 +184,6 @@ impl AgentView {
             Entry::UserMessage(_) if self.thread.read(cx).is_task_notice(index) => {
                 self.render_task_results(index, window, cx)
             }
-            // The line over the conversation has it; what went on around it stays here.
-            Entry::UserMessage(_) if self.is_task_message(index, cx) => v_flex()
-                .w_full()
-                .children(self.render_handoff_dividers(index, cx))
-                .children(self.render_model_switch_divider(index, cx))
-                .children(
-                    self.render_not_sent(index, cx)
-                        .map(|not_sent| h_flex().px_5().pt_2().justify_end().child(not_sent)),
-                )
-                .into_any_element(),
             Entry::UserMessage(_) => {
                 let style = self.message_style(chat_style(window, cx), true);
                 // Messages from other threads' agents (a subthread's task among them) fold to a

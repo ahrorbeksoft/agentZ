@@ -154,7 +154,6 @@ impl AgentView {
             },
             None => self.arrange_panel_blocks(&inputs, window, cx),
         };
-        let back_to_parent = self.render_back_to_parent(cx);
         let colors = cx.theme().colors();
         let has_body = !body.is_empty();
         let is_floating = placement != PanelPlacement::Docked;
@@ -171,7 +170,6 @@ impl AgentView {
                 cx.listener(Self::on_panel_right_click),
             )
             .child(self.measure_panel())
-            .children(back_to_parent)
             .child(
                 v_flex()
                     .id("thread-panel")
@@ -241,22 +239,6 @@ impl AgentView {
                 })
                 .into_any_element()
         })
-    }
-
-    /// In Full Screen a subthread takes its parent's place, so its panel starts with the way
-    /// back (`design/small-and-wide`, topic 1 A).
-    fn render_back_to_parent(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let parent = self.full_screen_parent(cx)?;
-        Some(
-            div()
-                .flex_none()
-                .pt_1()
-                .child(
-                    crate::back_line::render_back_line(parent, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_thread(parent, cx))),
-                )
-                .into_any_element(),
-        )
     }
 
     /// Where the thread works: its machine with the folder's Reveal, or a new thread's

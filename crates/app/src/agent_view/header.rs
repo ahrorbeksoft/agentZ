@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Window};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Stateful, Window,
+};
 use projects::{ProjectId, Thread, ThreadId};
 use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*, rems_from_px};
 use util::ResultExt as _;
@@ -24,6 +26,9 @@ const PROJECT_ICON_WIDTH: Pixels = px(400.);
 /// The least the header leaves the title. The project's name never shrinks, so this is what
 /// holds while a long title truncates.
 pub(super) const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
+/// How wide a header's crumb of another thread is ([`render_thread_crumb`]).
+pub(crate) const MIN_THREAD_CRUMB_WIDTH: Pixels = px(48.);
+pub(crate) const MAX_THREAD_CRUMB_WIDTH: Pixels = px(240.);
 
 impl AgentView {
     /// t3code's breadcrumb: the project, where a click starts a new thread, then the title,
@@ -31,16 +36,19 @@ impl AgentView {
     /// thread's buttons follow.
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_chat = self.is_chat(cx);
-        let store = self.store.read(cx);
-        let project = store
-            .thread(self.thread_id)
-            .and_then(|thread| store.project(thread.project_id))
-            .cloned();
-        // A Workspaces thread has no project: its folder stands in. A chat's folder is never
-        // shown.
-        let folder = (project.is_none() && !is_chat)
-            .then(|| store.thread_folder(self.thread_id))
-            .flatten();
+        let view = cx.entity().downgrade();
+        let home = render_home_crumb(
+            &self.store,
+            self.thread_id,
+            self.view_width,
+            move |project, _, cx| {
+                view.update(cx, |_, cx| {
+                    cx.emit(AgentViewEvent::NewThreadInProject(project))
+                })
+                .ok();
+            },
+            cx,
+        );
         // A subthread or subchat shows where it is, as t3code's breadcrumb: its parent, which
         // a click goes back to, then its own title.
         let title = if let Some(parent) = self.parent(cx) {
@@ -62,9 +70,7 @@ impl AgentView {
             // The top bar's color, as the sidebar and the panel beside it are, so the frame
             // around the conversation is one color (the user's ask of December 10, 2026).
             .bg(cx.theme().colors().title_bar_background)
-            .when(is_chat, |toolbar| toolbar.child(self.render_chat_crumb(cx)))
-            .children(project.map(|project| self.render_project_crumb(&project, cx)))
-            .children(folder.map(render_folder_crumb))
+            .children(home)
             // From the title's own width; the project's name gives way only once it's at its
             // least.
             .child(
@@ -79,96 +85,6 @@ impl AgentView {
                 toolbar.children(self.render_artifacts_pill(cx))
             })
             .child(self.render_toolbar_buttons(is_chat, is_compact, cx))
-    }
-
-    /// Chat where a thread's project is; a click starts another chat, as the project starts
-    /// a thread.
-    fn render_chat_crumb(&self, cx: &mut Context<Self>) -> AnyElement {
-        let hover = cx.theme().colors().ghost_element_hover;
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .child(
-                h_flex()
-                    .id("thread-header-chat")
-                    .debug_selector(|| "thread-header-chat".into())
-                    .gap_1p5()
-                    .px_1()
-                    .py_0p5()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .child(
-                        Icon::new(IconName::Chat)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new("Chat")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .tooltip(|_, cx| Tooltip::for_action("New Chat", &NewChat, cx))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        cx.emit(AgentViewEvent::NewThreadInProject(ProjectId::CHATS))
-                    })),
-            )
-            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
-            .into_any_element()
-    }
-
-    fn render_project_crumb(
-        &self,
-        project: &projects::Project,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let project_id = project.id;
-        let machine = self.store.read(cx).machine();
-        let name = Machines::global(cx)
-            .read(cx)
-            .project_label(machine, project, cx);
-        let new_thread = cx.listener(move |_, _: &ClickEvent, _, cx| {
-            cx.emit(AgentViewEvent::NewThreadInProject(project_id))
-        });
-        let icon = render_project_icon(machine, project, px(14.), cx);
-        let hover = cx.theme().colors().ghost_element_hover;
-        let shows_name = !self.is_at_most(PROJECT_ICON_WIDTH);
-        // Its name never shrinks, only the title truncates (a name over its cap still does); very
-        // narrow it shows only its icon.
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .child(
-                h_flex()
-                    .id("thread-header-project")
-                    .debug_selector(|| "thread-header-project".into())
-                    .min_w_0()
-                    .gap_1p5()
-                    .px_1()
-                    .py_0p5()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .child(div().flex_none().child(icon))
-                    .when(shows_name, |crumb| {
-                        crumb.child(
-                            div()
-                                .debug_selector(|| "thread-header-project-name".into())
-                                .min_w_0()
-                                .max_w(px(160.))
-                                .child(
-                                    Label::new(name.clone())
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .truncate(),
-                                ),
-                        )
-                    })
-                    .tooltip(Tooltip::text(format!("New Thread in {name}")))
-                    .on_click(new_thread),
-            )
-            .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
-            .into_any_element()
     }
 
     /// A subthread's parent, whose header it opens under, as Zed's subagents do, and its
@@ -607,4 +523,130 @@ pub(super) fn archive_or_unarchive_thread(
             store.archive_thread(thread_id, cx)
         }
     })
+}
+
+/// Where a thread is, before its title and the "/": its project, where a click starts a new
+/// thread; Chat, where one starts another chat; or the folder of a thread with no project. Also
+/// before the thread in the header of what's open in its place in Full Screen. The header is
+/// `width` wide, zero until it's known.
+pub(crate) fn render_home_crumb(
+    store: &Entity<ProjectStore>,
+    thread_id: ThreadId,
+    width: Pixels,
+    new_thread: impl Fn(ProjectId, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Option<AnyElement> {
+    let store = store.read(cx);
+    let thread = store.thread(thread_id);
+    let crumb = if thread.is_some_and(Thread::is_chat) {
+        render_crumb(
+            "thread-header-chat",
+            Icon::new(IconName::Chat)
+                .size(IconSize::Small)
+                .color(Color::Muted)
+                .into_any_element(),
+            Some("Chat".into()),
+            cx,
+        )
+        .tooltip(|_, cx| Tooltip::for_action("New Chat", &NewChat, cx))
+        .on_click(move |_, window, cx| new_thread(ProjectId::CHATS, window, cx))
+    } else if let Some(project) = thread.and_then(|thread| store.project(thread.project_id)) {
+        let machine = store.machine();
+        let name = Machines::global(cx)
+            .read(cx)
+            .project_label(machine, project, cx);
+        let project_id = project.id;
+        render_crumb(
+            "thread-header-project",
+            render_project_icon(machine, project, px(14.), cx).into_any_element(),
+            (width <= px(0.) || width > PROJECT_ICON_WIDTH).then(|| name.clone()),
+            cx,
+        )
+        .tooltip(Tooltip::text(format!("New Thread in {name}")))
+        .on_click(move |_, window, cx| new_thread(project_id, window, cx))
+    } else {
+        // A Workspaces thread has no project: its folder stands in.
+        return store.thread_folder(thread_id).map(render_folder_crumb);
+    };
+    Some(
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .child(crumb)
+            .child(render_crumb_slash())
+            .into_any_element(),
+    )
+}
+
+/// Its name never shrinks, only the title truncates (a name over its cap still does); very
+/// narrow it shows only its icon.
+fn render_crumb(
+    id: &'static str,
+    icon: AnyElement,
+    name: Option<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = cx.theme().colors().ghost_element_hover;
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .min_w_0()
+        .gap_1p5()
+        .px_1()
+        .py_0p5()
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(div().flex_none().child(icon))
+        .children(name.map(|name| {
+            div()
+                .debug_selector(move || format!("{id}-name"))
+                .min_w_0()
+                .max_w(px(160.))
+                .child(
+                    Label::new(name)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                )
+        }))
+}
+
+/// Between a header's crumbs.
+pub(crate) fn render_crumb_slash() -> impl IntoElement {
+    div()
+        .debug_selector(|| "thread-header-crumb-slash".into())
+        .child(Label::new("/").size(LabelSize::Small).color(Color::Muted))
+}
+
+/// The thread a header's crumb goes back to: a subthread's parent, or the one that what's open
+/// in Full Screen covers. The caller says how wide it is and what a click does.
+pub(crate) fn render_thread_crumb(
+    id: &'static str,
+    lead: Option<Icon>,
+    title: SharedString,
+    cx: &App,
+) -> Stateful<Div> {
+    let hover = cx.theme().colors().ghost_element_hover;
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .gap_1()
+        .px_1()
+        .py_0p5()
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .children(lead)
+        .child(
+            div()
+                .debug_selector(move || format!("{id}-label"))
+                .min_w_0()
+                .child(
+                    Label::new(title)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted)
+                        .truncate(),
+                ),
+        )
 }

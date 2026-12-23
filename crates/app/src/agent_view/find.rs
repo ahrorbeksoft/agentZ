@@ -393,10 +393,6 @@ impl AgentView {
             }
             FindTarget::Markdown((entry, _)) | FindTarget::Title { entry, .. } => entry,
         };
-        // A subthread's task is on the line over its conversation.
-        if self.task_entry(cx) == Some(entry) {
-            self.set_task_open(true, cx);
-        }
         self.open_run_for_find(entry, cx);
         self.scroll_run_to_step(entry, cx);
         self.list_state.scroll_to(ListOffset {

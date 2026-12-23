@@ -7,10 +7,11 @@ use agentz_protocol::diff::{DiffStatus, RestoreAvailability, ThreadDiff};
 use agentz_protocol::{FileEntry, FileListing, Request, Response};
 use base64::Engine as _;
 use gpui::{Focusable as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
-use projects::{ProjectsSnapshot, ThreadId};
+use projects::{ProjectId, ProjectsSnapshot, ThreadId};
 
 use super::*;
 use crate::machines::{MachineId, Machines};
+use crate::shell::draft_tests::install_mock_agent;
 use crate::shell::modal_tests::demo_project;
 use crate::shell::panel_tests::{open, open_shell, width};
 use crate::{ToggleDiff, ToggleTerminalDrawer};
@@ -201,8 +202,8 @@ fn assert_thread_shows(what: &str, cx: &mut VisualTestContext) {
 }
 
 /// Each thing takes the whole of the thread's area, its list in the panel's column with the
-/// way back over it, and goes by its key, ‹ in the column, ‹ in the header and Escape. The
-/// sidebar doesn't move and no tabbed panel shows.
+/// way back over it, and goes by its key, ‹ in the column, the thread's title in the header and
+/// Escape. The sidebar doesn't move and no tabbed panel shows.
 #[gpui::test]
 fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext) {
     let (shell, cx) = open_full_screen(cx);
@@ -223,7 +224,7 @@ fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext)
     type GoBack = fn(&mut VisualTestContext);
     let ways: [(&str, GoBack); 3] = [
         ("the column's ‹", |cx| click("back-line", cx)),
-        ("the header's ‹", |cx| click("full-place-back", cx)),
+        ("the header's title", |cx| click("full-place-back", cx)),
         ("Escape", escape),
     ];
     for (thing, list, show) in things {
@@ -363,13 +364,62 @@ fn the_terminals_list_switches_shells(cx: &mut TestAppContext) {
     assert_thread_shows("⌘J", cx);
 }
 
-/// A subthread has its parent's place, with the way back over its own panel, and Escape goes
-/// back too. Another thread leaves what was open behind.
+/// The header over what's open is a subthread's: the project, the thread and what's open, each
+/// where a subthread's are.
+#[gpui::test]
+fn the_header_is_a_subthreads(cx: &mut TestAppContext) {
+    let (shell, cx) = open_full_screen(cx);
+    let crumbs = |parent: &'static str, cx: &mut VisualTestContext| {
+        let of = |selector: &'static str, cx: &mut VisualTestContext| {
+            let bounds = bounds(selector, cx);
+            (bounds.left(), bounds.top(), bounds.size.height)
+        };
+        [
+            of("thread-header-project", cx),
+            of("thread-header-project-name", cx),
+            of(parent, cx),
+        ]
+    };
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(7)), window, cx)
+    });
+    cx.run_until_parked();
+    settle(cx);
+    let subthreads = crumbs("thread-header-parent", cx);
+    let slash = bounds("thread-header-crumb-slash", cx);
+
+    // Over the subthread's own changes its parent stays where it was, and goes there.
+    press(ToggleDiff, cx);
+    assert_eq!(crumbs("full-place-parent", cx), subthreads);
+    assert!(bounds("full-place-back", cx).left() > bounds("full-place-parent", cx).right());
+    click("full-place-parent", cx);
+    let active = shell.read_with(cx, |shell, _| shell.active_thread);
+    assert_eq!(active, Some(key(5)));
+    assert!(!is_shown("full-place-header", cx));
+
+    press(ToggleDiff, cx);
+    assert!(!is_shown("full-place-parent", cx));
+    assert_eq!(crumbs("full-place-back", cx), subthreads);
+    assert_eq!(bounds("thread-header-crumb-slash", cx), slash);
+    assert!(bounds("full-place-name", cx).left() > bounds("full-place-back", cx).right());
+
+    // The project starts a thread there, as in the thread's own header.
+    cx.update(|_, cx| install_mock_agent(cx));
+    click("thread-header-project", cx);
+    let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
+    assert!(sent.iter().any(|request| matches!(
+        request,
+        Request::CreateThread { project_id, .. } if *project_id == ProjectId(1)
+    )));
+}
+
+/// A subthread has its parent's place; its header goes back, and Escape too, and its panel has
+/// no way back over it, as its lineage has the parent. Another thread leaves what was open
+/// behind.
 #[gpui::test]
 fn a_subthread_goes_back_to_its_parent(cx: &mut TestAppContext) {
     let (shell, cx) = open_full_screen(cx);
     let active = |cx: &mut VisualTestContext| shell.read_with(cx, |shell, _| shell.active_thread);
-    assert!(!is_shown("back-line", cx), "5 is no subthread");
     let show_subthread = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             shell.open_in_panel(PanelTab::thread(key(7)), window, cx)
@@ -380,10 +430,9 @@ fn a_subthread_goes_back_to_its_parent(cx: &mut TestAppContext) {
     show_subthread(cx);
     assert_eq!(active(cx), Some(key(7)));
     assert!(!is_shown("tabbed-panel", cx));
-    let line = bounds("back-line", cx);
-    let panel = bounds("thread-inspector", cx);
-    assert!(line.left() > panel.left() && line.top() < panel.top() + px(12.));
-    click("back-line", cx);
+    assert!(is_shown("thread-inspector", cx));
+    assert!(!is_shown("back-line", cx));
+    click("thread-header-parent", cx);
     assert_eq!(active(cx), Some(key(5)));
 
     show_subthread(cx);

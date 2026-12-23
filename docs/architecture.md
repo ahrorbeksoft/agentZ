@@ -2170,21 +2170,23 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`FullPlace::open`); a thread opened from another is just the active thread. The rest of the
   shell acts on it as on a panel's tabs: `Shell::tabs_of` and `update_tabs_of` give the one
   thing as a panel of a single tab, so ⌘D, ⌘J, a file link and the thread panel's rows open and
-  close it as they do in Side. Over it is the breadcrumb a subthread has, with the thread, which
-  goes back, the thing's name (a file's folder after it) and what acts on it: a file's own tools
-  (`FileViewer::render_tools`, in place of its own header), or the terminals' menu. The thread
+  close it as they do in Side. Over it is the breadcrumb a subthread has (`agent_view/header.rs`'s
+  `render_home_crumb` and `render_thread_crumb`): the project, a subthread's parent, the
+  thread, whose title goes back, the thing's name (a file's folder after it) and what acts on
+  it: a file's own tools (`FileViewer::render_tools`, in place of its own header), or the
+  terminals' menu. The thread
   panel's column stays, as wide, with the thing's own list: the explorer, opened to the file
   (the thread panel's own explorer, `AgentView::set_explorer_beside_file`), the changed files
   (`diff_panel/file_list.rs`, whose click goes to the file in the changes) or the shells
   (`terminal_drawer/list.rs`, in place of the drawer's strip). It starts with the line back
-  (‹, the agent with its state's dot, the thread's name), and Escape goes back too, except in a
-  terminal, whose programs need it; a search or menu open there closes first. Where the column
-  has no 240 px beside 560 px of content, the header's button floats it over the content. What
-  opens fades in over what it replaces in 180 ms, and out the same way; turned back halfway it
-  goes on from there. Reduce Motion, going from file to file, and another thread from the
-  sidebar are at once. The thread it covers keeps its view, so its place and draft are there on
-  the way back, and what finishes meanwhile counts as unread. A thread held from the sidebar can
-  only be dropped on its message box (`Shell::side_width`).
+  (‹, the agent's logo in its color with its state's dot, the thread's name), and Escape goes back
+  too, except in a terminal, whose programs need it; a search or menu open there closes first.
+  Where the column has no 240 px beside 560 px of content, the header's button floats it over the
+  content. What opens fades in over what it replaces in 180 ms, and out the same way; turned back
+  halfway it goes on from there. Reduce Motion, going from file to file, and another thread from
+  the sidebar are at once. The thread it covers keeps its view, so its place and draft are there
+  on the way back, and what finishes meanwhile counts as unread. A thread held from the sidebar
+  can only be dropped on its message box (`Shell::side_width`).
 
 - **The tabbed panel**, in Side (`tabbed_panel.rs` for its model, `shell/tabbed_panel.rs` with
   `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
@@ -5316,7 +5318,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
-  everywhere, the conversation, the agent panel's tree, the tabs, the breadcrumbs
+  everywhere, the conversation, the agent panel's list, the tabs, the breadcrumbs
   and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
   dashed while it's queued; when it needs the user or has ended, a small sign sits at the
   corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
@@ -5337,8 +5339,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `subthread_rows.rs`; `design/panels`, topic 7 A; `design/small-and-wide`, topics 1 and 13): in
   Side as a tab of the tabbed panel beside its parent, or with ⌘/Ctrl-click or middle-click in
   the main view, and in Full Screen or from a workspace pane always in the main view. In Full
-  Screen the line back to its parent heads its panel (`back_line.rs`), and Escape goes back
-  too, once nothing it would stop or close is there. In the main view it shows t3code's
+  Screen Escape goes back to its parent, once nothing it would stop or close is there. In the
+  main view it shows t3code's
   breadcrumb in the
   header (`ChatHeader.tsx`'s parent link; `render_lineage_crumbs`, `agent_view/subthreads.rs`):
   the project, the parent's title, which a click opens, "/", its own title with a pill for its
@@ -5346,14 +5348,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   "Subchat" — and at its end the state, the time and Stop (`design/small-and-wide`, topic 42 A;
   `agent_view/subthread_head.rs`), an agent's own subagent's Stop only when its agent allows it.
   In a tab or a workspace pane, which has no header, the same is a line over the conversation
-  (`render_crumb_line`). Under it the task is one line that opens to the whole of it
-  (`render_task_line`); the conversation leaves out the message that brought it, and while
-  that isn't fetched the server is asked for it (`Request::TaskDetails`). Once the subthread is
-  done, its result is a card over the work (`render_open_result`, in the list's `Row::Head`):
-  the whole result with the files it changed (`Request::ThreadDiff`), beside it in a
-  conversation wider than 600 px and under it otherwise, and Changes, which opens the Changes
-  tab at all of them (`AgentViewEvent::OpenChanges`), in Workspace mode a tab of its own. An ended subthread opens at its result, a
-  running one at its end; the result goes while it works again. As t3code's subagent (the
+  (`render_crumb_line`). Under it is the conversation as any other's: its task is the first
+  message and its result the last, where it opens. As t3code's subagent (the
   user's screenshot of December 8, 2026), the conversation opens with t3code's divider
   (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of · parent" ("Subagent of ·
   parent" for an agent's own subagent, and a subchat's "Context from · parent"), a pill that
@@ -5457,15 +5453,14 @@ Picked in `design/agent-subagents/`, after t3code's child threads; how they show
   (`session/cancel` with the subagent's session, `AgentThread::stop_subagent`, sent by the
   server's `Request::Cancel` for the subthread). It ends as its agent says, Stopped once idle
   as cancelled.
-- **Its line** (`subthread_card.rs`): in the card and the panel's tree with agentZ's subthreads,
+- **Its line** (`subthread_card.rs`): in the card and the panel's list with agentZ's subthreads,
   marked Subagent, for good. One whose thread this machine doesn't have, or that was sent more
   work by a later call with a card of its own, goes by its call (`started_row`). A call that
   only names a subagent in its input is an ordinary tool call.
 - **Its subthread** opens as agentZ's own do, marked Subagent in the breadcrumb and Lineage,
   with t3code's read-only bar in place of a composer (`render_read_only_bar`), and with no Stop
-  unless its agent lets agentZ stop it. Its changes count as the parent's, so its result has
-  no files. The sidebar's count has it
-  only while it runs (`Task::is_listed`), with no model of its own.
+  unless its agent lets agentZ stop it. Its changes count as the parent's. The sidebar's count has
+  it only while it runs (`Task::is_listed`), with no model of its own.
 
 ### Diffs
 
@@ -6566,7 +6561,7 @@ terminal, a thread, a subthread, a chat, a file, a checkout's changes, or nothin
   runs there and where it is within the workspace, as "storefront/src" (`Pane::{program,
   folder}`, looked up with agent detection and not saved); a thread's is its only header
   (`AgentView::show_in_pane`), a subthread's with its mark, and it has no drawer or panel
-  there; its links to changes, its result's too, open Changes as a tab. The focused pane is
+  there; its links to changes open Changes as a tab. The focused pane is
   outlined in the accent while there are others. A border between panes follows the pointer
   and stays where it's let go (`SplitOverride`) until the server's tree has it
   (`SetSplitRatio`), or for two seconds. A terminal shown in two places takes the size of the

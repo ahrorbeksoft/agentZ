@@ -25,6 +25,7 @@ use crate::subthread_state::SubthreadState;
 use crate::thread_entity::AgentThread;
 
 use super::format::one_line;
+use super::header::render_crumb_slash;
 use super::thread_panel::load_change_stat;
 use super::{AgentView, AgentViewEvent, MarkdownKey, summary_part};
 
@@ -568,11 +569,7 @@ impl AgentView {
             .min_w_0()
             .gap_1()
             .child(self.render_parent_crumb(parent, false, cx))
-            .child(
-                div()
-                    .debug_selector(|| "thread-header-crumb-slash".into())
-                    .child(Label::new("/").size(LabelSize::Small).color(Color::Muted)),
-            )
+            .child(render_crumb_slash())
             .children(self.subthread_mark(background, cx))
             // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
