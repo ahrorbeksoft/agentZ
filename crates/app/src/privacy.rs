@@ -1,12 +1,13 @@
-//! Privacy mode: hides email addresses behind a segmented soft blur (overlapping blurred
-//! `BoxShadow` puffs over invisible text, so layout width stays exact and no glyphs can leak in
-//! screenshots). Clicking an obscured email reveals only that instance; clicking again hides it.
+//! Privacy mode: hides email addresses behind what looks like text out of focus: a blurred
+//! `BoxShadow` for each letter, over the invisible text so layout width stays exact. The shapes
+//! come from a fixed pattern, never the email's letters, so a screenshot tells only how long it
+//! is. Clicking an obscured email reveals only that instance; clicking again hides it.
 //! Non-interactive tooltips mask emails as `a•••••b@domain`.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
-use gpui::{AnyElement, App, BoxShadow, Global, MouseButton, SharedString, relative};
+use gpui::{AnyElement, App, BoxShadow, Div, Global, Hsla, MouseButton, SharedString, relative};
 use ui::{Label, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
@@ -174,20 +175,87 @@ fn email_ranges(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-/// Overlapping segment ratios `(left, right, top, bottom, opacity_scale)` for the segmented soft
-/// blur overlay.
-const SEGMENTS: &[(f32, f32, f32, f32, f32)] = &[
-    (0.00, 0.23, 0.16, 0.16, 0.95),
-    (0.18, 0.35, 0.24, 0.20, 0.78),
-    (0.30, 0.56, 0.12, 0.22, 1.00),
-    (0.51, 0.77, 0.22, 0.14, 0.85),
-    (0.73, 1.00, 0.14, 0.22, 0.95),
+/// A blurred letter's shape, whichever letter it stands for.
+struct LetterShape {
+    /// Its width beside the others'.
+    width: f32,
+    /// Its top and bottom, as shares of the line's height from its top and bottom.
+    top: f32,
+    bottom: f32,
+    /// How much of its box its strokes fill.
+    ink: f32,
+}
+
+const fn letter_shape(width: f32, top: f32, bottom: f32, ink: f32) -> LetterShape {
+    LetterShape {
+        width,
+        top,
+        bottom,
+        ink,
+    }
+}
+
+/// Where lowercase letters start and end in a line, those that rise above the rest, and those
+/// that go below the baseline.
+const LETTER_TOP: f32 = 0.37;
+const LETTER_BOTTOM: f32 = 0.27;
+const TALL_LETTER_TOP: f32 = 0.24;
+const DEEP_LETTER_BOTTOM: f32 = 0.16;
+
+/// Repeated over an email's length, so it's as uneven as words are.
+const LETTER_SHAPES: &[LetterShape] = &[
+    letter_shape(1.0, LETTER_TOP, LETTER_BOTTOM, 1.0),
+    letter_shape(1.1, TALL_LETTER_TOP, LETTER_BOTTOM, 0.9),
+    letter_shape(0.9, LETTER_TOP, LETTER_BOTTOM, 0.8),
+    letter_shape(1.5, LETTER_TOP, LETTER_BOTTOM, 1.0),
+    letter_shape(0.5, TALL_LETTER_TOP, LETTER_BOTTOM, 0.9),
+    letter_shape(1.0, LETTER_TOP, LETTER_BOTTOM, 0.85),
+    letter_shape(1.0, LETTER_TOP, DEEP_LETTER_BOTTOM, 1.0),
+    letter_shape(0.6, TALL_LETTER_TOP, LETTER_BOTTOM, 0.8),
+    letter_shape(1.1, LETTER_TOP, LETTER_BOTTOM, 1.0),
+    letter_shape(0.9, LETTER_TOP, LETTER_BOTTOM, 0.75),
+    letter_shape(1.0, TALL_LETTER_TOP, LETTER_BOTTOM, 0.95),
 ];
 
-/// Wraps `element` in a click-to-reveal segmented soft blur when Privacy Mode is on and `key` is
-/// not revealed. Clicking stops propagation so an enclosing clickable row does not activate.
-pub(crate) fn blur_email(
+/// The gap on each side of a letter, beside an ordinary letter's width of 1.
+const LETTER_GAP: f32 = 0.12;
+
+/// The letters' blur, wide enough that they run into each other.
+const LETTER_BLUR: Pixels = px(3.2);
+
+/// The letters' color beside the text's own: between it and muted text's, as emails are in both.
+const LETTER_OPACITY: f32 = 0.72;
+
+/// `count` blurred letters filling their parent.
+fn blurred_letters(count: usize, color: Hsla) -> impl Iterator<Item = Div> {
+    let letters = move || LETTER_SHAPES.iter().cycle().take(count);
+    let line: f32 = letters().map(|letter| letter.width).sum();
+    letters().scan(0., move |start, letter| {
+        let left = *start + LETTER_GAP;
+        *start += letter.width;
+        // Only its shadow is drawn: a fill of its own would have a hard edge.
+        Some(
+            div()
+                .absolute()
+                .left(relative(left / line))
+                .w(relative((letter.width - 2. * LETTER_GAP) / line))
+                .top(relative(letter.top))
+                .bottom(relative(letter.bottom))
+                .rounded(px(2.))
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), color.opacity(LETTER_OPACITY * letter.ink))
+                        .blur_radius(LETTER_BLUR),
+                ]),
+        )
+    })
+}
+
+/// Wraps `element`, which shows `email`, in a click-to-reveal blur when Privacy Mode is on and
+/// `key` is not revealed. Clicking stops propagation so an enclosing clickable row does not
+/// activate.
+fn blur_email(
     key: impl Into<SharedString>,
+    email: &str,
     element: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
@@ -227,31 +295,10 @@ pub(crate) fn blur_email(
             )
             .child(element)
     } else {
-        let base = colors.text;
-        let overlay = SEGMENTS.iter().fold(
-            div().absolute().inset_0(),
-            |overlay, &(left, right, top, bottom, scale)| {
-                overlay.child(
-                    div()
-                        .absolute()
-                        .left(relative(left))
-                        .right(relative(1.0 - right))
-                        .top(relative(top))
-                        .bottom(relative(bottom))
-                        .rounded(px(5.))
-                        .bg(base.opacity(0.32 * scale))
-                        .shadow(vec![
-                            BoxShadow::new(px(0.), px(0.), base.opacity(0.68 * scale))
-                                .blur_radius(px(4.5))
-                                .spread_radius(px(0.5)),
-                        ]),
-                )
-            },
-        );
         // Keep the real element laid out at opacity 0 so width, height, and baseline stay exact.
         inner
             .child(div().min_w_0().opacity(0.).child(element))
-            .child(overlay)
+            .children(blurred_letters(email.chars().count(), colors.text))
     };
     // Shrink-wrap `pill` to the email's width inside both `v_flex` and `h_flex` parents.
     h_flex()
@@ -269,7 +316,7 @@ pub(crate) fn blur_if_email(
     cx: &App,
 ) -> AnyElement {
     if enabled(cx) && email_label(Some(text)).is_some() {
-        blur_email(key, element, cx)
+        blur_email(key, text, element, cx)
     } else {
         element.into_any_element()
     }
@@ -293,7 +340,7 @@ pub(crate) fn blur_emails_in_text(
         return render_part(text).into_any_element();
     }
     if spans.len() == 1 && spans[0].start == 0 && spans[0].end == text.len() {
-        return blur_email(key.to_string(), render_part(text), cx);
+        return blur_email(key.to_string(), &text, render_part(text.clone()), cx);
     }
     let mut row = h_flex().min_w_0().max_w_full().flex_wrap();
     let mut cursor = 0;
@@ -302,7 +349,12 @@ pub(crate) fn blur_emails_in_text(
             row = row.child(render_part(text[cursor..range.start].to_string().into()));
         }
         let email = SharedString::from(text[range.clone()].to_string());
-        row = row.child(blur_email(format!("{key}-{index}"), render_part(email), cx));
+        row = row.child(blur_email(
+            format!("{key}-{index}"),
+            &email,
+            render_part(email.clone()),
+            cx,
+        ));
         cursor = range.end;
     }
     if cursor < text.len() {
