@@ -301,8 +301,6 @@ pub enum IconName {
     ThisWindow,
     Thread,
     ThreadFromSummary,
-    ThreadsBottomPanelClosed,
-    ThreadsBottomPanelOpen,
     ThreadsSidebarLeftClosed,
     ThreadsSidebarLeftOpen,
     ThreadsSidebarRightClosed,

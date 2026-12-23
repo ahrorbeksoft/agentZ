@@ -1,7 +1,7 @@
 //! The thread's panel (`design/thread-panel`): its toolbar buttons, the blocks it shows (where
-//! the thread works, its git, servers, terminals, lineage, context and account's usage), and the agent's
-//! options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides them;
-//! `usage` draws the account's usage at the foot.
+//! the thread works, its git, servers, terminals, lineage, context and account's usage), and the
+//! agent's options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides
+//! them; `usage` draws the account's usage at the foot.
 
 mod arrange;
 pub(crate) mod blocks;
@@ -75,8 +75,8 @@ impl AgentView {
     /// The thread's panel (`design/thread-panel`, topics 3 A and 4 A; `design/thread-panel-2`),
     /// docked at its right or floating over it, the same blocks for a new thread and a sent
     /// one, in the order the user dragged them to (`blocks::PANEL_BLOCKS`): where it works with
-    /// Open in, its git, its servers, its terminals and its lineage, which scrolls, over a foot that stays
-    /// with its context and its account's usage.
+    /// Open in, its git, its servers, its terminals and its lineage, which scrolls, over a foot
+    /// that stays with its context and its account's usage.
     pub(super) fn render_thread_panel(
         &self,
         is_new_thread: bool,
