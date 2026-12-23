@@ -103,7 +103,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   the bare protocol outright with `ClientHello::bare` (`agentz-server update` does, whatever
   the server's protocol). The app shows a machine whose server is older as needing an update
   (`MachineStatus::NeedsUpdate`, `agentz_client::ProtocolMismatch`; below, under Machines
-  over SSH); a newer one needs attention, as before.
+  over SSH); a newer one needs attention, as before. One route that hears it is enough,
+  whatever the routes after it fail with (`routes::Attempt::error`).
 - Over the network (Network access, below), a device's `NetworkHello` and the server's
   `NetworkWelcome` come before `ClientHello`; a browser sends frames as WebSocket messages.
 - **One flight** (`agentz_client::Handshake`, `Connection::start`): a client sends its
@@ -116,7 +117,12 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   followed it, when it subscribes (`ServerClient::subscribe_thread`), and one nothing takes
   within 30 seconds is let go with `UnwatchThread`. A refused device still hears why: the
   server reads what followed the hello until the device closes (`listener.rs`' `drain`,
-  `websocket.rs`' `close_and_drain`) rather than resetting the connection.
+  `websocket.rs`' `close_and_drain`) rather than resetting the connection. So does a client
+  of another protocol, whose first requests the server can't read (`connection.rs`'
+  `hang_up`). Servers up to 0.8.0 hung up with them unread, which could take the welcome
+  along and left the app showing the machine as offline, so the app connects once more with
+  only its hello when no answer came (`agentz_client::connect_asking_first`), and
+  `agentz-server proxy` passes on all the server said before it ends (`proxy.rs`).
 - **Compressed frames** (`agentz_protocol/src/framing/compression.rs`; protocol version 4):
   a `ClientHello` with `compress` has every frame after the welcome, both ways, start with a
   byte saying what follows: JSON under 64 bytes as is, the rest deflated (level 6,

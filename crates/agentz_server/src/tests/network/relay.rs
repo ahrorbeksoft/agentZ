@@ -355,3 +355,36 @@ async fn a_failed_enable_is_shown_in_the_status() {
     linked(&mut client, enable(&relay, "alex", true)).await;
     assert_eq!(status(&mut client).await.relay.error, None);
 }
+
+/// `cloudflared` logs each connection it loses, far more than a pipe holds over a long
+/// outage: its log must never keep it from going on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_log_never_stops_cloudflared() {
+    let Some((server, mut client, scripts)) = relay_server().await else {
+        return;
+    };
+    let relay = FakeRelay::start().await;
+    let went_on = scripts.path().join("went-on");
+    let talkative = fake::cloudflared_running(
+        scripts.path(),
+        "talkative",
+        &format!(
+            "head -c 300000 /dev/zero >&2\ntouch '{}'\nexec sleep 600",
+            went_on.display()
+        ),
+    );
+    server
+        .handle
+        .on_server(move |server| {
+            server
+                .network_for_test()
+                .use_cloudflared_for_test(talkative)
+        })
+        .await;
+    linked(&mut client, enable(&relay, "alex", false)).await;
+    let deadline = Instant::now() + TIMEOUT;
+    while !went_on.exists() {
+        assert!(Instant::now() < deadline, "stuck writing its log");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

@@ -100,6 +100,48 @@ impl std::fmt::Display for ProtocolMismatch {
 
 impl std::error::Error for ProtocolMismatch {}
 
+/// The protocol mismatch `error` tells of, if that's why connecting failed.
+pub fn protocol_mismatch(error: &anyhow::Error) -> Option<&ProtocolMismatch> {
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(error) = error.downcast_ref::<ssh::SshError>() {
+        return error.protocol_mismatch.as_ref();
+    }
+    error.downcast_ref()
+}
+
+/// The server hung up on a connection's first requests without an answer to its hello. One
+/// of another protocol may have answered: it can't read the requests, so it closes with the
+/// rest of them unread, which resets the connection and can take its answer along.
+#[derive(Debug)]
+pub struct Unanswered;
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the server hung up without answering")
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+/// Connects with `first_requests` in the opening flight, and once more without them when
+/// the server hung up on them ([`Unanswered`]): with nothing left unread its answer comes,
+/// which says whether it needs an update.
+pub async fn connect_asking_first<T, Connecting>(
+    first_requests: Vec<Request>,
+    connect: impl Fn(Vec<Request>) -> Connecting,
+) -> Result<T>
+where
+    Connecting: Future<Output = Result<T>>,
+{
+    match connect(first_requests).await {
+        Err(error) if error.is::<Unanswered>() => {
+            log::info!("{error:#}; connecting again with only the hello");
+            connect(Vec::new()).await
+        }
+        result => result,
+    }
+}
+
 /// Ends when the connection does.
 pub struct Events {
     incoming: mpsc::UnboundedReceiver<Incoming>,

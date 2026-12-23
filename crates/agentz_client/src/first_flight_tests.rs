@@ -9,7 +9,7 @@ use agentz_protocol::{
 };
 use tokio::io::AsyncWriteExt as _;
 
-use crate::{Connection, Handshake};
+use crate::{Connection, Handshake, connect_asking_first, protocol_mismatch};
 
 fn welcome() -> ServerWelcome {
     ServerWelcome {
@@ -134,4 +134,51 @@ async fn a_slow_answer_in_parts_keeps_the_connection_alive() {
     assert!(matches!(answer, Response::Message(text) if text == long_text()));
     taken.abort();
     server.abort();
+}
+
+/// A server of an older protocol can't read the first requests, and hangs up on them, which
+/// can take its answer along. Asked again with only the hello, it says what it speaks.
+#[tokio::test]
+async fn a_server_that_hung_up_on_the_first_requests_is_asked_again() {
+    let connections = std::sync::atomic::AtomicUsize::new(0);
+    let connections = &connections;
+    let connected = connect_asking_first(vec![Request::Ping], |first_requests| async move {
+        let asked = connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(first_requests.is_empty(), asked == 1);
+        let (client_stream, server_stream) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let (mut reader, mut writer) = tokio::io::split(server_stream);
+            read_message::<ClientHello>(&mut reader)
+                .await
+                .expect("reads")
+                .expect("a hello");
+            if asked == 0 {
+                return;
+            }
+            let older = ServerWelcome {
+                protocol_version: PROTOCOL_VERSION - 1,
+                error: Some("another protocol".into()),
+                ..welcome()
+            };
+            write_message(&mut writer, &older).await.expect("writes");
+        });
+        Connection::start(
+            &tokio::runtime::Handle::current(),
+            client_stream,
+            Handshake {
+                first_requests,
+                ..Handshake::new(
+                    ClientKind::App,
+                    "0.0.0-test".into(),
+                    Duration::from_secs(10),
+                )
+            },
+        )
+        .await
+    })
+    .await;
+    let error = connected.err().expect("refused");
+    let mismatch = protocol_mismatch(&error).expect("a protocol mismatch");
+    assert!(mismatch.server_is_older());
+    assert_eq!(connections.load(std::sync::atomic::Ordering::Relaxed), 2);
 }

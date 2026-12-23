@@ -15,8 +15,8 @@ use futures::channel::mpsc;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
 use crate::{
-    Connection, Events, Handshake, LOCAL_WELCOME_TIMEOUT, Parts, Pipeline, Started, admitted,
-    check_welcome,
+    Connection, Events, Handshake, LOCAL_WELCOME_TIMEOUT, Parts, Pipeline, Started, Unanswered,
+    admitted, check_welcome,
 };
 
 impl Connection {
@@ -69,6 +69,7 @@ impl Connection {
             flight.extend(message_writer.frames(message)?);
         }
         let says_who = handshake.device.is_some();
+        let asks_first = !first_messages.is_empty();
         let welcome_timeout = handshake.welcome_timeout;
         let answered = runtime
             .spawn(async move {
@@ -80,16 +81,14 @@ impl Connection {
                     };
                     let read = async {
                         let device = if says_who {
-                            let welcome: NetworkWelcome = read_message(&mut reader)
-                                .await?
-                                .context("the server closed the connection")?;
+                            let welcome: NetworkWelcome =
+                                read_answer(&mut reader, asks_first).await?;
                             Some(admitted(welcome)?)
                         } else {
                             None
                         };
-                        let welcome: ServerWelcome = read_message(&mut reader)
-                            .await?
-                            .context("the server closed the connection")?;
+                        let welcome: ServerWelcome = read_answer(&mut reader, asks_first).await?;
+                        check_welcome(&welcome)?;
                         anyhow::Ok((device, welcome))
                     };
                     // A refusal may come while the flight is still being written; it's what
@@ -114,7 +113,6 @@ impl Connection {
             .await
             .context("the connection task ended")?;
         let ((device, welcome), mut reader, mut writer) = answered?;
-        check_welcome(&welcome)?;
 
         let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ClientMessage>();
         let (incoming, incoming_receiver) = mpsc::unbounded();
@@ -240,6 +238,23 @@ pub async fn connect_local(
         LOCAL_WELCOME_TIMEOUT,
     )
     .await
+}
+
+/// The server's answer to a hello. With first requests sent along (`asks_first`), one that
+/// doesn't come is told as [`Unanswered`].
+async fn read_answer<T: serde::de::DeserializeOwned>(
+    reader: &mut (impl AsyncRead + Unpin),
+    asks_first: bool,
+) -> Result<T> {
+    let error = match read_message(reader).await {
+        Ok(Some(answer)) => return Ok(answer),
+        Ok(None) => anyhow!("the server closed the connection"),
+        Err(error) => error,
+    };
+    Err(match asks_first {
+        true => error.context(Unanswered),
+        false => error,
+    })
 }
 
 /// Runs `agentz-server start`, which returns once a server is listening.

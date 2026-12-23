@@ -244,8 +244,18 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<String> {
 
 /// A `cloudflared` that runs until it's stopped.
 pub(crate) fn fake_cloudflared(folder: &std::path::Path) -> std::path::PathBuf {
-    let path = folder.join("cloudflared");
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 600\n").expect("writing the fake cloudflared");
+    cloudflared_running(folder, "cloudflared", "exec sleep 600")
+}
+
+/// A `cloudflared` that is a shell script of these `commands`.
+pub(super) fn cloudflared_running(
+    folder: &std::path::Path,
+    name: &str,
+    commands: &str,
+) -> std::path::PathBuf {
+    let path = folder.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{commands}\n"))
+        .expect("writing the fake cloudflared");
     #[cfg(unix)]
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
         .expect("making it runnable");

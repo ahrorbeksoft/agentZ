@@ -212,17 +212,15 @@ pub(in crate::server_client) fn with_token(mut plan: ConnectionPlan) -> Connecti
 
 /// The version of a server that refused this app for speaking a newer protocol.
 fn newer_server(error: Option<&anyhow::Error>) -> Option<String> {
-    let error = error?;
-    error
-        .downcast_ref::<SshError>()
-        .and_then(|ssh| ssh.protocol_mismatch.as_ref())
-        .or_else(|| error.downcast_ref::<agentz_client::ProtocolMismatch>())
+    agentz_client::protocol_mismatch(error?)
         .filter(|mismatch| !mismatch.server_is_older())
         .map(|mismatch| mismatch.server_version.clone())
 }
 
-/// How the machine stands when no route connected, by the last one's failure: SSH's sorts
-/// itself as herdr's does.
+/// How the machine stands when no route connected, by [`Attempt::error`]: SSH's sorts itself
+/// as herdr's does.
+///
+/// [`Attempt::error`]: agentz_client::routes::Attempt::error
 fn failure_status(error: Option<&anyhow::Error>) -> MachineStatus {
     let Some(error) = error else {
         return MachineStatus::Reconnecting(
@@ -230,10 +228,8 @@ fn failure_status(error: Option<&anyhow::Error>) -> MachineStatus {
         );
     };
     let ssh = error.downcast_ref::<SshError>();
-    let mismatch = ssh
-        .and_then(|ssh| ssh.protocol_mismatch.as_ref())
-        .or_else(|| error.downcast_ref::<agentz_client::ProtocolMismatch>())
-        .filter(|mismatch| mismatch.server_is_older());
+    let mismatch =
+        agentz_client::protocol_mismatch(error).filter(|mismatch| mismatch.server_is_older());
     if let Some(mismatch) = mismatch {
         MachineStatus::NeedsUpdate {
             server_version: mismatch.server_version.clone().into(),
@@ -308,11 +304,15 @@ async fn connect_route(
             })
         }
         RouteKind::ThisNetwork | RouteKind::Tailscale | RouteKind::Relay => {
-            let connected = if route.is_websocket() {
-                connect_relay(&runtime, &plan, &route, first_requests).await?
-            } else {
-                connect_network(&runtime, &plan, &route, first_requests).await?
-            };
+            let connected =
+                agentz_client::connect_asking_first(first_requests, async |first_requests| {
+                    if route.is_websocket() {
+                        connect_relay(&runtime, &plan, &route, first_requests).await
+                    } else {
+                        connect_network(&runtime, &plan, &route, first_requests).await
+                    }
+                })
+                .await?;
             let install_over = plan
                 .routes
                 .iter()

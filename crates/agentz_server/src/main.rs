@@ -40,6 +40,7 @@ mod mcp_bridge;
 #[cfg(windows)]
 mod outside_job;
 mod pair_command;
+mod proxy;
 mod restart_command;
 mod server_requests;
 mod service_commands;
@@ -219,7 +220,7 @@ fn main() {
     }) {
         Command::Run { handoff, restarted } => run(handoff, restarted),
         Command::Start => start(),
-        Command::Proxy => start().and_then(|()| run_proxy()),
+        Command::Proxy => start().and_then(|()| proxy::run()),
         Command::Status { json } => block_on(status::run(json)),
         Command::Service { command } => service_commands::run(command),
         Command::Uninstall => block_on(service_commands::uninstall()),
@@ -771,34 +772,6 @@ fn wait_for_socket(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn run_proxy() -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("starting the runtime")?;
-    let result = runtime.block_on(proxy());
-    // Stdin is read on a blocking thread that only returns when the client sends more or
-    // hangs up. Waiting for it would keep the session open after the server has gone.
-    runtime.shutdown_background();
-    result
-}
-
-/// Copies stdin to the server and the server's messages to stdout.
-async fn proxy() -> Result<()> {
-    let socket = paths::server_socket();
-    let stream = agentz_client::connect_local_stream(&socket)
-        .await
-        .with_context(|| format!("connecting to {}", socket.display()))?;
-    let (mut from_server, mut to_server) = tokio::io::split(stream);
-    let mut stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
-    tokio::select! {
-        copied = tokio::io::copy(&mut stdin, &mut to_server) => copied?,
-        copied = tokio::io::copy(&mut from_server, &mut stdout) => copied?,
-    };
-    Ok(())
 }
 
 /// The socket of the server the tools come from: the one that started the calling agent, or

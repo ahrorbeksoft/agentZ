@@ -164,9 +164,15 @@ pub struct Attempt<T> {
 }
 
 impl<T> Attempt<T> {
-    /// The last failure's error, for a machine none of whose routes connected.
+    /// Why none of the machine's routes connected: a server that answered speaking another
+    /// protocol, over whichever route, else the last one's error. The machine is there then
+    /// and needs an update, whatever keeps the routes after it from connecting.
     pub fn error(&self) -> Option<&anyhow::Error> {
-        self.failures.last().map(|(_, error)| error)
+        let mut errors = self.failures.iter().map(|(_, error)| error);
+        errors
+            .clone()
+            .find(|error| crate::protocol_mismatch(error).is_some())
+            .or_else(|| errors.next_back())
     }
 }
 
@@ -485,6 +491,25 @@ mod tests {
         fn tried(&self) -> Vec<RouteKind> {
             std::mem::take(&mut *self.tried.lock().expect("lock"))
         }
+    }
+
+    /// A machine found over the network whose server is older needs an update, though SSH
+    /// then fails for reasons of its own.
+    #[test]
+    fn an_older_server_is_why_nothing_connected() {
+        let older = crate::ProtocolMismatch {
+            server_protocol: 1,
+            server_version: "0.1.0".into(),
+        };
+        let mut attempt = Attempt::<()> {
+            connected: None,
+            failures: vec![(0, older.clone().into()), (1, anyhow!("no route to host"))],
+        };
+        let error = attempt.error().expect("an error");
+        assert_eq!(crate::protocol_mismatch(error), Some(&older));
+        attempt.failures.remove(0);
+        let error = attempt.error().expect("an error");
+        assert_eq!(error.to_string(), "no route to host");
     }
 
     #[tokio::test(start_paused = true)]

@@ -33,7 +33,7 @@ pub use crate::Refused;
 use crate::web_address::{connect_url, identity_first_url};
 use crate::{
     Activity, Connection, Events, Parts, Pipeline, REMOTE_WELCOME_TIMEOUT, ResponseFuture,
-    admitted, check_welcome,
+    Unanswered, admitted, check_welcome,
 };
 
 /// How long reaching the machine may take, before any answer.
@@ -91,6 +91,7 @@ pub async fn connect(
 
     let pipeline = Pipeline::new();
     let (first_messages, first_responses) = pipeline.first(first_requests);
+    let asks_first = !first_messages.is_empty();
     let mut message_writer = MessageWriter::new(true);
     socket.send(&hello)?;
     socket.send(&ClientHello {
@@ -108,9 +109,14 @@ pub async fn connect(
         }
     }
     let handshake = async {
-        let (device, token) = admitted(socket.receive::<NetworkWelcome>().await?)?;
-        let welcome = socket.receive::<ServerWelcome>().await?;
-        anyhow::Ok((device, token, welcome))
+        let unanswered = |error: anyhow::Error| match asks_first {
+            true => error.context(Unanswered),
+            false => error,
+        };
+        let answer = socket.receive::<NetworkWelcome>().await;
+        let (device, token) = admitted(answer.map_err(unanswered)?)?;
+        let welcome = socket.receive::<ServerWelcome>().await;
+        anyhow::Ok((device, token, welcome.map_err(unanswered)?))
     };
     let (device, token, welcome) = with_timeout(REMOTE_WELCOME_TIMEOUT, handshake)
         .await

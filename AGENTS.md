@@ -493,6 +493,14 @@ From Zed's guidelines, which this code follows:
   then ran in that account's folder: their sessions didn't load ("Conversation not loaded"),
   and new ones were written there, lost once a clean server took over. The server drops such
   variables as it starts (`agentz_server::inherited_account_variables`).
+- **Closing a connection with something unread resets it.** What was just written can be lost
+  then: a server refusing an app of another version answered and closed with the app's first
+  requests unread, and the app, hearing nothing, showed the machine as offline after an
+  update. End the writing, then read until the other side closes (`connection.rs`'
+  `hang_up`), and pass on what was read before an error (`proxy.rs`).
+- **A child's piped output must be read.** `cloudflared` ran with a `stderr` pipe nobody read,
+  and froze for good once an outage's log filled its 64 KB, running with no connection. Give
+  a long-running child `Stdio::null()` for what isn't read.
 - **Claude Code stopped backgrounding a command for a steer.** 2.1.337 moved a running
   command to the background when a message arrived; 2.1.341 waits for it with any priority,
   so a steer or a task's result sat behind a build for minutes. The adapter offers no way to

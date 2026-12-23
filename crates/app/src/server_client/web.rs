@@ -3,9 +3,9 @@
 //! (`relay_access.rs`), elsewhere with the device token it gave this browser when it paired,
 //! kept in the page's storage (`web_storage.rs`). Pairing itself is [`pair`].
 
+use agentz_client::Connection;
 use agentz_client::routes::{Route, RouteKind};
 use agentz_client::web::{Refused, WebBareConnection, WebConnection};
-use agentz_client::{Connection, ProtocolMismatch};
 use agentz_protocol::Request;
 use agentz_protocol::bare::{BareResponse, BareResult, UpdateStep};
 use agentz_protocol::network::{DeviceKind, NetworkHello};
@@ -197,14 +197,16 @@ async fn connect_over(
     usable: &Usable,
     first_requests: Vec<Request>,
 ) -> Result<WebConnection> {
-    agentz_client::web::connect(
-        &usable.route.address,
-        plan.machine_id.as_deref(),
-        plan.websocket_hello(&usable.route, usable.token.clone()),
-        VERSION.to_string(),
-        Some(web_storage::browser_name()),
-        first_requests,
-    )
+    agentz_client::connect_asking_first(first_requests, |first_requests| {
+        agentz_client::web::connect(
+            &usable.route.address,
+            plan.machine_id.as_deref(),
+            plan.websocket_hello(&usable.route, usable.token.clone()),
+            VERSION.to_string(),
+            Some(web_storage::browser_name()),
+            first_requests,
+        )
+    })
     .await
 }
 
@@ -313,9 +315,8 @@ async fn check_route(
 
 fn status_after(error: &anyhow::Error) -> MachineStatus {
     let message = SharedString::from(format!("{error:#}"));
-    if let Some(mismatch) = error
-        .downcast_ref::<ProtocolMismatch>()
-        .filter(|mismatch| mismatch.server_is_older())
+    if let Some(mismatch) =
+        agentz_client::protocol_mismatch(error).filter(|mismatch| mismatch.server_is_older())
     {
         MachineStatus::NeedsUpdate {
             server_version: mismatch.server_version.clone().into(),

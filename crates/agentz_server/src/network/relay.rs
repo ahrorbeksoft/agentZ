@@ -574,7 +574,9 @@ impl Network {
                 .env("TUNNEL_TOKEN", &tunnel_token)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
+                // Nothing reads its log, and a pipe nobody reads fills: `cloudflared` then
+                // stops for good at its next line, still running with no connection.
+                .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
 
             let mut child = match command.spawn() {

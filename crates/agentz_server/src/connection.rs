@@ -7,14 +7,18 @@ use agentz_protocol::{
     ServerWelcome, read_message, write_message,
 };
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 
 use crate::self_update::UpdateContext;
 use crate::server::{ClientId, Input};
+
+/// How long a client that was refused may take to hang up: it does as it reads why.
+const REFUSED_CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Serves the client until either side closes the connection or `until` resolves (a
 /// device revoked, a restart closing every connection). `from_network`: it came over the
@@ -57,7 +61,14 @@ pub(crate) async fn serve(
             hello.protocol_version
         );
         return tokio::select! {
-            result = crate::bare_connection::serve(reader, writer, inputs, update) => result,
+            result = async {
+                let served =
+                    crate::bare_connection::serve(&mut reader, &mut writer, inputs, update).await;
+                if served.is_err() && !hello.bare {
+                    hang_up(&mut reader, &mut writer).await;
+                }
+                served
+            } => result,
             () = &mut until => Ok(()),
         };
     }
@@ -122,4 +133,18 @@ pub(crate) async fn serve(
     inputs.unbounded_send(Input::Disconnected(client)).ok();
     log::info!("client {client} disconnected");
     result
+}
+
+/// Ends a refused client's connection, taking what it had already sent until it hangs up
+/// too. It sent its first requests with its hello, and closing with those unread resets the
+/// connection, which can take the welcome that says why along: the client then takes this
+/// server for one that's offline, not one that speaks another protocol.
+async fn hang_up(reader: &mut (impl AsyncRead + Unpin), writer: &mut (impl AsyncWrite + Unpin)) {
+    let hanging_up = async {
+        writer.shutdown().await?;
+        tokio::io::copy(reader, &mut tokio::io::sink()).await
+    };
+    if let Ok(Err(error)) = tokio::time::timeout(REFUSED_CLIENT_TIMEOUT, hanging_up).await {
+        log::debug!("a refused client went: {error}");
+    }
 }

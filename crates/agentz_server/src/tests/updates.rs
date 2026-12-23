@@ -10,6 +10,7 @@ use agentz_protocol::bare::{
     BareClientMessage, BareRequest, BareResponse, BareServerMessage, UpdateStage, UpdateStep,
 };
 use releases::test_support::{FakeRelease, gzip, sha256_hex};
+use tokio::io::AsyncWriteExt as _;
 
 use super::*;
 
@@ -151,6 +152,52 @@ async fn a_client_of_another_protocol_can_only_update() {
     .await
     .expect("closes in time");
     assert!(matches!(closed, Ok(None) | Err(_)), "{closed:?}");
+}
+
+/// An app sends its first requests with its hello. A server of another protocol can't read
+/// them, and closing with some unread would reset the connection and take the welcome along,
+/// which left the app showing the machine as offline instead of needing an update.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_another_protocol_hears_why_after_its_first_requests() {
+    let Some(updatable) = updatable_server("http://127.0.0.1:9") else {
+        return;
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listens");
+    let address = listener.local_addr().expect("an address");
+    let mut client = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connects");
+    let (accepted, _) = listener.accept().await.expect("accepts");
+    updatable.server.handle.serve(accepted);
+    let hello = ClientHello {
+        protocol_version: PROTOCOL_VERSION + 1,
+        client_version: "0.0.0-test".into(),
+        client_kind: ClientKind::App,
+        bare: false,
+        machine: None,
+        compress: false,
+        over_ssh: false,
+    };
+    let mut writer = agentz_protocol::MessageWriter::Plain;
+    let mut flight = writer.frames(&hello).expect("encodes");
+    for id in 1..=4 {
+        let request = Request::Ping;
+        let message = ClientMessage::Request { id, request };
+        flight.extend(writer.frames(&message).expect("encodes"));
+    }
+    client.write_all(&flight).await.expect("asks");
+    // Long after the server read the first of them, when a reset would have come.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let welcome: ServerWelcome = tokio::time::timeout(TIMEOUT, read_message(&mut client))
+        .await
+        .expect("answers in time")
+        .expect("isn't reset")
+        .expect("a welcome");
+    assert!(welcome.error.is_some());
+    let closed = tokio::time::timeout(TIMEOUT, read_message::<ServerMessage>(&mut client)).await;
+    assert!(matches!(closed, Ok(Ok(None))), "{closed:?}");
 }
 
 /// Where the release can't be reached, the client sends its own copy of the server, which is
