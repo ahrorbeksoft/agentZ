@@ -1414,8 +1414,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   with t3code's chevron down (`SettingsSelect`, `ui::DropdownStyle::Bordered`), as t3code's
   `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
   (Updates, Privacy mode — `privacy.rs`, `AppSettings::privacy_mode`, local to this device,
-  obscuring email addresses behind a click-to-toggle segmented soft blur and masking tooltips as
-  `a•••••b@domain` — combining repositories, Keep running, Experimental), Appearance (Zed's theme modes, the
+  obscuring email addresses behind a click-to-toggle blur of made-up letters, never the email's
+  own, and masking tooltips as `a•••••b@domain` — combining repositories, Keep running,
+  Experimental), Appearance (Zed's theme modes, the
   text size, a picture behind the window, and Zed's Reduce motion), Notifications (sounds and
   system notifications, see Attention states), Permissions (macOS only, below). Threads:
   Threads (order, sending, thinking, the Working group, auto-archive, the composer's usage
@@ -1926,7 +1927,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `WorkspaceSetup::remake`, `workspaces::recreate`): a worktree on its branch, a pasture as a
   new copy put on it, at that commit if the project has it or else at its base. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
-  and a failure shows its step and error with Retry and no Use Local. With the deleted rule
+  and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
+  an agent is forgotten instead, so there's nothing to make again: a thread that worked there
+  shows its conversation and says its folder is gone, and takes no messages
+  (`Server::folder_is_gone`). With the deleted rule
   on, deleting a thread says its worktree or pasture goes too
   (`ProjectStore::workspace_removed_on_delete`).
 - **Themes** (`app_settings.rs`, `theme_json`, `theme_colors.rs`, `settings_page/appearance.rs`;
@@ -3318,14 +3322,16 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `result`), and when a user message (a steer, a task's result, an agent's message) reaches a
   turn whose foreground work runs, it sends `background_tasks`, whose answer the adapter never
   sees. Claude Code reports a command as foreground work only some seconds after it starts
-  it, so a message that comes earlier waits on the main conversation's tool calls in progress
-  (`tool_use` without its `tool_result`), and the first foreground work one of them reports
-  goes to the background at once; once they return, the message is taken in. Claude Code
-  starts a batch's next call (the tool calls of one assistant message, by its `message.id`)
-  as soon as one moves to the background, so while a later call in a foreground task's batch
-  hasn't returned (a read of the file a command writes), nothing is moved and the message
-  waits on the batch; once that call returns, or the batch's next command is reported, the
-  work moves (t3code's `1b7ab4987`). The work goes
+  it, and a message that comes while Claude writes waits behind the command it writes next, so
+  a message waits on its step (the assistant message being written or whose tool calls run, by
+  its `message.id`), and the foreground work that step reports goes to the background at once.
+  The next assistant message ends the wait: its request took the message in. A message that
+  starts a turn waits on nothing. Claude Code starts a batch's next call (the tool calls of
+  one assistant message) as soon as one moves to the background, so while a later call in a
+  foreground task's batch hasn't returned (a read of the file a command writes), nothing is
+  moved and the message waits on the batch; once that call returns, or the batch's next command
+  is reported, the work moves (t3code's `1b7ab4987`). A later call that's foreground work itself
+  already runs beside the first and holds nothing. The work goes
   on in the background, listed in v2's `background`, and the turn takes the message in at
   once; tested by hand with the real CLI and adapter. A steer
   never stops the turn.
