@@ -47,7 +47,8 @@ The user's words after trying it. They win over the picks and the decisions abov
 - **16 and 8, terminals:** the header's terminal button goes, in every mode. The agent panel lists
   the thread's terminals, in Full Screen and in Side. In Workspace they are under their thread in
   the sidebar, as its subthreads are. `/terminal` starts one in any thread. ⌘J stays.
-- **38 and 39, the cards in the conversation:** stay as they are for now.
+- **38 and 39, the cards in the conversation:** stay as they are. The user saw them beside
+  0.7.6's and said everything is fine now.
 
 - [x] 42, 41, 1, 13. Opened from a subthread, a thing's header has its parent too: project /
   parent / subthread / what's open.
