@@ -23,16 +23,19 @@ env:
   CARGO_TERM_COLOR: always
   # The tests make git repositories and commits of their own; the runner's settings stay out.
   GIT_CONFIG_GLOBAL: /dev/null
+  # No debug info, for smaller build caches: a panic still names its file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  checks:
-    name: Check and test
+  # Clippy, the app's tests and the rest's run at once, each compiling only what it checks.
+  lint:
+    name: Format and clippy
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci
+          cache-key: ci-lint
           gui-libraries: "true"
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
@@ -41,11 +44,41 @@ jobs:
           cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
           -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
           --features gpui_platform/runtime_shaders -- -D warnings
+
+  test-app:
+    name: Test the app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-test-app
+          gui-libraries: "true"
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Tests
+        run: cargo nextest run -p app --features gpui_platform/runtime_shaders
+
+  test-server:
+    name: Test the server and libraries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-test-server
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Two tests per core: most of their time is waiting for the agents and servers they start.
       - name: Tests
         run: >-
-          cargo test -p app -p agent_thread -p projects -p registry -p releases
+          cargo nextest run -p agent_thread -p projects -p registry -p releases
           -p agentz_protocol -p agentz_server -p agentz_client -p child_process
-          --features gpui_platform/runtime_shaders
+          --test-threads $(( $(getconf _NPROCESSORS_ONLN) * 2 ))
 
   web:
     name: Check web app

@@ -363,8 +363,9 @@ for the server's designated requirement, so it survives updates as the app's doe
 
 - **CI** (`.github/workflows/ci.yml`, `ci-macos.yml`, `ci-windows.yml`): every push to main
   and every pull request runs AGENTS.md's Check list on Linux, with clippy's warnings as
-  errors, and checks the web app compiles for the browser and the accounts Worker's tests
-  pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
+  errors (clippy, the app's tests and the rest's in a job each, with cargo-nextest,
+  `.config/nextest.toml`), and checks the web app compiles for the browser and the accounts
+  Worker's tests pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
   `ci-windows.yml` the portable crates' tests and the Windows server and app builds. The
   shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
   the web app). Build caches are saved from main only, even from a failed job.
