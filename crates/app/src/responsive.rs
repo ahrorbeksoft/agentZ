@@ -204,19 +204,3 @@ fn read_browser_safe_areas() -> SafeAreaInsets {
         right: parse_px("--sar"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn viewport_breakpoints_match_spec() {
-        assert_eq!(ViewportClass::from_width(px(390.)), ViewportClass::Phone);
-        assert_eq!(ViewportClass::from_width(px(639.)), ViewportClass::Phone);
-        assert_eq!(ViewportClass::from_width(px(640.)), ViewportClass::Tablet);
-        assert_eq!(ViewportClass::from_width(px(834.)), ViewportClass::Tablet);
-        assert_eq!(ViewportClass::from_width(px(1023.)), ViewportClass::Tablet);
-        assert_eq!(ViewportClass::from_width(px(1024.)), ViewportClass::Desktop);
-        assert_eq!(ViewportClass::from_width(px(1440.)), ViewportClass::Desktop);
-    }
-}

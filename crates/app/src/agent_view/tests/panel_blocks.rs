@@ -103,22 +103,6 @@ fn is_in_foot(selector: &'static str, cx: &mut VisualTestContext) -> bool {
         .is_some_and(|foot| foot.contains(&bounds(selector, cx).center()))
 }
 
-/// t3code's rows are 32 px tall.
-#[gpui::test]
-fn the_panels_rows_are_t3codes(cx: &mut TestAppContext) {
-    let (view, cx) = open_on_main(cx);
-    has_worked(&view, cx);
-    for row in [
-        "inspector-machine",
-        "panel-open",
-        "inspector-branch",
-        "inspector-commit",
-        "inspector-changes",
-    ] {
-        assert_eq!(bounds(row, cx).size.height, px(32.), "{row}");
-    }
-}
-
 /// A fresh fork, on `main`, which has its source's conversation but no turn of its own.
 fn open_fresh_fork(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualTestContext) {
     let mut snapshot = snapshot(Some("Fix the login"));

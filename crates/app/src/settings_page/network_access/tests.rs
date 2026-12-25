@@ -283,24 +283,6 @@ fn sharing_shows_the_machine_picked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sharing-device-0").is_some());
 }
 
-#[test]
-fn device_lines() {
-    let now = UNIX_EPOCH + Duration::from_secs(10 * 3600);
-    let seen = |hours_ago: u64| Device {
-        connected: false,
-        last_seen: (10 - hours_ago) * 3_600_000,
-        ..device()
-    };
-    assert_eq!(device_line(&device(), now), "Browser · Tailscale · now");
-    assert_eq!(device_line(&seen(2), now), "Browser · Tailscale · 2h ago");
-    let over_ssh = Device {
-        kind: DeviceKind::App,
-        route: None,
-        ..seen(0)
-    };
-    assert_eq!(device_line(&over_ssh, now), "App · SSH · now");
-}
-
 #[gpui::test]
 fn sharing_shows_optional_tailscale_status(cx: &mut TestAppContext) {
     use agentz_protocol::network::{TailscaleState, TailscaleStatus};

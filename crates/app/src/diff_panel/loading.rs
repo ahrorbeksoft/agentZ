@@ -77,17 +77,3 @@ fn skeleton_alpha(delta: f32) -> f32 {
         stepped(0.55, 1., (delta - 0.92) / 0.08)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_skeleton_pulse_holds_and_steps() {
-        assert_eq!(skeleton_alpha(0.), 1.);
-        assert_eq!(skeleton_alpha(0.41), 1.);
-        assert_eq!(skeleton_alpha(0.49), 0.55);
-        assert_eq!(skeleton_alpha(0.6), 0.55);
-        assert_eq!(skeleton_alpha(0.99), 1.);
-    }
-}

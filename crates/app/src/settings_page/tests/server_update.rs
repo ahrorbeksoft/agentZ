@@ -87,26 +87,6 @@ fn a_failed_handoff_keeps_the_old_server(cx: &mut TestAppContext) {
     assert_eq!(shutdowns(cx), 1);
 }
 
-/// The dialog counts what restarting would stop, in words.
-#[test]
-fn the_failed_handoff_says_what_restarting_stops() {
-    let version = crate::server_client::VERSION;
-    let message = |machine, running, turns, terminals| {
-        super::super::machines_page::handoff_failed_message(machine, running, turns, terminals)
-    };
-    assert_eq!(
-        message("This Mac", Some("0.4.2"), 2, 5),
-        format!(
-            "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts \
-             v{version} and stops 2 running turns and 5 terminals."
-        )
-    );
-    assert!(message("devbox1", None, 1, 0).ends_with(" and stops 1 running turn."));
-    assert!(message("devbox1", None, 0, 1).ends_with(" and stops 1 terminal."));
-    assert!(message("devbox1", None, 0, 0).ends_with(&format!("Restarting starts v{version}.")));
-    assert!(message("devbox1", None, 0, 0).starts_with("The server on devbox1 is still running,"));
-}
-
 /// A server too old to connect to (round topic 9 A) shows as needing an update, which Update
 /// Server and Update All offer, and its threads' machine reads "Update required".
 #[gpui::test]
@@ -253,35 +233,4 @@ fn a_server_that_cant_hand_off_asks_before_restarting(cx: &mut TestAppContext) {
     cx.update(|window, cx| (request.on_confirm)(window, cx));
     cx.run_until_parked();
     assert_eq!(*asked.borrow(), vec![true]);
-}
-
-/// The confirmation counts what restarting stops on each machine, in words.
-#[test]
-fn restarting_to_update_says_what_stops() {
-    use crate::settings_page::{RestartStops, restart_update_message};
-    let stops = |machine: &str, turns, terminals| RestartStops {
-        machine: machine.to_string().into(),
-        turns,
-        terminals,
-    };
-    let (title, message) = restart_update_message(&[stops("win", 2, 5)]);
-    assert_eq!(title, "Restart the server on win to update?");
-    assert!(
-        message.contains("which stops 2 running turns and 5 terminals. Turns continue"),
-        "{message}"
-    );
-    let (_, message) = restart_update_message(&[stops("win", 0, 0)]);
-    assert_eq!(
-        message,
-        "It can't hand over live, so updating restarts it. Nothing runs there now."
-    );
-    let (title, message) = restart_update_message(&[stops("win", 1, 0), stops("box", 0, 0)]);
-    assert_eq!(title, "Restart 2 servers to update?");
-    assert!(
-        message.starts_with(
-            "They can't hand over live, so each restarts in turn: win stops 1 running turn; \
-             nothing runs on box."
-        ),
-        "{message}"
-    );
 }

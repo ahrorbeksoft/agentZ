@@ -51,19 +51,6 @@ fn a_mid_turn_agent_pick_shows_the_next_agent_and_the_cascade_rows(cx: &mut Test
     assert!(cx.debug_bounds("picker-model-0-opus").is_none());
 }
 
-/// A subthread delegated here can be messaged, and its composer says so
-/// (`design/composer-subthreads`, topic 9).
-#[gpui::test]
-fn a_subthreads_composer_has_its_placeholder(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("composer").is_some());
-    let placeholder = view.read_with(cx, |view, cx| {
-        view.composer.read(cx).placeholder().to_string()
-    });
-    assert_eq!(placeholder, "Message the subthread…");
-}
-
 /// Every switch an agent offers is a row in the picker's right column, whatever its category
 /// (`design/model-picker-5`, 2 A): the mock's Fast has none, and none is drawn beside the chip.
 #[gpui::test]

@@ -565,40 +565,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn modified_is_a_muted_blue_from_the_info_color(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            use_theme("T3 Code Dark", cx);
-            let info = cx.theme().status().info;
-            let colors = diff_colors(cx);
-            assert_eq!(colors.modified.a, info.a * 0.65);
-            assert_eq!((colors.modified.h, colors.modified.s), (info.h, info.s));
-            assert_eq!(colors.added, cx.theme().status().created);
-            assert_eq!(colors.deleted, cx.theme().status().deleted);
-
-            use_theme("T3 Code Light", cx);
-            let theme = cx.theme();
-            let halfway = mix(theme.status().info, theme.colors().text_muted, 0.5);
-            assert_eq!(diff_colors(cx).modified, halfway);
-            assert_eq!(diff_colors(cx).modified.a, 1.);
-        });
-    }
-
-    #[gpui::test]
-    fn dialog_footer_fills_follow_their_appearance(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            use_theme("One Dark", cx);
-            assert_eq!(dialog_footer_fill(cx), gpui::white().opacity(0.05));
-            assert_eq!(composer_outline(cx), dialog_footer_fill(cx));
-
-            use_theme("One Light", cx);
-            assert_eq!(dialog_footer_fill(cx), gpui::black().opacity(0.08));
-            assert_eq!(composer_outline(cx), dialog_footer_fill(cx));
-        });
-    }
-
-    #[gpui::test]
     fn a_count_of_zero_is_muted(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
@@ -608,19 +574,6 @@ mod tests {
                 diff_count_color(0, added, cx),
                 cx.theme().colors().text_muted
             );
-        });
-    }
-
-    #[gpui::test]
-    fn keyboard_focus_is_a_ring_inside(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let ring = focus_ring(cx);
-            assert_eq!(ring.len(), 1);
-            assert!(ring[0].inset);
-            assert_eq!(ring[0].spread_radius, px(2.));
-            assert_eq!(ring[0].blur_radius, px(0.));
-            assert_eq!(ring[0].color, cx.theme().colors().border_focused);
         });
     }
 

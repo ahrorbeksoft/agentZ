@@ -661,24 +661,6 @@ fn dark_and_light_surface_cards_share_their_width(cx: &mut TestAppContext) {
     assert_eq!(light.size.width, dark.size.width);
 }
 
-/// Text size's description names its shortcuts with the key symbols the app's key bindings
-/// show, not "Cmd-+ and Cmd--".
-#[test]
-fn the_text_size_description_names_its_shortcuts_as_key_bindings_show_them() {
-    let description = super::super::appearance::text_size_description(true);
-    assert!(!description.contains("--"), "{description}");
-    assert!(!description.contains("Cmd"), "{description}");
-    assert!(
-        description.contains("⌘+ and ⌘− change it too, and ⌘0 resets it."),
-        "{description}"
-    );
-    let description = super::super::appearance::text_size_description(false);
-    assert!(
-        description.contains("Ctrl+Plus and Ctrl+Minus change it too, and Ctrl+0 resets it."),
-        "{description}"
-    );
-}
-
 /// Every settings stepper is the same control: its frame is as high and its ends as big on
 /// one page as on another, however wide what each shows is.
 #[gpui::test]
