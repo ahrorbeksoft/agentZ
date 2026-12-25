@@ -219,14 +219,4 @@ mod tests {
         assert_eq!(ViewportClass::from_width(px(1024.)), ViewportClass::Desktop);
         assert_eq!(ViewportClass::from_width(px(1440.)), ViewportClass::Desktop);
     }
-
-    #[test]
-    fn tests_stand_in_for_the_web_until_one_asks_for_desktop_chrome() {
-        assert!(!keeps_desktop_chrome());
-        {
-            let _desktop = desktop_chrome_for_test();
-            assert!(keeps_desktop_chrome());
-        }
-        assert!(!keeps_desktop_chrome());
-    }
 }

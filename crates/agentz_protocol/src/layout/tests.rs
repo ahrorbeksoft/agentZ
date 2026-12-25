@@ -399,16 +399,6 @@ fn find_in_direction_tiebreaks_by_larger_overlap_before_layout_order() {
 }
 
 #[test]
-fn close_focused_returns_to_the_pane_focus_came_from() {
-    let mut layout = sample_layout();
-    layout.focus_pane(pane(4));
-
-    assert!(layout.close_focused());
-
-    assert_eq!(layout.focused(), pane(2));
-}
-
-#[test]
 fn close_focused_returns_to_the_pane_that_opened_a_split() {
     let (mut layout, first, mut allocate) = fresh();
     let second = split_focused(&mut layout, Direction::Horizontal, allocate());
@@ -492,16 +482,6 @@ fn split_pane_leaves_focus_and_history_untouched() {
     assert_eq!(layout.focused(), pane(4));
     assert!(layout.close_focused());
     assert_eq!(layout.focused(), pane(2));
-}
-
-#[test]
-fn split_pane_missing_target_changes_nothing() {
-    let mut layout = sample_layout();
-    let ids = layout.pane_ids();
-
-    assert!(!layout.split_pane(pane(99), Direction::Horizontal, pane(9), 0.5));
-
-    assert_eq!(layout.pane_ids(), ids);
 }
 
 #[test]

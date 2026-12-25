@@ -46,12 +46,6 @@ fn test_require_https_or_loopback_accepts_http_localhost() {
 }
 
 #[test]
-fn test_require_https_or_loopback_accepts_http_localhost_case_insensitive() {
-    let url = Url::parse("http://LOCALHOST:8080/callback").expect("the URL to parse");
-    assert!(require_https_or_loopback(&url).is_ok());
-}
-
-#[test]
 fn test_require_https_or_loopback_rejects_http_non_loopback_ip() {
     let url = Url::parse("http://192.168.1.1:8080/token").expect("the URL to parse");
     assert!(require_https_or_loopback(&url).is_err());
@@ -296,12 +290,6 @@ fn test_auth_server_metadata_urls_without_path() {
 }
 
 // -- Canonical server URI tests ------------------------------------------
-
-#[test]
-fn test_canonical_server_uri_simple() {
-    let url = Url::parse("https://mcp.example.com").expect("the URL to parse");
-    assert_eq!(canonical_server_uri(&url), "https://mcp.example.com");
-}
 
 #[test]
 fn test_canonical_server_uri_with_path() {

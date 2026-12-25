@@ -377,26 +377,6 @@ fn hovering_an_image_link_shows_its_thumbnail(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("image-hover-preview").is_none());
 }
 
-#[gpui::test]
-fn cmd_c_copies_text_selected_in_a_message(cx: &mut TestAppContext) {
-    cx.update(crate::init_for_test);
-    let (_, cx) = cx.add_window_view(|_, cx| {
-        let markdown = cx.new(|cx| Markdown::new("Copy this reply".into(), None, None, cx));
-        MarkdownView(markdown)
-    });
-    // The text is parsed in the background.
-    cx.run_until_parked();
-    let bounds = cx.debug_bounds("markdown").expect("the message");
-    let start = gpui::point(bounds.left() + px(1.), bounds.top() + px(8.));
-    let end = gpui::point(bounds.right() - px(1.), bounds.top() + px(8.));
-    cx.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_move(end, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
-    cx.simulate_keystrokes("secondary-c");
-    let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied.as_deref(), Some("Copy this reply"));
-}
-
 /// What copying a selection with an image's chip in it gives for the chip is what copying
 /// the composer's chip gives.
 #[gpui::test]

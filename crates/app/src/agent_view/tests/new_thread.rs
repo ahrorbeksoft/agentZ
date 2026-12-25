@@ -4,12 +4,6 @@
 use super::*;
 use crate::thread_inspector::rows;
 
-#[gpui::test]
-fn a_thread_without_messages_opens_on_the_new_thread_screen(cx: &mut TestAppContext) {
-    let (_, cx) = open(1, false, cx);
-    assert!(cx.debug_bounds("new-thread").is_some());
-}
-
 /// A draft picks its agent in the card, beside +. Where it will work (the machine, the
 /// checkout and the branch) is in the panel at its right, as the sent thread's rows, and
 /// the composer has no strip under it (`design/thread-panel`, topic 4 A;

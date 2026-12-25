@@ -303,7 +303,7 @@ fn non_current_tab_omits_hidden_last_model(cx: &mut TestAppContext) {
             [(
                 AgentId::new("codex"),
                 ModelPreferences {
-                    hidden: ["gpt".to_string()].into(),
+                    hidden: ["gpt-5".to_string()].into(),
                     ..ModelPreferences::default()
                 },
             )]
@@ -316,8 +316,6 @@ fn non_current_tab_omits_hidden_last_model(cx: &mut TestAppContext) {
     click_on("who-answers", cx);
     click_selector("picker-target-codex-1", cx);
     cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("picker-model-1-gpt").is_none(),
-        "Codex's hidden default isn't shown while Mock is active"
-    );
+    assert!(cx.debug_bounds("picker-model-1-café-ultra").is_some());
+    assert!(cx.debug_bounds("picker-model-1-gpt-5").is_none());
 }

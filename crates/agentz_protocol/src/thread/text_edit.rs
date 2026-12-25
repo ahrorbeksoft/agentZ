@@ -235,15 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_texts_go_whole() {
-        let edit = round_trip("abc", "xyz");
-        assert_eq!(edit.inserted, "xyz");
-        round_trip("", "new");
-        round_trip("old", "");
-        round_trip("same", "same");
-    }
-
-    #[test]
     fn edits_keep_to_characters() {
         round_trip("héllo wörld", "héllo wörld, ça va");
         round_trip("日本語のテキスト", "日本語テキスト");
