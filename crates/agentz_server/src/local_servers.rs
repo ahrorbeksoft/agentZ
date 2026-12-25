@@ -686,11 +686,13 @@ mod scan_tests {
             .expect("a scan");
         assert!(!other.contains_key(&ThreadId(77)));
 
-        stop(pid, std::process::id()).await.expect("stops");
-        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
-            .await
-            .expect("it ends")
-            .expect("its status");
+        // Reaped as it's stopped: until then it counts as running, for the whole grace.
+        let (stopped, status) = tokio::join!(
+            stop(pid, std::process::id()),
+            tokio::time::timeout(Duration::from_secs(5), child.wait()),
+        );
+        stopped.expect("stops");
+        let status = status.expect("it ends").expect("its status");
         assert!(!status.success());
     }
 }

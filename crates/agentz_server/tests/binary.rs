@@ -235,12 +235,19 @@ fn a_failed_update_keeps_the_old_server() {
     wait_for_exit(&old_pid);
 }
 
-/// A copy of the server in a folder of its own, gzipped as a release publishes it.
+/// A copy of the server in a folder of its own.
 #[cfg(unix)]
-fn server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+fn server_copy() -> (tempfile::TempDir, std::path::PathBuf) {
     let bin_dir = tempfile::tempdir().expect("temp dir");
     let installed = bin_dir.path().join("agentz-server");
     std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
+    (bin_dir, installed)
+}
+
+/// The copy, and gzipped as a release publishes it.
+#[cfg(unix)]
+fn compressed_server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
+    let (bin_dir, installed) = server_copy();
     let compressed = Command::new("gzip")
         .arg("-c")
         .arg(&installed)
@@ -302,7 +309,7 @@ fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Res
 #[test]
 fn updates_to_a_downloaded_release() {
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let (bin_dir, installed, compressed) = server_copy();
+    let (bin_dir, installed, compressed) = compressed_server_copy();
     let binary = std::fs::read(&installed).expect("reads the server");
     let digest = releases::test_support::sha256_hex(&binary);
     let release = releases::test_support::FakeRelease::serve(
@@ -386,12 +393,12 @@ fn updates_to_a_downloaded_release() {
 #[test]
 fn a_damaged_download_keeps_the_old_server() {
     let data_dir = tempfile::tempdir().expect("temp dir");
-    let (bin_dir, installed, compressed) = server_copy();
+    let (bin_dir, installed) = server_copy();
     let binary = std::fs::read(&installed).expect("reads the server");
     let checksums = format!("{}  {}\n", "0".repeat(64), release_asset());
     let release = releases::test_support::FakeRelease::serve(
         "99.0.0",
-        vec![(release_asset(), compressed)],
+        vec![(release_asset(), b"a damaged download".to_vec())],
         Some(checksums),
     );
     let output = run_installed(&installed, data_dir.path(), release.url(), &["start"]);

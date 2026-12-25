@@ -223,6 +223,11 @@ impl TestServer {
         };
         configure(&mut config);
         give_the_mock_an_account(data_dir.path());
+        // A server stopped in this process still holds its pages port, which the next one on
+        // its folder would try to bind for 5 seconds before taking another.
+        let mut pages = crate::artifacts::PagesConfig::load(data_dir.path()).expect("loads");
+        pages.port = 0;
+        pages.save(data_dir.path()).expect("saves");
         let handle =
             crate::start(tokio::runtime::Handle::current(), config).expect("server starts");
         Some(Self {
