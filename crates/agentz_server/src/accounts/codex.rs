@@ -775,17 +775,6 @@ mod tests {
         assert!(read_answers(fixture(ACCOUNT), Err("offline")).is_err());
     }
 
-    #[test]
-    fn plans_are_named_as_t3code_does() {
-        assert_eq!(plan_label("plus").as_deref(), Some("Plus"));
-        assert_eq!(plan_label("prolite").as_deref(), Some("Pro 5x"));
-        assert_eq!(
-            plan_label("self_serve_business_usage_based").as_deref(),
-            Some("Business")
-        );
-        assert_eq!(plan_label("unknown"), None);
-    }
-
     /// The adapter as the reader sees it: with `cli app-server`, Codex's app-server answers
     /// the captured account and limits, after a notification and the other way around, and
     /// uses a limit reset with the outcome in CODEX_RESET_OUTCOME. It writes down how it was

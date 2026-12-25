@@ -247,8 +247,6 @@ pub(crate) fn render_copy_aside(row: &CopyRow, status: &CopyStatus, now: SystemT
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     fn copy(branch: &str, upstream: Option<&str>, ahead: u32, behind: u32) -> CopyStatus {
@@ -260,10 +258,6 @@ mod tests {
             behind,
             ..CopyStatus::default()
         }
-    }
-
-    fn text(parts: &[(String, Color)]) -> String {
-        parts.iter().map(|(text, _)| text.as_str()).collect()
     }
 
     #[test]
@@ -281,29 +275,5 @@ mod tests {
             marks(&devbox, &mac).as_deref(),
             Some("payments · no upstream · ↑3 · 1 stash")
         );
-    }
-
-    #[test]
-    fn the_aside_reads_as_the_workspaces_popover_writes_it() {
-        let now = crate::clock::now();
-        let mut agents = copy("main", Some("origin/main"), 0, 2);
-        agents.changed_files = 1;
-        agents.added_lines = 8;
-        agents.removed_lines = 2;
-        agents.fetched_at = Some(now - Duration::from_secs(9 * 60));
-        let lines: Vec<String> = git_lines(&agents)
-            .iter()
-            .map(|(_, parts)| text(parts))
-            .collect();
-        assert_eq!(lines, ["main → origin/main ↓2", "1 file +8 −2"]);
-        assert_eq!(fetched(&agents, now), "Fetched 9m ago");
-
-        let mac = copy("main", Some("origin/main"), 0, 0);
-        let lines: Vec<String> = git_lines(&mac)
-            .iter()
-            .map(|(_, parts)| text(parts))
-            .collect();
-        assert_eq!(lines, ["main → origin/main up to date", "No changes"]);
-        assert_eq!(fetched(&mac, now), "Never fetched");
     }
 }

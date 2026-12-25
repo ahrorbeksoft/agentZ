@@ -368,7 +368,7 @@ impl SettingsPage {
 
 /// A signed-in device's row under its name: what it is, when it signed in and when it was last
 /// seen, or that it's this one.
-pub(crate) fn session_detail(session: &DeviceSession) -> String {
+fn session_detail(session: &DeviceSession) -> String {
     let kind = if session.device_kind == "browser" {
         "Browser"
     } else {

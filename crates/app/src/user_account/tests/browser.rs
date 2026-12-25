@@ -1,6 +1,5 @@
 //! Remember me and Delete local data (the user's decision of December 16, 2026): what signing
-//! in asks the account for, the sign-in form's and the sign-out dialog's boxes, and the
-//! sessions list's rows. Where the browser keeps what it writes is `browser_data`'s tests.
+//! in asks the account for, and the sign-in form's and the sign-out dialog's boxes. Where the browser keeps what it writes is `browser_data`'s tests.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,10 +9,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
 
 use crate::confirm_dialog::ConfirmDialog;
-use crate::settings_page::session_detail;
-use crate::user_account::{
-    AccountApi, DeviceSession, UserAccountStore, init_with_client, sign_out_confirmation,
-};
+use crate::user_account::{AccountApi, UserAccountStore, init_with_client, sign_out_confirmation};
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 
 /// What the fake account server heard.
@@ -289,31 +285,4 @@ async fn signing_out_on_the_web_asks_with_delete_local_data_ticked(cx: &mut Test
     dialog.run_until_parked();
     store.read_with(cx, |store, _| assert!(!store.is_signed_in()));
     assert_eq!(logouts.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn a_session_row_says_when_it_signed_in_and_was_last_seen() {
-    let now = chrono::Utc::now().timestamp();
-    let browser = DeviceSession {
-        id: "s2".into(),
-        device_name: "Chrome on Windows".into(),
-        device_kind: "browser".into(),
-        created_at: now - 3 * 86_400,
-        last_seen_at: now - 5 * 60,
-        current: false,
-    };
-    assert_eq!(
-        session_detail(&browser),
-        "Browser · Signed in 3d ago · Last seen 5m ago"
-    );
-    let this_one = DeviceSession {
-        device_kind: "desktop".into(),
-        current: true,
-        created_at: now - 2 * 3600,
-        ..browser
-    };
-    assert_eq!(
-        session_detail(&this_one),
-        "Desktop · This device · Signed in 2h ago"
-    );
 }

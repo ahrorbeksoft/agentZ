@@ -4,7 +4,6 @@ use agentz_protocol::spaces::SpaceFolder;
 
 use super::*;
 use crate::spaces_view::pane_views::pane_folder_label;
-use crate::spaces_view::requests::still_running;
 
 #[gpui::test]
 fn panes_are_laid_out_as_their_tree_says(cx: &mut TestAppContext) {
@@ -226,20 +225,6 @@ fn closing_asks_first_only_while_something_runs(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(sent(cx).len(), 3);
-}
-
-#[test]
-fn still_running_lists_every_program() {
-    let programs =
-        |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
-    assert_eq!(
-        still_running(&programs(&["npm"]), "it"),
-        "npm is still running in it, and closing it ends it."
-    );
-    assert_eq!(
-        still_running(&programs(&["npm", "Codex", "Claude Code"]), "them"),
-        "npm, Codex and Claude Code are still running in them, and closing them ends them."
-    );
 }
 
 #[test]

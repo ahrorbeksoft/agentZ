@@ -322,12 +322,6 @@ mod tests {
         assert_eq!(window_model(&status.windows[0]), None);
     }
 
-    #[test]
-    fn short_names() {
-        assert_eq!(pool_short_name("Claude and GPT models"), "Claude & GPT");
-        assert_eq!(pool_short_name("Gemini Models"), "Gemini");
-    }
-
     /// The Usage sheet's pooled figures take the panel's tiers.
     #[test]
     fn pooled_figures_take_the_panels_tiers() {

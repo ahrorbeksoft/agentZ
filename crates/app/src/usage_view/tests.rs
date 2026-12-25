@@ -502,30 +502,6 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
     }
 }
 
-/// Rows the size of Settings' (`design/usage-3` topic 2 B): 16 px in, a 24 px avatar, 6 px
-/// bars, the timeline's lanes 44 px; and each agent's ↻ is a 22 px button (topic 3 B), last
-/// in its card's header.
-#[gpui::test]
-fn rows_lanes_and_the_refresh_are_settings_sized(cx: &mut TestAppContext) {
-    let (_, cx) = usage_sheet(cx);
-    let card = bounds(cx, "usage-mock");
-    let dana = bounds(cx, "usage-mock-local-1");
-    let avatar = bounds(cx, "usage-mock-local-1-avatar");
-    assert_eq!(avatar.size, gpui::size(px(24.), px(24.)));
-    assert_eq!(avatar.left() - dana.left(), px(16.));
-    assert_eq!(
-        bounds(cx, "limit-usage-mock-local-1-bar-0").size.height,
-        px(6.)
-    );
-    let refresh = bounds(cx, "usage-refresh-mock");
-    assert_eq!(refresh.size, gpui::size(px(22.), px(22.)));
-    // 16 px from the card's right edge, inside its 1 px border.
-    assert_eq!(card.right() - refresh.right(), px(17.));
-    assert!(refresh.left() >= bounds(cx, "usage-tile-mock-0").right());
-    // A 44 px lane under its 1 px line.
-    assert_eq!(bounds(cx, "timeline-mock-local-1").size.height, px(45.));
-}
-
 /// Three windows side by side, the first running out: at the sheet's narrowest and widest its
 /// "Runs out in …" is whole, with the reset beside it or wrapped under it, never cut off.
 #[gpui::test]

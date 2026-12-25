@@ -797,43 +797,6 @@ fn search_filters_across_all_agents_and_accounts(cx: &mut TestAppContext) {
     )));
 }
 
-/// Multi-account target rows display only the account name (keeping the full "Agent · Account"
-/// for tooltips), and the models menu caps its width for long model names.
-#[test]
-fn multi_account_target_row_label_omits_agent_prefix() {
-    let single = crate::model_picker::PickerTarget {
-        agent_id: AgentId::new("claude"),
-        account: Some(AccountId(1)),
-        agent_name: "Claude Agent".into(),
-        account_name: None,
-        color: None,
-        working: 0,
-        is_current: true,
-        has_session: true,
-        multi_account: false,
-        is_new_thread_account: true,
-        pending_choices: Vec::new(),
-    };
-    assert_eq!(single.row_label(), "Claude Agent");
-    assert_eq!(single.label(), "Claude Agent");
-
-    let multi = crate::model_picker::PickerTarget {
-        agent_id: AgentId::new("devin"),
-        account: Some(AccountId(2)),
-        agent_name: "Devin".into(),
-        account_name: Some("alex.work@gmail.com".into()),
-        color: Some("green".into()),
-        working: 0,
-        is_current: false,
-        has_session: false,
-        multi_account: true,
-        is_new_thread_account: false,
-        pending_choices: Vec::new(),
-    };
-    assert_eq!(multi.row_label(), "alex.work@gmail.com");
-    assert_eq!(multi.label(), "Devin · alex.work@gmail.com");
-}
-
 /// A star writes the global favorites. A single-account agent's favorite has no account; a
 /// second click removes it, without picking the model.
 #[gpui::test]

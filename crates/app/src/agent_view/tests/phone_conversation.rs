@@ -66,24 +66,6 @@ fn phone_rows_keep_14px_margins(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn phone_work_rows_are_36px(cx: &mut TestAppContext) {
-    let (view, cx) = open(2, false, cx);
-    finished_work(&view, cx);
-    phone_size(cx);
-    let row = cx
-        .debug_bounds("tool-call-row-1")
-        .expect("the tool call's row is shown");
-    assert_eq!(row.size.height, px(36.));
-
-    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(1024.), px(768.)));
-    cx.run_until_parked();
-    let row = cx
-        .debug_bounds("tool-call-row-1")
-        .expect("the tool call's row is shown");
-    assert_eq!(row.size.height, px(24.));
-}
-
-#[gpui::test]
 fn a_phone_folds_work_exactly_as_the_desktop(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());

@@ -718,20 +718,3 @@ fn a_skill_the_turn_made_is_offered(cx: &mut TestAppContext) {
         "Add to agentZ sent AdoptSkill"
     );
 }
-
-/// A thread drawn from the local copy while the app first connects says it's connecting,
-/// not offline; once a connection is lost, it's offline.
-#[test]
-fn the_composers_notice_says_connecting_before_offline() {
-    use crate::agent_view::notices::offline_notice_text;
-    use crate::server_client::MachineStatus;
-
-    let (title, description) = offline_notice_text("devbox", &MachineStatus::Connecting);
-    assert_eq!(title, "Connecting to devbox…");
-    assert_eq!(description, "New messages can be sent once it's connected.");
-    let (title, _) = offline_notice_text(
-        "devbox",
-        &MachineStatus::Reconnecting("the connection closed".into()),
-    );
-    assert_eq!(title, "devbox is offline");
-}

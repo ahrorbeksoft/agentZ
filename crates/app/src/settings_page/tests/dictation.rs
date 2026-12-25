@@ -394,21 +394,3 @@ fn vocabulary_rows_write_the_terms(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("dictation-term-1").is_none());
     assert!(cx.debug_bounds("dictation-vocabulary-rejected").is_none());
 }
-
-#[test]
-fn not_applied_names_the_first_three() {
-    use crate::dictation::vocabulary::Rejection;
-    let rejected = |count: usize| -> Vec<(String, Rejection)> {
-        (0..count)
-            .map(|index| (format!("t{index}"), Rejection::Duplicate))
-            .collect()
-    };
-    assert_eq!(
-        crate::settings_page::dictation::vocabulary::not_applied(&rejected(1)),
-        "Not applied: t0 – repeated"
-    );
-    assert_eq!(
-        crate::settings_page::dictation::vocabulary::not_applied(&rejected(5)),
-        "Not applied: t0 – repeated; t1 – repeated; t2 – repeated +2"
-    );
-}

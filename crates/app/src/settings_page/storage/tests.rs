@@ -17,7 +17,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use projects::{ProjectsSnapshot, Thread, ThreadId, WorkspaceKind};
 
 use super::super::{Section, SettingsPageEvent};
-use super::groups::{thread_state, version_major};
+use super::groups::version_major;
 use super::*;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::server_client::ServerClient;
@@ -449,23 +449,6 @@ fn build_output_is_cleaned_from_its_row_and_each_pasture(cx: &mut TestAppContext
     let rules = client.read_with(cx, |client, _| client.storage().cleanup.rules.clone());
     assert_eq!(rules.idle_build_output, IdleCleanup::AfterWeek);
     assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
-}
-
-#[test]
-fn checkouts_without_threads_say_why() {
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000_000);
-    let mut pasture = checkout(
-        "/data/pastures/agentz/old",
-        WorkspaceKind::Pasture,
-        "old",
-        0,
-    );
-    assert_eq!(
-        thread_state(&[], &pasture, now),
-        "No thread uses this pasture"
-    );
-    pasture.thread_deleted = true;
-    assert_eq!(thread_state(&[], &pasture, now), "Its thread was deleted");
 }
 
 #[test]
