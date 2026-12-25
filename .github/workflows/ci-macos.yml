@@ -20,24 +20,47 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   GIT_CONFIG_GLOBAL: /dev/null
+  # No debug info, for smaller build caches: a panic still names its file and line.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  checks:
-    name: Check and test
+  # Two jobs of about the same length rather than more: GitHub cancels a job no macOS runner
+  # takes within 15 minutes, and has few to give.
+  app:
+    name: Clippy and test the app
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-macos
+          cache-key: ci-macos-app
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: >-
           cargo clippy -p app -p agent_thread -p projects -p registry -p releases -p text_input
           -p agentz_protocol -p agentz_server -p agentz_client -p child_process --all-targets
           --features gpui_platform/runtime_shaders -- -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Tests
+        run: cargo nextest run -p app --features gpui_platform/runtime_shaders
+
+  server:
+    name: Test the server and libraries
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-macos-server
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Two tests per core: most of their time is waiting for the agents and servers they start.
       - name: Tests
         run: >-
-          cargo test -p app -p agent_thread -p projects -p registry -p releases
+          cargo nextest run -p agent_thread -p projects -p registry -p releases
           -p agentz_protocol -p agentz_server -p agentz_client -p child_process
-          --features gpui_platform/runtime_shaders
+          --test-threads $(( $(getconf _NPROCESSORS_ONLN) * 2 ))
