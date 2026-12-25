@@ -47,6 +47,8 @@ fn resize(width: f32, cx: &mut VisualTestContext) {
 
 /// Lets a fade finish: frames are drawn 16 ms apart while something asks for them.
 fn settle(cx: &mut VisualTestContext) {
+    // Past the fade at once, so only a frame or two is left to draw.
+    cx.executor().advance_clock(Duration::from_millis(200));
     for _ in 0..30 {
         if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
             break;

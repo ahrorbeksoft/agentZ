@@ -694,7 +694,19 @@ fn relay_as_the_app_then(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            let ServerMessage::Event(Event::RelayToolCall(call)) = app.next_message().await else {
+            // A call that came while the answer to another was sent is among the client's events.
+            let held = app
+                .events
+                .iter()
+                .position(|event| matches!(event, Event::RelayToolCall(_)));
+            let event = match held {
+                Some(index) => app.events.remove(index),
+                None => match app.next_message().await {
+                    ServerMessage::Event(event) => event,
+                    _ => continue,
+                },
+            };
+            let Event::RelayToolCall(call) = event else {
                 continue;
             };
             assert_eq!(call.machine, machine);
