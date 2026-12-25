@@ -718,6 +718,14 @@ serde_json = { opt-level = 3 }
 # with the microphone.
 tinyasr = { opt-level = 3 }
 tinylid = { opt-level = 3 }
+# The update tests gzip and hash whole server binaries, most of a minute's work unoptimized.
+adler2 = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+"sha2@0.10.9" = { opt-level = 3 }
+"sha2@0.11.1" = { opt-level = 3 }
 # Build single-source-file crates with cg=1 as it helps make `cargo build` of a whole workspace a bit faster
 assets = { codegen-units = 1 }
 collections = { codegen-units = 1 }
