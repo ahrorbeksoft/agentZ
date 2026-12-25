@@ -6,9 +6,18 @@
 name: CI
 
 on:
+  # A push that changes only documents starts nothing. design/devin-fusion/session-new.json is
+  # compiled into the tests, so it still does; a later pattern wins over an earlier one.
   push:
     branches: [main]
+    paths: &code
+      - "**"
+      - "!docs/**"
+      - "!design/**"
+      - "!*.md"
+      - design/devin-fusion/session-new.json
   pull_request:
+    paths: *code
   workflow_dispatch:
 
 permissions:

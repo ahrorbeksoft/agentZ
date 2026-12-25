@@ -5,9 +5,21 @@
 name: CI (macOS)
 
 on:
+  # A push that changes only documents or the site starts nothing. design/devin-fusion/
+  # session-new.json is compiled into the tests and site/icon.svg into the app, so they still
+  # do; a later pattern wins over an earlier one.
   push:
     branches: [main]
+    paths: &code
+      - "**"
+      - "!docs/**"
+      - "!design/**"
+      - "!*.md"
+      - "!site/**"
+      - site/icon.svg
+      - design/devin-fusion/session-new.json
   pull_request:
+    paths: *code
   workflow_dispatch:
 
 permissions:
