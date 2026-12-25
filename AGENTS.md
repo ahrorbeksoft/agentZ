@@ -219,6 +219,10 @@ From Zed's guidelines, which this code follows:
 
 ## Testing
 
+- **What to keep:** `docs/good-tests.md` lists the tests that caught a real mistake; don't
+  delete or weaken one. A new test must be able to fail for a mistake in our own code: none for
+  what the types prove, a dependency's behavior, a removed feature staying gone, or what
+  another test asserts already.
 - **Unit and integration:** `agent_thread` tests drive the real mock agent process (login, logout,
   reload, defaults, history replay). Extend the mock when you need a protocol feature; it speaks
   JSON-RPC over stdio in a few lines of Python. Its prompts `permission`, `mcp` (or
