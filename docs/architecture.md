@@ -367,7 +367,11 @@ for the server's designated requirement, so it survives updates as the app's doe
   pass; `ci-macos.yml` runs clippy and the tests where the macOS-only code compiles, and
   `ci-windows.yml` the portable crates' tests and the Windows server and app builds. The
   shared setup is in `.github/actions/` (Rust and its build cache, the web tools, publishing
-  the web app). Build caches are saved from main only, even from a failed job.
+  the web app). Build caches are saved from main only, even from a failed job. A push that
+  changes only `docs/`, `design/` or the root's Markdown starts none of them, and one that
+  changes only those and `site/` starts `ci.yml` alone; the two files there that are compiled
+  in (`design/devin-fusion/session-new.json`, `site/icon.svg`) are named in each workflow's
+  `paths`, where a new one must go too.
 - **Releases** (`.github/workflows/release.yml`): pushing a new workspace version in
   `Cargo.toml` to main with its tag (`git push origin main v<version>`; one version for the
   app and `agentz-server`, which the Machines settings show side by side) releases it. The tag
