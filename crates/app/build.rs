@@ -87,6 +87,12 @@ fn compile(arch: &str, plist: &Path, out_dir: &Path, helper: &Path) -> Result<()
     if !status.success() {
         return Err(format!("swiftc exited with {status}").into());
     }
+    // Cargo runs this script again for a watched file newer than the script's own start, which
+    // a helper just built always is: every build then compiled it and the app once more.
+    fs::File::options()
+        .write(true)
+        .open(&built)?
+        .set_modified(fs::metadata(PLIST)?.modified()?)?;
     fs::rename(&built, helper)?;
     Ok(())
 }
