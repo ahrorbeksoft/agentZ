@@ -229,7 +229,7 @@ pub struct ThemeFamily {
     pub themes: Vec<Theme>,
     /// The color scales used by the themes in the family.
     /// Note: This will be removed in the future.
-    pub scales: ColorScales,
+    pub scales: Arc<ColorScales>,
 }
 
 /// A theme is the primary mechanism for defining the appearance of the UI.

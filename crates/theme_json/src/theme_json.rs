@@ -6,7 +6,7 @@
 mod content;
 mod schema;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -184,6 +184,26 @@ pub fn refine_theme_family(theme_family_content: ThemeFamilyContent) -> ThemeFam
     }
 }
 
+/// What a theme is refined off of. Making these parses thousands of colors, so they're made
+/// once for each appearance rather than for every theme.
+struct Defaults {
+    status: StatusColors,
+    player: PlayerColors,
+    colors: ThemeColors,
+}
+
+static LIGHT_DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
+    status: StatusColors::light(),
+    player: PlayerColors::light(),
+    colors: ThemeColors::light(),
+});
+
+static DARK_DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
+    status: StatusColors::dark(),
+    player: PlayerColors::dark(),
+    colors: ThemeColors::dark(),
+});
+
 /// Refines a [`ThemeContent`] into a [`Theme`].
 pub fn refine_theme(theme: &ThemeContent) -> Theme {
     let appearance = match theme.appearance {
@@ -191,24 +211,20 @@ pub fn refine_theme(theme: &ThemeContent) -> Theme {
         AppearanceContent::Dark => Appearance::Dark,
     };
 
-    let mut refined_status_colors = match theme.appearance {
-        AppearanceContent::Light => StatusColors::light(),
-        AppearanceContent::Dark => StatusColors::dark(),
+    let defaults: &Defaults = match theme.appearance {
+        AppearanceContent::Light => &LIGHT_DEFAULTS,
+        AppearanceContent::Dark => &DARK_DEFAULTS,
     };
+
+    let mut refined_status_colors = defaults.status.clone();
     let mut status_colors_refinement = status_colors_refinement(&theme.style.status);
     theme::apply_status_color_defaults(&mut status_colors_refinement);
     refined_status_colors.refine(&status_colors_refinement);
 
-    let mut refined_player_colors = match theme.appearance {
-        AppearanceContent::Light => PlayerColors::light(),
-        AppearanceContent::Dark => PlayerColors::dark(),
-    };
+    let mut refined_player_colors = defaults.player.clone();
     merge_player_colors(&mut refined_player_colors, &theme.style.players);
 
-    let mut refined_theme_colors = match theme.appearance {
-        AppearanceContent::Light => ThemeColors::light(),
-        AppearanceContent::Dark => ThemeColors::dark(),
-    };
+    let mut refined_theme_colors = defaults.colors.clone();
     let mut theme_colors_refinement = theme_colors_refinement(
         &theme.style.colors,
         &status_colors_refinement,
