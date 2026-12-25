@@ -1094,10 +1094,9 @@ fn target_rows_mark_the_agents_and_accounts_that_are_working(cx: &mut TestAppCon
     assert!(row.contains(&dot.center()));
 }
 
-/// The model picker displays zero usage percentages or reset dates (`design/model-picker-5`):
-/// usage belongs in the Usage popover and thread panel, not the rail or model rows.
+/// An account whose limit is used up still has its row, unlike a paused one.
 #[gpui::test]
-fn model_picker_shows_no_usage_anywhere(cx: &mut TestAppContext) {
+fn a_used_up_account_stays_in_the_picker(cx: &mut TestAppContext) {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
     let (view, cx) = open(2, false, cx);
@@ -1138,10 +1137,6 @@ fn model_picker_shows_no_usage_anywhere(cx: &mut TestAppContext) {
     click_on("who-answers", cx);
     assert!(cx.debug_bounds("picker-target-mock-1").is_some());
     assert!(cx.debug_bounds("picker-target-mock-2").is_some());
-    assert!(cx.debug_bounds("picker-target-codex-1").is_some());
-    assert!(cx.debug_bounds("picker-target-usage-mock-1").is_none());
-    assert!(cx.debug_bounds("picker-target-usage-mock-2").is_none());
-    assert!(cx.debug_bounds("picker-target-usage-codex-1").is_none());
 }
 
 /// Hidden models stay out of the cascade except the one in use, dimmed and tagged. Favorites

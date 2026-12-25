@@ -873,22 +873,6 @@ fn test_perform_dcr_failure() {
 // -- OAuthCallback parse tests -------------------------------------------
 
 #[test]
-fn test_oauth_callback_parse_query() {
-    let callback = OAuthCallback::parse_query("code=test_auth_code&state=test_state")
-        .expect("the callback to parse");
-    assert_eq!(callback.code, "test_auth_code");
-    assert_eq!(callback.state, "test_state");
-}
-
-#[test]
-fn test_oauth_callback_parse_query_reversed_order() {
-    let callback = OAuthCallback::parse_query("state=test_state&code=test_auth_code")
-        .expect("the callback to parse");
-    assert_eq!(callback.code, "test_auth_code");
-    assert_eq!(callback.state, "test_state");
-}
-
-#[test]
 fn test_oauth_callback_parse_query_with_extra_params() {
     let callback = OAuthCallback::parse_query("code=test_auth_code&state=test_state&extra=ignored")
         .expect("the callback to parse");

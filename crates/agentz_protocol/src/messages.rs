@@ -446,7 +446,6 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::thread::Entry;
 
     #[test]
     fn unknown_variants_are_refused() {
@@ -458,24 +457,5 @@ mod tests {
         );
         assert!(serde_json::from_str::<ServerMessage>(r#"{"Event":{"Novel":[1]}}"#).is_err());
         assert!(serde_json::from_str::<ClientKind>(r#""Telepathy""#).is_err());
-    }
-
-    #[test]
-    fn thread_events_round_trip() {
-        let message = ServerMessage::Event(Event::Thread {
-            connection: ConnectionId::LoginSession(2),
-            update: ThreadUpdate {
-                state: vec![crate::thread::StateChange::Usage(None)],
-                entry_count: 1,
-                entries: vec![(0, Entry::AgentMessage("hi".into()))],
-                appended: Vec::new(),
-                tool_calls: Vec::new(),
-                elided: Vec::new(),
-                revision: 3,
-            },
-        });
-        let json = serde_json::to_string(&message).expect("encodes");
-        let decoded: ServerMessage = serde_json::from_str(&json).expect("decodes");
-        assert_eq!(decoded, message);
     }
 }

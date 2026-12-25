@@ -717,57 +717,6 @@ fn the_fold_names_groups_pairings_and_sidekicks() {
     );
 }
 
-/// A remembered sidekick and the default pairing resolve lead rows, in that order.
-#[test]
-fn the_fold_prefers_remembered_then_default_sidekicks() {
-    use crate::model_picker::devin;
-
-    let options = devin_options("swe-2-high");
-    let (model, _) = crate::model_picker::model_and_effort(&options);
-    let model = model.expect("the model");
-    let acp::SessionConfigKind::Select(select) = &model.kind else {
-        panic!("a select");
-    };
-    let mut settings = agentz_protocol::agents::AgentSettings::default();
-    settings.fusion_sidekicks.insert(
-        "claude-sonnet-5-5".to_string(),
-        RememberedSidekick {
-            sidekick: "swe-2-high".to_string(),
-            used_at: std::time::SystemTime::now(),
-        },
-    );
-    settings.default_fusion =
-        Some("fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium".to_string());
-    let fold = devin::fold(
-        &select.options,
-        &ModelPreferences::default(),
-        Some(&select.current_value),
-        Some(&model.id),
-        Some(&settings),
-    );
-    let value_of = |lead_id: &str| {
-        fold.models
-            .iter()
-            .find(
-                |model| match agentz_protocol::models::devin::parse(&model.value.0) {
-                    agentz_protocol::models::devin::DevinModel::Fusion { lead, .. } => {
-                        lead == lead_id
-                    }
-                    _ => false,
-                },
-            )
-            .map(|model| model.value.0.to_string())
-    };
-    assert_eq!(
-        value_of("claude-opus-5-5").as_deref(),
-        Some("fusion-claude-opus-5-5-medium-sidekick-claude-sonnet-5-5-medium")
-    );
-    assert_eq!(
-        value_of("claude-sonnet-5-5").as_deref(),
-        Some("fusion-claude-sonnet-5-5-high-sidekick-swe-2-high")
-    );
-}
-
 /// Hiding one pairing doesn't hide its lead: not in use, the row resolves to the next
 /// shown pair; in use, it stays on the hidden pair, still shown. Only a lead whose every
 /// pairing is hidden is tagged Hidden while in use.

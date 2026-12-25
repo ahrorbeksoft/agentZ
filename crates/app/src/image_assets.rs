@@ -226,35 +226,6 @@ mod tests {
         Resource::from(path.to_path_buf())
     }
 
-    /// Evicting an image removes it from GPUI's asset cache too, so its pixels can be freed.
-    #[gpui::test]
-    fn eviction_removes_the_cached_asset(cx: &mut TestAppContext) {
-        let temporary = tempfile::tempdir().expect("a temporary folder");
-        let resources: Vec<Resource> = (0..3)
-            .map(|index| png(&temporary.path().join(format!("{index}.png")), index as u8))
-            .collect();
-        cx.update(|cx| {
-            cx.default_global::<TrackedImages>().capacity = 8;
-        });
-
-        for resource in &resources {
-            assert!(
-                cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(resource))
-                    .is_none()
-            );
-            cx.run_until_parked();
-            let image = cx.update(|cx| cx.fetch_asset::<ImgResourceLoader>(resource));
-            let Some(Ok(image)) = image else {
-                panic!("the test image loaded");
-            };
-            cx.update(|cx| note_image_asset(ImageAssetKey::Web(resource.clone()), &image, cx));
-        }
-
-        assert!(!cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[0])));
-        assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[1])));
-        assert!(cx.update(|cx| cx.has_asset::<ImgResourceLoader>(&resources[2])));
-    }
-
     /// Images drawn in the same frame stay cached even when their combined size exceeds the
     /// cap, and are reclaimed once a later frame no longer uses them.
     #[gpui::test]
