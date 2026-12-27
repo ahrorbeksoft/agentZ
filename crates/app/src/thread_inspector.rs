@@ -335,8 +335,7 @@ impl ThreadInspector {
     }
 }
 
-/// The context's color, for the panel's bar and the composer's ring alike: the accent, amber
-/// from 80% and red from 90%.
+/// The color of the panel's context bar: the accent, amber from 80% and red from 90%.
 pub(crate) fn context_color(ratio: f32, cx: &App) -> Hsla {
     let status = cx.theme().status();
     if ratio >= CONTEXT_ERROR {

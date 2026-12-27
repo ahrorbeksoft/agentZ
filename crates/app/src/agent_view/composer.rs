@@ -1,6 +1,6 @@
 //! The composer: the message editor, its footer (`design/composer-subthreads`, topic 1 A: +,
-//! who answers and the mode at the left, the context ring, the mic and Send at the right), the
-//! strip of chips under it, and switching the thread's agent.
+//! who answers and the mode at the left, the mic and Send at the right), the strip of chips
+//! under it, and switching the thread's agent.
 
 use std::time::Duration;
 
@@ -200,8 +200,6 @@ impl AgentView {
                                     .min_w_0()
                                     .justify_end()
                                     .gap_1p5()
-                                    // Right before Send/Stop, where the user expects it.
-                                    .children(self.render_context_usage(cx))
                                     .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),

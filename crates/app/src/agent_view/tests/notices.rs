@@ -1,11 +1,13 @@
-//! Tests of the notices in the conversation: the agent's notices and compactions, failed and
-//! lost messages, logins, and archived and starting threads.
+//! Tests of the notices in the conversation: the agent's notices and compactions (with the
+//! panel's context row, which compacts), failed and lost messages, logins, and archived and
+//! starting threads.
 
 use super::*;
 
 /// The agent's notices stack above the composer until each is dismissed, which only the
 /// server hears. A compaction is a divider that opens what the agent kept in place, and
-/// hides "Working for…" while it runs. The context ring sends the agent's compact command.
+/// hides "Working for…" while it runs. The panel's context bar sends the agent's compact
+/// command.
 #[gpui::test]
 fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     use agentz_protocol::thread::{Compaction, ContextUsage, SessionNotice};
@@ -123,8 +125,8 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     });
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.run_until_parked();
-    // The context is a bar in the details card and a ring in the composer's footer, and
-    // with the agent's compact command, a click on either opens a menu that compacts.
+    // The context is a bar in the details card, and with the agent's compact command, a
+    // click on it opens a menu that compacts.
     let bar = cx
         .debug_bounds("inspector-context")
         .expect("the context bar");
@@ -132,20 +134,7 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
         .debug_bounds("thread-inspector")
         .expect("the details card");
     assert!(card.contains(&bar.center()));
-    let ring = cx.debug_bounds("context-usage").expect("the context ring");
-    let footer = cx
-        .debug_bounds("composer-footer")
-        .expect("the composer's footer");
-    assert!(footer.contains(&ring.center()));
-    let controls = cx
-        .debug_bounds("composer-controls")
-        .expect("the footer's right");
-    let send = cx.debug_bounds("send-box").expect("the action button");
-    assert!(
-        controls.contains(&ring.center()) && ring.right() <= send.left(),
-        "the ring sits right before the action button"
-    );
-    click_on("context-usage", cx);
+    click_on("inspector-context", cx);
     let compactions = |client: &Entity<ServerClient>, cx: &mut VisualTestContext| {
         sent(client, cx)
             .iter()
@@ -161,11 +150,6 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     click_on("MENU_ITEM-Compact Context", cx);
     assert_eq!(compactions(&client, cx), 1);
 
-    click_on("inspector-context", cx);
-    assert_eq!(compactions(&client, cx), 1, "a click alone doesn't compact");
-    click_on("MENU_ITEM-Compact Context", cx);
-    assert_eq!(compactions(&client, cx), 2);
-
     // While the agent compacts, the bar says so.
     let mut compaction = Compaction::new(acp::CompactionId::new("compaction-now"));
     compaction.status = acp::CompactionStatus::InProgress;
@@ -178,27 +162,39 @@ fn shows_the_agents_notices_and_compactions(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("inspector-context-compacting").is_some());
 }
 
-/// The context ring shows once the context is half full: a shorter arc reads as a spinner.
+/// Hovering the panel's context row says what the thread has cost, a fraction of a cent too,
+/// where the agent reports it.
 #[gpui::test]
-fn the_context_ring_shows_once_half_full(cx: &mut TestAppContext) {
+fn the_context_row_says_what_the_thread_has_cost(cx: &mut TestAppContext) {
     use agentz_protocol::thread::ContextUsage;
 
-    let (view, cx) = open(1, false, cx);
+    let (view, cx) = open(2, false, cx);
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     let thread = view.read_with(cx, |view, _| view.thread.clone());
-    for (used, shows) in [(20_000, false), (100_000, true)] {
+    for (amount, cost) in [
+        (1.254, "inspector-context-cost-1.25 USD"),
+        (0.0042, "inspector-context-cost-0.0042 USD"),
+    ] {
         thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
             thread.update_state_for_test(
                 |state| {
                     state.usage = Some(ContextUsage {
-                        used,
+                        used: 20_000,
                         size: 200_000,
-                    })
+                    });
+                    state.cost = Some(acp::Cost::new(amount, "USD"));
                 },
                 cx,
             )
         });
+        cx.simulate_mouse_move(gpui::point(px(4.), px(4.)), None, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(cx.debug_bounds("context-usage").is_some(), shows, "{used}");
+        assert!(cx.debug_bounds(cost).is_none());
+        hover("inspector-context", cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(cost).is_some(), "{cost}");
     }
 }
 

@@ -2454,7 +2454,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   settings settle — with no match the launch fails `effort_unavailable` instead of
   prompting at another (`finish_choices`). A sidekick pick, one pairing of a lead to
   another, keeps the session's effort the same way without the strict check
-  (`set_fusion_sidekick`). The context ring's last fill is kept there too,
+  (`set_fusion_sidekick`). The context bar's last fill is kept there too,
   to show while the session loads again.
 - **Lost conversations** (`AgentThread::{session_opened, note_session_login, why_history_lost}`,
   `ThreadState::lost_history`, `Thread::session_login`, `agent_view/notices.rs`'s
@@ -2480,7 +2480,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   append_compaction_summary, cancel_compactions, dismiss_notice}`, `ThreadState::notices`,
   `Entry::Compaction`, `Request::DismissNotice`, `agent_view/notices.rs`'s
   `render_session_notices`, `agent_view/messages.rs`'s `render_compaction` and
-  `agent_view/usage.rs`'s `render_context_usage`; Zed's `SessionNotice` and context compaction
+  `agent_view/thread_panel/context.rs`; Zed's `SessionNotice` and context compaction
   entry, [#65414](https://github.com/zed-industries/zed/pull/65414); design round
   `design/session-notices/`): agentZ tells agents it takes ACP's notices and compaction
   updates (`ClientSessionCapabilities::{notices, compaction}`). Each notice is a callout above
@@ -2502,9 +2502,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   error, the button opens it in place in a bordered box, the summary rendered like a tool's
   output and the error in red, with a bar at its foot that closes it; opening it stops the
   conversation following the end. When the agent has a `compact` command, a click on the
-  panel's context bar or the composer's context ring opens a menu with Compact Context, which
-  sends `/compact` (a click alone compacted too easily by accident); otherwise they only have
-  their tooltip. `agentz_thread_read` reports compactions with the
+  panel's context bar opens a menu with Compact Context, which
+  sends `/compact` (a click alone compacted too easily by accident); otherwise it only has
+  its tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
   `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
@@ -2553,7 +2553,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
   `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
   and folder, Open in editor, Branch, Commit, Changes, Servers, Terminals, Files, Lineage,
-  Chats, Usage limits and Machine load (the context window is the composer's ring), each with its
+  Chats, Context window, Usage limits and Machine load, each with its
   id (kept in the settings, never renamed), its name and icon (in the menu), its group, whether it
   takes the room left, whether it's a meter (28 px rows, starting in Bottom), whether its first
   row leads with an icon, whether it shows by default, and the `AgentView` method that draws it (a
@@ -2657,8 +2657,10 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   (`agent_view/thread_panel/context.rs`, the "context" block, back on the user's word of December
   16, 2026 after it was dropped for the ring on December 12): "Context ─── 170k / 1M" in the
   meters' columns, its fill in the accent, amber from 80% and red from 90%
-  (`thread_inspector::context_color`, which the ring shares), "Compacting…" in its value while the
-  agent compacts, "Context: 42% used" in its tooltip. Under it the account's usage
+  (`thread_inspector::context_color`), "Compacting…" in its value while the
+  agent compacts, "Context: 42% used" in its tooltip, over Zed's Cost ("1.25 USD") where the agent
+  reports what the thread has cost. It's the only place with the context: the composer's ring went
+  on the user's word of December 26, 2026. Under it the account's usage
   (`agent_view/thread_panel/usage.rs`, `render_panel_usage`, with `usage/meters.rs` and
   `usage/states.rs`; `design/usage-panel`, then `design/usage-panel-2`): a heading that reads as
   the rows' title, starting where their labels do: the thread's account (its color avatar when the
@@ -2752,10 +2754,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   corners), a quiet violet-tinted
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
-  settings. The
-  footer's right holds Zed's 16 px context ring (`render_context_usage` in `agent_view/usage.rs`,
-  in the panel's colors: accent, amber from 80%, red from 90%, on a visible track, hidden under half full; hover for tokens and cost),
-  the 30 px circular mic (`render_dictation_control` in `agent_view/dictation.rs`; Dictation
+  settings. The footer's right holds the 30 px circular mic (`render_dictation_control` in
+  `agent_view/dictation.rs`; Dictation
   below), then the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
