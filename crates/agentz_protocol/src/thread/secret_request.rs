@@ -44,6 +44,14 @@ pub struct SecretRequest {
 }
 
 impl SecretRequest {
+    /// Whether `other` asks the user for the very same thing, all its card says included.
+    pub fn asks_the_same(&self, other: &Self) -> bool {
+        self.label == other.label
+            && self.reason == other.reason
+            && self.url == other.url
+            && self.fields == other.fields
+    }
+
     pub fn is_pending(&self) -> bool {
         self.status == SecretStatus::Pending
     }

@@ -694,3 +694,176 @@ async fn a_card_waits_for_a_failed_agent_and_goes_with_an_edit() {
         .wait_until(|client| status(client, connection, request.id) == SecretStatus::Cancelled)
         .await;
 }
+
+/// The answer to a card is told to the agent whatever happens to the turn it runs meanwhile:
+/// the user stops it, or the agent crashes in it and is started again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_outlives_the_turn_it_came_in() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // The agent started again loads its session.
+    let history = folder.path().join("history.json");
+    command.args.push(history.to_string_lossy().into_owned());
+    let Some((server, mut client, connection)) = start_with(command).await else {
+        return;
+    };
+    let ConnectionId::Thread(thread_id) = connection else {
+        unreachable!()
+    };
+    stop_calls_waiting(&server).await;
+    let text = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    // Windows has no `kill`.
+    let ways: &[bool] = if cfg!(unix) { &[true, false] } else { &[true] };
+    for &stopped in ways {
+        let request = ask(&mut client, connection, text).await;
+        answer_to(&mut client, connection, text).await;
+        prompt(&mut client, connection, "running").await;
+        client
+            .wait_until(|client| client.thread(connection).is_working())
+            .await;
+        // The mock takes no messages into its turn, so the answer waits for its end.
+        client
+            .ok(save(connection, request.id, &[("", "0451")]))
+            .await;
+        if stopped {
+            client.ok(Request::Cancel(connection)).await;
+        } else {
+            let pid = server
+                .handle
+                .on_server(move |server| server.agent_pid_for_test(thread_id))
+                .await
+                .expect("the agent runs");
+            assert!(
+                std::process::Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .status()
+                    .expect("kill runs")
+                    .success()
+            );
+            client
+                .wait_until(|client| {
+                    matches!(
+                        client.thread(connection).status(),
+                        ConnectionStatus::Failed(_)
+                    )
+                })
+                .await;
+            client.ok(Request::Reload(connection)).await;
+        }
+        let answer = answer_to_message(&mut client, connection).await;
+        assert!(
+            answer.starts_with("Secret: saved, 4 characters"),
+            "{answer}"
+        );
+    }
+}
+
+/// Two secrets of the same name are two cards when the agent says they're for different
+/// things: one answer for both would be the wrong one for one of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn secrets_for_different_things_are_different_cards() {
+    let Some((server, mut client, connection)) = start().await else {
+        return;
+    };
+    stop_calls_waiting(&server).await;
+    let staging = r#"secret {"label": "Password", "reason": "Deploys staging."}"#;
+    let production = r#"secret {"label": "Password", "reason": "Deploys production."}"#;
+    let first = ask(&mut client, connection, staging).await;
+    answer_to(&mut client, connection, staging).await;
+    let second = ask(&mut client, connection, production).await;
+    assert_ne!(first.id, second.id);
+    assert_eq!(second.reason, "Deploys production.");
+}
+
+/// A card no turn waits on doesn't stand for one: an agent that goes on with other work beside
+/// it keeps the machine awake and is continued after a restart, and one whose turn is over has
+/// nothing running to ask about before a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_on_beside_its_card() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_MCP_ACP".into(), "1".into());
+    // The agent started again loads its session.
+    let history = folder.path().join("history.json");
+    command.args.push(history.to_string_lossy().into_owned());
+    let log = folder.path().join("holds");
+    let hold = crate::KeepAwakeCommand::new(
+        "/bin/sh",
+        [
+            "-c".to_string(),
+            r#"echo start >> "$0"; cat; echo end >> "$0""#.to_string(),
+            log.display().to_string(),
+        ],
+    );
+    let is_held = || {
+        let log = std::fs::read_to_string(&log).unwrap_or_default();
+        log.lines().last() == Some("start")
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        // Never run: the agent takes the tools on its ACP connection.
+        executable: PathBuf::from("/bin/false"),
+        socket: data_dir.path().join("server.sock"),
+    };
+    let Some(server) = TestServer::start_with_config(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+        mock_accounts(),
+        Some(control),
+        move |config| config.keep_awake = vec![hold],
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let connection = ConnectionId::Thread(client.create_thread(&server).await);
+    client.subscribe_thread(connection).await;
+    stop_calls_waiting(&server).await;
+    let text = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
+    let request = ask(&mut client, connection, text).await;
+    answer_to(&mut client, connection, text).await;
+    eventually("it's let go once the turn is over", || !is_held()).await;
+    let (turns, _) = server
+        .handle
+        .on_server(|server| server.restart_stops())
+        .await;
+    assert_eq!(turns, Vec::<String>::new());
+
+    prompt(&mut client, connection, "running").await;
+    client
+        .wait_until(|client| {
+            matches!(client.thread(connection).entries().last(),
+                Some(Entry::ToolCall(call)) if call.is_running())
+        })
+        .await;
+    assert_eq!(
+        status(&client, connection, request.id),
+        SecretStatus::Pending
+    );
+    eventually("it's held while the agent works", is_held).await;
+    client.ok(Request::Shutdown).await;
+    server.handle.stopped().await;
+
+    let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+        .expect("the server starts again");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            client.thread(connection).entries().iter().any(|entry| {
+                matches!(entry, Entry::UserMessage(text)
+                    if text.starts_with("Continue where you left off"))
+            })
+        })
+        .await;
+    assert_eq!(
+        status(&client, connection, request.id),
+        SecretStatus::Pending
+    );
+}

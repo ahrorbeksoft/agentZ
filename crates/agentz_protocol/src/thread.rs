@@ -597,17 +597,24 @@ impl ThreadView {
     /// Whether the agent is waiting on the user to answer a request for input — a
     /// question it asked, or a tool call held on an MCP sign-in's card.
     pub fn is_awaiting_input(&self) -> bool {
-        self.state
-            .elicitations
-            .iter()
-            .any(|elicitation| !elicitation.opened)
+        self.is_held_by_input()
             || self
                 .state
                 .setup_cards
                 .iter()
                 .any(|card| card.outcome.is_none())
-            || self.state.mcp_sign_in_cards.iter().any(|card| card.waiting)
             || self.has_pending_secret_request()
+    }
+
+    /// Whether the agent goes no further until the user answers a request for input. A setup
+    /// or secret card that waits isn't one: its call answers `waiting_for_user` within a
+    /// minute, and the agent goes on with other work beside the card.
+    pub fn is_held_by_input(&self) -> bool {
+        self.state
+            .elicitations
+            .iter()
+            .any(|elicitation| !elicitation.opened)
+            || self.state.mcp_sign_in_cards.iter().any(|card| card.waiting)
     }
 
     /// Whether a secret card waits for the user, which counts as awaiting input

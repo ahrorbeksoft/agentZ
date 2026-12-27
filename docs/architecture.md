@@ -79,7 +79,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   `prevent_idle_sleep`): while any of the machine's agents works (a turn that isn't waiting on
   a permission or an answer, a command an agent started, or an agent CLI
   working in a terminal thread or pane), the server holds off the machine's idle sleep, and
-  lets go once that work ends. The server holds it, so it lasts with the app closed and each
+  lets go once that work ends. A turn that goes on beside an open secret or setup card works
+  too (`ThreadView::is_held_by_input`). The server holds it, so it lasts with the app closed and each
   SSH machine keeps itself awake. macOS runs `caffeinate -i`; Linux runs `systemd-inhibit`
   blocking idle and sleep, or idle alone where polkit refuses sleep (as it does over SSH).
   Each runs `cat` on a pipe from the server, so a server that dies lets go too. A command
@@ -5138,15 +5139,21 @@ of an owner-only file holding it, to read inside the command that needs it
   Answered or declined with no call waiting, the agent gets the result the call would have given as
   a message of the server's (`tell_agent_of_secret`, a `FollowUp` with `mcp_notice`, as a finished
   sign-in's): into its running turn when it takes messages there, else as its next prompt, and not
-  shown in the conversation. A task's subthread doesn't end while its card waits. Asked again for
-  the same label and fields while the card is open, or with the same `clientRequestId`, the call
-  waits on that card (or gets the same file). The card closes as `cancelled` only when the user, or
+  shown in the conversation. Nothing but the task's end or its thread's drops that message: it
+  waits out a turn that's stopped or an agent that failed (`keep_only_notices`), and a restart. A
+  task's subthread doesn't end while its card waits. The very same ask while the card is open (its
+  label, reason, page and fields: two secrets may share a label), or one with the same
+  `clientRequestId`, waits on that card (or gets the same file). An open card alone is no work a
+  restart or a branch switch would cut short (`Server::has_work`), and an agent working on beside
+  one is continued after a restart. The card closes as `cancelled` only when the user, or
   a parent's agent, stops the turn that asked for it (`close_stopped_turns_secrets`; a later turn's
   stop leaves it), its thread is archived or its task cancelled, the message before it is edited
   (`replace_from`), or a script's call (the CLI without a session's credential, which waits as long
-  as the script does) ends. It crosses a handoff and a restart (`secret_requests::restored`). Saving
-  while the thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for
-  when it's started again.
+  as the script does) ends. It crosses a handoff and a restart (`secret_requests::restored`): a call
+  on the ACP connection goes on waiting in the new server, which gets it again, and one through the
+  bridge is answered `waiting_for_user` first (`answer_secret_waits_for_hand_off`). Saving while the
+  thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for when it's
+  started again.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
   or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request` and
@@ -5572,7 +5579,7 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   before the answer), and `GitCommit` (`git add -A`, commit, and with `push` a `git push`, or
   `--set-upstream origin HEAD` for a branch not published yet), in the thread's checkout.
   `SwitchBranch`, which `agentz_thread_switch_branch` sends too, refuses while another thread
-  is busy (`Server::is_busy`) in the same checkout, naming it: checkouts are compared by their
+  works (`Server::has_work`) in the same checkout, naming it: checkouts are compared by their
   top folder, resolved, so a thread in a subfolder or through a link counts (t3code's
   `assertCheckoutIdle`). `GitCommit` refuses while an unmerged file still has conflict markers,
   which `git add -A` would mark resolved: lines added to "ours" (`git diff --ours --text`, so
@@ -5893,7 +5900,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   (the SDK's request ids are UUIDs, so connections can't clash). Handing off pauses each
   thread's wire between lines, then sends a marker through the SDK; once the thread sees it,
   everything read before is applied. A thread whose session is open, waiting on nothing but
-  its turn, goes in the manifest (its `ThreadView`, session, MCP token, the turn's request id,
+  its turn (progress of an MCP call written since is left out, as the new server sends its own),
+  goes in the manifest (its `ThreadView`, session, MCP token, the turn's request id,
   the agent's unanswered requests and partial lines, and on ACP v2 what's in flight between
   the protocols and the agent's reported state) with its stdin, stdout and stderr after
   the PTYs, its ACP terminals too. The new server opens a new SDK connection on the pipes
@@ -5905,7 +5913,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   adopted one's end is seen by its stdout closing. Others (starting, logging in, or with
   another request in flight, or not paused within 5 seconds) end with the old server and load
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
-  reconnect when their connection closes; follow-ups go in the manifest. While handing off,
+  connect again with the next call; follow-ups go in the manifest. While handing off,
   changes to a paused thread are refused.
 - **Updating by restarting** (`restart_update.rs`, `server/restart_update.rs`,
   `restart_command.rs`, `previous_binary.rs`; the app's `settings_page/restart_updates.rs`;

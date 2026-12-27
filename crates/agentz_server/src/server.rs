@@ -240,6 +240,10 @@ impl Client {
             copies: Default::default(),
         }
     }
+
+    fn is_internal(&self) -> bool {
+        self.hello.is_none()
+    }
 }
 
 /// An agent started only to log in or out, from its settings.
