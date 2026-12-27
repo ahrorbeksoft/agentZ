@@ -428,6 +428,58 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     assert_eq!(view(&shell, cx), thread);
 }
 
+/// A thread has one view: a tab of another's panel, its own place and hidden, each has what's
+/// typed in it and where it's scrolled.
+#[gpui::test]
+fn a_thread_keeps_its_view_as_a_tab_and_by_itself(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    open(&shell, 6, cx);
+    let six = view(&shell, cx);
+    open(&shell, 5, cx);
+    set_panel(&shell, PanelState::Open, cx);
+    let open_six = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_in_panel(PanelTab::thread(key(6)), window, cx)
+        });
+        cx.run_until_parked();
+        settle(cx);
+    };
+    let tab_view = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            match shell.panel_views.get(&key(6)).map(|open| &open.view) {
+                Some(ThreadView::Agent(view)) => Some(view.clone()),
+                _ => None,
+            }
+        })
+    };
+    let draft =
+        |cx: &mut VisualTestContext| six.read_with(cx, |view, cx| view.composer_text_for_test(cx));
+    open_six(cx);
+    assert_eq!(tab_view(cx).as_ref(), Some(&six), "kept hidden until now");
+    cx.simulate_input("Typed in the tab");
+
+    open(&shell, 6, cx);
+    assert_eq!(view(&shell, cx), six);
+    assert_eq!(draft(cx), "Typed in the tab");
+    // By itself again, with its header and panel.
+    assert!(is_shown("thread-header-title", cx));
+    click("thread-header-details", cx);
+    assert!(is_shown("thread-inspector", cx));
+
+    open(&shell, 5, cx);
+    assert_eq!(tab_view(cx).as_ref(), Some(&six));
+    let close = &*format!("panel-tab-{}-6-close", MachineId::Local.slug()).leak();
+    click(close, cx);
+    assert_eq!(tab_view(cx), None);
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell.is_kept(key(6), cx)),
+        Some(true)
+    );
+    open_six(cx);
+    assert_eq!(tab_view(cx).as_ref(), Some(&six));
+    assert_eq!(draft(cx), "Typed in the tab");
+}
+
 /// Beside the thread, where its own tab isn't drawn, the others drag among themselves as they
 /// show, and its place among them is kept.
 #[gpui::test]

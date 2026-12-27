@@ -7,7 +7,7 @@
 use gpui::{App, Context, MouseButton, Window};
 use ui::{Tooltip, prelude::*};
 
-use super::{Shell, ThreadView};
+use super::Shell;
 use crate::ToggleSidePanel;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
@@ -183,12 +183,7 @@ impl Shell {
     ) {
         let tab = PanelTab::thread(thread);
         self.update_tabs_of(parent, |tabs| tabs.open(tab.clone()), cx);
-        if let Some(open_thread) = self.open_threads.remove(&thread) {
-            if let ThreadView::Agent(view) = &open_thread.view {
-                view.update(cx, |view, cx| view.show_in_panel_tab(cx));
-            }
-            self.panel_views.insert(thread, open_thread);
-        }
+        self.view_in_tab(thread, window, cx);
         self.open_thread(parent, window, cx);
         self.focus_panel_tab = Some(tab);
     }

@@ -2267,7 +2267,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   panes): Changes (the `DiffPanel`, kept hidden while its thread's view is, with its scope and
   what's viewed, when it loads nothing (`shell/changes_panel.rs`); ⌘D and the thread panel's
   Changes row open or select it, or close it when it shows) and threads, each a live `AgentView`
-  with its own composer (`show_in_panel_tab`): subthreads and subchats opened as tabs
+  with its own composer (`show_in_panel_tab`), the one view the thread has anywhere (Kept
+  threads): subthreads and subchats opened as tabs
   (`agent_view/open_subthread.rs` emits `OpenInPanel`; a new `/btw` subchat too), any thread whose
   sidebar card is dropped on it, files (Files, below), and each terminal
   (`shell/terminals.rs`; `design/december-26`, topic 8 A): `PanelTab::Terminal` has its thread
@@ -4095,7 +4096,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
   Leaving a thread keeps its view hidden, with its rows, parsed markdown and scroll position,
   for the 8 threads left most recently (`KEPT_THREADS`); older ones close, except
-  one with a secret typed in its card, which is nowhere else. A kept view saves
+  one with a secret typed in its card, which is nowhere else. A thread has one view, which
+  moves between its own place, a tab of another thread's side panel and hidden
+  (`Shell::view_in_main`, `view_in_tab`, `keep_tab_views`), so what's typed in one is there in
+  the next: two would each have a draft. A kept view saves
   what's typed, hides its terminals so they stop streaming, and once no view shows the thread
   its `AgentThread` tells the server `Request::UnwatchThread`: the subscription stays, so the
   conversation keeps following the thread, but the server no longer counts it as open (Agent

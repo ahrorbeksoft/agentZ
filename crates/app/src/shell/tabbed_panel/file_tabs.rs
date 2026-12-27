@@ -107,10 +107,10 @@ impl Shell {
     /// one of the active thread's went.
     pub(super) fn sync_panel_files(&mut self, cx: &App) -> bool {
         let active = self.active_thread;
-        let open_threads = &self.open_threads;
+        let (open_threads, panel_views) = (&self.open_threads, &self.panel_views);
         let mut dropped_active = false;
         self.panel_files.retain(|(host, tab), _| {
-            let is_kept = open_threads.contains_key(host)
+            let is_kept = (open_threads.contains_key(host) || panel_views.contains_key(host))
                 && (PanelLayouts::tabs(*host, cx).find(tab).is_some()
                     || self.full_place.draws(*host, tab));
             dropped_active |= !is_kept && active == Some(*host);

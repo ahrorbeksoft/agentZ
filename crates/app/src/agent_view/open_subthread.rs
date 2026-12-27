@@ -41,10 +41,23 @@ impl AgentView {
     /// Shows the view as a tab of the side panel, without a header or a thread panel of its
     /// own. What it opens as a tab opens beside it.
     pub fn show_in_panel_tab(&mut self, cx: &mut Context<Self>) {
+        if self.is_panel_tab {
+            return;
+        }
         self.is_panel_tab = true;
         self.terminal_place = None;
         self.inspector = None;
         self._inspector_events.clear();
+        cx.notify();
+    }
+
+    /// Shows the view as the thread itself again, with its header and panel.
+    pub(crate) fn show_in_main_area(&mut self, cx: &mut Context<Self>) {
+        if !self.is_panel_tab {
+            return;
+        }
+        self.is_panel_tab = false;
+        self.make_inspector(cx);
         cx.notify();
     }
 

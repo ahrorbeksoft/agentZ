@@ -356,6 +356,7 @@ impl Shell {
                 let threads: HashMap<ThreadKey, Option<Thread>> = this
                     .open_threads
                     .keys()
+                    .chain(this.panel_views.keys())
                     .map(|key| (*key, this.thread(*key, cx)))
                     .collect();
                 let is_live = |key: ThreadKey| threads.get(&key).is_some_and(Option::is_some);
@@ -369,6 +370,7 @@ impl Shell {
                 let states: Vec<(ThreadView, SharedString, bool, bool)> = this
                     .open_threads
                     .iter()
+                    .chain(&this.panel_views)
                     .filter_map(|(key, open_thread)| {
                         let thread = threads.get(key)?.as_ref()?;
                         let has_agent = machines.projects(key.machine, cx).is_some_and(|store| {

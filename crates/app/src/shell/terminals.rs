@@ -318,6 +318,7 @@ impl Shell {
         let tabs: HashSet<Place> = self
             .open_threads
             .keys()
+            .chain(self.panel_views.keys())
             .flat_map(|host| {
                 PanelLayouts::tabs(*host, cx)
                     .tabs()
@@ -325,10 +326,11 @@ impl Shell {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let open_threads = &self.open_threads;
+        let (open_threads, panel_views) = (&self.open_threads, &self.panel_views);
         let full_place = &self.full_place;
         self.terminals.views.retain(|(thread, number), _| {
             open_threads.contains_key(thread)
+                || panel_views.contains_key(thread)
                 || tabs.contains(&(*thread, *number))
                 || full_place.draws(*thread, &PanelTab::terminal(*thread, *number))
         });

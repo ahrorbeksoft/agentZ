@@ -32,9 +32,9 @@ impl Shell {
                 self.show_diff_panel(key, cx);
             }
         }
-        let open_threads = &self.open_threads;
+        let (open_threads, panel_views) = (&self.open_threads, &self.panel_views);
         self.hidden_diff_panels
-            .retain(|key, _| open_threads.contains_key(key));
+            .retain(|key, _| open_threads.contains_key(key) || panel_views.contains_key(key));
     }
 
     /// A thread's Changes, shown or as they were left.

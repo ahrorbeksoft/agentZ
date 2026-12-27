@@ -269,11 +269,8 @@ impl Shell {
             // Asked for itself, it comes out from under its own tabs.
             self.show_own_thread(cx);
         }
-        if !self.open_threads.contains_key(&thread_id) {
-            let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
-                return;
-            };
-            self.open_threads.insert(thread_id, open_thread);
+        if !self.view_in_main(thread_id, window, cx) {
+            return;
         }
         // Leaving a thread keeps its view hidden, saving what's typed, so going back is
         // instant; the oldest kept views close. Either way the server no longer counts the
@@ -333,11 +330,10 @@ impl Shell {
         }
     }
 
-    /// A view of the thread, for the main view or, `in_panel`, a tab of the tabbed panel.
+    /// A view of the thread, which has one alone (`kept_threads.rs`).
     pub(super) fn start_thread(
         &mut self,
         key: ThreadKey,
-        in_panel: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<OpenThread> {
@@ -375,9 +371,6 @@ impl Shell {
         let view = cx.new(|cx| {
             let mut view = AgentView::new(thread_id, agent_thread, title, agent_id, cx);
             view.set_archived(is_archived, cx);
-            if in_panel {
-                view.show_in_panel_tab(cx);
-            }
             view
         });
         let view_subscription = cx.subscribe_in(

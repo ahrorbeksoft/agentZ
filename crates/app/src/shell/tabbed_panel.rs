@@ -221,7 +221,7 @@ impl Shell {
         )
     }
 
-    /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the
+    /// Drops the tabs of threads that are gone, makes or drops the Changes panel, hides the
     /// views of thread tabs no longer in the panel, and tells the views what shows.
     pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
         let is_full = self.is_panel_full(cx);
@@ -243,12 +243,19 @@ impl Shell {
                     .collect()
             })
             .unwrap_or_default();
-        let before = self.panel_views.len();
-        self.panel_views.retain(|key, _| wanted.contains(key));
+        let gone: Vec<ThreadKey> = self
+            .panel_views
+            .keys()
+            .filter(|key| !wanted.contains(key))
+            .copied()
+            .collect();
         let dropped_files = self.sync_panel_files(cx);
-        if self.panel_views.len() < before || dropped_files {
+        if !gone.is_empty() || dropped_files {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
+        }
+        if !gone.is_empty() {
+            self.keep_tab_views(gone, cx);
         }
         self.drop_terminal_views(cx);
         let shows_changes = open
@@ -330,11 +337,7 @@ impl Shell {
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
             .unwrap_or_default();
         for key in shown.iter().filter_map(PanelTab::thread_key) {
-            if !self.panel_views.contains_key(&key)
-                && let Some(open_thread) = self.start_thread(key, true, window, cx)
-            {
-                self.panel_views.insert(key, open_thread);
-            }
+            self.view_in_tab(key, window, cx);
         }
         for tab in shown
             .iter()
