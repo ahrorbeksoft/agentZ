@@ -11,7 +11,8 @@ use crate::project_store::ThreadStatus;
 use crate::sidebar::status_color;
 use crate::subthread_state::SubthreadState;
 
-const NEEDS_YOU: &str = "icons/marks/needs_you.svg";
+const PENDING_APPROVAL: &str = "icons/marks/pending_approval.svg";
+const AWAITING_INPUT: &str = "icons/marks/awaiting_input.svg";
 const DONE: &str = "icons/marks/done.svg";
 const FAILED: &str = "icons/marks/failed.svg";
 
@@ -85,8 +86,8 @@ impl CornerMark {
         let sign = match status {
             // It goes on by itself, so it has the dot, in its own color.
             ThreadStatus::Working | ThreadStatus::Waiting => None,
-            ThreadStatus::AwaitingInput => Some("icons/marks/awaiting_input.svg"),
-            ThreadStatus::PendingApproval => Some(NEEDS_YOU),
+            ThreadStatus::AwaitingInput => Some(AWAITING_INPUT),
+            ThreadStatus::PendingApproval => Some(PENDING_APPROVAL),
             ThreadStatus::Completed => Some(DONE),
             ThreadStatus::Failed(_) => Some(FAILED),
         };
@@ -96,7 +97,8 @@ impl CornerMark {
     pub(crate) fn of_subthread(state: SubthreadState, background: Hsla) -> Self {
         let sign = match state {
             SubthreadState::Working => None,
-            SubthreadState::NeedsYou => Some(NEEDS_YOU),
+            SubthreadState::PendingApproval => Some(PENDING_APPROVAL),
+            SubthreadState::AwaitingInput => Some(AWAITING_INPUT),
             SubthreadState::Done => Some(DONE),
             SubthreadState::Failed => Some(FAILED),
             SubthreadState::Stopped => Some("icons/marks/stopped.svg"),

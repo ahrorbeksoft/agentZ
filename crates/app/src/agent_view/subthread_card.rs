@@ -131,17 +131,7 @@ impl AgentView {
             .into_iter()
             .filter_map(|(entry, thread_id)| self.started_row(start, entry, thread_id, cx))
             .collect();
-        let count_of = |state: SubthreadState| {
-            let count = rows.iter().filter(|row| row.state == state).count();
-            (count, state)
-        };
-        let counts = [
-            count_of(SubthreadState::NeedsYou),
-            count_of(SubthreadState::Working),
-            count_of(SubthreadState::Done),
-            count_of(SubthreadState::Failed),
-            count_of(SubthreadState::Stopped),
-        ];
+        let states: Vec<_> = rows.iter().map(|row| row.state).collect();
         let title = if rows.len() == 1 {
             "1 subthread".to_string()
         } else {
@@ -157,7 +147,7 @@ impl AgentView {
         // One that waits for the user is never behind "Show more".
         let last_waiting = rows
             .iter()
-            .rposition(|row| row.state == SubthreadState::NeedsYou)
+            .rposition(|row| row.state.needs_user())
             .map_or(0, |place| place + 1);
         let shown = self
             .shown_subthreads
@@ -228,7 +218,7 @@ impl AgentView {
                                     .single_line(),
                             )
                             .child(div().flex_1())
-                            .child(render_state_counts(&counts)),
+                            .child(render_state_counts(&states)),
                     )
                     .children(rows)
                     .children(show_more),
@@ -283,17 +273,17 @@ impl AgentView {
             });
         };
         let task = thread.task.as_ref()?;
-        let mut state = SubthreadState::of(store, thread)?;
         let asked = asks_here
             .then(|| self.asked_line(thread_id, call, cx))
             .flatten();
-        if asked.is_some() {
-            state = SubthreadState::NeedsYou;
-        }
+        let (state, asked) = match asked {
+            Some((state, line)) => (state, Some(line)),
+            None => (SubthreadState::of(store, thread)?, None),
+        };
         let is_agents_own = task.is_agents_own();
         let line = match (asked, state) {
             (Some(asked), _) => asked,
-            (None, SubthreadState::NeedsYou) => {
+            (None, SubthreadState::PendingApproval | SubthreadState::AwaitingInput) => {
                 vec![LinePart::plain(
                     if store.is_thread_asking_for_secret(thread_id) {
                         "Asks for a secret"
@@ -337,14 +327,14 @@ impl AgentView {
     }
 
     /// The first thing the subthread waits for the user to answer: "Wants to run `npm audit`",
-    /// or its agent's question. One of the agent's own subagents asks in this thread, at its
-    /// call, for a step in its own.
+    /// or its agent's question, and how it stands for that. One of the agent's own subagents asks
+    /// in this thread, at its call, for a step in its own.
     fn asked_line(
         &self,
         thread_id: ThreadId,
         call: Option<&ToolCall>,
         cx: &App,
-    ) -> Option<Vec<LinePart>> {
+    ) -> Option<(SubthreadState, Vec<LinePart>)> {
         let asking = self.asking_subthreads.get(&thread_id);
         let request = match call {
             Some(call) => self.thread.read(cx).subagent_permission_request(&call.id),
@@ -352,13 +342,12 @@ impl AgentView {
         };
         let Some(request) = request else {
             let question = asking?.waiting_questions(cx).next()?;
-            return Some(vec![LinePart::plain(question.read(cx).asked())]);
+            let line = vec![LinePart::plain(question.read(cx).asked())];
+            return Some((SubthreadState::AwaitingInput, line));
         };
         let tool_call = asking.and_then(|asking| requested_call(asking.thread().read(cx), request));
-        Some(wanted_line(
-            tool_call.map(|(_, tool_call)| tool_call),
-            &request.title,
-        ))
+        let line = wanted_line(tool_call.map(|(_, tool_call)| tool_call), &request.title);
+        Some((SubthreadState::PendingApproval, line))
     }
 
     /// What a subthread at work does now: the step it's on, or its agent's last line.
@@ -526,7 +515,7 @@ impl AgentView {
             format!("subthread-batch-line-{id}"),
             line,
             line_color,
-            state == SubthreadState::NeedsYou,
+            state.needs_user(),
             cx,
         );
         let row = h_flex()

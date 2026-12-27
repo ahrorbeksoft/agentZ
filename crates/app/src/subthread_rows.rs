@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::Entry;
-use gpui::{App, ClickEvent, Entity};
+use gpui::{App, ClickEvent, Entity, Hsla};
 use projects::ThreadId;
 use ui::prelude::*;
 
@@ -77,15 +77,21 @@ pub(crate) fn thread_agent_icon(thread: &projects::Thread, cx: &App) -> Icon {
     }
 }
 
-/// t3code's subagent avatar: an icon, with the dot of work at its corner while it runs.
-pub(crate) fn render_agent_avatar(icon: Icon, is_running: bool, size: IconSize, cx: &App) -> Div {
+/// t3code's subagent avatar: an icon, with the dot of work at its corner while it runs, cut out
+/// of what's behind it, `background`.
+pub(crate) fn render_agent_avatar(
+    icon: Icon,
+    is_running: bool,
+    size: IconSize,
+    background: Hsla,
+) -> Div {
     div()
         .relative()
         .flex_none()
         .size(size.rems())
         .child(icon.size(size))
         .when(is_running, |avatar| {
-            avatar.child(CornerMark::working(cx.theme().colors().panel_background))
+            avatar.child(CornerMark::working(background))
         })
 }
 

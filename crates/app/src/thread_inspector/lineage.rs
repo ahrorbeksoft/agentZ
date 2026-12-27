@@ -268,7 +268,7 @@ impl ThreadInspector {
             trailing,
             ..
         } = row;
-        let background = cx.theme().colors().panel_background;
+        let background = self.background(cx);
         let hover = rows::row_hover(cx);
         let icon = match &kind {
             LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),

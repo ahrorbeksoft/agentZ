@@ -9,7 +9,7 @@ use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
-use gpui::{App, ClickEvent, Entity, PromptLevel, Stateful, Window};
+use gpui::{App, ClickEvent, Entity, Hsla, PromptLevel, Stateful, Window};
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
@@ -82,8 +82,13 @@ impl ThreadTerminal {
 
     /// Its icon, with the running mark while a program runs in it.
     pub fn render_icon(&self, size: IconSize, cx: &App) -> Div {
+        self.render_icon_over(cx.theme().colors().panel_background, size)
+    }
+
+    /// Its icon where something else than a panel's color is behind it.
+    pub fn render_icon_over(&self, background: Hsla, size: IconSize) -> Div {
         let icon = rows::row_icon(IconName::Terminal);
-        render_agent_avatar(icon, self.is_running(), size, cx)
+        render_agent_avatar(icon, self.is_running(), size, background)
     }
 }
 

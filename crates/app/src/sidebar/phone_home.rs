@@ -439,13 +439,18 @@ impl Sidebar {
         let thread = &row.thread;
         let machine = key.machine;
         let is_renaming = self.renaming_thread == Some(key);
+        let background = if raised {
+            colors.elevated_surface_background
+        } else {
+            colors.panel_background
+        };
 
         let tile = {
             let icon = thread_agent_icon(machine, thread, Color::Default, cx)
                 .size(ui::IconSize::Custom(rems_from_px(17_f32)));
             let mark = row
                 .status
-                .map(|status| CornerMark::of_thread(status, colors.panel_background));
+                .map(|status| CornerMark::of_thread(status, background));
             div()
                 .relative()
                 .flex_none()
@@ -528,11 +533,7 @@ impl Sidebar {
             .px_4()
             .gap_3()
             .items_center()
-            .bg(if raised {
-                colors.elevated_surface_background
-            } else {
-                colors.panel_background
-            })
+            .bg(background)
             .when(!raised, |this| {
                 this.border_b_1().border_color(colors.border)
             })

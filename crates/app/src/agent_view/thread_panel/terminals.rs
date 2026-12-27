@@ -2,7 +2,7 @@
 //! lists them, and New Terminal. A click shows the shell where the layout mode has the
 //! terminals (`agent_view/open_terminal.rs`), and × ends it as the drawer's tabs do.
 
-use gpui::{AnyElement, Context, Pixels, Window};
+use gpui::{AnyElement, Context, Hsla, Pixels, Window};
 use ui::{ScrollAxes, prelude::*};
 
 use super::super::{AgentView, with_scrollbar};
@@ -16,16 +16,17 @@ const TERMINALS_MAX_HEIGHT: Pixels = px(190.);
 impl AgentView {
     pub(super) fn render_terminals_block(
         &self,
-        _: &BlockInputs,
+        inputs: &BlockInputs,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.can_have_terminals(cx) {
             return None;
         }
+        let background = inputs.inspector.read(cx).background(cx);
         let terminals: Vec<AnyElement> = thread_terminals(self.store.read(cx), self.thread_id)
             .iter()
-            .map(|terminal| self.render_terminal_row(terminal, cx))
+            .map(|terminal| self.render_terminal_row(terminal, background, cx))
             .collect();
         let hover = rows::row_hover(cx);
         Some(
@@ -67,13 +68,22 @@ impl AgentView {
         )
     }
 
-    fn render_terminal_row(&self, terminal: &ThreadTerminal, cx: &mut Context<Self>) -> AnyElement {
+    fn render_terminal_row(
+        &self,
+        terminal: &ThreadTerminal,
+        mut background: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let number = terminal.number;
         let is_shown = self.is_terminal_shown(number, cx);
         let hover = rows::row_hover(cx);
+        let selected = cx.theme().colors().ghost_element_selected;
+        if is_shown {
+            background = background.blend(selected);
+        }
         let row = rows::row_frame(("panel-terminal-row", number as usize)).map(|row| {
             if is_shown {
-                row.bg(cx.theme().colors().ghost_element_selected)
+                row.bg(selected)
             } else {
                 row.hover(move |row| row.bg(hover))
             }
@@ -82,7 +92,7 @@ impl AgentView {
             row,
             "panel-terminal",
             number,
-            terminal.render_icon(IconSize::Medium, cx),
+            terminal.render_icon_over(background, IconSize::Medium),
             rows::row_label(terminal.name(), cx),
             cx.listener(move |this, _, window, cx| this.close_terminal(number, window, cx)),
         )

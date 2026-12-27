@@ -85,6 +85,8 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let inspector = self.inspector.clone()?;
+        let is_floating = placement != PanelPlacement::Docked;
+        inspector.update(cx, |inspector, _| inspector.set_floating(is_floating));
         let inputs = BlockInputs {
             is_new_thread,
             inspector,
@@ -102,7 +104,6 @@ impl AgentView {
         };
         let colors = cx.theme().colors();
         let has_body = !body.is_empty();
-        let is_floating = placement != PanelPlacement::Docked;
         let panel = v_flex()
             .debug_selector(|| "thread-inspector".into())
             .w(if placement == PanelPlacement::Docked {

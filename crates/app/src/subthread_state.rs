@@ -12,6 +12,7 @@ use ui::prelude::*;
 
 use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
+use crate::sidebar::status_color;
 use crate::status_marks::CornerMark;
 use crate::subthread_rows::subthread_ran;
 
@@ -19,7 +20,10 @@ use crate::subthread_rows::subthread_ran;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubthreadState {
     Working,
-    NeedsYou,
+    /// It asks to be allowed a step.
+    PendingApproval,
+    /// It asks a question, or for a secret.
+    AwaitingInput,
     Done,
     Failed,
     Stopped,
@@ -29,11 +33,12 @@ impl SubthreadState {
     /// How the thread stands, or `None` when it isn't a subthread.
     pub(crate) fn of(store: &ProjectStore, thread: &projects::Thread) -> Option<Self> {
         let task = thread.task.as_ref()?;
-        if store.is_thread_blocked(thread.id)
-            || store.is_thread_awaiting_input(thread.id)
-            || store.is_thread_asking_for_secret(thread.id)
+        if store.is_thread_blocked(thread.id) {
+            return Some(Self::PendingApproval);
+        }
+        if store.is_thread_awaiting_input(thread.id) || store.is_thread_asking_for_secret(thread.id)
         {
-            return Some(Self::NeedsYou);
+            return Some(Self::AwaitingInput);
         }
         Some(match task.outcome.as_ref().map(|outcome| outcome.end) {
             None => Self::Working,
@@ -72,7 +77,7 @@ impl SubthreadState {
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Working => "Working",
-            Self::NeedsYou => "Needs you",
+            Self::PendingApproval | Self::AwaitingInput => "Needs you",
             Self::Done => "Done",
             Self::Failed => "Failed",
             Self::Stopped => "Stopped",
@@ -90,9 +95,10 @@ impl SubthreadState {
 
     pub(crate) fn color(self) -> Color {
         match self {
-            Self::Working => Color::Info,
-            Self::NeedsYou => Color::Warning,
-            Self::Done => Color::Success,
+            Self::Working => status_color(ThreadStatus::Working),
+            Self::PendingApproval => status_color(ThreadStatus::PendingApproval),
+            Self::AwaitingInput => status_color(ThreadStatus::AwaitingInput),
+            Self::Done => status_color(ThreadStatus::Completed),
             Self::Failed => Color::Error,
             Self::Stopped => Color::Placeholder,
         }
@@ -104,12 +110,18 @@ impl SubthreadState {
 
     /// Whether it hasn't ended.
     pub(crate) fn is_live(self) -> bool {
-        matches!(self, Self::Working | Self::NeedsYou)
+        !self.has_ended()
+    }
+
+    /// Whether it stands still until the user answers it.
+    pub(crate) fn needs_user(self) -> bool {
+        matches!(self, Self::PendingApproval | Self::AwaitingInput)
     }
 
     /// What a row says at its end, its `words` or its time: a time says enough while nothing
     /// is wrong.
     pub(crate) fn row_word(self, words: &'static str, time: Option<String>) -> RowWord {
+        let stands_out = self.needs_user() || self == Self::Failed;
         match (self, time) {
             (Self::Working | Self::Done, Some(time)) => RowWord {
                 text: time.into(),
@@ -118,11 +130,12 @@ impl SubthreadState {
             },
             _ => RowWord {
                 text: words.into(),
-                color: match self {
-                    Self::NeedsYou | Self::Failed => self.color(),
-                    _ => Color::Placeholder,
+                color: if stands_out {
+                    self.color()
+                } else {
+                    Color::Placeholder
                 },
-                stands_out: matches!(self, Self::NeedsYou | Self::Failed),
+                stands_out,
             },
         }
     }
@@ -218,17 +231,37 @@ impl RenderOnce for SubthreadMark {
     }
 }
 
-/// How many subthreads stand each way, beside a list's title: "1 needs you · 2 working · 1
-/// done". Those none stand in are left out, and needing the user stands out.
-pub(crate) fn render_state_counts(counts: &[(usize, SubthreadState)]) -> impl IntoElement {
+/// How many of a list's subthreads stand each way, beside its title: "1 needs you · 2 working · 1
+/// done". Those none stand in are left out, and needing the user, whatever for, stands out.
+pub(crate) fn render_state_counts(states: &[SubthreadState]) -> impl IntoElement {
+    let needing = states.iter().filter(|state| state.needs_user()).count();
+    let needs_you = if needing == 1 {
+        "needs you"
+    } else {
+        "need you"
+    };
+    let mut counts = vec![(
+        needing,
+        "NeedsYou",
+        needs_you.to_string(),
+        SubthreadState::PendingApproval.color(),
+    )];
+    counts.extend(
+        [
+            SubthreadState::Working,
+            SubthreadState::Done,
+            SubthreadState::Failed,
+            SubthreadState::Stopped,
+        ]
+        .map(|state| {
+            let count = states.iter().filter(|other| **other == state).count();
+            let word = state.word();
+            (count, word, word.to_lowercase(), Color::Placeholder)
+        }),
+    );
     let mut line = h_flex().flex_none().gap_1();
-    let shown = counts.iter().filter(|(count, _)| *count > 0);
-    for (place, (count, state)) in shown.enumerate() {
-        let (count, state) = (*count, *state);
-        let text = match state {
-            SubthreadState::NeedsYou if count > 1 => format!("{count} need you"),
-            _ => format!("{count} {}", state.word().to_lowercase()),
-        };
+    let shown = counts.into_iter().filter(|(count, ..)| *count > 0);
+    for (place, (count, name, words, color)) in shown.enumerate() {
         line = line
             .when(place > 0, |line| {
                 line.child(
@@ -239,14 +272,12 @@ pub(crate) fn render_state_counts(counts: &[(usize, SubthreadState)]) -> impl In
             })
             .child(
                 div()
-                    .debug_selector(move || format!("subthread-count-{count}-{state:?}"))
-                    .child(Label::new(text).size(LabelSize::XSmall).color(
-                        if state == SubthreadState::NeedsYou {
-                            Color::Warning
-                        } else {
-                            Color::Placeholder
-                        },
-                    )),
+                    .debug_selector(move || format!("subthread-count-{count}-{name}"))
+                    .child(
+                        Label::new(format!("{count} {words}"))
+                            .size(LabelSize::XSmall)
+                            .color(color),
+                    ),
             );
     }
     line

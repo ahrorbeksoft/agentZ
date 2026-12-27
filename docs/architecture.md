@@ -1055,9 +1055,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
   Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
-  a small mark, cut out of the color behind it (`CornerMark`): a dot while it works, a muted
-  one while it waits on background work, and else the same sign, filled (`icons/marks/`). A
-  terminal's icon has the dot too while something runs in it.
+  a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
+  work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
+  which each place names (the agent panel's is another while it floats,
+  `ThreadInspector::background`). A terminal's icon has the dot too while something runs in it.
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
@@ -5603,8 +5604,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   everywhere, the conversation, the agent panel's list and the card beside its rows, the tabs
   and Workspace mode's panes and sidebar (`SubthreadMark`): the agent's logo with a blue dot at
   its corner while the subthread works, and a small sign there when it needs the user or has
-  ended (!, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
-  `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
+  ended (!, ?, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
+  `SubthreadState::of` decides it: needing the user is a permission (!), a question or a secret (?) of
   its own. A failed one's word says what went wrong (Failed turns).
 - **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread, or a
   subchat, at any depth needs from the user is asked at the end of the thread's conversation, after the

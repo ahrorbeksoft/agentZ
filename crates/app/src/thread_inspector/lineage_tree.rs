@@ -179,16 +179,7 @@ impl ThreadInspector {
         if running.is_empty() && previous.is_empty() {
             return None;
         }
-        let count_of = |state| {
-            running
-                .iter()
-                .filter(|placed| placed.state == state)
-                .count()
-        };
-        let counts = [
-            (count_of(SubthreadState::NeedsYou), SubthreadState::NeedsYou),
-            (count_of(SubthreadState::Working), SubthreadState::Working),
-        ];
+        let states: Vec<_> = running.iter().map(|placed| placed.state).collect();
         let has_running = !running.is_empty();
         Some(
             v_flex()
@@ -197,7 +188,7 @@ impl ThreadInspector {
                         h_flex()
                             .pr(rows::ROW_PADDING)
                             .child(div().flex_1().child(lineage_heading("Running")))
-                            .child(render_state_counts(&counts)),
+                            .child(render_state_counts(&states)),
                     )
                 })
                 .children(self.render_tree_group(LineageGroup::Running, running, cx))
@@ -337,7 +328,7 @@ impl ThreadInspector {
         let hides_waiting = self.folded_subthreads.contains(&id)
             && placed[index + 1..=index + descendants]
                 .iter()
-                .any(|below| below.state == SubthreadState::NeedsYou);
+                .any(|below| below.state.needs_user());
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
         let ran = state_time(state, thread);
@@ -412,11 +403,10 @@ impl ThreadInspector {
         let (border, selected) = (colors.border, colors.element_selected);
         let hover = rows::row_hover(cx);
         let is_open = self.open_beside.contains(&id);
-        let background = if is_open {
-            colors.panel_background.blend(selected)
-        } else {
-            colors.panel_background
-        };
+        let mut background = self.background(cx);
+        if is_open {
+            background = background.blend(selected);
+        }
         let indent = TREE_INDENT * depth.min(MAX_TREE_DEPTH) as f32;
         let group: SharedString = format!("lineage-row-{}", id.0).into();
         let card = (self.card_row == Some(id)).then(|| render_subthread_card(&card, cx));
