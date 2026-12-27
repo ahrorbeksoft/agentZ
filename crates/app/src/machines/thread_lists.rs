@@ -447,6 +447,17 @@ impl Machines {
         }
     }
 
+    /// Whether there's a thread or terminal to list, which can be in no project.
+    pub fn has_threads(&self, cx: &App) -> bool {
+        self.clients.iter().any(|client| {
+            let store = client.read(cx).projects().read(cx);
+            store
+                .threads()
+                .iter()
+                .any(|thread| !thread.is_draft && thread.archived_at.is_none())
+        })
+    }
+
     /// Whether the scope's groups show the thread, on a machine the filter shows. One in no
     /// project shows with all projects, and a chat with all projects or under Chats.
     fn is_thread_visible(

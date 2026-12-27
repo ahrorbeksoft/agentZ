@@ -822,8 +822,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
   `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
   shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Running /
-  Recent behind the phone search; opening a thread pushes it under its own back header. The
-  list is the route `/` and a
+  Recent, then its Shells and Workspaces shelves, behind the phone search; opening a thread
+  pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
   over the phone's list. Touch gestures follow GPUI's touch scrolls through

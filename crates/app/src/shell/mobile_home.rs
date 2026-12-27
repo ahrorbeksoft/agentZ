@@ -55,11 +55,14 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The thread list page's body: Welcome before there's a machine or a project, as the
-    /// desktop's main area shows then, else the sidebar, which draws the phone home itself.
+    /// The thread list page's body: Welcome before there's a machine, or a project or a thread in
+    /// none, as the desktop's main area shows then, else the sidebar, which draws the phone home
+    /// itself.
     pub(super) fn render_mobile_home_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let machines = self.machines.read(cx);
-        if machines.clients().is_empty() || machines.project_groups(cx).is_empty() {
+        if machines.clients().is_empty()
+            || machines.project_groups(cx).is_empty() && !machines.has_threads(cx)
+        {
             return self.render_welcome(cx).into_any_element();
         }
         self.sidebar.clone().into_any_element()

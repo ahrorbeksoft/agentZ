@@ -1,10 +1,15 @@
-//! Tests of threads in no project in the sidebar: agents' in the Workspaces shelf, and
-//! terminals and drafts among the others.
+//! Tests of threads in no project in the sidebar and the phone's list: agents' in the
+//! Workspaces shelf, and terminals and drafts among the others.
 
-use gpui::{MouseButton, TestAppContext, VisualTestContext};
+use agentz_protocol::Request;
+use gpui::{
+    MouseButton, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualContext as _, VisualTestContext, point, px, size,
+};
 use projects::{ProjectId, ProjectsSnapshot, TerminalFolder, Thread, ThreadId};
 
-use super::view_tests::{bounds, new_sidebar, show, show_snapshot, thread};
+use super::view_tests::{bounds, new_sidebar, organizing_requests, show, show_snapshot, thread};
+use crate::app_settings::AppSettingsStore;
 use crate::machines::{Machines, Scope};
 
 /// A thread in no project, working in `folder`.
@@ -71,17 +76,18 @@ fn threads_in_no_project_list_in_the_workspaces_shelf(cx: &mut TestAppContext) {
     assert!(!shown("workspaces-row-3", cx));
 }
 
+fn terminal(id: u64) -> Thread {
+    let mut thread = workspaces_thread(id, "/tmp/docs");
+    thread.terminal = Some(Default::default());
+    thread
+}
+
 /// A terminal and a typed draft in no project are listed as any others are: a shell among the
 /// Shells, one running an agent as a card, and the draft among the drafts.
 #[gpui::test]
 fn terminals_and_drafts_in_no_project_list_with_the_others(cx: &mut TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);
     sidebar.update(cx, |sidebar, _| sidebar.shells_expanded = true);
-    let terminal = |id: u64| {
-        let mut thread = workspaces_thread(id, "/tmp/docs");
-        thread.terminal = Some(Default::default());
-        thread
-    };
     let mut draft = workspaces_thread(4, "/tmp/docs");
     draft.is_draft = true;
     draft.unsent_text = Some("Half typed".into());
@@ -118,4 +124,78 @@ fn terminals_and_drafts_in_no_project_list_with_the_others(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(shown("MENU_ITEM-Add Project", cx));
     assert!(!shown("MENU_ITEM-Move to Threads", cx));
+}
+
+/// Someone who only had workspaces has no project, and finds the shells kept from them, with
+/// chats off too.
+#[gpui::test]
+fn terminals_are_listed_without_a_project(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    cx.update(|_, cx| {
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.chats = false, cx)
+        })
+    });
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                threads: vec![terminal(2)],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shells-shelf-toggle").is_some());
+}
+
+/// The phone's list has the sidebar's shelves after its cards: nothing else there lists what's
+/// in them. A swipe archives none of them, as their menus don't.
+#[gpui::test]
+fn the_phone_lists_shells_and_workspaces_threads(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    let threads = vec![
+        thread(1, false, None),
+        terminal(2),
+        workspaces_thread(3, "/tmp/docs"),
+    ];
+    show(&store, threads, cx);
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    let tops = [
+        "phone-row-local-1",
+        "phone-section-shells",
+        "phone-row-local-2",
+        "phone-section-workspaces",
+        "phone-row-local-3",
+    ]
+    .map(|name| bounds(cx, name).top());
+    assert!(tops.is_sorted(), "{tops:?}");
+
+    for row in [
+        "phone-row-local-2",
+        "phone-row-local-3",
+        "phone-row-local-1",
+    ] {
+        let position = bounds(cx, row).center();
+        for (touch_phase, x) in [
+            (TouchPhase::Started, -60.),
+            (TouchPhase::Moved, -240.),
+            (TouchPhase::Ended, 0.),
+        ] {
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(x), px(0.))),
+                touch_phase,
+                source: ScrollSource::Touch,
+                modifiers: Default::default(),
+            });
+            cx.run_until_parked();
+        }
+    }
+    let archived: Vec<_> = organizing_requests(cx)
+        .into_iter()
+        .filter(|request| matches!(request, Request::ArchiveThread(_)))
+        .collect();
+    assert_eq!(archived, [Request::ArchiveThread(ThreadId(1))]);
 }
