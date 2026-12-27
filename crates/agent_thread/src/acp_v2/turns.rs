@@ -121,25 +121,19 @@ impl Translator {
     /// Notes that the agent took in a prompt, by its `user_message` or its answer, whichever
     /// comes first. One sent into a running turn shows in the thread then.
     pub(super) fn take_prompt(&mut self, index: usize) -> Vec<String> {
-        let position = self.prompts[..index]
-            .iter()
-            .filter(|earlier| {
-                earlier.session == self.prompts[index].session && earlier.steered && !earlier.taken
-            })
-            .count();
         let prompt = &mut self.prompts[index];
         if prompt.taken {
             return Vec::new();
         }
         prompt.taken = true;
-        if !prompt.steered {
+        let Some(steer) = prompt.steer else {
             return Vec::new();
-        }
+        };
         vec![
             json!({
                 "jsonrpc": "2.0",
                 "method": PROMPT_TAKEN_NOTIFICATION,
-                "params": {"sessionId": prompt.session, "position": position},
+                "params": {"sessionId": prompt.session, "prompt": steer},
             })
             .to_string(),
         ]

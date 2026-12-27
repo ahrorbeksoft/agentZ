@@ -313,11 +313,11 @@ enum MessageKind {
     },
     /// [`BACKGROUND_RESULT_GRACE`] passed since the background work with this count ended.
     BackgroundResultOverdue(u64),
-    /// An agent on ACP v2 took in a message sent into its turn, in the session given: the one at
-    /// `position` among those it hadn't taken in yet.
+    /// The agent took in a message sent into its turn, in the session given: the one of this
+    /// [`SteeredPrompt::id`], or the oldest.
     SteeredTaken {
         session: String,
-        position: usize,
+        prompt: Option<u64>,
     },
     /// An agent on ACP v2 assigned an id to a prompt the thread already inserted locally.
     PromptMessageId {

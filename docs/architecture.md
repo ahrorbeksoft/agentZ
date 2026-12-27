@@ -3511,9 +3511,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   a shutdown in #65873).
   Steer shows for every agent on v2 and sends the message as a prompt of its own, marked for
   the wire (`agentz/steered`); it shows in the thread once the agent takes it in (its
-  `user_message`, which the wire reports as `_agentz/prompt_taken`), and the thread works on
-  until then. Claude takes it in at its next step, at once while a command runs, which goes
-  on in the background (see Steer); one cancelled before goes after the turn. A handoff carries the translator's state with the wire.
+  `user_message`, which the wire reports as `_agentz/prompt_taken` with the thread's number for
+  the message, told apart by its text, since Claude keeps a slash command for the turn's end and
+  takes the one after it first), and the thread works on until then. Claude takes it in at its
+  next step, at once while a command runs, which goes on in the background (see Steer); one
+  cancelled before goes after the turn. A handoff carries the translator's state with the wire.
   `mock_agent.py` speaks v2 with `MOCK_ACP_V2`.
 - **Stop** (`AgentThread::cancel`, `agent_thread/src/prompt_answers.rs`; Zed's
   `cancel_inner`): Stop sends `session/cancel` and the turn ends when the agent answers its

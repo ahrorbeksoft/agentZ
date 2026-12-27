@@ -365,8 +365,8 @@ impl AgentThread {
                     self.background_result_due = false;
                 }
             }
-            MessageKind::SteeredTaken { session, position } => {
-                self.steered_prompt_taken(session, position)
+            MessageKind::SteeredTaken { session, prompt } => {
+                self.steered_prompt_taken(session, prompt)
             }
             MessageKind::PromptMessageId {
                 session,

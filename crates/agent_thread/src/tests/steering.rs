@@ -160,9 +160,10 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
     assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
 }
 
-/// Of two messages waiting, the one the agent took in shows in the thread, and the other goes on
+/// Of the messages waiting, the one the agent took in shows in the thread, and the others go on
 /// showing as steering: with a slash command first, the message sent after it stayed there
-/// though the agent had read it.
+/// though the agent had read it. One the agent refused is sent again after the turn, though word
+/// of that reaches the thread only after the next one was taken in.
 #[tokio::test(flavor = "multi_thread")]
 async fn shows_the_steered_message_the_agent_took() {
     let Some(command) = v2_mock_agent(&[]) else {
@@ -183,7 +184,12 @@ async fn shows_the_steered_message_the_agent_took() {
         .map(|session| session.session_id.0.to_string())
         .expect("a session");
     thread.update(|thread| {
-        for (id, text) in [(1, "/compact"), (2, "use tabs")] {
+        for (id, text) in [
+            (1, "/compact"),
+            (2, "use tabs"),
+            (3, "refused"),
+            (4, "and spaces"),
+        ] {
             thread.show_steering(QueuedMessage {
                 id,
                 prompt: agentz_protocol::PromptPart::text(text),
@@ -191,9 +197,15 @@ async fn shows_the_steered_message_the_agent_took() {
             });
             thread.steer(id, text.into());
         }
-        thread.steered_prompt_taken(session, 1);
+        for prompt in [2, 4] {
+            thread.steered_prompt_taken(session.clone(), Some(prompt));
+        }
+        thread.steered_prompt_finished(3, Err(agent_client_protocol::Error::internal_error()));
     });
-    assert_eq!(user_messages(&thread.thread), ["slow", "use tabs"]);
+    assert_eq!(
+        user_messages(&thread.thread),
+        ["slow", "use tabs", "and spaces"]
+    );
     let steering: Vec<u64> = thread
         .thread
         .state
@@ -201,7 +213,8 @@ async fn shows_the_steered_message_the_agent_took() {
         .iter()
         .map(|message| message.id)
         .collect();
-    assert_eq!(steering, [1]);
+    assert_eq!(steering, [1, 3]);
+    assert_eq!(thread.thread.after_turn.len(), 1);
 }
 
 /// A command the agent waited on until a steered message moved it to the background is one it

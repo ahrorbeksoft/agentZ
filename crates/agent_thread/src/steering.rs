@@ -144,16 +144,16 @@ impl AgentThread {
             session.session_id.clone(),
             self.content_blocks(parts.clone()),
         );
+        self.next_steered_prompt += 1;
+        let prompt_id = self.next_steered_prompt;
         // The mark is for agentZ's v2 translation, which takes it out; a v1 agent would get it.
         if is_v2 {
             request = request.meta(acp::Meta::from_iter([(
                 STEERED_PROMPT_META.to_string(),
-                true.into(),
+                prompt_id.into(),
             )]));
         }
         let response = session.connection.send_request(request).block_task();
-        self.next_steered_prompt += 1;
-        let prompt_id = self.next_steered_prompt;
         self.steered_prompts.push_back(SteeredPrompt {
             id: prompt_id,
             steering,
@@ -205,16 +205,17 @@ impl AgentThread {
     }
 
     /// The agent took in a message sent into its turn: it shows in the thread now, in the
-    /// turn it joined, or as a turn of its own once the one before it ended. `position` is its
-    /// place among those not taken in yet.
-    pub(crate) fn steered_prompt_taken(&mut self, session: String, position: usize) {
+    /// turn it joined, or as a turn of its own once the one before it ended. `prompt` is its
+    /// [`SteeredPrompt::id`]; without one it's the oldest not taken in yet.
+    pub(crate) fn steered_prompt_taken(&mut self, session: String, prompt: Option<u64>) {
         if !self.is_own_session(&session) {
             return;
         }
-        let mut waiting =
-            (0..self.steered_prompts.len()).filter(|&index| !self.steered_prompts[index].taken);
-        let oldest = waiting.clone().next();
-        let Some(index) = waiting.nth(position).or(oldest) else {
+        let Some(index) = self
+            .steered_prompts
+            .iter()
+            .position(|waiting| !waiting.taken && prompt.is_none_or(|id| waiting.id == id))
+        else {
             return;
         };
         self.show_steered_prompt(index);
