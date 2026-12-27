@@ -12,9 +12,9 @@ use super::AgentView;
 /// The key drawn after the suggestion, as t3code's hint.
 const HINT: &str = "⇥ Tab";
 
-/// Suggestions Esc dismissed, by thread and text, shared by every view of a thread so one stays
-/// hidden in each pane and window showing it (t3code keeps them by run). A turn's end brings a
-/// new suggestion, which shows.
+/// Suggestions Esc dismissed, by thread and text, apart from the thread's view so one stays
+/// hidden once that's made anew (t3code keeps them by run). A turn's end brings a new
+/// suggestion, which shows.
 #[derive(Default)]
 struct DismissedSuggestions(HashSet<(EntityId, SharedString)>);
 
