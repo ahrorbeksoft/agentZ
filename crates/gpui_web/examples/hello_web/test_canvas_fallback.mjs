@@ -194,6 +194,19 @@ try {
     await insert("ش");
     await delay(200);
     assert.equal(await evaluate("canvasCalls.length"), 0, "Unsupported scripts should stay native");
+
+    // A page or frame without the focus still shows the cursor of what is under the pointer.
+    await evaluate(`
+        document.hasFocus = () => false;
+        dispatchEvent(new Event("blur"));
+    `);
+    const cursors = new Set();
+    for (let y = 5; y < 200; y += 10) {
+        await call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 100, y });
+        await delay(30);
+        cursors.add(await evaluate("getComputedStyle(document.body).cursor"));
+    }
+    assert.ok(cursors.has("text"), "The text input should show a text cursor without the focus");
     assert.deepEqual(errors, [], "Browser reported errors");
     console.log(`Canvas fallback checks passed. Screenshot and browser log: ${output}`);
 } finally {
