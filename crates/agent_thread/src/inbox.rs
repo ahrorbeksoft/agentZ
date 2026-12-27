@@ -184,7 +184,7 @@ impl AgentThread {
                             self.view.state.login_notice = Some("Logged in.".into());
                             self.session = None;
                         }
-                        if self.session.is_some() {
+                        if self.session.is_some() && self.interrupted_session.is_none() {
                             // The session was open when a prompt asked for the login.
                             self.view.state.status = ConnectionStatus::Ready;
                             self.view.state.logged_in = Some(true);
@@ -353,8 +353,18 @@ impl AgentThread {
             MessageKind::StopOverdue { prompt } => self.stop_overdue(prompt),
             MessageKind::PromptAbandoned { prompt } => self.prompt_abandoned(prompt),
             MessageKind::ReplayComplete { session } => {
+                // What follows of the thread's own is what the agent held back meanwhile.
+                if self
+                    .previous_session
+                    .as_ref()
+                    .is_some_and(|own| *own.0 == *session)
+                {
+                    self.dropping_replay = false;
+                }
                 self.replay_completed.insert(session);
             }
+            MessageKind::ResumeFailed { session } => self.resume_failed(&session),
+            MessageKind::WaitingRequestCancelled(id) => self.waiting_request_cancelled(id),
             MessageKind::AgentState {
                 session,
                 state,
@@ -383,7 +393,10 @@ impl AgentThread {
         }
     }
 
-    fn handle_incoming(&mut self, incoming: Incoming) {
+    pub(crate) fn handle_incoming(&mut self, incoming: Incoming) {
+        let Some(incoming) = self.hold_until_resumed(incoming) else {
+            return;
+        };
         match incoming {
             Incoming::Notification(notification) => {
                 if let acp::SessionUpdate::SubagentUpdate(update) = &notification.update {
@@ -391,6 +404,8 @@ impl AgentThread {
                     return;
                 }
                 if let Some(&running) = self.subagent_sessions.get(&*notification.session_id.0) {
+                    // One that runs as its session is resumed has its history already.
+                    let running = running && !self.replays(&notification.session_id);
                     let session = notification.session_id.0.to_string();
                     match notification.update {
                         acp::SessionUpdate::SessionMessage(message) => {

@@ -149,10 +149,8 @@ impl AgentThread {
         state: AgentState,
         background: Option<Vec<Value>>,
     ) {
-        if self.session.is_none() {
-            if self.view.state.status == ConnectionStatus::Connecting {
-                self.opening_states.insert(session, (state, background));
-            }
+        if self.opening_session {
+            self.opening_states.insert(session, (state, background));
             return;
         }
         if !self.is_own_session(&session) {

@@ -19,6 +19,7 @@ mod failures;
 mod hand_off;
 mod inbox;
 mod instructions;
+mod interrupted_sessions;
 mod logins;
 mod message_marks;
 mod message_parts;
@@ -85,6 +86,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use crate::acp_v2::Translator;
+use crate::interrupted_sessions::InterruptedSession;
 // `background_work` names subagents' cards by `crate::subagent_card_id`.
 use crate::subagents::subagent_card_id;
 use crate::wire::{Parked, Wire};
@@ -304,6 +306,12 @@ enum MessageKind {
     ReplayComplete {
         session: String,
     },
+    /// An agent on ACP v2 couldn't resume the session given.
+    ResumeFailed {
+        session: String,
+    },
+    /// The agent called off a request that waits for its session to be resumed.
+    WaitingRequestCancelled(u64),
     /// An agent on ACP v2 reported its foreground work in the session given, and the
     /// `background` items it listed, if it listed them.
     AgentState {
@@ -607,6 +615,13 @@ pub struct AgentThread {
     pending_agent_updates: Vec<AgentUpdate>,
     /// The session is loading, and what the agent replays is dropped.
     dropping_replay: bool,
+    /// A session is opening: what comes in one is its history, until the agent says that's
+    /// over ([`Self::replay_completed`]), and the states it reports are for once it's open
+    /// ([`Self::opening_states`]).
+    opening_session: bool,
+    /// The session is active still though the agent failed to resume it, on ACP v2, and what
+    /// it asks waits until it's resumed.
+    interrupted_session: Option<InterruptedSession>,
     /// Counts changes to what [`Self::transcript`] gives, so the server saves it only when it
     /// changed.
     conversation_revision: u64,
@@ -639,8 +654,9 @@ pub struct AgentThread {
     /// The messages subagents sent out of their own sessions: their answers, whose chunks
     /// aren't prompts for them.
     subagent_answers: HashSet<acp::MessageId>,
-    /// The sessions whose history an agent on ACP v2 finished replaying (`replay_complete`):
-    /// what comes in them next is live, even before the session's answer.
+    /// The sessions whose history an agent on ACP v2 finished replaying (`replay_complete`),
+    /// and those of subagents that had none, as they just started: what comes in them next is
+    /// live, even before the session's answer.
     replay_completed: HashSet<String>,
     /// The thread is a subagent's ([`Self::subagent`]): it takes no messages, and only the
     /// parent's agent stops it.
@@ -965,6 +981,8 @@ impl AgentThread {
             transcript_pending: false,
             pending_agent_updates: Vec::new(),
             dropping_replay: false,
+            opening_session: false,
+            interrupted_session: None,
             conversation_revision: 0,
             working_on_its_own: false,
             own_work_ending: false,

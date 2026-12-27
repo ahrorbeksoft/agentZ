@@ -222,6 +222,14 @@ Without it, `session/new` with settings fails, as they're only for agents that t
 With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying them, as agents
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
 
+With MOCK_ACTIVE_RESUME=fail, on ACP v2, the first resume of a session that's active on the
+connection fails, as Claude Agent's does when its folders would change while it works, and the
+session stays active: the agent goes on with "Still working.", asks a permission and a form
+there, a permission for the running subagent of "subagent-stop", if any, and one it cancels.
+It says how each was answered, such as " session: allow". Resumed again, it replays its
+history, and that subagent's ("Searching."), says that its turn runs on, if one does, and goes
+on with " Back." and the subagent with "Searching on.".
+
 With MOCK_SCRIPTS set to a JSON object of prompts and the prompts above they stand for, such
 as {"Add a checkout page": "demo"}, those prompts run their scripts, so a demo thread shows a
 real-looking prompt.
@@ -571,6 +579,12 @@ compaction_count = 0
 # The subagent of the "subagent-stop" prompt, which works until it's stopped: its session, the
 # session it runs under, and the prompt's request id.
 stoppable_subagent = None
+# Sessions open on this connection, and whether the next resume of one fails
+# (MOCK_ACTIVE_RESUME). What it asked since, by request id, with the session that says how
+# it was answered.
+active_sessions = set()
+fails_active_resume = os.environ.get("MOCK_ACTIVE_RESUME") == "fail"
+asked_unresumed = {}
 # Background commands still running, by task id: an event set to stop each, and its name.
 background_tasks = {}
 background_task_count = 0
@@ -1282,6 +1296,33 @@ def session_message(child, sender, message_id, text):
             "content": [{"type": "text", "text": text}]}
 
 
+def ask_unresumed(session_id, name, method, params):
+    """Asks the client something and reads on: how it's answered is said as it comes."""
+    global next_request_id
+    next_request_id += 1
+    asked_unresumed[next_request_id] = (session_id, name)
+    send({"jsonrpc": "2.0", "id": next_request_id, "method": method, "params": params})
+    return next_request_id
+
+
+def work_on_unresumed(session_id):
+    """What an active session does on, once it couldn't be resumed."""
+    def permission(name, asking_session):
+        return ask_unresumed(session_id, name, "session/request_permission", {
+            "sessionId": asking_session,
+            "toolCall": {"toolCallId": f"{name}-call", "title": f"Edit {name}.txt"},
+            "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}]})
+    update(session_id, text_chunk("agent_message_chunk", "Still working."))
+    permission("session", session_id)
+    if stoppable_subagent is not None:
+        permission("subagent", stoppable_subagent[0])
+    ask_unresumed(session_id, "form", "elicitation/create", {
+        "sessionId": session_id, "mode": "form", "message": "Which one?",
+        "requestedSchema": {"type": "object", "properties": {"name": {"type": "string"}}}})
+    cancelled = permission("cancelled", session_id)
+    send({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": cancelled}})
+
+
 def subagent_state(child, state, **fields):
     return {"sessionUpdate": "subagent_update", "sessionId": child,
             "state": {"state": state, **fields}}
@@ -1768,7 +1809,13 @@ for message in incoming():
     if (method == "session/new" and os.environ.get("MOCK_SESSION_LOGS_IN") and not logged_in()
             and browser_open_login() is None):
         log_in()
-    if method is None and "id" in message:
+    if method is None and message.get("id") in asked_unresumed:
+        session_id, name = asked_unresumed.pop(message["id"])
+        result = message.get("result") or {}
+        answer = ((message.get("error") or {}).get("code") or result.get("action")
+                  or result["outcome"].get("optionId", "cancelled"))
+        update(session_id, text_chunk("agent_message_chunk", f" {name}: {answer}"))
+    elif method is None and "id" in message:
         request_id, session_id, prompt_text = pending.pop(message["id"])
         outcome = message.get("result", {}).get("outcome", {})
         finish_prompt(request_id, session_id, prompt_text, outcome.get("optionId", "cancelled"))
@@ -1865,6 +1912,7 @@ for message in incoming():
         session_is_new = True
         new_session_id = f"session-{os.getpid()}" if DELETED_FILE else "session-1"
         send_state(new_session_id, "idle")
+        active_sessions.add(new_session_id)
         result = {"sessionId": new_session_id, "configOptions": config_options()}
         if ANTIGRAVITY:
             result["modes"] = session_modes()
@@ -1881,6 +1929,13 @@ for message in incoming():
               "error": {"code": -32002, "message": "Resource not found",
                         "data": {"details": "No conversation found with session ID: "
                                             + message["params"]["sessionId"]}}})
+    elif (method == "session/load" and v2 and fails_active_resume
+          and message["params"]["sessionId"] in active_sessions):
+        fails_active_resume = False
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32602, "message": "Workspace roots cannot change while work "
+                                                   "or input requests remain."}})
+        work_on_unresumed(message["params"]["sessionId"])
     elif method == "session/load":
         mcp_servers = message["params"].get("mcpServers", [])
         session_cwd = message["params"].get("cwd", session_cwd)
@@ -1888,11 +1943,24 @@ for message in incoming():
         for payload in load_history(session_id):
             send({"jsonrpc": "2.0", "method": "session/update",
                   "params": {"sessionId": session_id, "update": payload}})
+        was_active = v2 and session_id in active_sessions
+        child = stoppable_subagent[0] if was_active and stoppable_subagent is not None else None
+        if child:
+            # Its subagent's history comes with the session's.
+            send_task_update(child, text_chunk("agent_message_chunk", "Searching."))
+            send_task_update(child, {"sessionUpdate": "replay_complete"})
         if v2:
             # v2 marks where a resumed session's history ends and what's live begins.
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": session_id, "update": {"sessionUpdate": "replay_complete"}}})
-        send_state(session_id, "idle")
+        if was_active:
+            update(session_id, text_chunk("agent_message_chunk", " Back."))
+        if child:
+            send_task_update(session_id, subagent_state(child, "running"))
+            send_task_update(child, text_chunk("agent_message_chunk", "Searching on."))
+        active_sessions.add(session_id)
+        works = v2_turn is not None and v2_turn[1] == session_id
+        send_state(session_id, "running" if works else "idle")
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": config_options()}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME") == "fail":
         send({"jsonrpc": "2.0", "id": message["id"],
@@ -1921,6 +1989,7 @@ for message in incoming():
         if CLOSED_FILE:
             with open(CLOSED_FILE, "a") as file:
                 file.write(message["params"]["sessionId"] + "\n")
+        active_sessions.discard(message["params"]["sessionId"])
         send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
     elif method == "auth/status":
         send({"jsonrpc": "2.0", "id": message["id"], "result": auth_status()})

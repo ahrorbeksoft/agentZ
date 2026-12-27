@@ -312,7 +312,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; installing a release's app in place of the installed one (`app_install`), for the app's own update and a server updating its machine's app; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `code_highlight` | An opened file's code in the theme's colors, as Zed gives them: tree-sitter grammars with Zed's `highlights.scm` and `injections.scm` queries (`queries/`, their provenance in `LICENSES.md` there), a file's language by its name or first line (`languages.rs`), and `highlight`, which gives up on a file over 8 MB or after 10 seconds. Native only: the web app builds without it. |
-| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.10.0 (ACP schema 1.26.1) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
+| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.10.0 (ACP schema 1.26.1) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `interrupted_sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
@@ -3479,9 +3479,21 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   opens, as what the agent is doing, not a turn's end. A resume without one is logged, as in
   Zed, which then shows the work as unconfirmed; agentZ doesn't, since the agent's process
   started for the thread and none of the session's work can have begun in it. Other updates
-  before the answer apply as they come, and the answer's config options and commands replace
-  theirs. The connection ends with the agent's process, as on v1 (Zed gave its own v2 runtime
-  a shutdown in #65873).
+  before the answer apply as they come (what the agent held back while it replayed the
+  history, after its `replay_complete`, too), and the answer's config options and commands
+  replace theirs.
+  A session that's active on the connection already is resumed there when the user logs in
+  another way in the middle of a conversation (Check Again). When that fails, the agent keeps
+  the session and works on in it, so the thread stays with it too, as in Zed
+  (`agent_thread/src/interrupted_sessions.rs`), unless the agent has no such session
+  (`-32002`): no new session opens, the login card says why, and trying again, there or by
+  logging in, resumes it on the same connection. Reload Agent still starts the agent again.
+  What the agent goes on with shows, its subagents' in their subthreads; the permissions and
+  forms it asks for in the session or a subagent's wait until it's resumed, and one the agent
+  calls off meanwhile is answered as cancelled. The wire says that a resume failed ahead of the
+  error (`_agentz/resume_failed`), since the agent's next messages can reach the thread first.
+  The connection ends with the agent's process, as on v1 (Zed gave its own v2 runtime a
+  shutdown in #65873).
   Steer shows for every agent on v2 and sends the message as a prompt of its own, marked for
   the wire (`agentz/steered`); it shows in the thread once the agent takes it in (its
   `user_message`, which the wire reports as `_agentz/prompt_taken`), and the thread works on

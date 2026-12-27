@@ -196,9 +196,8 @@ impl AgentThread {
 
     /// Whether what comes in `session` is its history as it loads: until the session opens, or
     /// on ACP v2 until the agent says its replay is over, as Zed reads `replay_complete`.
-    fn replays(&self, session: &acp::SessionId) -> bool {
-        self.view.state.status != ConnectionStatus::Ready
-            && !self.replay_completed.contains(&*session.0)
+    pub(crate) fn replays(&self, session: &acp::SessionId) -> bool {
+        self.opening_session && !self.replay_completed.contains(&*session.0)
     }
 
     /// The agent started one of its subagents in `session`, or set one that was done working
@@ -211,6 +210,8 @@ impl AgentThread {
         task: Option<String>,
     ) {
         self.subagent_sessions.insert(session.clone(), true);
+        // It has no history to replay: what comes in it is what it does now.
+        self.replay_completed.insert(session.clone());
         self.emit(AgentThreadEvent::SubagentStarted(Subagent {
             name: name
                 .filter(|name| !name.trim().is_empty())
@@ -241,6 +242,15 @@ impl AgentThread {
         {
             log::error!("failed to stop the agent's subagent: {error:?}");
         }
+    }
+
+    /// The session is gone, and its subagents with it: another's are new.
+    pub(crate) fn forget_subagents(&mut self) {
+        self.end_subagents();
+        self.subagent_sessions.clear();
+        self.stoppable_subagents.clear();
+        self.subagent_messages.clear();
+        self.subagent_answers.clear();
     }
 
     /// The subagents still running stop with the agent, or with the session they run under.
