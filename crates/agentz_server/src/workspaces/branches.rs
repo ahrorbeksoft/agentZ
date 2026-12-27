@@ -8,7 +8,7 @@ use agentz_protocol::workspace::remote_branch;
 use anyhow::{Result, anyhow};
 
 use super::short_id;
-use crate::git::git;
+use crate::git::{NO_HOOKS, git};
 
 const BRANCH_PREFIX: &str = "agentz/";
 /// A fetch that hangs (a remote that's down, a login it waits for) gives up after this.
@@ -21,10 +21,15 @@ pub(crate) async fn fetch_origin(folder: &Path) -> Result<()> {
     fetch(folder, &["fetch", "--prune", "--no-tags", "origin"]).await
 }
 
-/// Brings `origin/<branch>` up to date before a workspace starts from it.
+/// Brings `origin/<branch>` up to date before a workspace starts from it or a cleanup looks at
+/// it.
 pub(crate) async fn fetch_base(folder: &Path, branch: &str) -> Result<()> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    fetch(folder, &["fetch", "--no-tags", "origin", &refspec]).await
+    // agentZ's own fetch runs none of the user's hooks. Without them it leaves git's
+    // housekeeping to the user's commands, since `pre-auto-gc` may be there to hold that off.
+    let mut args = Vec::from(NO_HOOKS);
+    args.extend(["fetch", "--no-auto-gc", "--no-tags", "origin", &refspec]);
+    fetch(folder, &args).await
 }
 
 async fn fetch(folder: &Path, args: &[&str]) -> Result<()> {

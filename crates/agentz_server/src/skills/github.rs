@@ -77,9 +77,11 @@ fn remote(data_dir: &Path, spec: &RepoSpec) -> Result<String> {
 /// `git` run in `folder`: no prompts, nothing interactive, and under test nothing of the
 /// user's — no global or system config, and only the `file` protocol, so a fixture is all it
 /// can ever reach. On a real machine only `https` transports, so a repository's config or a
-/// redirect can never name a local path or another scheme.
+/// redirect can never name a local path or another scheme. The user's hooks, which their global
+/// config can name for every repository, aren't for this one.
 fn git(folder: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
+    command.args(crate::git::NO_HOOKS);
     command.current_dir(folder);
     command.env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(test)]

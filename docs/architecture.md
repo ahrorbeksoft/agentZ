@@ -5479,7 +5479,12 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 
 - **Checkpoints** (`checkpoints.rs`): a commit of the whole tree with a private index, under
   `refs/agentz/checkpoints/<machine>/<thread>/<turn>`. Turn 0 when the first turn starts, turn N
-  when it ends, through `agent_thread`'s turn hook. Never touches branches or the user's index.
+  when it ends, through `agent_thread`'s turn hook. Never touches branches or the user's index,
+  nor runs the repository's hooks (`git::NO_HOOKS`, t3code's cd0bfd703): `reference-transaction`
+  would run for each ref of each turn, and `post-index-change` for the private index. Neither do
+  the other git commands agentZ runs for itself, the fetches before a cleanup and for a new
+  workspace's base and the copy of a repository to import skills from. What the user asks for
+  (commit, push, Fetch, Sync, switching branches) and making a worktree or pasture run them.
   Each later turn also takes `<turn>-start` as it starts (`checkpoints/turn_starts.rs`, t3code's
   `turnStartRef`), in every folder, since worktrees and pastures can be shared and the user
   edits anywhere: Latest turn and Turn N diff from it, so edits other threads or the user made

@@ -16,6 +16,11 @@ const INHERITED_GIT_VARIABLES: [&str; 6] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
+/// Keeps a command agentZ runs for itself, as a checkpoint is, from running the repository's
+/// hooks: it isn't the user's git command (t3code). git has this for turning them off, on Windows
+/// too, where the path names a folder that isn't there.
+pub(crate) const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+
 pub(crate) async fn is_repository(cwd: &Path) -> bool {
     git(cwd, &["rev-parse", "--is-inside-work-tree"], &[])
         .await
