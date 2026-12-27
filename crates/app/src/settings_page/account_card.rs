@@ -118,7 +118,6 @@ impl SettingsPage {
                 .child(
                     IconButton::new("account-dialog-close", IconName::Close)
                         .icon_size(IconSize::Small)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Close"))
                         .on_click(cx.listener(|this, _, _, cx| this.close_account_dialog(cx))),
                 )
@@ -781,8 +780,7 @@ fn render_account_menu(
                         SharedString::from(format!("account-menu-trigger-{selector}")),
                         IconName::Ellipsis,
                     )
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted),
+                    .icon_size(IconSize::Small),
                     Tooltip::text("More"),
                 )
                 .anchor(gpui::Anchor::TopRight)

@@ -194,8 +194,7 @@ impl SettingsPage {
                 IconButton::new("agent-menu-trigger", IconName::Ellipsis)
                     .style(ButtonStyle::Outlined)
                     .size(ButtonSize::Medium)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted),
+                    .icon_size(IconSize::Small),
                 Tooltip::text("More"),
             )
             .anchor(gpui::Anchor::TopRight)

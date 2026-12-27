@@ -25,8 +25,11 @@ use util::ResultExt as _;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::HeldForward;
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, text_field};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
+use crate::controls::{ActionButton, text_field};
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
+    footer_button,
+};
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 
@@ -448,7 +451,6 @@ impl Focusable for McpSignInDialog {
 impl Render for McpSignInDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self.body(window, cx);
-        let sheet = in_sheet(window);
         dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -456,30 +458,29 @@ impl Render for McpSignInDialog {
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.dismiss(cx)))
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.submit(cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .px_4()
-            .pt_4()
-            .pb_3p5()
             .text_ui(cx)
-            .child(if sheet {
-                sheet_title(format!("Sign in to {}", self.server), cx)
-                    .mb_1()
-                    .into_any_element()
-            } else {
-                dialog_title(format!("Sign in to {}", self.server)).into_any_element()
-            })
-            .child(body)
             .child(
-                h_flex().mt_3p5().gap_2().justify_end().child(
-                    div()
-                        .debug_selector(|| "mcp-sign-in-cancel".into())
-                        .when(sheet, |cell| cell.w_full())
-                        .child(
-                            ActionButton::new("mcp-sign-in-cancel", "Cancel")
-                                .style(ActionStyle::Outline)
-                                .when(sheet, |button| button.size(ActionSize::Sheet))
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
-                        ),
-                ),
+                dialog_body(window)
+                    .gap_1()
+                    .child(dialog_title(
+                        format!("Sign in to {}", self.server),
+                        window,
+                        cx,
+                    ))
+                    .child(body),
             )
+            .child(dialog_footer(
+                None,
+                vec![footer_button(
+                    "mcp-sign-in-cancel",
+                    "Cancel",
+                    FooterRole::Cancel,
+                    false,
+                    cx.listener(|this, _, _, cx| this.dismiss(cx)),
+                    window,
+                )],
+                window,
+                cx,
+            ))
     }
 }

@@ -21,6 +21,7 @@ use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::server_client::ServerClient;
+use crate::show_more::show_more_parts;
 use crate::times::{format_ago, format_relative_time};
 
 /// An open project's biggest threads shown at first, and how many more Show more adds, as the
@@ -34,6 +35,7 @@ pub(super) struct ThreadRow {
     title: SharedString,
     pub(super) bytes: u64,
     last_used: Option<SystemTime>,
+    is_chat: bool,
     is_archived: bool,
     is_working: bool,
 }
@@ -56,8 +58,10 @@ impl SettingsPage {
         let id = thread.id;
         let icon = if thread.is_archived {
             IconName::Archive
-        } else {
+        } else if thread.is_chat {
             IconName::Chat
+        } else {
+            IconName::Thread
         };
         let end = (!thread.is_working).then(|| {
             trash_button(
@@ -185,12 +189,15 @@ impl SettingsPage {
                     .min_h(px(34.))
                     .pl(THREAD_INDENT)
                     .pr_3()
+                    .gap_2p5()
                     .cursor_pointer()
                     .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
-                    .child(
-                        Label::new(format!("Show {} more", hidden.min(THREADS_PAGE_COUNT)))
-                            .color(Color::Accent),
-                    )
+                    .children(show_more_parts(
+                        hidden,
+                        THREADS_PAGE_COUNT,
+                        IconSize::Small,
+                        LabelSize::Default,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         *this
                             .storage_page
@@ -610,13 +617,14 @@ pub(super) fn listed_threads(
             title: thread.title.clone().into(),
             bytes: measured.bytes,
             last_used: thread.last_activity_at,
+            is_chat: thread.is_chat(),
             is_archived: thread.archived_at.is_some(),
             is_working: store
                 .thread_and_subthreads(thread.id)
                 .into_iter()
                 .any(|thread_id| store.is_thread_working(thread_id)),
         };
-        if thread.is_chat() {
+        if row.is_chat {
             chats.push(row);
         } else {
             projects.entry(thread.project_id).or_default().push(row);

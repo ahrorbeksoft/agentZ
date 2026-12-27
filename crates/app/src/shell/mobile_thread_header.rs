@@ -102,7 +102,7 @@ impl Shell {
                     .child(
                         Icon::new(IconName::Ellipsis)
                             .size(IconSize::Medium)
-                            .color(Color::Default),
+                            .color(Color::Muted),
                     )
             });
 

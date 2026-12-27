@@ -240,7 +240,7 @@ fn selection_menu(
                 let sidebar = sidebar.clone();
                 menu.submenu_with_colored_icon(
                     label,
-                    IconName::Clock,
+                    IconName::AlarmClock,
                     Color::Muted,
                     move |menu, _, _| {
                         let sidebar = sidebar.clone();

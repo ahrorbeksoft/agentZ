@@ -1,5 +1,5 @@
 //! Sign In, Create Account, Change Password, and first-sign-in Merge/Replace modal
-//! (`design/user-account`, topics 5 B & 8 A). Uses the same compact dialog frame as `PairModal`.
+//! (`design/user-account`, topics 5 B & 8 A).
 
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Task,
@@ -11,8 +11,8 @@ use ui::{
 };
 
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_field, dialog_footer, dialog_surface, footer_button, in_sheet,
-    sheet_title,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
+    dialog_surface, dialog_title, footer_button, footer_note, in_sheet,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::user_account::{FirstSyncChoice, PendingFirstSync, UserAccountStore};
@@ -385,83 +385,59 @@ impl UserAccountModal {
                 )
         };
 
-        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
+        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "user-account-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_1()
-                    .child(Label::new("Combine Local & Cloud Setup"))
-                    .child(
-                        Label::new(summary)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .px_4()
-                    .py_2()
-                    .gap_2()
-                    .child(choice_card(
-                        "first-sync-merge",
-                        "Merge with cloud",
-                        Some("Recommended"),
-                        "Combine machines from both sides and keep the newest preferences.",
-                        FirstSyncChoice::Merge,
-                    ))
-                    .child(choice_card(
-                        "first-sync-use-cloud",
-                        "Use cloud only",
-                        None,
-                        "Replace this device's saved machines and settings with your cloud vault.",
-                        FirstSyncChoice::UseCloud,
-                    ))
-                    .child(choice_card(
-                        "first-sync-push-local",
-                        "Keep this device",
-                        None,
-                        "Upload this device's setup and overwrite the existing cloud vault.",
-                        FirstSyncChoice::PushLocal,
-                    )),
-            )
-            .map(|this| {
-                if in_sheet(window) {
-                    this.child(dialog_footer(
-                        None,
-                        vec![footer_button(
-                            "first-sync-later",
-                            "Decide Later",
-                            FooterRole::Cancel,
-                            false,
-                            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                            window,
-                        )],
+                dialog_body(window)
+                    .child(dialog_heading(
+                        "Combine Local & Cloud Setup",
+                        summary,
                         window,
                         cx,
                     ))
-                } else {
-                    this.child(
-                        h_flex()
-                            .mt_1()
-                            .px_4()
-                            .py_2()
-                            .justify_end()
-                            .border_t_1()
-                            .border_color(colors.border)
-                            .child(
-                                Button::new("first-sync-later", "Decide Later")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                            ),
-                    )
-                }
-            })
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(choice_card(
+                                "first-sync-merge",
+                                "Merge with cloud",
+                                Some("Recommended"),
+                                "Combine machines from both sides and keep the newest preferences.",
+                                FirstSyncChoice::Merge,
+                            ))
+                            .child(choice_card(
+                                "first-sync-use-cloud",
+                                "Use cloud only",
+                                None,
+                                "Replace this device's saved machines and settings with your \
+                                 cloud vault.",
+                                FirstSyncChoice::UseCloud,
+                            ))
+                            .child(choice_card(
+                                "first-sync-push-local",
+                                "Keep this device",
+                                None,
+                                "Upload this device's setup and overwrite the existing cloud vault.",
+                                FirstSyncChoice::PushLocal,
+                            )),
+                    ),
+            )
+            .child(dialog_footer(
+                None,
+                vec![footer_button(
+                    "first-sync-later",
+                    "Decide Later",
+                    FooterRole::Cancel,
+                    false,
+                    cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                    window,
+                )],
+                window,
+                cx,
+            ))
     }
 }
 
@@ -544,7 +520,7 @@ impl Render for UserAccountModal {
         let field = |label: &'static str, input: &Entity<TextInput>| {
             dialog_field(label, None, input.clone(), window, cx)
         };
-        let mut fields = v_flex().px_4().py_2().gap_3();
+        let mut fields = v_flex().gap_3();
         match self.mode {
             UserAccountModalMode::SignIn => {
                 fields = fields
@@ -570,7 +546,7 @@ impl Render for UserAccountModal {
             fields = fields.child(self.render_remember(cx));
         }
 
-        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
+        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "user-account-modal".into())
             .on_action(cx.listener(Self::confirm))
@@ -581,72 +557,47 @@ impl Render for UserAccountModal {
             .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
                 this.focus_next_field(false, window, cx)
             }))
-            .child(v_flex().px_4().pt_3().pb_2().gap_2().map(|header| {
-                let title_label: AnyElement = if sheet {
-                    sheet_title(title, cx).into_any_element()
-                } else {
-                    Label::new(title).into_any_element()
-                };
-                if sheet {
-                    // The toggle goes on its own row: beside the title it pushed it
-                    // off the sheet.
-                    header
-                        .child(title_label)
-                        .child(
-                            Label::new(subtitle)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .children(mode_toggle)
-                } else {
-                    header
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .child(title_label)
-                                .children(mode_toggle),
-                        )
-                        .child(
-                            Label::new(subtitle)
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                }
-            }))
-            .child(fields)
+            .child(
+                dialog_body(window)
+                    .child(if sheet {
+                        // The toggle goes on its own row: beside the title it pushed it
+                        // off the sheet.
+                        dialog_heading(title, subtitle, window, cx)
+                            .gap_2()
+                            .children(mode_toggle)
+                    } else {
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(dialog_title(title, window, cx))
+                                    .children(mode_toggle),
+                            )
+                            .child(dialog_line(subtitle))
+                    })
+                    .child(fields),
+            )
             .child(dialog_footer(
-                Some(
-                    Label::new(note)
-                        .size(LabelSize::Small)
-                        .color(note_color)
-                        .into_any_element(),
-                ),
+                Some(footer_note(note, note_color)),
                 vec![
-                    div()
-                        .debug_selector(|| "user-account-cancel".into())
-                        .child(footer_button(
-                            "user-account-cancel",
-                            "Cancel",
-                            FooterRole::Cancel,
-                            false,
-                            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                            window,
-                        ))
-                        .into_any_element(),
-                    div()
-                        .debug_selector(|| "user-account-submit".into())
-                        .child(footer_button(
-                            "user-account-submit",
-                            submit_label,
-                            FooterRole::Primary,
-                            !can_submit,
-                            cx.listener(|this, _, window, cx| {
-                                this.confirm(&menu::Confirm, window, cx)
-                            }),
-                            window,
-                        ))
-                        .into_any_element(),
+                    footer_button(
+                        "user-account-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        window,
+                    ),
+                    footer_button(
+                        "user-account-submit",
+                        submit_label,
+                        FooterRole::Primary,
+                        !can_submit,
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        window,
+                    ),
                 ],
                 window,
                 cx,

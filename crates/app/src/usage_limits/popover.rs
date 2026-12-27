@@ -271,7 +271,6 @@ impl Render for UsagePopover {
                 .child(
                     IconButton::new("usage-gauge-page", IconName::ArrowUpRight)
                         .icon_size(IconSize::XSmall)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Usage"))
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 )

@@ -148,7 +148,6 @@ pub(super) fn render_row(
                             .child(
                                 IconButton::new(("diff-file-view", index), IconName::File)
                                     .icon_size(IconSize::XSmall)
-                                    .icon_color(Color::Muted)
                                     .tooltip(Tooltip::text("View File"))
                                     .on_click(move |_, _, cx| {
                                         view_panel
@@ -174,7 +173,6 @@ pub(super) fn render_row(
                                         open_in_editor::editor_icon(editor),
                                     )
                                     .icon_size(IconSize::XSmall)
-                                    .icon_color(Color::Muted)
                                     .tooltip(Tooltip::text(format!("Open in {}", editor.label)))
                                     .on_click(
                                         move |_, _, cx| {

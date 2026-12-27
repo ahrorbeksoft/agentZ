@@ -563,7 +563,6 @@ impl AgentView {
                     capsule.child(
                         IconButton::new("dismiss-dictation-capsule", IconName::Close)
                             .icon_size(IconSize::XSmall)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Dismiss"))
                             // Not a listener: dismissing updates this view.
                             .on_click(|_, _, cx| {

@@ -421,7 +421,6 @@ impl ModelPicker {
                         row.child(
                             IconButton::new("model-picker-clear-search", IconName::Close)
                                 .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Muted)
                                 .tooltip(Tooltip::text("Clear Search"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.clear_search(cx);

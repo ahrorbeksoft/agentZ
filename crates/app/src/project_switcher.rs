@@ -354,7 +354,6 @@ impl ProjectSwitcher {
                     .end_slot(
                         IconButton::new(("project-settings", index), IconName::Settings)
                             .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Project Settings"))
                             .on_click(cx.listener(move |_, _, window, cx| {
                                 cx.stop_propagation();

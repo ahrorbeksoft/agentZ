@@ -84,7 +84,6 @@ impl AgentView {
         let button = |name: &'static str, icon: IconName, tooltip: &'static str| {
             IconButton::new((name, index), icon)
                 .icon_size(IconSize::XSmall)
-                .icon_color(Color::Muted)
                 .tooltip(Tooltip::text(tooltip))
         };
         if self.is_touch() {

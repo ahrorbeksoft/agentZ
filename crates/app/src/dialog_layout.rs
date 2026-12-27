@@ -1,8 +1,12 @@
 //! How every dialog fits its window (`design/mobile-view`, topic 13 A): one helper for every
 //! dialog's width, so none is ever wider than its window, and the sheets they become under
 //! the phone breakpoint — a bottom sheet when short, a full-height sheet with the action in
-//! its header when long, a card at the top for pickers — plus the sheet's header, footer and
-//! labelled field, shared so every dialog draws them the same.
+//! its header when long, a card at the top for pickers.
+//!
+//! And what a dialog is made of, the same for every one (`design/consistency`, topic 12):
+//! [`dialog_surface`] in [`DialogFrame::Card`] around a [`dialog_body`], with its
+//! [`dialog_heading`] and [`dialog_field`]s, and a [`dialog_footer`] of [`footer_button`]s.
+//! The pickers (Go To, New Thread, the command palette) keep Zed's frame.
 
 use gpui::{
     AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, FontWeight, Pixels,
@@ -11,8 +15,11 @@ use gpui::{
 use text_input::TextInput;
 use ui::prelude::*;
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle, card_frame_style};
+use crate::controls::{
+    ActionButton, ActionSize, ActionStyle, card_frame_style, field_label, text_field,
+};
 use crate::responsive::SafeAreaInsets;
+use crate::theme_colors::dialog_footer_fill;
 
 /// The gap a dialog keeps from the window's edges when the window is narrower than it.
 pub(crate) const DIALOG_MARGIN: Pixels = px(12.);
@@ -21,6 +28,8 @@ pub(crate) const SHEET_TOP_GAP: Pixels = px(24.);
 pub(crate) const SHEET_CORNER_RADIUS: Pixels = px(18.);
 /// The grabber's block: 7 px above, a 5 px bar, 2 px below.
 pub(crate) const GRABBER_HEIGHT: Pixels = px(14.);
+/// A dialog's title, in pixels at the default text size.
+const DIALOG_TITLE_SIZE: f32 = 15.;
 /// A sheet's title size, larger than a dialog's desktop title.
 pub(crate) const SHEET_TITLE_SIZE: Pixels = px(17.);
 
@@ -56,9 +65,9 @@ pub(crate) enum PhoneDialog {
 /// The raised frame a dialog has when it isn't a sheet.
 #[derive(Clone, Copy)]
 pub(crate) enum DialogFrame {
-    /// Zed's picker surface: `.elevation_3(cx)`.
+    /// Zed's picker surface, `.elevation_3(cx)`: what has a list to pick from.
     Picker,
-    /// `controls::dialog_frame`'s look (rounded 12, `border`, soft shadow).
+    /// `controls::dialog_frame`'s look (rounded 12, `border`, soft shadow): every other one.
     Card,
 }
 
@@ -285,15 +294,57 @@ pub(crate) fn sheet_header_action(
         .into_any_element()
 }
 
-/// A dialog's footer: its note and its buttons. On desktop exactly today's footer; in a
-/// sheet the note wraps above two buttons that share the row.
+/// A dialog's part over its foot, for its heading and what it says or asks.
+pub(crate) fn dialog_body(window: &Window) -> gpui::Div {
+    v_flex().gap_3().map(|body| {
+        if in_sheet(window) {
+            body.px_4().pt_3().pb_2()
+        } else {
+            body.p_5()
+        }
+    })
+}
+
+/// A dialog's title, larger in a sheet.
+pub(crate) fn dialog_title(title: impl Into<SharedString>, window: &Window, cx: &App) -> gpui::Div {
+    if in_sheet(window) {
+        return sheet_title(title, cx);
+    }
+    div()
+        .min_w_0()
+        .text_size(rems_from_px(DIALOG_TITLE_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().colors().text)
+        .child(title.into())
+}
+
+/// A dialog's title with the line that says what it's for.
+pub(crate) fn dialog_heading(
+    title: impl Into<SharedString>,
+    line: impl Into<SharedString>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    v_flex()
+        .child(dialog_title(title, window, cx))
+        .child(dialog_line(line))
+}
+
+/// The line under a dialog's title.
+pub(crate) fn dialog_line(line: impl Into<SharedString>) -> Label {
+    Label::new(line).size(LabelSize::Small).color(Color::Muted)
+}
+
+/// A dialog's foot, the confirms' for every dialog: its note at the left, if it has one, and
+/// its buttons at the right, on a faint fill under a line. In a sheet the note goes over the
+/// buttons, which share the row.
 pub(crate) fn dialog_footer(
     note: Option<AnyElement>,
     buttons: Vec<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> gpui::Div {
-    if in_sheet(window) {
+    let foot = if in_sheet(window) {
         v_flex().px_4().pt_2().pb_4().gap_3().children(note).child(
             h_flex().gap_2().children(
                 buttons
@@ -303,93 +354,90 @@ pub(crate) fn dialog_footer(
         )
     } else {
         h_flex()
-            .mt_2()
-            .px_4()
-            .py_2()
+            .px_5()
+            .py_3()
             .gap_2()
             .border_t_1()
             .border_color(cx.theme().colors().border)
+            .bg(dialog_footer_fill(cx))
             .child(div().flex_1().min_w_0().children(note))
             .children(buttons)
-    }
+    };
+    foot.debug_selector(|| "dialog-foot".into())
 }
 
+/// A foot's note: what the dialog's main button does or needs, or in red why it failed.
+pub(crate) fn footer_note(note: impl Into<SharedString>, color: Color) -> AnyElement {
+    Label::new(note)
+        .size(LabelSize::Small)
+        .color(color)
+        .into_any_element()
+}
+
+/// What a button in a dialog's foot does.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FooterRole {
+    /// Leaves without doing it, as Cancel and Back do: plain, or outlined in a sheet.
     Cancel,
+    /// What the dialog is for, in the accent's tint.
     Primary,
+    /// As [`Self::Primary`], in red where it deletes or stops something.
+    Danger,
 }
 
-/// A footer button: `ui::Button` as today on desktop; in a sheet an [`ActionButton`] at
-/// [`ActionSize::Sheet`], filling its half of the row.
+/// A button in a dialog's foot; in a sheet it's a touch tall and fills its share of the row.
+/// Tests find it by its id.
 pub(crate) fn footer_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     role: FooterRole,
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &Window,
 ) -> AnyElement {
-    if in_sheet(window) {
-        ActionButton::new(id, label)
-            .style(match role {
-                FooterRole::Cancel => ActionStyle::Outline,
-                FooterRole::Primary => ActionStyle::Primary,
-            })
-            .size(ActionSize::Sheet)
-            .disabled(disabled)
-            .on_click(on_click)
-            .into_any_element()
-    } else {
-        Button::new(id, label)
-            .style(match role {
-                FooterRole::Cancel => ButtonStyle::Subtle,
-                FooterRole::Primary => ButtonStyle::Filled,
-            })
-            .disabled(disabled)
-            .on_click(on_click)
-            .into_any_element()
-    }
+    let id = id.into();
+    let sheet = in_sheet(window);
+    let style = match role {
+        FooterRole::Cancel if sheet => ActionStyle::Outline,
+        FooterRole::Cancel => ActionStyle::Ghost,
+        FooterRole::Primary => ActionStyle::Primary,
+        FooterRole::Danger => ActionStyle::Danger,
+    };
+    div()
+        .debug_selector(|| id.to_string())
+        .child(
+            ActionButton::new(id, label)
+                .style(style)
+                .when(sheet, |button| button.size(ActionSize::Sheet))
+                .disabled(disabled)
+                .on_click(on_click),
+        )
+        .into_any_element()
 }
 
-/// A labelled text field, replacing the copies in user_account_modal, machine_modal and
-/// pair_modal. In a sheet the frame is a 44 px touch target with 16 px text (iOS zooms on
-/// focus under 16).
+/// A labelled text field, with its description under it.
 pub(crate) fn dialog_field(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
     input: Entity<TextInput>,
     window: &Window,
     cx: &App,
-) -> impl IntoElement {
-    let colors = cx.theme().colors();
-    let sheet = in_sheet(window);
+) -> gpui::Div {
     v_flex()
         .gap_1()
-        .child(Label::new(title).size(if sheet {
-            LabelSize::Default
-        } else {
-            LabelSize::Small
-        }))
-        .child(if sheet {
-            sheet_input_frame(cx).child(input)
-        } else {
-            div()
-                .h(px(28.))
-                .px_2()
-                .rounded_md()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(input)
-        })
-        .children(description.map(|description| {
-            Label::new(description)
-                .size(LabelSize::Small)
-                .color(Color::Muted)
-        }))
+        .child(field_label(title).when(in_sheet(window), |label| label.size(LabelSize::Default)))
+        .child(dialog_input(&input, window, cx))
+        .children(description.map(dialog_line))
+}
+
+/// A dialog's text field, ringed while it's typed in. In a sheet the frame is a 44 px touch
+/// target with 16 px text (iOS zooms on focus under 16).
+pub(crate) fn dialog_input(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui::Div {
+    if in_sheet(window) {
+        sheet_input_frame(cx).child(input.clone())
+    } else {
+        text_field(input, false, window, cx)
+    }
 }
 
 #[cfg(test)]

@@ -202,8 +202,7 @@ impl SettingsPage {
                     SharedString::from(format!("dictation-more-{code}-button")),
                     IconName::Ellipsis,
                 )
-                .icon_size(IconSize::Small)
-                .icon_color(Color::Muted),
+                .icon_size(IconSize::Small),
                 Tooltip::text("More"),
             )
             .menu(move |window, cx| {

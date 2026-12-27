@@ -234,7 +234,6 @@ impl RenderOnce for LineTab {
                             .size(ui::ButtonSize::None)
                             .width(CLOSE_SIZE)
                             .icon_size(IconSize::XSmall)
-                            .icon_color(Color::Muted)
                             .tooltip(Tooltip::text("Close Tab"))
                             .on_click(on_close),
                     ),

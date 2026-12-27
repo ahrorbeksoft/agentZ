@@ -268,7 +268,7 @@ impl ThreadDetails {
         }
         if let Some(subthreads) = &self.subthreads {
             rows.push(detail_row(
-                small_icon(IconName::UserGroup),
+                small_icon(IconName::Bot),
                 Label::new(subthreads.clone()).truncate(),
             ));
         }

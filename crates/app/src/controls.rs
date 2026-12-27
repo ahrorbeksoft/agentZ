@@ -536,15 +536,6 @@ pub(crate) fn dialog_frame(cx: &App) -> gpui::Div {
     card_frame_style(v_flex(), cx).overflow_hidden()
 }
 
-/// A dialog's title, over its body.
-pub(crate) fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .mb_1()
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(title.into())
-}
-
 /// A figure the Usage and Stats sheets set large: on the app's headline scale, so it grows
 /// with the text size as the rest of the app does, and semibold as Settings' headings.
 pub(crate) fn render_figure_text(

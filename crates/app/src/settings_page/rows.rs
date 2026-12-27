@@ -403,7 +403,6 @@ fn render_row_layout(
             })
             .child(
                 IconButton::new(id, IconName::Undo)
-                    .icon_color(Color::Muted)
                     .icon_size(IconSize::Small)
                     .tooltip(Tooltip::text("Reset to Default"))
                     .on_click(move |_, window, cx| reset(window, cx)),

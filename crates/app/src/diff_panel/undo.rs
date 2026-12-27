@@ -202,7 +202,6 @@ impl DiffPanel {
                             div().debug_selector(|| "diff-undo-dismiss".into()).child(
                                 IconButton::new("diff-undo-dismiss", IconName::Close)
                                     .icon_size(IconSize::XSmall)
-                                    .icon_color(Color::Muted)
                                     .tooltip(Tooltip::text("Dismiss"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.undo_notice = None;

@@ -255,7 +255,6 @@ impl AgentLogin {
                                     },
                                 )
                                 .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Muted)
                                 .tooltip(Tooltip::text(if is_masked {
                                     "Show Key"
                                 } else {
@@ -317,7 +316,6 @@ impl AgentLogin {
                                 .child(
                                     IconButton::new(("remove-header", index), IconName::Close)
                                         .icon_size(IconSize::Small)
-                                        .icon_color(Color::Muted)
                                         .tooltip(Tooltip::text("Remove Header"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if index < this.headers.len() {

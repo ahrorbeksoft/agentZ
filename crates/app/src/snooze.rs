@@ -22,7 +22,11 @@ use util::ResultExt as _;
 use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
-use crate::dialog_layout::{DialogFrame, FooterRole, dialog_footer, dialog_surface, footer_button};
+use crate::controls::field_label;
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
+    dialog_surface, footer_button,
+};
 use crate::times::{clock_in, format_moment, moment_in};
 
 const KEY_CONTEXT: &str = "CustomSnoozeModal";
@@ -324,9 +328,6 @@ impl CustomSnoozeModal {
 
 impl Render for CustomSnoozeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        let border = colors.border;
-        let editor_background = colors.editor_background;
         let now = crate::clock::now();
         let hint = match (&self.error, self.duration(cx)) {
             (Some(error), _) => Some(
@@ -360,53 +361,34 @@ impl Render for CustomSnoozeModal {
             }
             menu
         });
-        dialog_surface(DialogFrame::Picker, rems(22.), window, cx)
+        dialog_surface(DialogFrame::Card, rems(22.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "custom-snooze-modal".into())
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
-                v_flex()
-                    .px_4()
-                    .pt_3()
-                    .pb_2()
-                    .gap_3()
-                    .child(
-                        v_flex().gap_1().child(Label::new("Custom snooze")).child(
-                            Label::new(if self.threads.len() > 1 {
-                                "Choose when the threads come back to the list."
-                            } else {
-                                "Choose when the thread comes back to the list."
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        ),
-                    )
+                dialog_body(window)
+                    .child(dialog_heading(
+                        "Custom snooze",
+                        if self.threads.len() > 1 {
+                            "Choose when the threads come back to the list."
+                        } else {
+                            "Choose when the thread comes back to the list."
+                        },
+                        window,
+                        cx,
+                    ))
                     .child(
                         v_flex()
                             .gap_1p5()
                             .child(
                                 h_flex()
                                     .gap_2()
+                                    .child(field_label("Snooze for"))
                                     .child(
-                                        Label::new("Snooze for")
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted),
-                                    )
-                                    .child(
-                                        div()
+                                        dialog_input(&self.amount_input, window, cx)
                                             .debug_selector(|| "custom-snooze-amount".into())
-                                            .w(px(60.))
-                                            .h(px(28.))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .overflow_hidden()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(border)
-                                            .bg(editor_background)
-                                            .child(self.amount_input.clone()),
+                                            .w(px(60.)),
                                     )
                                     .child(
                                         div().debug_selector(|| "custom-snooze-unit".into()).child(
@@ -414,7 +396,9 @@ impl Render for CustomSnoozeModal {
                                                 "custom-snooze-unit",
                                                 self.unit.label(),
                                                 unit_menu,
-                                            ),
+                                            )
+                                            .trigger_size(ButtonSize::Medium)
+                                            .trigger_icon(IconName::ChevronDown),
                                         ),
                                     ),
                             )

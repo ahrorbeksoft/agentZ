@@ -316,7 +316,6 @@ impl AgentView {
                 div().debug_selector(|| "cancel-edit".into()).child(
                     IconButton::new("cancel-edit", IconName::Close)
                         .icon_size(IconSize::XSmall)
-                        .icon_color(Color::Muted)
                         .tooltip(Tooltip::text("Cancel Editing"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cancel_edit(cx);

@@ -21,17 +21,17 @@ use ui::{
 use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, dialog_title, field_label, key_hint, text_field,
+use crate::controls::{field_label, key_hint, text_field};
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_surface,
+    footer_button,
 };
-use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::project_info::{
     MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
     render_monogram,
 };
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
-use crate::theme_colors::dialog_footer_fill;
 use search_folding::{fold_search_text, fuzzy_match};
 
 const ICON_PICKER_KEY_CONTEXT: &str = "ProjectIconPicker";
@@ -39,10 +39,11 @@ const IMAGE_PICKER_KEY_CONTEXT: &str = "ProjectImagePicker";
 /// t3code's dialog is 32rem wide.
 const ICON_PICKER_WIDTH: Pixels = px(512.);
 const GRID_COLUMNS: u16 = 10;
-/// A grid tile and the gap between two, and the dialog's padding around the grid (`p_5`).
+/// A grid tile and the gap between two, and a phone dialog's padding around the grid
+/// (`dialog_body`'s in a sheet).
 const TILE_SIZE: Pixels = px(40.);
 const TILE_GAP: Pixels = px(4.);
-const CARD_PADDING: Pixels = px(20.);
+const CARD_PADDING: Pixels = px(16.);
 /// t3code's grids scroll past 16rem.
 const GRID_MAX_HEIGHT: Pixels = px(256.);
 /// t3code's search shows its first 60 icons.
@@ -584,71 +585,55 @@ fn capitalized(name: &str) -> String {
 
 impl Render for ProjectIconPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors();
-        let divider = colors.border;
         let can_save = self.chosen(cx).is_some();
         let body = match self.mode {
             Mode::Icons => self.render_icons(window, cx).into_any_element(),
             Mode::Emoji => self.render_emoji(window, cx).into_any_element(),
             Mode::Monogram => self.render_monogram(window, cx).into_any_element(),
         };
-        let sheet = crate::dialog_layout::in_sheet(window);
         dialog_surface(DialogFrame::Card, ICON_PICKER_WIDTH, window, cx)
             .key_context(ICON_PICKER_KEY_CONTEXT)
             .debug_selector(|| "project-icon-picker".into())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::cancel))
             .child(
-                v_flex()
-                    .p_5()
+                dialog_body(window)
                     .gap_4()
-                    .child(
-                        v_flex().child(dialog_title("Choose project icon")).child(
-                            Label::new("Choose an icon, emoji, or monogram.")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
-                    )
+                    .child(dialog_heading(
+                        "Choose project icon",
+                        "Choose an icon, emoji, or monogram.",
+                        window,
+                        cx,
+                    ))
                     .child(self.render_mode_tabs(cx))
                     .when(self.mode != Mode::Emoji, |this| {
                         this.child(self.render_colors(cx))
                     })
                     .child(body),
             )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .px_5()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(divider)
-                    .bg(dialog_footer_fill(cx))
-                    .child(
-                        div().when(sheet, |cell| cell.flex_1()).child(
-                            ActionButton::new("project-icon-cancel", "Cancel")
-                                .style(ActionStyle::Outline)
-                                .when(sheet, |button| button.size(ActionSize::Sheet))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.cancel(&menu::Cancel, window, cx)
-                                })),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "project-icon-save".into())
-                            .when(sheet, |cell| cell.flex_1())
-                            .child(
-                                ActionButton::new("project-icon-save", "Save Icon")
-                                    .style(ActionStyle::Primary)
-                                    .disabled(!can_save)
-                                    .when(sheet, |button| button.size(ActionSize::Sheet))
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.save(window, cx)),
-                                    ),
-                            ),
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "project-icon-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|this, _, window, cx| this.cancel(&menu::Cancel, window, cx)),
+                        window,
                     ),
-            )
+                    footer_button(
+                        "project-icon-save",
+                        "Save Icon",
+                        FooterRole::Primary,
+                        !can_save,
+                        cx.listener(|this, _, window, cx| this.save(window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

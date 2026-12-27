@@ -13,6 +13,7 @@ use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
 use crate::controls::stop_icon_button;
+use crate::show_more::show_more_parts;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 use crate::subthread_rows::{result_line, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{
@@ -180,16 +181,12 @@ impl AgentView {
                 .rounded_b(INNER_RADIUS)
                 .cursor_pointer()
                 .hover(|style| style.bg(hover))
-                .child(
-                    Icon::new(IconName::Plus)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .child(
-                    Label::new(format!("Show {} more", hidden.min(SUBTHREADS_PAGE_COUNT)))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
+                .children(show_more_parts(
+                    hidden,
+                    SUBTHREADS_PAGE_COUNT,
+                    IconSize::XSmall,
+                    LabelSize::Small,
+                ))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.show_more_subthreads(start, cx)
                 }))

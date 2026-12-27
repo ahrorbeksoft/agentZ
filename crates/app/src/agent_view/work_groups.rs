@@ -407,24 +407,11 @@ impl AgentView {
                 .child(arrow)
                 .into_any_element()
         } else {
-            let subthreads = self
-                .subthreads_at_work(cx)
-                .map_or(0, |(_, running)| running);
-            let (icon, text): (IconName, SharedString) = if repeats_a_row {
+            let (icon, text) = if repeats_a_row {
                 let steps = &self.thread.read(cx).entries()[group.entries.clone()];
                 (group_icon(steps), summarize_work(steps).into())
-            } else if subthreads == 1 {
-                (IconName::Brain, "Waiting on 1 subthread".into())
-            } else if subthreads > 1 {
-                (
-                    IconName::Brain,
-                    format!("Waiting on {subthreads} subthreads").into(),
-                )
             } else {
-                let text = self
-                    .live_thought(cx)
-                    .map_or_else(|| "Thinking".into(), SharedString::from);
-                (IconName::Brain, text)
+                self.waiting_or_thinking(cx)
             };
             h_flex()
                 .min_h(self.work_row_height())
@@ -463,23 +450,36 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// What a running turn does with no step to show: the subthreads it waits on, with their
+    /// robot, or the agent's latest thought, or "Thinking", with the brain.
+    fn waiting_or_thinking(&self, cx: &App) -> (IconName, SharedString) {
+        let running = self
+            .subthreads_at_work(cx)
+            .map_or(0, |(_, running)| running);
+        match running {
+            0 => (
+                IconName::Brain,
+                self.live_thought(cx)
+                    .map_or_else(|| "Thinking".into(), SharedString::from),
+            ),
+            1 => (IconName::Bot, "Waiting on 1 subthread".into()),
+            _ => (
+                IconName::Bot,
+                format!("Waiting on {running} subthreads").into(),
+            ),
+        }
+    }
+
     /// "Thinking" at the end of a running turn with nothing else to show (t3code's thinking
     /// row), or the agent's latest thought: what the agent is starting, or the subthreads it
     /// waits on, in its place.
     pub(super) fn render_thinking_row(&self, cx: &App) -> AnyElement {
         let thread = self.thread.read(cx);
-        let running = self
-            .subthreads_at_work(cx)
-            .map_or(0, |(_, running)| running);
-        let label: SharedString = if thread.status() == &ConnectionStatus::Connecting {
-            format!("Starting {}…", self.agent_name(cx)).into()
-        } else if running == 1 {
-            "Waiting on 1 subthread".into()
-        } else if running > 1 {
-            format!("Waiting on {running} subthreads").into()
+        let (icon, label) = if thread.status() == &ConnectionStatus::Connecting {
+            let starting = format!("Starting {}…", self.agent_name(cx));
+            (IconName::Brain, starting.into())
         } else {
-            self.live_thought(cx)
-                .map_or_else(|| "Thinking".into(), SharedString::from)
+            self.waiting_or_thinking(cx)
         };
         let color = work_row_color(cx);
         h_flex()
@@ -491,7 +491,7 @@ impl AgentView {
             .text_size(self.work_text_size())
             .child(
                 h_flex().w(px(24.)).flex_none().justify_center().child(
-                    Icon::new(IconName::Brain)
+                    Icon::new(icon)
                         .size(IconSize::Small)
                         .color(Color::Custom(color)),
                 ),

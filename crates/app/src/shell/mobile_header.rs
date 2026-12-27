@@ -115,7 +115,7 @@ impl Shell {
             .child(
                 Icon::new(IconName::Plus)
                     .size(chrome_icon_size())
-                    .color(Color::Default),
+                    .color(Color::Muted),
             );
 
         v_flex()

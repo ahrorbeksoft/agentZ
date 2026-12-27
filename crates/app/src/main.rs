@@ -77,6 +77,7 @@ mod shared_ssh;
 mod sheet_header;
 mod shell;
 mod shortcut_sheet;
+mod show_more;
 mod sidebar;
 mod sidebar_drawer;
 mod slide_drag;

@@ -166,6 +166,7 @@ pub enum IconName {
     FolderSearch,
     FolderShare,
     FolderShared,
+    Folders,
     Font,
     FontSize,
     FontWeight,

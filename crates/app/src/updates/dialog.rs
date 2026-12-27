@@ -3,17 +3,19 @@
 //! why, and what t3code can't say: nothing stops, unless a server restarts.
 
 use gpui::{
-    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    Subscription, Window,
+    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, KeyBinding, Subscription,
+    Window,
 };
 use ui::prelude::*;
 
 use super::Updates;
 use super::plan::{AppPlan, UpdatePlan};
-use crate::controls::{ActionButton, ActionStyle, fold_arrow};
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::controls::fold_arrow;
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_line, dialog_surface, dialog_title,
+    footer_button, footer_note,
+};
 use crate::server_client::VERSION;
-use crate::theme_colors::dialog_footer_fill;
 
 const KEY_CONTEXT: &str = "UpdateDialog";
 const MACHINE_COLUMN: Pixels = px(130.);
@@ -292,7 +294,6 @@ impl Render for UpdateDialog {
         });
         let is_reload = self.plan.web_reload.is_some();
         let can_update = self.plan.can_update();
-        let sheet = crate::dialog_layout::in_sheet(window);
         dialog_surface(DialogFrame::Card, px(520.), window, cx)
             .debug_selector(|| "update-dialog".into())
             .key_context(KEY_CONTEXT)
@@ -300,71 +301,41 @@ impl Render for UpdateDialog {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
-                v_flex()
-                    .p_5()
-                    .gap_3()
+                dialog_body(window)
                     .child(
                         v_flex()
                             .gap_0p5()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title()))
+                            .child(dialog_title(self.title(), window, cx))
                             .child(
-                                Label::new(format!("agentZ {}", self.plan.version))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted)
+                                dialog_line(format!("agentZ {}", self.plan.version))
                                     .buffer_font(cx),
                             ),
                     )
                     .child(v_flex().child(header).children(rows))
                     .children(skipped),
             )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .px_5()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(border)
-                    .bg(dialog_footer_fill(cx))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(self.footer())
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
-                    )
-                    .child(
-                        div().when(sheet, |cell| cell.flex_1()).child(
-                            ActionButton::new("update-dialog-cancel", "Cancel")
-                                .style(ActionStyle::Ghost)
-                                .when(sheet, |button| {
-                                    button
-                                        .style(crate::controls::ActionStyle::Outline)
-                                        .size(crate::controls::ActionSize::Sheet)
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.cancel(&menu::Cancel, window, cx)
-                                })),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "update-dialog-update".into())
-                            .when(sheet, |cell| cell.flex_1())
-                            .child(
-                                ActionButton::new(
-                                    "update-dialog-update",
-                                    if is_reload { "Reload" } else { "Update" },
-                                )
-                                .style(ActionStyle::Primary)
-                                .disabled(!can_update && !is_reload)
-                                .when(sheet, |button| {
-                                    button.size(crate::controls::ActionSize::Sheet)
-                                })
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| this.confirm(&menu::Confirm, window, cx),
-                                )),
-                            ),
+            .child(dialog_footer(
+                Some(footer_note(self.footer(), Color::Muted)),
+                vec![
+                    footer_button(
+                        "update-dialog-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|this, _, window, cx| this.cancel(&menu::Cancel, window, cx)),
+                        window,
                     ),
-            )
+                    footer_button(
+                        "update-dialog-update",
+                        if is_reload { "Reload" } else { "Update" },
+                        FooterRole::Primary,
+                        !can_update && !is_reload,
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }

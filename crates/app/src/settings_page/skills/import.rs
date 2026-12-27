@@ -18,9 +18,10 @@ use util::ResultExt as _;
 
 use super::super::{SettingsPage, SettingsPageEvent, account_entry, account_tag};
 use super::render_error;
-use crate::controls::dialog_title;
-use crate::controls::{ActionButton, ActionSize, ActionStyle};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_surface,
+    footer_button,
+};
 use crate::project_switcher::compact_path;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -297,16 +298,16 @@ impl ImportSkillsDialog {
 }
 
 impl Render for ImportSkillsDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let found = self.found.clone();
         let body: AnyElement = match &found {
             None => h_flex()
                 .debug_selector(|| "import-skills-scanning".into())
-                .py_4()
+                .pt_3()
                 .child(loading_line("Looking for skills in your agents…"))
                 .into_any_element(),
             Some(found) if found.is_empty() => div()
-                .py_4()
+                .pt_3()
                 .child(
                     Label::new("No skills in your agents' own folders.")
                         .size(LabelSize::Small)
@@ -342,101 +343,51 @@ impl Render for ImportSkillsDialog {
             format!("Import {count} Skills")
         };
         let ready = found.is_some();
-        let sheet = in_sheet(_window);
-        dialog_surface(DialogFrame::Card, IMPORT_SKILLS_WIDTH, _window, cx)
+        dialog_surface(DialogFrame::Card, IMPORT_SKILLS_WIDTH, window, cx)
             .debug_selector(|| "import-skills-dialog".into())
             .key_context(super::super::ACCOUNT_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .px_4()
-            .pt_4()
-            .pb_3p5()
-            .child(dialog_title("Import skills from your agents"))
             .child(
-                Label::new(
-                    "Copies the checked skills into agentZ's, for every agent and account. \
-                     Your agents keep theirs.",
-                )
-                .size(LabelSize::Small)
-                .color(Color::Muted),
+                dialog_body(window)
+                    .gap_1()
+                    .child(dialog_heading(
+                        "Import skills from your agents",
+                        "Copies the checked skills into agentZ's, for every agent and account. \
+                         Your agents keep theirs.",
+                        window,
+                        cx,
+                    ))
+                    .child(body)
+                    .children(self.error.clone().map(|error| {
+                        div()
+                            .pt_2()
+                            .child(render_error(error, "import-skills-error"))
+                    })),
             )
-            .child(body)
-            .when_some(self.error.clone(), |frame, error| {
-                frame.child(
-                    div()
-                        .pt_2()
-                        .child(render_error(error, "import-skills-error")),
-                )
-            })
-            .map(|frame| {
-                let disabled = !ready || count == 0 || self.importing.is_some();
-                if sheet {
-                    frame.child(
-                        h_flex()
-                            .mt_3()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .debug_selector(|| "import-skills-cancel".into())
-                                    .flex_1()
-                                    .child(
-                                        ActionButton::new("import-skills-cancel", "Cancel")
-                                            .style(ActionStyle::Outline)
-                                            .size(ActionSize::Sheet)
-                                            .on_click(
-                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "import-skills-import".into())
-                                    .flex_1()
-                                    .child(
-                                        ActionButton::new("import-skills-import", label)
-                                            .style(ActionStyle::Primary)
-                                            .size(ActionSize::Sheet)
-                                            .disabled(disabled)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.import(cx)),
-                                            ),
-                                    ),
-                            ),
-                    )
-                } else {
-                    frame.child(
-                        h_flex()
-                            .mt_3()
-                            .gap_2()
-                            .justify_end()
-                            .child(
-                                div()
-                                    .debug_selector(|| "import-skills-cancel".into())
-                                    .child(
-                                        Button::new("import-skills-cancel", "Cancel")
-                                            .style(ButtonStyle::Subtle)
-                                            .label_size(LabelSize::Small)
-                                            .on_click(
-                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "import-skills-import".into())
-                                    .child(
-                                        Button::new("import-skills-import", label)
-                                            .style(ButtonStyle::Filled)
-                                            .label_size(LabelSize::Small)
-                                            .disabled(disabled)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.import(cx)),
-                                            ),
-                                    ),
-                            ),
-                    )
-                }
-            })
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "import-skills-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        window,
+                    ),
+                    footer_button(
+                        "import-skills-import",
+                        label,
+                        FooterRole::Primary,
+                        !ready || count == 0 || self.importing.is_some(),
+                        cx.listener(|this, _, _, cx| this.import(cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

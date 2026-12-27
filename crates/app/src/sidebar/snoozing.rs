@@ -1,4 +1,4 @@
-//! Snoozing from the sidebar: the snooze menu a card's clock opens and Wake Now. The snoozing
+//! Snoozing from the sidebar: the snooze menu a card's alarm clock opens and Wake Now. The snoozing
 //! itself is `crate::snooze`'s, and its undo `undo`'s.
 
 use std::rc::Rc;
@@ -22,7 +22,7 @@ pub(super) enum SnoozeItem {
     WakeNow,
 }
 
-/// The snooze menu a card's clock opened, where it was clicked.
+/// The snooze menu a card's alarm clock opened, where it was clicked.
 pub(super) struct SnoozeMenu {
     pub(super) thread: ThreadKey,
     menu: Entity<ContextMenu>,
@@ -59,7 +59,7 @@ impl Sidebar {
         }
     }
 
-    /// Opens the snooze menu from a card's clock, where it was clicked (t3code's
+    /// Opens the snooze menu from a card's alarm clock, where it was clicked (t3code's
     /// `SnoozeMenuButton`).
     pub(super) fn deploy_snooze_menu(
         &mut self,

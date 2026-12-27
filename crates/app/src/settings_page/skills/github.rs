@@ -17,9 +17,11 @@ use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
 use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
 use super::render_error;
-use crate::controls::dialog_title;
-use crate::controls::{ActionButton, ActionSize, ActionStyle};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
+use crate::controls::field_label;
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
+    dialog_title, footer_button,
+};
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use crate::shared_settings::SharedSection;
@@ -311,10 +313,10 @@ impl AddFromGitHubDialog {
 }
 
 impl Render for AddFromGitHubDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = match &self.found {
             Some(found) if found.skills.is_empty() => div()
-                .py_4()
+                .pt_3()
                 .child(
                     Label::new("No skills in that repository.")
                         .size(LabelSize::Small)
@@ -343,7 +345,7 @@ impl Render for AddFromGitHubDialog {
             }
             None if self.loading => h_flex()
                 .debug_selector(|| "github-skills-loading".into())
-                .py_4()
+                .pt_3()
                 .child(loading_line("Reading the repository…"))
                 .into_any_element(),
             None => div().into_any_element(),
@@ -363,111 +365,64 @@ impl Render for AddFromGitHubDialog {
                 &found.commit[..found.commit.len().min(7)]
             )
         });
-        let sheet = in_sheet(_window);
-        dialog_surface(DialogFrame::Card, GITHUB_SKILLS_WIDTH, _window, cx)
+        dialog_surface(DialogFrame::Card, GITHUB_SKILLS_WIDTH, window, cx)
             .debug_selector(|| "github-skills-dialog".into())
             .key_context(ACCOUNT_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.load(cx)))
-            .px_4()
-            .pt_4()
-            .pb_3p5()
-            .child(dialog_title("Add skills from GitHub"))
             .child(
-                Label::new("Repository")
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "github-repo-field".into())
-                    .child(self.repository.clone()),
-            )
-            .child(
-                Label::new(
-                    "owner/repo, a URL, or a folder in it. Skills run with your agents' \
-                     permissions: add only from sources you trust.",
-                )
-                .size(LabelSize::XSmall)
-                .color(Color::Muted),
-            )
-            .children(status.map(|status| {
-                Label::new(status)
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted)
-            }))
-            .child(body)
-            .when_some(self.error.clone(), |frame, error| {
-                frame.child(
-                    div()
-                        .pt_2()
-                        .child(render_error(error, "github-skills-error")),
-                )
-            })
-            .map(|frame| {
-                let disabled = count == 0 || self.adding || self.loading;
-                if sheet {
-                    frame.child(
-                        h_flex()
-                            .mt_3()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .debug_selector(|| "github-skills-cancel".into())
-                                    .flex_1()
-                                    .child(
-                                        ActionButton::new("github-skills-cancel", "Cancel")
-                                            .style(ActionStyle::Outline)
-                                            .size(ActionSize::Sheet)
-                                            .on_click(
-                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "github-skills-add".into())
-                                    .flex_1()
-                                    .child(
-                                        ActionButton::new("github-skills-add", label)
-                                            .style(ActionStyle::Primary)
-                                            .size(ActionSize::Sheet)
-                                            .disabled(disabled)
-                                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-                                    ),
-                            ),
+                dialog_body(window)
+                    .gap_1()
+                    .child(dialog_title("Add skills from GitHub", window, cx))
+                    .child(field_label("Repository"))
+                    .child(
+                        dialog_input(&self.repository, window, cx)
+                            .debug_selector(|| "github-repo-field".into()),
                     )
-                } else {
-                    frame.child(
-                        h_flex()
-                            .mt_3()
-                            .gap_2()
-                            .justify_end()
-                            .child(
-                                div()
-                                    .debug_selector(|| "github-skills-cancel".into())
-                                    .child(
-                                        Button::new("github-skills-cancel", "Cancel")
-                                            .style(ButtonStyle::Subtle)
-                                            .label_size(LabelSize::Small)
-                                            .on_click(
-                                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div().debug_selector(|| "github-skills-add".into()).child(
-                                    Button::new("github-skills-add", label)
-                                        .style(ButtonStyle::Filled)
-                                        .label_size(LabelSize::Small)
-                                        .disabled(disabled)
-                                        .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-                                ),
-                            ),
+                    .child(
+                        Label::new(
+                            "owner/repo, a URL, or a folder in it. Skills run with your agents' \
+                             permissions: add only from sources you trust.",
+                        )
+                        .size(LabelSize::XSmall)
+                        .color(Color::Muted),
                     )
-                }
-            })
+                    .children(status.map(|status| {
+                        Label::new(status)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                    }))
+                    .child(body)
+                    .children(self.error.clone().map(|error| {
+                        div()
+                            .pt_2()
+                            .child(render_error(error, "github-skills-error"))
+                    })),
+            )
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "github-skills-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                        window,
+                    ),
+                    footer_button(
+                        "github-skills-add",
+                        label,
+                        FooterRole::Primary,
+                        count == 0 || self.adding || self.loading,
+                        cx.listener(|this, _, _, cx| this.add(cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

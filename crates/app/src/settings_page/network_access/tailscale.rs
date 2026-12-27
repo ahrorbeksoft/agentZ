@@ -152,7 +152,6 @@ fn copy_button(id: &'static str, text: String, tooltip: &'static str) -> AnyElem
         .child(
             IconButton::new(id, IconName::Copy)
                 .icon_size(IconSize::XSmall)
-                .icon_color(Color::Muted)
                 .tooltip(Tooltip::text(tooltip))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
