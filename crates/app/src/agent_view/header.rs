@@ -50,9 +50,12 @@ impl AgentView {
             },
             cx,
         );
+        let terminal = self.terminal_in_place();
         // A subthread or subchat shows where it is, as t3code's breadcrumb: its parent, which
-        // a click goes back to, then its own title.
-        let title = if let Some(parent) = self.parent(cx) {
+        // a click goes back to, then its own title. A terminal in the thread's place does too.
+        let title = if let Some(place) = terminal {
+            self.render_terminal_crumbs(place, cx)
+        } else if let Some(parent) = self.parent(cx) {
             self.render_lineage_crumbs(parent, cx)
         } else if self.renaming {
             self.render_rename_input(cx)
@@ -81,11 +84,17 @@ impl AgentView {
                     .min_w(MIN_HEADER_TITLE_WIDTH)
                     .child(title),
             )
-            .children(self.render_fork_source_pill(cx))
-            .when(!is_compact, |toolbar| {
-                toolbar.children(self.render_artifacts_pill(cx))
+            .map(|toolbar| match terminal {
+                Some(place) => toolbar
+                    .child(self.render_terminal_menu(place.number, cx))
+                    .child(self.render_toolbar_buttons(false, cx)),
+                None => toolbar
+                    .children(self.render_fork_source_pill(cx))
+                    .when(!is_compact, |toolbar| {
+                        toolbar.children(self.render_artifacts_pill(cx))
+                    })
+                    .child(self.render_toolbar_buttons(is_compact, cx)),
             })
-            .child(self.render_toolbar_buttons(is_compact, cx))
     }
 
     /// What the header has beside the title, at the end of the tabs while the thread is one of

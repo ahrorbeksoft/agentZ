@@ -1,7 +1,8 @@
 //! Drawing the thread's area, and what has the thread's place there while the side panel is
 //! closed: the header a subthread has (the project, the thread, which goes back, and what's open), its contents,
-//! and the column with the way back over its own list, as wide as the thread's panel. While
-//! something fades in, what it replaces is drawn under it.
+//! and the column with the way back over its own list, as wide as the thread's panel. A
+//! terminal is in its thread's own view. While something fades in, what it replaces is drawn
+//! under it.
 
 use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Window};
 use ui::{Tooltip, prelude::*};
@@ -17,7 +18,6 @@ use crate::agent_view::{RESIZE_EDGE_SIZE, TOOLBAR_HEIGHT};
 use crate::back_line::render_back_line;
 use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
-use crate::subthread_rows::render_agent_avatar;
 use crate::tabbed_panel::PanelTab;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width};
 
@@ -51,6 +51,11 @@ impl Shell {
             .full_place
             .fade
             .as_ref()
+            .filter(|fade| {
+                shown
+                    .as_ref()
+                    .is_none_or(|shown| !fade.from.shares_view(shown))
+            })
             .map(|fade| (fade.from.clone(), fade.opacity(now)));
         let area = match &shown {
             Some(shown) => self.render_shown(shown, width, window, cx),
@@ -92,7 +97,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         match shown {
-            Shown::Thread(thread) => {
+            Shown::Thing(host, tab) if tab.terminal_place().is_none() => {
+                Some(self.render_thing(*host, tab, width, window, cx))
+            }
+            Shown::Thread(thread) | Shown::Thing(thread, _) => {
                 self.open_threads
                     .get(thread)
                     .map(|open_thread| match &open_thread.view {
@@ -100,7 +108,6 @@ impl Shell {
                         ThreadView::Terminal(view) => view.clone().into_any_element(),
                     })
             }
-            Shown::Thing(host, tab) => Some(self.render_thing(*host, tab, width, window, cx)),
         }
     }
 
@@ -120,15 +127,11 @@ impl Shell {
             PanelTab::Changes => self
                 .changes_panel_of(host, cx)
                 .map(|panel| panel.into_any_element()),
-            PanelTab::Terminal => self
-                .agent_view(host)
-                .and_then(|view| view.read(cx).terminal_drawer())
-                .map(|drawer| drawer.into_any_element()),
             PanelTab::File { .. } => self
                 .file_viewer_of(host, tab)
                 .map(|viewer| viewer.clone().into_any_element()),
-            // A thread takes the place as itself.
-            PanelTab::Own | PanelTab::Thread { .. } => None,
+            // A thread takes the place as itself, and a terminal in its thread's view.
+            PanelTab::Own | PanelTab::Terminal { .. } | PanelTab::Thread { .. } => None,
         };
         let focus = self
             .panel_group_focus
@@ -225,11 +228,7 @@ impl Shell {
             PanelTab::Changes => self
                 .changes_panel_of(host, cx)
                 .and_then(|panel| panel.update(cx, |panel, cx| panel.render_file_list(window, cx))),
-            PanelTab::Terminal => self
-                .agent_view(host)
-                .and_then(|view| view.read(cx).terminal_drawer())
-                .map(|drawer| drawer.update(cx, |drawer, cx| drawer.render_list(cx))),
-            PanelTab::Own | PanelTab::Thread { .. } => None,
+            PanelTab::Own | PanelTab::Terminal { .. } | PanelTab::Thread { .. } => None,
         };
         v_flex()
             .debug_selector(|| "full-place-column".into())
@@ -347,11 +346,10 @@ impl Shell {
                 .file_viewer_of(host, tab)
                 .cloned()
                 .map(|viewer| viewer.update(cx, |viewer, cx| viewer.render_tools(false, cx))),
-            PanelTab::Terminal => self
-                .agent_view(host)
-                .and_then(|view| view.read(cx).terminal_drawer())
-                .map(|drawer| drawer.update(cx, |drawer, cx| drawer.render_menu(cx))),
-            PanelTab::Own | PanelTab::Changes | PanelTab::Thread { .. } => None,
+            PanelTab::Own
+            | PanelTab::Changes
+            | PanelTab::Terminal { .. }
+            | PanelTab::Thread { .. } => None,
         };
         let is_floating = self.full_place.is_column_floating;
         let focus = self.panel_focus.clone();
@@ -409,10 +407,7 @@ impl Shell {
                             .toggle_state(is_floating)
                             .tooltip(Tooltip::text(match tab {
                                 PanelTab::Changes => "Changed Files",
-                                PanelTab::Terminal => "Terminals",
-                                PanelTab::Own | PanelTab::File { .. } | PanelTab::Thread { .. } => {
-                                    "Files"
-                                }
+                                _ => "Files",
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.full_place.is_column_floating = !is_floating;
@@ -424,26 +419,6 @@ impl Shell {
     }
 
     fn name_of(&self, host: ThreadKey, tab: &PanelTab, cx: &App) -> Name {
-        let drawer = match tab {
-            PanelTab::Terminal => self
-                .agent_view(host)
-                .and_then(|view| view.read(cx).terminal_drawer()),
-            _ => None,
-        };
-        if let Some(drawer) = drawer {
-            let drawer = drawer.read(cx);
-            return Name {
-                icon: render_agent_avatar(
-                    Icon::new(IconName::Terminal).color(Color::Muted),
-                    drawer.is_active_running(cx),
-                    IconSize::Small,
-                    cx.theme().colors().title_bar_background,
-                )
-                .into_any_element(),
-                title: drawer.active_name(cx),
-                folder: None,
-            };
-        }
         // A picture's viewer may show another of the thread's.
         if let Some(viewer) = self.file_viewer_of(host, tab) {
             let viewer = viewer.read(cx);

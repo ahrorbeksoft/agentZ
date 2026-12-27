@@ -1,6 +1,6 @@
 //! The panel's Terminals: a row for each of the thread's shells, idle ones too, as its server
-//! lists them, and New Terminal. A click shows the shell where the app has the
-//! terminals (`agent_view/open_terminal.rs`), and × ends it as the drawer's tabs do.
+//! lists them, and New Terminal. A click goes to the shell's tab, or shows it in the thread's
+//! place (`agent_view/open_terminal.rs`), its row lit while it shows, and × ends it.
 
 use gpui::{AnyElement, Context, Hsla, Pixels, Window};
 use ui::{ScrollAxes, prelude::*};
@@ -75,7 +75,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let number = terminal.number;
-        let is_shown = self.is_terminal_shown(number, cx);
+        let is_shown = self.is_terminal_shown(number);
         let hover = rows::row_hover(cx);
         let selected = cx.theme().colors().ghost_element_selected;
         if is_shown {

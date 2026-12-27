@@ -42,7 +42,7 @@ impl AgentView {
     /// own. What it opens as a tab opens beside it.
     pub fn show_in_panel_tab(&mut self, cx: &mut Context<Self>) {
         self.is_panel_tab = true;
-        self.set_terminal_in_panel(false, false, cx);
+        self.terminal_place = None;
         self.inspector = None;
         self._inspector_events.clear();
         cx.notify();

@@ -1,10 +1,12 @@
 //! What has the thread's place while the side panel is closed (`design/small-and-wide`, topics
-//! 1 and 13 to 17; `design/december-26`, topic 2): a file, the changes or the terminals, one at
-//! a time, with the agent panel's column kept beside them for their own list, and ‹, Escape or
-//! the same key goes back. A thread opened from another takes its place too, as the active
-//! thread. What the rest of the shell does to the panel's tabs acts here on the one thing open,
-//! which `tabs_of` gives as a panel of a single tab. The thread it covers keeps its view, so
-//! its scroll position and draft are there on the way back. `render.rs` draws it.
+//! 1 and 13 to 17; `design/december-26`, topics 2 and 7): a file, the changes or a terminal, one
+//! at a time. A file and the changes keep the agent panel's column beside them for their own
+//! list, and ‹, Escape or the same key goes back; a terminal is drawn by its thread's own view,
+//! whose panel stays (`agent_view/terminal_place.rs`). A thread opened from another takes its
+//! place too, as the active thread. What the rest of the shell does to the panel's tabs acts
+//! here on the one thing open, which `tabs_of` gives as a panel of a single tab. The thread it
+//! covers keeps its view, so its scroll position and draft are there on the way back.
+//! `render.rs` draws it.
 
 mod render;
 
@@ -16,6 +18,7 @@ use ui::prelude::*;
 use web_time::Instant;
 
 use super::{Shell, ThreadView};
+use crate::agent_view::TerminalPlace;
 use crate::file_explorer::{FileExplorer, FileExplorerEvent};
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
@@ -41,6 +44,21 @@ impl Shown {
         match self {
             Self::Thread(thread) | Self::Thing(thread, _) => *thread,
         }
+    }
+
+    /// The terminal in the thread's place.
+    fn terminal(&self) -> Option<u32> {
+        match self {
+            Self::Thing(_, tab) => tab.terminal_place().map(|(_, number)| number),
+            Self::Thread(_) => None,
+        }
+    }
+
+    /// Whether `other` is the same thread's view too, with a terminal in it or not: the view
+    /// fades the one over the other by itself.
+    fn shares_view(&self, other: &Self) -> bool {
+        let is_view = |shown: &Self| matches!(shown, Self::Thread(_)) || shown.terminal().is_some();
+        self.host() == other.host() && is_view(self) && is_view(other)
     }
 }
 
@@ -77,6 +95,11 @@ pub(super) struct FullPlace {
 }
 
 impl FullPlace {
+    /// What's open, and the thread whose place it has.
+    pub(super) fn open(&self) -> Option<&(ThreadKey, PanelTab)> {
+        self.open.as_ref()
+    }
+
     /// Whether what `tab` shows is still to be drawn: open, or fading out.
     pub(super) fn draws(&self, host: ThreadKey, tab: &PanelTab) -> bool {
         let is_it = |shown: &Shown| matches!(shown, Shown::Thing(thread, thing) if *thread == host && thing == tab);
@@ -250,7 +273,54 @@ impl Shell {
                 window.request_animation_frame();
             }
         }
+        self.place_terminal(now, cx);
         self.reveal_open_file(window, cx);
+    }
+
+    /// Tells the open threads' views which terminal has their place, and how far it has faded in
+    /// or out.
+    fn place_terminal(&self, now: Instant, cx: &mut Context<Self>) {
+        let fade = self.full_place.fade.as_ref();
+        let place = self.full_place.drawn.as_ref().and_then(|drawn| {
+            let shared = fade.filter(|fade| fade.from.shares_view(drawn));
+            match (drawn.terminal(), fade) {
+                (Some(number), _) => {
+                    let opacity = shared.map_or(1., |fade| fade.opacity(now));
+                    Some((drawn.host(), number, true, opacity))
+                }
+                // Going, over the thread or under what replaces it.
+                (None, Some(fade)) => {
+                    let opacity = shared.map_or(1., |fade| 1. - fade.opacity(now));
+                    let number = fade.from.terminal()?;
+                    Some((fade.from.host(), number, shared.is_none(), opacity))
+                }
+                (None, None) => None,
+            }
+        });
+        for (key, open_thread) in &self.open_threads {
+            let ThreadView::Agent(view) = &open_thread.view else {
+                continue;
+            };
+            let place = place.filter(|(host, ..)| host == key).and_then(
+                |(host, number, is_open, opacity)| {
+                    let terminal = self
+                        .terminal_view_of(&PanelTab::terminal(host, number))
+                        .cloned();
+                    // One that ended is gone at once.
+                    if terminal.is_none() && !is_open {
+                        return None;
+                    }
+                    Some(TerminalPlace {
+                        number,
+                        view: terminal,
+                        is_open,
+                        opacity,
+                        focus: self.panel_group_focus.values().next().cloned(),
+                    })
+                },
+            );
+            view.update(cx, |view, _| view.set_terminal_place(place));
+        }
     }
 
     /// Opens the explorer to the file in the thread's place (topic 14 A), once for each file:

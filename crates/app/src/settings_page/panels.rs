@@ -94,8 +94,8 @@ impl SettingsPage {
     pub(super) fn render_reset_layout_row(&self, cx: &mut Context<Self>) -> AnyElement {
         render_row(
             "Reset layout",
-            "Puts the sidebar, the thread panel, the tabbed panel and the terminals back to \
-             their default sizes, for every thread.",
+            "Puts the sidebar, the thread panel and the side panel back to their default sizes, \
+             for every thread.",
             div()
                 .debug_selector(|| "reset-layout".to_string())
                 .child(

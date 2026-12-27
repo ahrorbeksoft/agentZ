@@ -84,6 +84,7 @@ mod subthread_card;
 mod subthread_head;
 mod subthread_requests;
 pub(crate) mod subthreads;
+mod terminal_place;
 mod thread_media;
 mod thread_panel;
 mod timeline;
@@ -108,6 +109,7 @@ pub(crate) use header::confirm_delete_thread;
 use images::{ComposerImage, HoveredImage};
 pub use key_bindings::init;
 pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
+pub(crate) use terminal_place::TerminalPlace;
 pub(crate) use thread_media::{MediaPlace, ThreadMedia};
 pub(crate) use thread_panel::{ChangeStat, load_change_stat, render_changes_button};
 use timeline::Row;
@@ -211,9 +213,6 @@ const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// sidebars' search and settings rows, so their bottom borders line up.
 pub(crate) const TOOLBAR_HEIGHT: Pixels = px(36.);
 
-/// t3code's default drawer height.
-const DRAWER_HEIGHT: Pixels = px(280.);
-
 /// The strip along a panel's edge that drags to resize it.
 pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
@@ -274,17 +273,14 @@ pub enum AgentViewEvent {
         path: PathBuf,
         line: Option<u32>,
     },
-    /// The explorer beside a file in the thread's place was left: the thread comes back.
+    /// The explorer beside a file in the thread's place was left, or the thread's title over a
+    /// terminal there clicked: the thread comes back.
     BackToThread,
-    /// One of the thread's terminals was asked for: they show in the side panel or the
-    /// thread's place, focused.
-    ShowTerminalTab,
-    /// ⌘J: the terminals show there, or go.
-    ToggleTerminalTab,
-    /// The terminals' Full Screen, as a tab: the panel's.
-    TerminalTabFullScreen,
-    /// The terminals' last one closed, as a tab: the tab closes.
-    TerminalTabClosed,
+    /// The terminal of the thread's with this number, or a new one, was asked for: it shows as a
+    /// tab of the side panel or in the thread's place, focused.
+    OpenTerminal(Option<u32>),
+    /// That terminal was ended here, which its server's list says a moment later.
+    TerminalClosed(u32),
     /// Manage Models…, from the model picker: the agent's Models tab on the thread's machine.
     OpenAgentModels {
         agent_id: AgentId,
@@ -312,7 +308,7 @@ pub struct AgentView {
     /// Whether it last drew the new thread screen, whose panel has pickers.
     is_on_new_thread_screen: bool,
     /// A tab of the shell's tabbed panel, which shows its title and the agent's options: it has
-    /// no header, terminal drawer or thread panel of its own.
+    /// no header or thread panel of its own.
     is_panel_tab: bool,
     /// A tab of its own panel, while that's full screen: its name is there, in place of a
     /// header, and the header's buttons are at the end of the tabs. The rest is as beside it.
@@ -513,19 +509,18 @@ pub struct AgentView {
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
-    /// The thread's terminals (t3code's drawer). Kept while hidden, so its layout stays.
+    /// A phone's terminals of the thread (t3code's drawer). Kept while hidden, so its layout
+    /// stays.
     drawer: Option<(Entity<TerminalDrawer>, Subscription)>,
     is_drawer_open: bool,
     /// The focus of a drawer whose last terminal ended, for the composer to take over.
     ended_drawer_focus: Option<FocusHandle>,
-    /// The drawer's height, as its top edge was last dragged.
-    drawer_height: Pixels,
     /// The drawer fills the thread's area.
     drawer_full_screen: bool,
-    /// The drawer is a tab of the tabbed panel, not under the conversation.
-    is_terminal_in_panel: bool,
-    /// That tab shows, so nothing in its terminals runs out of sight.
-    is_terminal_tab_shown: bool,
+    /// The terminal that has the thread's place, or is on its way there or back.
+    terminal_place: Option<TerminalPlace>,
+    /// The thread's terminals on screen, there or in the side panel.
+    shown_terminals: Vec<u32>,
     /// The terminals the agent runs its commands in, by the ids it got, shown in their tool
     /// calls.
     tool_terminals: HashMap<String, Entity<TerminalView>>,
@@ -730,13 +725,6 @@ impl AgentView {
         .detach();
         thread.update(cx, |thread, cx| thread.add_view(false, cx));
         subscriptions.push(cx.subscribe(
-            &crate::panel_layouts::PanelLayouts::global(cx),
-            |this, _, _: &crate::panel_layouts::LayoutReset, cx| {
-                this.drawer_height = DRAWER_HEIGHT;
-                cx.notify();
-            },
-        ));
-        subscriptions.push(cx.subscribe(
             &composer,
             |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed => {
@@ -893,10 +881,9 @@ impl AgentView {
             drawer: None,
             is_drawer_open: false,
             ended_drawer_focus: None,
-            drawer_height: DRAWER_HEIGHT,
             drawer_full_screen: false,
-            is_terminal_in_panel: false,
-            is_terminal_tab_shown: false,
+            terminal_place: None,
+            shown_terminals: Vec::new(),
             tool_terminals: HashMap::default(),
             login,
             login_dialog: None,

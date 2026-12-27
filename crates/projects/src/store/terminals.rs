@@ -79,6 +79,11 @@ impl ProjectStore {
             .map(|((_, number), command)| (*number, command.as_deref()))
     }
 
+    /// Every thread's drawer terminals running now, by thread and number.
+    pub fn all_drawer_terminals(&self) -> impl Iterator<Item = (ThreadId, u32)> {
+        self.drawer_terminals.keys().copied()
+    }
+
     /// The thread's drawer terminals running a program in front of their shell, by number.
     pub fn drawer_commands(&self, id: ThreadId) -> impl Iterator<Item = (u32, &str)> {
         self.drawer_terminals(id)

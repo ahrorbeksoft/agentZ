@@ -8,7 +8,7 @@ source there first and keep agentZ's behavior and wording the same.
 |---|---|---|
 | Zed (`references/zed`) | GPL/Apache | `ui`, themes, the agent thread view, terminals, the SSH remote server, Node.js for npm agents |
 | GPUI (`references/gpui`, github.com/zed-industries/gpui) | Apache-2.0 | GPUI and its platform crates, `sum_tree` |
-| t3code (`references/t3code`) | MIT | Sidebar, thread cards, settings, agent control (orchestrator MCP), subthreads, checkpoints and diffs, worktrees, terminal drawer, machines and merged projects |
+| t3code (`references/t3code`) | MIT | Sidebar, thread cards, settings, agent control (orchestrator MCP), subthreads, checkpoints and diffs, worktrees, a thread's terminals, machines and merged projects |
 | herdr (`references/herdr`) | Apache-2.0 | Background server, attention states, terminal agent detection, SSH machines, the tabbed panel's split groups |
 | cow (`references/cow`) | MIT | Pastures: copy-on-write project copies, their sync and bring-back |
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
@@ -2316,11 +2316,9 @@ What they share is the window without the frame agentZ draws on Linux
 kept only once it's drawn: one dragged past the room there is would jump in later. The thread
 panel's drag is its own view's, not that of a thread in a tab beside it, and is measured from
 where the view was as it started, since the side panel moves the view's edge as it takes
-the room (`DraggedPanelEdge`). The terminal drawer's height is fitted to its view the same
-way, leaving the conversation 160 px (`agent_view/panes.rs`, `fit_drawer`).
+the room (`DraggedPanelEdge`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
-Panels) puts every width back to its default, for every thread, and the terminals' drawers
-to their height (`PanelLayouts::reset_sizes`, which views hear as `LayoutReset`).
+Panels) puts every width back to its default, for every thread (`PanelLayouts::reset_sizes`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
 on the web), written once a drag rests or as the app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
@@ -2330,20 +2328,26 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 
 - **What has the thread's place** (`shell/full_place.rs` with `full_place/render.rs`,
   `back_line.rs`; `design/small-and-wide`, topics 1 and 13 to 17), the side panel being closed: a
-  file, the changes or the terminals take the active thread's place, one at a time and not kept
+  file, the changes or a terminal takes the active thread's place, one at a time and not kept
   once left (`FullPlace::open`); a thread opened from another is just the active thread. The rest
   of the shell acts on it as on a panel's tabs: `Shell::tabs_of` and `update_tabs_of` give the one
   thing as a panel of a single tab, so ⌘D, ⌘J, a file link and the thread panel's rows open and
   close it as they do a tab. Over it is the breadcrumb a subthread has (`agent_view/header.rs`'s
   `render_home_crumb` and `render_thread_crumb`): the project, a subthread's parent, the
   thread, whose title goes back, the thing's name (a file's folder after it) and what acts on
-  it: a file's own tools (`FileViewer::render_tools`, in place of its own header), or the
-  terminals' menu. The thread panel's column stays, as wide, with the thing's own list: the
-  explorer, opened to the file (the thread panel's own explorer,
-  `AgentView::set_explorer_beside_file`), the changed files (`diff_panel/file_list.rs`, whose
-  click goes to the file in the changes) or the shells (`terminal_drawer/list.rs`, in place of the
-  drawer's strip). It starts with the line back (‹, the agent's logo in its color with its state's
-  mark, the thread's name), and Escape goes back too, except in a terminal, whose programs need it;
+  it: a file's own tools (`FileViewer::render_tools`, in place of its own header), or a
+  terminal's ⋯ (New Terminal, Close Terminal).
+  A terminal is drawn by its thread's own view (`agent_view/terminal_place.rs`;
+  `design/december-26`, topic 7 A), over the conversation and the composer, so the thread's panel
+  stays whole beside it, docked, as a card or behind Details, with the terminal's row lit. ⌘J goes
+  back as the title does, and Escape stays its program's; the thread's keys rest meanwhile, so
+  none answers a request there or dictates out of sight. The shell tells the view which terminal
+  it is and how far it has faded in (`Shell::place_terminal`).
+  Beside a file or the changes the thread panel's column stays, as wide, with the thing's own
+  list: the explorer, opened to the file (the thread panel's own explorer,
+  `AgentView::set_explorer_beside_file`), or the changed files (`diff_panel/file_list.rs`, whose
+  click goes to the file in the changes). It starts with the line back (‹, the agent's logo in its
+  color with its state's mark, the thread's name), and Escape goes back too;
   a search or menu open there closes first. Where the column has no 240 px beside 560 px of
   content, the header's button floats it over the content. What opens fades in over what it
   replaces in 180 ms, and out the same way; turned back halfway it goes on from there. Reduce
@@ -2357,9 +2361,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Changes row open or select it, or close it when it shows) and threads, each a live `AgentView`
   with its own composer (`show_in_panel_tab`): subthreads and subchats opened as tabs
   (`agent_view/open_subthread.rs` emits `OpenInPanel`; a new `/btw` subchat too), any thread whose
-  sidebar card is dropped on it, files (Files, below), and Terminal (topic 6 F): the thread's
-  drawer as a tab (`AgentView::set_terminal_in_panel`), which ⌘J shows or closes, its shells
-  running on, and where the thread panel's Terminals open (`AgentViewEvent::ShowTerminalTab`).
+  sidebar card is dropped on it, files (Files, below), and each terminal
+  (`shell/terminals.rs`; `design/december-26`, topic 8 A): `PanelTab::Terminal` has its thread
+  and its number there, and its tab what runs in it with a dot while it does. Where a thread's
+  terminals open is under Terminals.
   While a thread is carried
   out of the sidebar, the panel is its place at the right (Where a held thread can go), over
   what's in it, so a tab's composer doesn't also mention the thread. A deleted thread's tab
@@ -2374,13 +2379,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the longest titles give way first, down to as wide as the next, never an icon or ×; past
   that the bar scrolls, with the selected one in view, whole, and
   staying there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
-  the drawer's strip; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
-  Its buttons follow: + (Changes, Terminal, New Subchat, and New Terminal once the Terminal
-  tab is there), the one that makes it large (Full Screen while there's room beside the thread,
+  a phone's strip of terminals; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
+  Its buttons follow: + (Changes, New Terminal, New Subchat), the one that makes it large (Full Screen while there's room beside the thread,
   else Zoom with several groups, and the way back from either), and with several groups Close (the
   group with its tabs, but the thread's own). A tab's right-click menu has Split Right and
-  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab, after
-  New Terminal and Close Terminal on the Terminal tab. Dividers drag; the focused group has the
+  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. Dividers drag; the focused group has the
   accent outline. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place.
@@ -2755,7 +2758,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 Context's value
   shortens, without its spaces ("170k/1M"; `shortens_values`), the foot's label and value
   columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
-  already cut them, under the header and beside the conversation and the drawer, with a
+  already cut them, under the header and beside the conversation, with a
   border at its left. Its left edge drags it wider (Panels below). As
   t3code's card instead (Settings › Appearance › Thread panel, `design/panels` 1 A and 2 A,
   `PanelPlacement` in `thread_panel.rs`), it sits 12 px in from the conversation's top right
@@ -2857,9 +2860,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   of December 23, 2026, in place of the header's terminal button) has a row for each of the
   thread's shells, idle ones too, with the running dot, what runs in it or "Shell", and × under
   the mouse, which asks first while something runs; the one on screen is lit. Its last row is New
-  Terminal, alone when there are none. A click shows the shell, focused, where ⌘J has the
-  terminals: the side panel's Terminal tab, or the thread's place while that's closed. A chat has
-  no Terminals. Half a
+  Terminal, alone when there are none. A click goes to the shell's tab in the side panel, or
+  with that closed shows it in the thread's place, focused, its row lit while it's on screen. A
+  chat has no Terminals. Half a
   second's hover on a lineage row shows a card at the row's left, top-aligned (t3code's
   `side="left"`; an anchored element, as GPUI's tooltips follow the pointer), in the sidebar's
   details card: a subthread's is t3code's `SubagentTooltipContent`, the title, the agent and
@@ -6086,8 +6089,8 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   backgrounds into rectangles in one pass, in the order Zed's merge gives. The
   font size follows the app's text size (Text size, under Window, sidebar and settings).
   A terminal is subscribed only while one of its views may
-  be on screen: the shell hides the terminal threads kept open but not shown
-  (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
+  be on screen: the shell hides the terminal threads kept open but not shown, and the threads'
+  own terminals behind other tabs (`TerminalView::set_hidden`). Once every view is hidden it unsubscribes, keeping its last
   screen, and subscribes again for a whole frame when one is shown.
 - **Find** (Zed's terminal search): Cmd-F opens a find bar above a scrolling terminal, seeded
   with the selection. The server searches the screen and history as plain text (smart case:
@@ -6111,28 +6114,41 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
 - **Where they appear**: terminal threads (`terminal_thread_view.rs`, a login shell from New
   Thread; Cmd-W closes one, deleting the thread and asking first
   while a program runs in front of its shell, as Ghostty does; so does the × at the right end of its header,
-  "Close Terminal"); the thread's terminal drawer (`terminal_drawer.rs`, t3code's with Zed's terminal tabs,
-  picked in `design/thread-terminals/`; as the panel's Terminal tab it's only the terminal, on
-  the panel's background with even margins, the tab saying what runs with a dot while it does,
-  and the strip there only with several shells (`design/small-and-wide`, topic 8 A): Cmd-J, a
-  30-pixel strip with a tab for each shell,
-  named by what runs in front of it, else "Shell", then New Terminal and Full Screen; it opens
-  with the shells still running, or a first one, and follows them as they come and go; in the
-  thread's place it has a list instead of the strip (Panels); a tab's ×
+  "Close Terminal"); a thread's own terminals (below); ACP client terminals, shown live in tool
+  calls; terminal logins, under the login buttons.
+- **Where a thread's terminals show** (`shell/terminals.rs`; `design/december-26`, topics 7 A and
+  8 A): each is a tab of its own in the side panel, or with that closed has the thread's place
+  (Panels), the terminal alone on the panel's background with even margins
+  (`thread_terminals::render_pane`). A click on its row in the thread panel, New Terminal there
+  and in the panel's +, and `/terminal` go to it, and ⌘J to the one shown last, or a first one;
+  shown already, ⌘J closes its tab. Closing a tab leaves the terminal running and listed; ×
+  in the list ends it, asking first while a program runs. One that ends, by its shell's `exit`,
+  × or on another device, closes its tab in whichever thread's panel it is
+  (`Shell::follow_terminals`), and the thread takes the focus. The shell keeps each one's view
+  while its thread is open, so moving it beside the thread and back, splitting it off and showing
+  it again have the same screen, sized to where it is, and hides those not on screen. A tab
+  kept from before asks for its screen only once its machine's own list is here, as asking starts
+  a terminal that isn't running: one that ended while the app was closed goes then
+  (`Shell::is_terminal_gone`), and while the machine is away the tab says so and closes as any. A
+  server that starts again starts those that were on screen again.
+  A phone has them in a drawer under the conversation (`terminal_drawer.rs`, t3code's with Zed's
+  terminal tabs, picked in `design/thread-terminals/`), from the thread's sheet: a
+  30-pixel strip with a tab for each shell, then New Terminal and Full Screen; it opens
+  with the shells still running, or a first one, and follows them as they come and go; a tab's ×
   asks first while a program runs, and the focus goes to the next shell, or the composer after the
-  last); ACP client terminals, shown live in tool calls; terminal logins, under the login buttons.
+  last.
 - **A thread's terminals** (`server/terminal_requests/drawer_terminals.rs`,
-  `app/src/thread_terminals.rs`): the drawer's shells are the same wherever it is, and the server
+  `app/src/thread_terminals.rs`): they're the same wherever they show, and the server
   says which a thread has and what runs in each, idle ones too
-  (`ProjectsSnapshot::drawer_terminals`), so the drawer and the thread panel's Terminals list
-  them without asking. A new one is started with
+  (`ProjectsSnapshot::drawer_terminals`), so the tabs and the thread panel's Terminals have
+  them without asking. Each is called by what runs in front of its shell, else "Shell". A new one
+  is started with
   `Request::StartTerminal`, and the server numbers it, as two devices may start one at once: the
   next number no terminal of the thread has had, from 1 again once it has none left. A
   shell that exits leaves the list, and the server closes it. `/terminal` in a composer
   (`agent_view/sending.rs`, "Start a terminal in this thread's folder"; not in a chat, and an
   agent's own wins) starts one and shows it as New Terminal does, also while the agent works. In a
-  subthread's tab of the tabbed panel it opens under the conversation there, where ⌘J then hides
-  it.
+  subthread's tab of the side panel the subthread's terminal is a tab beside it.
 - **Agent detection** (`detect.rs`, `detect/`): herdr's manifests read the bottom of the screen;
   the foreground process (via `tcgetpgrp`, since a shell's `/usr/bin/login` runs as root) names
   the agent. Runs in terminal threads.

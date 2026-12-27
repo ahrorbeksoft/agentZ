@@ -82,6 +82,7 @@ use projects::{
 };
 use ui::LOOPING_ANIMATION_FPS;
 
+use crate::OpenInEditor;
 use crate::attachment_image::image_chip;
 use crate::image_markup::{Mark, MarkupEvent};
 use crate::machines::{MachineId, Machines};
@@ -89,7 +90,6 @@ use crate::mention_menu::{CopiedMention, MentionTarget};
 use crate::model_picker::select_choices;
 use crate::open_in_editor::Choices;
 use crate::thread_find::{FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY};
-use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::drafts::UNSENT_TEXT_SAVE_DELAY;
 use super::handoffs::{model_switch_label, turn_model_tooltip};

@@ -1,5 +1,5 @@
-//! What opens beside or below the conversation: the thread inspector, subchats, the terminal
-//! drawer, the diff panel, and files, folders and links opened in an editor or browser.
+//! What opens beside or below the conversation: the thread inspector, subchats, a phone's
+//! terminal drawer, the diff panel, and files, folders and links opened in an editor or browser.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -13,13 +13,13 @@ use gpui::{
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use crate::OpenInEditor;
 use crate::app_settings::{AppSettingsStore, ThreadPanelStyle};
 use crate::machines::{MachineId, ThreadKey};
 use crate::open_in_editor::{self, Choices, OpenWith};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::terminal_drawer::{TerminalDrawer, TerminalDrawerEvent};
 use crate::thread_inspector::{ThreadInspector, ThreadInspectorEvent, inspector_width};
-use crate::{OpenInEditor, ToggleTerminalDrawer};
 
 use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH, RESIZE_EDGE_SIZE};
 
@@ -30,12 +30,11 @@ const MIN_INSPECTOR_CONVERSATION_WIDTH: Pixels = px(560.);
 /// `DETAILS_CARD_CLEARANCE`).
 const CARD_CLEARANCE: Pixels = px(32.);
 
+/// t3code's drawer height, and the least of it in a view it doesn't fit.
+const DRAWER_HEIGHT: Pixels = px(280.);
 const MIN_DRAWER_HEIGHT: Pixels = px(100.);
 /// What the drawer leaves of the conversation.
 const MIN_CONVERSATION_HEIGHT: Pixels = px(160.);
-
-/// The drawer's top edge, being dragged to resize it.
-pub(super) struct DraggedDrawerEdge;
 
 /// The docked thread panel's left edge, being dragged to resize it.
 pub(super) struct DraggedPanelEdge {
@@ -160,7 +159,6 @@ impl AgentView {
     pub(crate) fn docked_panel_width(&self, cx: &App) -> Option<Pixels> {
         let docks = self.has_own_panel()
             && self.is_inspector_open
-            && !self.drawer_full_screen
             && AppSettingsStore::global(cx)
                 .read(cx)
                 .settings()
@@ -295,72 +293,42 @@ impl AgentView {
         }
     }
 
-    /// Opens the thread's terminal under it and focuses it, or closes it.
-    pub fn toggle_terminal_drawer(
-        &mut self,
-        _: &ToggleTerminalDrawer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A chat's folder, where its terminals would run, is never shown.
-        if self.is_chat(cx) && !self.is_drawer_open {
-            return;
-        }
-        // In the panel or the thread's place, ⌘J is the shell's.
-        if self.is_terminal_in_panel {
-            cx.emit(AgentViewEvent::ToggleTerminalTab);
-            return;
-        }
+    /// A phone's Open Terminal: opens the thread's terminals under it, focused, or closes them.
+    pub(crate) fn toggle_terminal_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_drawer_open {
             self.is_drawer_open = false;
             self.drawer_full_screen = false;
+            if let Some((drawer, _)) = &self.drawer {
+                drawer.update(cx, |drawer, cx| drawer.set_full_screen(false, cx));
+            }
             window.focus(&self.focus_handle(cx), cx);
-        } else {
+        } else if self.can_have_terminals(cx) {
             let drawer = self.ensure_drawer(cx);
             self.is_drawer_open = true;
             window.focus(&drawer.focus_handle(cx), cx);
         }
-        let is_full_screen = self.drawer_full_screen;
-        if let Some((drawer, _)) = &self.drawer {
-            drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
-        }
         cx.notify();
     }
 
-    /// The thread's terminals, made the first time they're asked for.
+    /// The drawer, made the first time it's asked for.
     pub(super) fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
         if let Some((drawer, _)) = &self.drawer {
             return drawer.clone();
         }
         let client = self.client.clone();
         let thread_id = self.thread_id;
-        let is_in_panel = self.is_terminal_in_panel;
-        let drawer = cx.new(|cx| {
-            let mut drawer = TerminalDrawer::new(client, thread_id, cx);
-            drawer.set_in_panel(is_in_panel, cx);
-            drawer
-        });
+        let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
         let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
-            // As a tab, its Full Screen is the panel's.
-            TerminalDrawerEvent::ToggleFullScreen if this.is_terminal_in_panel => {
-                cx.emit(AgentViewEvent::TerminalTabFullScreen)
-            }
             TerminalDrawerEvent::ToggleFullScreen => {
                 this.drawer_full_screen = !this.drawer_full_screen;
                 let is_full_screen = this.drawer_full_screen;
                 drawer.update(cx, |drawer, cx| drawer.set_full_screen(is_full_screen, cx));
                 cx.notify();
             }
-            // Its last terminal closed, so the drawer, or its tab, does too.
+            // Its last terminal closed, so the drawer does too.
             TerminalDrawerEvent::Empty => {
-                this.drawer = None;
-                this.is_drawer_open = false;
-                this.drawer_full_screen = false;
-                if this.is_terminal_in_panel {
-                    cx.emit(AgentViewEvent::TerminalTabClosed);
-                } else {
-                    this.ended_drawer_focus = Some(drawer.focus_handle(cx));
-                }
+                this.drop_drawer();
+                this.ended_drawer_focus = Some(drawer.focus_handle(cx));
                 cx.notify();
             }
         });
@@ -368,12 +336,12 @@ impl AgentView {
         drawer
     }
 
-    /// The drawer's shells all end, as their `exit` has them.
-    #[cfg(test)]
-    pub(crate) fn end_drawer_for_test(&mut self, cx: &mut Context<Self>) {
-        if let Some((drawer, _)) = &self.drawer {
-            drawer.update(cx, |drawer, cx| drawer.end_for_test(cx));
-        }
+    /// Lets go of the drawer, its terminals running on: its last one closed, or the window is no
+    /// longer a phone's.
+    pub(super) fn drop_drawer(&mut self) {
+        self.drawer = None;
+        self.is_drawer_open = false;
+        self.drawer_full_screen = false;
     }
 
     /// Gives the composer the focus that went with the drawer's last terminal, where no key
@@ -386,65 +354,6 @@ impl AgentView {
         {
             window.focus(&self.focus_handle(cx), cx);
         }
-    }
-
-    /// The thread's terminals are the shell's, `is_open` or not, which shows them as a tab of
-    /// the side panel (`design/panels`, topic 6 F) or in the thread's place, and ⌘J goes there.
-    /// On a phone, and for a thread in another's panel, the drawer is under the conversation.
-    pub(crate) fn set_terminal_in_panel(
-        &mut self,
-        in_panel: bool,
-        is_open: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if in_panel && is_open {
-            self.ensure_drawer(cx);
-        }
-        if self.is_terminal_in_panel == in_panel {
-            return;
-        }
-        self.is_terminal_in_panel = in_panel;
-        self.is_drawer_open = false;
-        self.drawer_full_screen = false;
-        if let Some((drawer, _)) = &self.drawer {
-            drawer.update(cx, |drawer, cx| {
-                drawer.set_in_panel(in_panel, cx);
-                drawer.set_full_screen(false, cx)
-            });
-        }
-        cx.notify();
-    }
-
-    /// How the panel draws the Terminal tab: whether it shows, and full screen, which the
-    /// drawer's own button then leaves. In the thread's place the terminals are listed beside
-    /// the one that shows, so it has no strip of tabs.
-    pub(crate) fn set_terminal_tab(
-        &mut self,
-        is_shown: bool,
-        is_full_screen: bool,
-        is_in_place: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_terminal_tab_shown != is_shown {
-            self.is_terminal_tab_shown = is_shown;
-            cx.notify();
-        }
-        if self.is_terminal_in_panel
-            && let Some((drawer, _)) = &self.drawer
-        {
-            drawer.update(cx, |drawer, cx| {
-                drawer.set_full_screen(is_full_screen, cx);
-                drawer.set_in_place(is_in_place, cx);
-            });
-        }
-    }
-
-    /// The terminals the panel's Terminal tab shows.
-    pub(crate) fn terminal_drawer(&self) -> Option<Entity<TerminalDrawer>> {
-        self.drawer
-            .as_ref()
-            .filter(|_| self.is_terminal_in_panel)
-            .map(|(drawer, _)| drawer.clone())
     }
 
     /// The thread's folder and its machine, which Open in Editor opens. A chat's folder is
@@ -558,68 +467,31 @@ impl AgentView {
         }
     }
 
-    /// The drawer's height as it draws: as set, shorter in a view that has shrunk since, so the
-    /// conversation and its composer keep the room a drag leaves them.
-    fn drawn_drawer_height(&self) -> Pixels {
-        if self.view_height <= px(0.) {
-            return self.drawer_height;
-        }
-        fit_drawer(self.drawer_height, self.view_height)
-    }
-
-    /// The drawer's top edge follows the pointer.
-    pub(super) fn drag_drawer_edge(
-        &mut self,
-        event: &DragMoveEvent<DraggedDrawerEdge>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let height = fit_drawer(
-            event.bounds.bottom() - event.event.position.y,
-            event.bounds.size.height,
-        );
-        // Unmoved, it may be drawn shorter than set, which it keeps.
-        if height != self.drawn_drawer_height() {
-            self.drawer_height = height;
-            cx.notify();
-        }
-    }
-
     /// The drawer under the conversation, or filling the thread's area.
     pub(super) fn render_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (drawer, _) = self
-            .drawer
-            .as_ref()
-            .filter(|_| self.is_drawer_open && !self.is_terminal_in_panel)?;
-        let colors = cx.theme().colors();
-        let is_full_screen = self.drawer_full_screen;
-        // The top edge drags to resize, as t3code's does.
-        let resize_edge = div()
-            .id("drawer-resize-edge")
-            .debug_selector(|| "drawer-resize-edge".into())
-            .absolute()
-            .top(-RESIZE_EDGE_SIZE / 2.)
-            .left_0()
-            .w_full()
-            .h(RESIZE_EDGE_SIZE)
-            .cursor_row_resize()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_drag(DraggedDrawerEdge, |_, _, _, cx| cx.new(|_| gpui::Empty));
+        let (drawer, _) = self.drawer.as_ref().filter(|_| self.is_drawer_open)?;
+        // Shorter in a view that has no room for it, as over a keyboard, so the conversation and
+        // its composer keep theirs.
+        let height = if self.view_height <= px(0.) {
+            DRAWER_HEIGHT
+        } else {
+            DRAWER_HEIGHT
+                .min(self.view_height - MIN_CONVERSATION_HEIGHT)
+                .max(MIN_DRAWER_HEIGHT)
+        };
         Some(
             div()
                 .debug_selector(|| "terminal-drawer".into())
-                .relative()
                 .map(|this| {
-                    if is_full_screen {
+                    if self.drawer_full_screen {
                         this.flex_1().min_h_0()
                     } else {
-                        this.h(self.drawn_drawer_height()).flex_none()
+                        this.h(height).flex_none()
                     }
                 })
                 .border_t_1()
-                .border_color(colors.border)
+                .border_color(cx.theme().colors().border)
                 .child(drawer.clone())
-                .when(!is_full_screen, |this| this.child(resize_edge))
                 .into_any_element(),
         )
     }
@@ -630,13 +502,6 @@ impl AgentView {
             cx.notify();
         }
     }
-}
-
-/// The height a drawer set to `height` gets in a view `view` tall.
-fn fit_drawer(height: Pixels, view: Pixels) -> Pixels {
-    height
-        .min(view - MIN_CONVERSATION_HEIGHT)
-        .max(MIN_DRAWER_HEIGHT)
 }
 
 /// What Open in Editor's button and menu start: the view opens its thread's folder in the
@@ -650,7 +515,7 @@ pub(super) fn open_with(view: WeakEntity<AgentView>) -> OpenWith {
 
 /// The card's width with its gap from the view's edge and the clearance the conversation keeps
 /// from it.
-fn card_room(rem_size: Pixels) -> Pixels {
+pub(super) fn card_room(rem_size: Pixels) -> Pixels {
     inspector_width(rem_size) + crate::thread_inspector::INSPECTOR_GAP + CARD_CLEARANCE
 }
 

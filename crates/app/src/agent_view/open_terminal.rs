@@ -1,9 +1,10 @@
-//! Showing one of the thread's terminals, or a new one, from its panel's Terminals or
-//! `/terminal`, where ⌘J opens them: the side panel's Terminal tab, or with that closed the
-//! thread's place. On a phone, and for a thread in another's panel, it's the drawer under the
-//! conversation.
+//! Showing one of the thread's terminals, or a new one, from its panel's Terminals, `/terminal`
+//! or a terminal's own menu: the shell shows it (`shell/terminals.rs`), as a tab of the side
+//! panel or with that closed in the thread's place (`terminal_place.rs`). A phone has them in a
+//! drawer under the conversation (`panes.rs`).
 
 use gpui::{App, Context, Window};
+use util::ResultExt as _;
 
 use super::{AgentView, AgentViewEvent};
 use crate::thread_terminals::request_close;
@@ -22,6 +23,10 @@ impl AgentView {
         }
         self.is_inspector_floating = false;
         cx.notify();
+        if !self.is_phone() {
+            cx.emit(AgentViewEvent::OpenTerminal(number));
+            return;
+        }
         // A drawer made for a thread without any starts the first by itself.
         let starts_first = self.drawer.is_none()
             && self
@@ -30,17 +35,14 @@ impl AgentView {
                 .drawer_terminals(self.thread_id)
                 .next()
                 .is_none();
-        let drawer = self.ensure_drawer(cx);
-        drawer.update(cx, |drawer, cx| match number {
-            Some(number) => drawer.show(number, cx),
-            None if starts_first => drawer.focus_when_drawn(cx),
-            None => drawer.new_terminal(cx),
+        self.is_drawer_open = true;
+        self.ensure_drawer(cx).update(cx, |drawer, cx| {
+            if starts_first {
+                drawer.focus_when_drawn(cx)
+            } else {
+                drawer.new_terminal(cx)
+            }
         });
-        if self.is_terminal_in_panel {
-            cx.emit(AgentViewEvent::ShowTerminalTab);
-        } else {
-            self.is_drawer_open = true;
-        }
     }
 
     /// Ends the terminal, asking first while a program runs in it.
@@ -50,21 +52,32 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match &self.drawer {
-            Some((drawer, _)) => drawer.update(cx, |drawer, cx| {
-                drawer.request_close(number, window, cx);
-            }),
-            None => request_close(&self.client.clone(), self.thread_id, number, window, cx),
+        let view = cx.weak_entity();
+        request_close(
+            &self.client.clone(),
+            self.thread_id,
+            number,
+            // An idle shell closes at once, while this view is still being updated.
+            move |cx| {
+                cx.defer(move |cx| {
+                    view.update(cx, |_, cx| cx.emit(AgentViewEvent::TerminalClosed(number)))
+                        .log_err();
+                })
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The thread's terminals on screen, whose rows in the panel are lit.
+    pub(crate) fn set_shown_terminals(&mut self, numbers: Vec<u32>, cx: &mut Context<Self>) {
+        if self.shown_terminals != numbers {
+            self.shown_terminals = numbers;
+            cx.notify();
         }
     }
 
-    /// Whether the terminal is on screen, which its row in the panel is lit for.
-    pub(crate) fn is_terminal_shown(&self, number: u32, cx: &App) -> bool {
-        let is_drawer_shown = self.is_drawer_open || self.is_terminal_tab_shown;
-        is_drawer_shown
-            && self
-                .drawer
-                .as_ref()
-                .is_some_and(|(drawer, _)| drawer.read(cx).active() == number)
+    pub(crate) fn is_terminal_shown(&self, number: u32) -> bool {
+        self.shown_terminals.contains(&number)
     }
 }

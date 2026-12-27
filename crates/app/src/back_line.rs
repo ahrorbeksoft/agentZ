@@ -1,6 +1,6 @@
 //! The way back to a thread from what has its place (`design/small-and-wide`, topic 1 A): a line at the
 //! head of the column at the right with ‹, the thread's agent with its state, and its name, all
-//! of it one button. It stands over a file's explorer, the changed files and the terminals
+//! of it one button. It stands over a file's explorer and the changed files
 //! (`shell/full_place.rs`). A subthread's own panel has none: its lineage has the parent.
 
 use gpui::{App, Stateful};

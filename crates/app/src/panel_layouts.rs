@@ -15,7 +15,7 @@ use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
 use crate::machines::ThreadKey;
-use crate::tabbed_panel::{PanelState, PanelTabs};
+use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
 
 /// The sidebar's width until it's dragged.
 pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(290.);
@@ -106,11 +106,6 @@ pub struct PanelLayouts {
     save: Option<Task<()>>,
 }
 
-/// Every panel's size went back to its default.
-pub struct LayoutReset;
-
-impl gpui::EventEmitter<LayoutReset> for PanelLayouts {}
-
 struct GlobalPanelLayouts(Entity<PanelLayouts>);
 
 impl Global for GlobalPanelLayouts {}
@@ -196,8 +191,7 @@ impl PanelLayouts {
     }
 
     /// Settings › Appearance's Reset Layout and View › Reset Layout: every width back to its
-    /// default, for every thread and the shared ones. Thread views put their terminals back
-    /// to their height as they hear it.
+    /// default, for every thread and the shared ones.
     pub fn reset_sizes(cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
             layouts.saved.sidebar = None;
@@ -206,7 +200,6 @@ impl PanelLayouts {
                 layout.widths = Widths::default();
             }
             layouts.changed(cx);
-            cx.emit(LayoutReset);
         });
     }
 
@@ -263,6 +256,22 @@ impl PanelLayouts {
         })
     }
 
+    /// Closes `tab` in every thread's panel that has it: what it showed is gone.
+    pub fn remove_tab(tab: &PanelTab, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            let mut has_changed = false;
+            for layout in layouts.saved.threads.values_mut() {
+                if layout.tabs.find(tab).is_some() {
+                    layout.tabs.remove(tab);
+                    has_changed = true;
+                }
+            }
+            if has_changed {
+                layouts.changed(cx);
+            }
+        });
+    }
+
     /// Lets go of what a deleted thread's panels were like: a new thread opened with the panel
     /// open has tabs at once, and most drafts are never sent.
     pub fn forget(key: ThreadKey, cx: &mut App) {
@@ -311,7 +320,6 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::tabbed_panel::PanelTab;
 
     /// A width dragged just before the app quits is there the next time.
     #[gpui::test]
@@ -333,7 +341,7 @@ mod tests {
     }
 
     /// The file as agentZ left it before the side panel was the app's own keeps every width
-    /// and tab, and the panel starts closed.
+    /// and tab, and the panel starts closed. The one tab its terminals had goes.
     #[test]
     fn a_file_from_before_still_loads() {
         let saved: Saved = serde_json::from_str(
@@ -341,8 +349,8 @@ mod tests {
                 "shared": {"tabbed": 700.0},
                 "threads": {"local/5": {"widths": {"agent": 300.0}, "tabs": {
                     "root": {"Pane": 1}, "focus": 1, "is_open": true, "is_full_screen": true,
-                    "groups": [[1, {"tabs": [{"kind": "gone"}, {"kind": "changes"}],
-                        "selected": 1}]]}}}}"#,
+                    "groups": [[1, {"tabs": [{"kind": "gone"}, {"kind": "terminal"},
+                        {"kind": "changes"}], "selected": 1}]]}}}}"#,
         )
         .expect("the file");
         assert_eq!(saved.side_panel, PanelState::Closed);

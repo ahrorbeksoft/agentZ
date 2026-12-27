@@ -1,6 +1,6 @@
 //! Tests of what the tabbed panel keeps and where focus goes: files and Changes left as they
 //! were while the panel or its thread is hidden, the selected tab in view, focus back on the
-//! thread as a tab closes, and the Terminal tab's own state.
+//! thread as a tab closes.
 
 use std::time::Duration;
 
@@ -12,9 +12,9 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
 use projects::ThreadId;
 
 use super::panel_tests::{open, open_beside, open_shell, set_panel};
+use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::tabbed_panel::{PanelState, PanelTab};
-use crate::terminal_drawer::TerminalDrawerEvent;
 use crate::{ToggleDiff, ToggleSidePanel};
 
 fn key(thread: u64) -> ThreadKey {
@@ -191,8 +191,9 @@ fn the_selected_tab_is_in_view(cx: &mut TestAppContext) {
 fn focus_leaves_a_closed_tab(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
+    list(5, &[(1, None)], cx);
     for (tab, selector) in [
-        (PanelTab::Terminal, "panel-tab-terminal"),
+        (terminal(5, 1), "panel-tab-terminal-5-1"),
         (PanelTab::Changes, "panel-tab-changes"),
     ] {
         open_beside(&shell, 5, cx);
@@ -262,54 +263,13 @@ fn focus_stays_in_another_group(cx: &mut TestAppContext) {
     assert!(has_focus(cx));
 }
 
-/// The last shell ending closes the Terminal tab of its own thread, not the one shown.
-#[gpui::test]
-fn a_hidden_threads_last_shell_closes_its_own_tab(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx);
-    open_beside(&shell, 5, cx);
-    open_tab(&shell, PanelTab::Terminal, cx);
-    let drawer = shell
-        .read_with(cx, |shell, cx| shell.terminal_drawer(cx))
-        .expect("5's terminals");
-    open(&shell, 6, cx);
-    open_tab(&shell, PanelTab::Terminal, cx);
-    drawer.update(cx, |_, cx| cx.emit(TerminalDrawerEvent::Empty));
-    cx.run_until_parked();
-    let has_terminal = |thread: u64, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            PanelLayouts::tabs(key(thread), cx)
-                .find(&PanelTab::Terminal)
-                .is_some()
-        })
-    };
-    assert!(has_terminal(6, cx));
-    assert!(!has_terminal(5, cx));
-}
-
-/// The terminals' own Full Screen button says what the panel is, whichever button changed it.
-#[gpui::test]
-fn the_terminals_button_follows_the_panels_full_screen(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx);
-    open_beside(&shell, 5, cx);
-    open_tab(&shell, PanelTab::Terminal, cx);
-    for expected in [true, false] {
-        shell.update(cx, |shell, cx| shell.toggle_panel_full_screen(cx));
-        cx.run_until_parked();
-        let is_full_screen = shell.read_with(cx, |shell, cx| {
-            shell
-                .terminal_drawer(cx)
-                .map(|drawer| drawer.read(cx).is_full_screen())
-        });
-        assert_eq!(is_full_screen, Some(expected));
-    }
-}
-
 /// Add to Prompt focuses the thread's composer and ⌘⇧E its files, so in a full screen panel the
 /// thread's own tab comes to the front. ⌘J's terminals are a tab there.
 #[gpui::test]
 fn what_takes_the_focus_is_not_behind_the_panel(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
+    list(5, &[(1, None)], cx);
     // Wide enough for the panel beside the thread.
     cx.simulate_resize(size(px(1600.), px(900.)));
     open_beside(&shell, 5, cx);
@@ -324,12 +284,12 @@ fn what_takes_the_focus_is_not_behind_the_panel(cx: &mut TestAppContext) {
 
     open_tab(&shell, pay.clone(), cx);
     assert_eq!(shown(cx), std::slice::from_ref(&pay));
-    cx.dispatch_action(crate::ToggleTerminalDrawer);
+    cx.dispatch_action(crate::ToggleTerminal);
     cx.run_until_parked();
-    assert_eq!(shown(cx), [PanelTab::Terminal]);
+    assert_eq!(shown(cx), [terminal(5, 1)]);
     let terminal_has_focus = shell.update_in(cx, |shell, window, cx| {
-        let drawer = shell.terminal_drawer(cx).expect("the terminals");
-        drawer.focus_handle(cx).is_focused(window)
+        let view = shell.terminal_view_of(&terminal(5, 1)).expect("its view");
+        view.focus_handle(cx).is_focused(window)
     });
     assert!(terminal_has_focus);
 
@@ -352,30 +312,4 @@ fn what_takes_the_focus_is_not_behind_the_panel(cx: &mut TestAppContext) {
         explorer.focus_handle(cx).contains_focused(window, cx)
     });
     assert!(search_has_focus);
-}
-
-/// `exit` in the last of the thread's shells closes their tab, or gives the thread its place
-/// back, and gives the thread the focus, where the app's shortcuts work.
-#[gpui::test]
-fn focus_leaves_an_ended_drawer(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
-    for state in [PanelState::Closed, PanelState::Open] {
-        set_panel(&shell, state, cx);
-        // The thread's composer isn't drawn without its agent.
-        shell.update_in(cx, |shell, window, cx| {
-            window.focus(&shell.focus_handle, cx)
-        });
-        cx.dispatch_action(crate::ToggleTerminalDrawer);
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("drawer-terminal").is_some());
-        assert!(!thread_has_focus(&shell, cx));
-        let view = shell
-            .read_with(cx, |shell, _| shell.active_agent_view())
-            .expect("5's view");
-        view.update(cx, |view, cx| view.end_drawer_for_test(cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("drawer-terminal").is_none());
-        assert!(thread_has_focus(&shell, cx), "{state:?}");
-    }
 }

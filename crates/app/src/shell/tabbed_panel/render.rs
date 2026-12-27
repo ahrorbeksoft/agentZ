@@ -12,6 +12,7 @@ use web_time::Instant;
 
 use super::super::Shell;
 use super::tab_drag::DraggedPanelTab;
+use crate::ToggleDiff;
 use crate::agent_view::RESIZE_EDGE_SIZE;
 use crate::file_viewer::file_name;
 use crate::machines::ThreadKey;
@@ -22,7 +23,7 @@ use crate::subthread_state::SubthreadState;
 use crate::tab_line::{LineTab, TabLine};
 use crate::tabbed_panel::layout::{Direction, NavDirection, Node};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
-use crate::{ToggleDiff, ToggleTerminalDrawer};
+use crate::thread_terminals::{render_pane, thread_terminal};
 
 /// The space between two groups, which drags to share it out.
 const DIVIDER_SIZE: Pixels = px(5.);
@@ -242,9 +243,13 @@ impl Shell {
                 .diff_panel
                 .clone()
                 .map(|panel| panel.into_any_element()),
-            Some(PanelTab::Terminal) => self
-                .terminal_drawer(cx)
-                .map(|drawer| drawer.into_any_element()),
+            Some(tab @ PanelTab::Terminal { .. }) => {
+                let client = tab
+                    .terminal_place()
+                    .and_then(|(thread, _)| self.machines.read(cx).client(thread.machine, cx));
+                let view = self.terminal_view_of(tab);
+                Some(render_pane(view, client.as_ref(), window, cx))
+            }
             Some(tab @ PanelTab::File { .. }) => self
                 .panel_file(tab)
                 .map(|viewer| viewer.clone().into_any_element()),
@@ -398,18 +403,19 @@ impl Shell {
                 None => return plain(IconName::Bot, "Thread"),
             },
             PanelTab::Changes => return plain(IconName::Diff, "Changes"),
-            PanelTab::Terminal => {
-                let Some(drawer) = self.terminal_drawer(cx) else {
+            PanelTab::Terminal { .. } => {
+                let terminal = tab.terminal_place().and_then(|(thread, number)| {
+                    let store = self.machines.read(cx).projects(thread.machine, cx)?;
+                    Some(thread_terminal(store.read(cx), thread.thread, number))
+                });
+                let Some(terminal) = terminal else {
                     return plain(IconName::Terminal, "Terminal");
                 };
-                let drawer = drawer.read(cx);
                 return TabLabel {
                     icon: Icon::new(IconName::Terminal),
-                    state: drawer
-                        .is_active_running(cx)
-                        .then_some(ThreadStatus::Working),
+                    state: terminal.is_running().then_some(ThreadStatus::Working),
                     subthread: None,
-                    title: drawer.active_name(cx),
+                    title: terminal.name(),
                 };
             }
             PanelTab::File { path, .. } => {
@@ -478,7 +484,9 @@ impl Shell {
         let name = match tab {
             PanelTab::Own => "panel-tab-own".to_string(),
             PanelTab::Changes => "panel-tab-changes".to_string(),
-            PanelTab::Terminal => "panel-tab-terminal".to_string(),
+            PanelTab::Terminal { thread, number, .. } => {
+                format!("panel-tab-terminal-{thread}-{number}")
+            }
             PanelTab::Thread { machine, thread } => format!("panel-tab-{machine}-{thread}"),
             PanelTab::File { path, .. } => format!("panel-tab-file-{path}"),
         };
@@ -530,9 +538,6 @@ impl Shell {
             .then(|| self.open_threads.get(&self.active_thread?))
             .flatten()
             .map(|open_thread| open_thread.view.clone());
-        let drawer = (tab == Some(&PanelTab::Terminal))
-            .then(|| self.terminal_drawer(cx))
-            .flatten();
         let zoom = (tabs.group_count() > 1).then(|| {
             if tabs.zoomed() == Some(group) {
                 "Zoom Out"
@@ -556,24 +561,9 @@ impl Shell {
             });
             let toggle_zoom = act(|this, group, _, cx| this.toggle_panel_zoom(group, cx));
             let close = act(|this, group, index, cx| this.close_panel_tab(group, index, cx));
-            let drawer = drawer.clone();
             let own_view = own_view.clone();
             ContextMenu::build(window, cx, move |menu, _, cx| {
                 menu.when_some(own_view, |menu, view| view.add_title_items(menu, cx))
-                    .when_some(drawer, |menu, drawer| {
-                        let new_terminal = {
-                            let drawer = drawer.clone();
-                            move |_: &mut Window, cx: &mut App| {
-                                drawer.update(cx, |drawer, cx| drawer.new_terminal(cx))
-                            }
-                        };
-                        let close_terminal = move |window: &mut Window, cx: &mut App| {
-                            drawer.update(cx, |drawer, cx| drawer.request_close_shown(window, cx))
-                        };
-                        menu.entry("New Terminal", None, new_terminal)
-                            .entry("Close Terminal", None, close_terminal)
-                            .separator()
-                    })
                     .item(
                         ContextMenuEntry::new("Split Right")
                             .disabled(is_alone)
@@ -686,11 +676,9 @@ impl Shell {
     fn render_new_tab_menu(&self, id: u64, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let can_subchat = self.can_start_subchat_in_panel(cx);
-        // Its strip, with a + of its own, shows only with several shells.
-        let can_add_terminal = self.terminal_drawer(cx).is_some();
-        let has_changes = self
-            .active_thread
-            .is_some_and(|key| self.has_changes(key, cx));
+        let host = self.active_thread;
+        let has_changes = host.is_some_and(|key| self.has_changes(key, cx));
+        let can_add_terminal = host.is_some_and(|key| self.can_have_terminals(key, cx));
         div()
             .debug_selector(move || format!("panel-new-tab-{id}"))
             .child(
@@ -718,24 +706,13 @@ impl Shell {
                                     .ok();
                                 }
                             };
-                            let terminal = {
-                                let this = this.clone();
-                                move |window: &mut Window, cx: &mut App| {
-                                    this.update(cx, |this, cx| {
-                                        this.focus_panel_group(id, cx);
-                                        this.open_in_panel(PanelTab::Terminal, window, cx)
-                                    })
-                                    .ok();
-                                }
-                            };
                             let new_terminal = {
                                 let this = this.clone();
-                                move |window: &mut Window, cx: &mut App| {
+                                move |_: &mut Window, cx: &mut App| {
                                     this.update(cx, |this, cx| {
                                         this.focus_panel_group(id, cx);
-                                        this.open_in_panel(PanelTab::Terminal, window, cx);
-                                        if let Some(drawer) = this.terminal_drawer(cx) {
-                                            drawer.update(cx, |drawer, cx| drawer.new_terminal(cx));
+                                        if let Some(host) = host {
+                                            this.open_terminal(host, None, cx);
                                         }
                                     })
                                     .ok();
@@ -754,11 +731,6 @@ impl Shell {
                             // A chat has neither changes nor a folder for terminals.
                             menu.when(has_changes, |menu| {
                                 menu.entry("Changes", Some(Box::new(ToggleDiff)), changes)
-                                    .entry(
-                                        "Terminal",
-                                        Some(Box::new(ToggleTerminalDrawer)),
-                                        terminal,
-                                    )
                             })
                             .when(can_add_terminal, |menu| {
                                 menu.entry("New Terminal", None, new_terminal)

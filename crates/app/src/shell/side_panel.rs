@@ -44,8 +44,17 @@ impl Shell {
     pub(super) fn sync_window(&mut self, window: &Window, cx: &mut Context<Self>) {
         let is_phone = crate::responsive::has_phone_chrome(window);
         if self.is_phone != is_phone {
-            self.is_phone = is_phone;
-            self.sync_panel(cx);
+            self.change_panel(
+                |this, _| {
+                    // A phone has the terminals under the conversation.
+                    if is_phone && let Some((_, PanelTab::Terminal { .. })) = this.full_place.open()
+                    {
+                        this.clear_full_place();
+                    }
+                    this.is_phone = is_phone;
+                },
+                cx,
+            );
         }
         let lacks_room = !self.set_widths_with(true, window, cx).panel_fits_beside();
         if self.lacks_panel_room != lacks_room {
@@ -188,6 +197,7 @@ impl Shell {
     /// itself where that's a tab too. A chat has none: it's shown alone.
     pub(super) fn fill_panel(&mut self, thread: ThreadKey, cx: &mut Context<Self>) {
         if self.panel_state(cx) != PanelState::Closed && self.has_changes(thread, cx) {
+            self.drop_gone_tabs(thread, cx);
             self.update_tabs_of(thread, |tabs| tabs.fill(PanelTab::Changes), cx);
         }
     }

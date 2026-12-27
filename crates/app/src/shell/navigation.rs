@@ -1,6 +1,6 @@
 //! What the main area shows: opening and starting threads (`side_panel.rs` has the side panel's
 //! state), opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's
-//! places, the sidebar and terminal toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab
+//! places, the sidebar's toggle, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab
 //! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
@@ -20,7 +20,7 @@ use crate::tabbed_panel::PanelTab;
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::terminal_view;
 use crate::thread_entity::AgentThread;
-use crate::{BrowseFiles, OpenInEditor, OpenSettings, ToggleSidebar, ToggleTerminalDrawer};
+use crate::{BrowseFiles, OpenInEditor, OpenSettings, ToggleSidebar};
 
 impl Shell {
     pub(super) fn open_agent_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,28 +88,6 @@ impl Shell {
         self.open_settings(&OpenSettings, window, cx);
         if let Some((page, _)) = &self.settings_page {
             page.update(cx, |page, cx| page.show_place(machine, place, window, cx));
-        }
-    }
-
-    /// Cmd-J with focus outside the thread view (the Changes panel, the sidebar): the open
-    /// thread's terminals. With focus inside, the thread view handles it first.
-    pub(super) fn toggle_terminal_drawer(
-        &mut self,
-        action: &ToggleTerminalDrawer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.has_sheet() {
-            return;
-        }
-        let view = self
-            .active_thread
-            .and_then(|thread_id| self.open_threads.get(&thread_id))
-            .map(|open_thread| open_thread.view.clone());
-        if let Some(ThreadView::Agent(view)) = view {
-            view.update(cx, |view, cx| {
-                view.toggle_terminal_drawer(action, window, cx)
-            });
         }
     }
 
@@ -424,15 +402,13 @@ impl Shell {
                 AgentViewEvent::OpenFile { path, line } => {
                     this.open_file_in_panel(key.machine, path, *line, window, cx)
                 }
-                AgentViewEvent::BackToThread => this.leave_full_place(cx),
-                AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
-                AgentViewEvent::ShowTerminalTab => {
-                    this.open_in_panel(PanelTab::Terminal, window, cx)
+                AgentViewEvent::BackToThread => {
+                    this.leave_full_place(cx);
+                    // The click took the focus from what had the thread's place.
+                    this.focus_main(window, cx);
                 }
-                AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
-                AgentViewEvent::TerminalTabClosed => {
-                    this.close_terminal_tab_of(key, cx);
-                }
+                AgentViewEvent::OpenTerminal(number) => this.open_terminal(key, *number, cx),
+                AgentViewEvent::TerminalClosed(number) => this.terminal_closed(key, *number, cx),
                 AgentViewEvent::OpenChangesAgainstBase => {
                     this.open_diff_against_base(key, window, cx)
                 }

@@ -172,9 +172,9 @@ actions!(
         ToggleSidePanel,
         /// Shows the open thread's files in its panel.
         BrowseFiles,
-        /// Opens or closes the terminal under the open thread.
-        ToggleTerminalDrawer,
-        /// Puts the sidebar, the panels and the terminals back to their default sizes.
+        /// Shows the open thread's terminal, or leaves it running and goes back.
+        ToggleTerminal,
+        /// Puts the sidebar and the panels back to their default sizes.
         ResetLayout,
         /// Opens the open thread's folder in the editor last used for it.
         OpenInEditor,
@@ -306,7 +306,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", menu::Cancel, Some(shell::FULL_PLACE_KEY_CONTEXT)),
         // Zed's, for its project panel.
         KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
-        KeyBinding::new(secondary!("j"), ToggleTerminalDrawer, context),
+        KeyBinding::new(secondary!("j"), ToggleTerminal, context),
         // Not Cmd-O, which is Open Folder here (t3code's Open in Editor key).
         KeyBinding::new(secondary!("shift-o"), OpenInEditor, context),
         // herdr's help is prefix-?; Cmd-? is macOS's Help menu search.
@@ -346,7 +346,7 @@ fn init_actions(cx: &mut App) {
             MenuItem::action("Sidebar", ToggleSidebar),
             MenuItem::action("Side Panel", ToggleSidePanel),
             MenuItem::action("Changes", ToggleDiff),
-            MenuItem::action("Terminal", ToggleTerminalDrawer),
+            MenuItem::action("Terminal", ToggleTerminal),
             MenuItem::separator(),
             MenuItem::action("Reset Layout", ResetLayout),
         ]),
