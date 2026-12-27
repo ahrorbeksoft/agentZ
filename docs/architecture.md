@@ -1271,7 +1271,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (an alarm clock, in the warning color, over Completed and under what needs the user) until
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
-  server. Opened, a snoozed thread shows an Info callout over its composer, "Snoozed until Wed
+  server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
   9:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
@@ -2599,10 +2599,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `agent_view/thread_panel/context.rs`; Zed's `SessionNotice` and context compaction
   entry, [#65414](https://github.com/zed-industries/zed/pull/65414); design round
   `design/session-notices/`): agentZ tells agents it takes ACP's notices and compaction
-  updates (`ClientSessionCapabilities::{notices, compaction}`). Each notice is a callout above
-  the composer, after agentZ's own notices and before its errors, oldest first, repeats
-  included, in a list that scrolls past 192 px; Info, Warning and Error have their icons and
-  another severity none. × ("Dismiss Notice") removes it on the server and tells the agent
+  updates (`ClientSessionCapabilities::{notices, compaction}`). Each notice is one over the
+  composer (Notices over the composer, above), oldest first, repeats included; a severity
+  agentZ doesn't know has Info's icon. × ("Dismiss Notice") removes it on the server and tells the agent
   nothing; notices aren't saved, and a thread in the background keeps its notices until it's
   opened, with nothing on its card. A compaction is an entry where its first update came,
   patched by later ones and its summary's pieces: a divider around a small button, "Compacting
@@ -3011,7 +3010,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
     Session settings). A model whose `supportsImages` `_meta` flag is `false` carries a
     crossed-out image icon (`icons/image_off.svg`, "Takes no images"), and a composer
     holding image mentions while the current model takes none warns "This model takes no
-    images." over it (`render_no_images_notice`, a Warning callout on the thread and the
+    images." over it (`render_no_images_notice`, a Warning notice on the thread and the
     new thread screen) — a warning only; the send isn't blocked.
   A setting or mode of the thread's target changes its session; another target has no session,
   so config choices go to the account's last choices (`AgentSettingsChange::SetLastConfigOption`)
@@ -3100,6 +3099,26 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Clicks select as in Zed's editor: a double-click selects a word (or a run of punctuation or
   spaces, or a chip whole), a triple-click its line, a fourth all of it, and dragging on from a
   double- or triple-click extends by whole words or lines.
+- **Notices over the composer** (`agent_view/composer_notices.rs`, `AgentView::render_notices`;
+  `design/consistency` topic 4, as `design/thread-callouts` 1 C and 2 A have the error): every
+  notice is a `ComposerNotice`, a section on top of the composer's card, inside its outline and
+  corners: 8 px in, a line under it, the faint tint of Zed's callouts, a 14 px icon for its
+  severity (red ×, amber triangle, gray ⓘ), its title with gray 22 px buttons and a gray × at
+  the end of its line, and its description under it. Buttons that don't fit beside the title go
+  under it; × (and an error's Copy) stays on its first line. From the top: the usage limit, the
+  login, a lost conversation, the agent's own, "This model takes no images.", the snooze, then
+  the error, next to the message. The card grows upward, so the message keeps its text, focus and
+  place, and the conversation gives up only their height. All but the error scroll together past
+  half the thread's height. The new thread screen's composer has only the error and "This model
+  takes no images.". On a phone, whose resting pill has no room for a section, a notice opens the
+  composer's card, which stays open once its message is tapped, also after the notice goes. What
+  takes the composer's place is one card exactly where the composer was
+  (`render_composer_place`, `composer_place_bar`; topic 10 A of `design/composer-subthreads`):
+  12 px corners, an outline, the panel's color, an icon, its words, and what can be done at the
+  right. That's an agent's own subagent (`render_read_only_bar`), an archived thread
+  (`render_archived_bar`, ⓘ and Unarchive) and a machine that's offline (`render_offline_bar`,
+  the crossed-out cloud in amber). The notices are on top of it there, and in a read-only thread
+  without a bar, or over a phone's waiting requests, a card of their own.
 - **Effort keys** (`AgentView::step_effort`; t3code's Increase and Decrease Effort, on Zed's
   `CycleThinkingEffort` key): in the composer, Ctrl-' moves the agent's reasoning effort to the
   next of the levels it offers for its model, and Ctrl-" (Ctrl-Shift-') to the one before,
@@ -3597,11 +3616,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
   `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
-  couldn't start, a switch or attachment didn't work; a failed turn has its box, Failed turns) is the composer card's
-  top section (`design/thread-callouts`, 1 C): Zed's error callout drawn edge to edge inside
-  the card's outline, red-tinted, with a rule under it, its buttons on the title's line as
-  Zed's are (Filled, 22 px, 12 px labels; 2 A) before Copy, which copies the whole text, and
-  Dismiss, which hides it for this view until the error changes. An error carrying a JSON payload with `error.message`
+  couldn't start, a switch or attachment didn't work; a failed turn has its box, Failed turns) is the
+  notice next to the message (Notices over the composer), red-tinted, with Copy, which copies
+  the whole text, and Dismiss, which hides it for this view until the error changes. An error carrying a JSON payload with `error.message`
   (Anthropic's, OpenAI's, Google's APIs) shows that message with its HTTP status, from the
   payload's `code` or the words before it: "Overloaded · 529" for "API Error: 529 {…}" and its
   stack trace (t3code's `getThreadErrorBannerMessage`). Text shown as its message, with line
@@ -4031,7 +4048,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and a restart of the agent or the server doesn't lose it (`handoffs/<thread id>.json`). A
   replayed message shows without it (`without_handoff`).
 - **The limit notice** (`AgentView::render_limit_notice`, `accounts::used_up_window`;
-  t3code's `ThreadErrorBanner` as Zed's warning `Callout`, accounts topic 14): agents word a
+  t3code's `ThreadErrorBanner` as a warning notice, accounts topic 14): agents word a
   used-up limit each their own way, so agentZ goes by its reads instead. When a turn ends with
   an error while the last read of the thread's account has a window used up that hasn't reset
   (of several, the last to reset), a notice over the composer takes the failed turn's box's place: whose
@@ -4331,8 +4348,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (topic 1 A): a 440 px card in its middle, the agent's icon and "Log in to <agent>", under it
   what the agent said, else "Every thread with <agent> shares the login." or with several
   accounts the thread's (topic 3 B, Zed's description), then the rows or the step. After a
-  message (topic 1 C), the thread shows only a line over the composer, "<agent> needs a
-  login to answer" with each of the agent's ways to log in as a button, the first filled and
+  message (topic 1 C), the thread shows only a notice over the composer, "<agent> needs a
+  login to answer" with each of the agent's ways to log in as a button, the first one
   last, as Zed's "Authentication Required" callout has them (`AgentView::render_login_notice`,
   `design/agent-input/` topic 9). Each opens `LoginDialog` over the thread on its step
   (`LoginDialog::choose`), titled "Log in to <agent>": the step, Back to the rows, then
@@ -4728,12 +4745,16 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Other is a folded "Other…" line. While the card asks them, the tool call that asks has no
   row (`AgentView::is_asking_questions`). A page's card is titled with the agent's message on
   one line, then its host large with a lock (a warning for non-ASCII hosts), the whole
-  address behind Show Address, and Decline, Copy link and "Open <host>". An opened page stays
+  address behind Show Address, and Copy link, Decline and "Open <host>". An opened page stays
   as "Waiting for you to finish in your browser" until the agent sends
   `elicitation/complete`. × cancels.
 - **Answers** (`ToolCall::answer`, `ToolAnswer`, `agentz_protocol::thread::form_answer`): the
   permission option chosen, or the form answered or declined, stays on the tool call that
-  asked, and a dim line under its row says it (`render_answer_line`, `chosen_words`): "You
+  asked, and a dim line under its row says it (`render_answer_line`, `chosen_words`,
+  `answer_line.rs`, which every answer's line is drawn with, agentZ's own cards', secrets' and
+  MCP sign-ins' too: `design/consistency` topic 8): 30 px in, a 12 px gray mark (✓ for a yes or
+  an answer, ✓✓ for one from now on, × for a no, a dash for a request that ended without the
+  user), then the words, 12 px and faint: "You
   allowed it once", "You allowed npm test commands from now on" (from a "don't ask again
   for …" choice), "You denied it", "You chose: <name>" for other choices, "You answered: …".
   A question's row turns to "Asked: <headers>", and a No marks the row "Denied". A plan to
@@ -5263,7 +5284,10 @@ for `t3_`.
   conversation's end with the other requests and count for the waiting pill, a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
-  folds to a line under the entry that raised it.
+  folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
+  Every card's answers are a question card's (`design/consistency` topic 8): `ActionButton`s
+  of 28 px, the yes last and tinted (Allow, Sign In, Retry), the no plain at its left and
+  Always Allow gray between them, with their keys.
 
   What only the app can do — its own settings, the machines list, Shared's values,
   account sync and exits across machines — goes to the latest peers-sending client as
@@ -5432,7 +5456,7 @@ of an owner-only file holding it, to read inside the command that needs it
   password managers to leave a field alone, so none is told.
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
-  nor the running turn's live step shows, and once answered it says "Saved · kept until 15:42 tomorrow" with Delete Now on hover, "Declined",
+  nor the running turn's live step shows, and once answered it says "You saved it · kept until 15:42 tomorrow" with Delete Now on hover, "You declined",
   "Request ended" or "Deleted".
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed

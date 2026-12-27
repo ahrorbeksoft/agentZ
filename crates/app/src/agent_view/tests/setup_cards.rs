@@ -167,6 +167,102 @@ fn a_change_can_be_always_allowed(cx: &mut TestAppContext) {
     assert_eq!(answers.borrow()[1].1, SetupAnswer::AlwaysAllow);
 }
 
+/// The yes is the last answer, with the no at its left and Always Allow between them, each
+/// inside the card also on a narrow phone, where they take a second line.
+#[gpui::test]
+fn a_cards_answers_fit_it_with_the_yes_last(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let answers = answer_cards(&client, cx);
+    raise(&view, vec![confirm(7, "")], cx);
+    let answer = |selector: &'static str, cx: &mut VisualTestContext| {
+        let card = cx.debug_bounds("setup-card-7").expect("the card");
+        let button = cx.debug_bounds(selector).expect("the answer");
+        assert!(
+            button.left() > card.left()
+                && button.right() < card.right()
+                && button.bottom() < card.bottom(),
+            "{selector}: {button:?} in {card:?}"
+        );
+        button
+    };
+    cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+    cx.run_until_parked();
+    let deny = answer("setup-card-deny-7", cx);
+    let always = answer("setup-card-always-allow-7", cx);
+    let allow = answer("setup-card-allow-7", cx);
+    assert!(deny.right() <= always.left() && always.right() <= allow.left());
+    assert_eq!(deny.top(), allow.top());
+
+    cx.simulate_window_resize(cx.window_handle(), gpui::size(px(320.), px(700.)));
+    cx.run_until_parked();
+    for selector in [
+        "setup-card-deny-7",
+        "setup-card-always-allow-7",
+        "setup-card-allow-7",
+    ] {
+        answer(selector, cx);
+    }
+    click("setup-card-allow-7", cx);
+    assert_eq!(*answers.borrow(), vec![(7, SetupAnswer::Allow)]);
+}
+
+/// An agent's permission, a card of agentZ's own and an MCP server's sign-in leave their
+/// lines one under the other, at the words of the row that asked.
+#[gpui::test]
+fn every_answer_leaves_its_line_at_the_same_place(cx: &mut TestAppContext) {
+    use agentz_protocol::mcp_sign_in::McpSignInCard;
+    use agentz_protocol::thread::ToolAnswer;
+
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let Entry::ToolCall(mut call) = tool_call(acp::ToolCallStatus::Completed) else {
+        panic!("a tool call");
+    };
+    call.answer = Some(ToolAnswer::Chose(
+        agentz_protocol::thread::PermissionOption {
+            id: acp::PermissionOptionId::new("allow"),
+            name: "Allow".into(),
+            kind: acp::PermissionOptionKind::AllowOnce,
+        },
+    ));
+    let mut answered = confirm(7, "");
+    answered.outcome = Some("You allowed it".into());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![Entry::UserMessage("Go on".into()), Entry::ToolCall(call)],
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| {
+                state.setup_cards = vec![answered];
+                state.mcp_sign_in_cards = vec![McpSignInCard {
+                    entry: 1,
+                    server: "linear".into(),
+                    url: "https://mcp.linear.app/mcp".into(),
+                    requested_by: Some("call-1".into()),
+                    turn_started_at: None,
+                    waiting: false,
+                    signed_in: true,
+                    notify_on_sign_in: false,
+                    url_fingerprint: String::new(),
+                }];
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    open_work(&view, cx);
+    let left = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+            .left()
+    };
+    let permission = left("tool-call-answer-1", cx);
+    assert_eq!(left("setup-card-outcome-7", cx), permission);
+    assert_eq!(left("mcp-sign-in-settled-0", cx), permission);
+}
+
 /// A change that asks every time (relayed from another machine) has no Always Allow, on its
 /// footer or its key.
 #[gpui::test]

@@ -11,6 +11,7 @@ use ui::prelude::*;
 use crate::thread_entity::AgentThread;
 use crate::touch_controls::{touch_button, wrapping_touch_button};
 
+use super::composer_notices::ComposerNotice;
 use super::format::one_line;
 use super::subthread_requests::requested_call;
 use super::tool_call::{command_text, is_plan};
@@ -19,9 +20,10 @@ use super::{AgentView, MAX_CONTENT_WIDTH};
 impl AgentView {
     /// The dock over the composer's place: the approval card first, then every waiting
     /// conversation-scoped question card. `None` when nothing waits — the composer is drawn
-    /// instead.
+    /// instead. The composer's `notices` are a card at its top, which takes them.
     pub(super) fn render_phone_dock(
         &mut self,
+        notices: &mut Vec<ComposerNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -49,6 +51,7 @@ impl AgentView {
         let approval = permission.and_then(|(thread, tool_call_id)| {
             self.render_phone_approval(&thread, &tool_call_id, window, cx)
         });
+        let notices = self.render_place_card(std::mem::take(notices), None, window, cx);
         let insets = crate::responsive::SafeAreaInsets::current();
         let colors = cx.theme().colors();
         Some(
@@ -70,6 +73,7 @@ impl AgentView {
                         .max_w(MAX_CONTENT_WIDTH)
                         .mx_auto()
                         .gap(px(6.))
+                        .children(notices)
                         .children(approval)
                         .children(cards),
                 )

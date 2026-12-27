@@ -9,14 +9,15 @@ use agentz_protocol::accounts::{
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{Entry, without_handoff};
 use agentz_protocol::{PromptPart, Request};
-use gpui::{AnyElement, App, ClickEvent, Context};
-use ui::{Callout, Severity, Tooltip, prelude::*};
+use gpui::{App, ClickEvent, Context};
+use ui::{Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
 use crate::settings_page::{AccountEntry, account_entry};
 use crate::usage_limits::reset_phrase;
 
+use super::composer_notices::ComposerNotice;
 use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
@@ -178,11 +179,11 @@ impl AgentView {
         .detach();
     }
 
-    /// t3code's banner for a thread stopped by a usage limit, as Zed's warning callout over the
-    /// composer: whose limit ran out and when it resets, then the account's own ways on (Use
-    /// Reset) and Continue at the reset (or its cancel, once agentZ waits for it). To go
-    /// on with another account, the user picks it in the composer.
-    pub(super) fn render_limit_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// t3code's banner for a thread stopped by a usage limit, as a warning over the composer:
+    /// whose limit ran out and when it resets, with the account's own ways on (Use Reset) and
+    /// Continue at the reset (or its cancel, once agentZ waits for it). To go on with another
+    /// account, the user picks it in the composer.
+    pub(super) fn render_limit_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
         if self.limit_notice_dismissed {
             return None;
         }
@@ -205,34 +206,30 @@ impl AgentView {
             .read(cx)
             .agent(&reached.agent_id)
             .and_then(|agent| agent.accounts.as_ref()?.usage_page.clone());
-        let limit_reset_button = reached.status.limit_resets.map(|_| {
+        let error = reached.error;
+        let mut notice = ComposerNotice::new("limit-notice", Severity::Warning, title).description(
+            div()
+                .id("limit-notice-body")
+                .child(body)
+                // In the agent's own words.
+                .tooltip(Tooltip::text(error)),
+        );
+        if reached.status.limit_resets.is_some() {
             let agent_id = reached.agent_id.clone();
             let account = reached.account;
             let using = self.using_limit_reset.is_some();
-            div().debug_selector(|| "limit-use-reset".into()).child(
+            notice = notice.button(
+                "limit-use-reset",
                 Button::new(
                     "limit-use-reset",
                     if using { "Using Reset…" } else { "Use Reset" },
                 )
-                .style(ButtonStyle::Outlined)
-                .label_size(LabelSize::Small)
                 .disabled(using)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.confirm_limit_reset(agent_id.clone(), account, cx)
                 })),
-            )
-        });
-        let usage_button = usage_page.map(|url| {
-            Button::new("limit-usage-page", "Usage")
-                .label_size(LabelSize::Small)
-                .color(Color::Muted)
-                .end_icon(
-                    Icon::new(IconName::ArrowUpRight)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        });
+            );
+        }
         // A subthread takes only its task.
         let reset_choice = match (reached.continues_at, reached.window.resets_at) {
             _ if self.is_subthread(cx) => None,
@@ -242,90 +239,50 @@ impl AgentView {
             }
             (None, None) => None,
         };
-        let reset_button = reset_choice.map(|(label, on)| {
-            div()
-                .debug_selector(|| "limit-continue-at-reset".into())
-                .child(
-                    Button::new("limit-continue-at-reset", label)
-                        .style(ButtonStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.continue_at_reset(on, cx)
-                        })),
-                )
-        });
-        // Hidden once the thread is snoozed, as t3code hides it.
-        let snooze_button = reached
-            .window
-            .resets_at
-            .filter(|resets_at| {
-                *resets_at > now && self.store.read(cx).can_snooze_thread(self.thread_id)
-            })
-            .map(|resets_at| {
-                div()
-                    .debug_selector(|| "limit-snooze-until-reset".into())
-                    .child(
-                        Button::new("limit-snooze-until-reset", "Snooze Until Reset")
-                            .style(ButtonStyle::Outlined)
-                            .label_size(LabelSize::Small)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.snooze_until_reset(resets_at, cx)
-                            })),
-                    )
-            });
-        let has_buttons = limit_reset_button.is_some()
-            || reset_button.is_some()
-            || snooze_button.is_some()
-            || usage_button.is_some();
-        let error = reached.error;
-        let callout = Callout::new()
-            .severity(Severity::Warning)
-            .icon(IconName::Warning)
-            .title(title)
-            .description_slot(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("limit-notice-body")
-                            .text_color(cx.theme().colors().text_muted)
-                            .child(body)
-                            // In the agent's own words.
-                            .tooltip(Tooltip::text(error)),
-                    )
-                    .when(has_buttons, |this| {
-                        this.child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .children(limit_reset_button)
-                                .children(reset_button)
-                                .children(snooze_button)
-                                .children(usage_button),
-                        )
-                    }),
-            )
-            .dismiss_action(
-                div()
-                    .debug_selector(|| "limit-notice-dismiss".into())
-                    .child(
-                        IconButton::new("limit-notice-dismiss", IconName::Close)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Dismiss"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.limit_notice_dismissed = true;
-                                cx.notify();
-                            })),
-                    ),
+        if let Some((label, on)) = reset_choice {
+            notice = notice.button(
+                "limit-continue-at-reset",
+                Button::new("limit-continue-at-reset", label).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.continue_at_reset(on, cx)),
+                ),
             );
-        Some(
-            div()
-                .debug_selector(|| "limit-notice".into())
-                .px_2()
-                .pb_2()
-                .child(callout)
-                .into_any_element(),
-        )
+        }
+        // Hidden once the thread is snoozed, as t3code hides it.
+        let snoozes_until = reached.window.resets_at.filter(|resets_at| {
+            *resets_at > now && self.store.read(cx).can_snooze_thread(self.thread_id)
+        });
+        if let Some(resets_at) = snoozes_until {
+            notice = notice.button(
+                "limit-snooze-until-reset",
+                Button::new("limit-snooze-until-reset", "Snooze Until Reset").on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.snooze_until_reset(resets_at, cx)
+                    }),
+                ),
+            );
+        }
+        if let Some(url) = usage_page {
+            notice = notice.button(
+                "limit-usage-page",
+                Button::new("limit-usage-page", "Usage")
+                    .end_icon(
+                        Icon::new(IconName::ArrowUpRight)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.limit_notice_dismissed = true;
+            cx.notify();
+        });
+        Some(notice.dismiss(
+            "limit-notice-dismiss",
+            "limit-notice-dismiss",
+            "Dismiss",
+            dismiss,
+        ))
     }
 }
 

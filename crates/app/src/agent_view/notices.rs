@@ -1,5 +1,6 @@
-//! The notices in the conversation's tail: archived, snoozed, offline, restoring, not sent,
-//! logins and lost history, and the thread's errors.
+//! What the notices over the composer say, and what stands in its place: archived, snoozed,
+//! offline, logins, lost history, the agent's own notices and the thread's errors
+//! (`composer_notices.rs` draws them); and those in the conversation: restoring, not sent.
 
 use std::path::PathBuf;
 
@@ -14,65 +15,60 @@ use ui::{Callout, CopyButton, Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_login::{LoginDialog, method_button_label, method_description};
-use crate::controls::{ActionButton, ActionStyle};
 use crate::mention_menu::Mention;
 use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
 use crate::snooze;
 
-use super::composer::COMPOSER_RADIUS;
+use super::composer_notices::{ComposerNotice, composer_place_bar, notice_button};
 use super::failed_turns::retry_label;
-use super::{AgentView, AgentViewEvent, MAX_CONTENT_WIDTH};
+use super::{AgentView, AgentViewEvent};
 
 mod error_text;
 
 use error_text::{ERROR_LINES, can_expand, json_error_message};
 
 impl AgentView {
-    /// The conversation's column, which these notices share with the composer.
-    fn notice_column(&self, child: AnyElement) -> AnyElement {
-        h_flex()
-            .w_full()
-            .px(if self.in_mobile_shell {
-                px(8.)
-            } else {
-                px(16.)
-            })
-            .pb_2()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(MAX_CONTENT_WIDTH)
-                    .min_w_0()
-                    .child(child),
-            )
-            .into_any_element()
+    /// Every notice over the composer, the top one first. `has_rows` is whether the thread has
+    /// a conversation: without one the login is in its place.
+    pub(super) fn render_notices(
+        &self,
+        has_rows: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<ComposerNotice> {
+        self.render_limit_notice(cx)
+            .into_iter()
+            .chain(self.render_login_notice(has_rows, cx))
+            .chain(self.render_lost_history_notice(cx))
+            .chain(self.render_session_notices(cx))
+            .chain(self.render_no_images_notice(cx))
+            .chain(self.render_snooze_notice(cx))
+            .collect()
     }
 
-    /// Zed's notice for agents that continue a session without showing its earlier messages.
     /// Takes the composer's place while the thread is archived, like t3code's notice for a
     /// settled thread.
-    pub(super) fn render_archived_notice(&self, cx: &mut Context<Self>) -> AnyElement {
-        Callout::new()
-            .border_position(ui::CalloutBorderPosition::Top)
-            .severity(Severity::Info)
-            .icon(IconName::Info)
-            .title("This thread is archived")
-            .description("Unarchive it to send new messages.")
-            .actions_slot(
-                Button::new("unarchive-thread", "Unarchive")
-                    .style(ButtonStyle::Filled)
-                    .label_size(LabelSize::Small)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::Unarchive))),
-            )
-            .into_any_element()
+    pub(super) fn render_archived_bar(&self, cx: &mut Context<Self>) -> Div {
+        composer_place_bar(
+            "archived-bar",
+            IconName::Info,
+            Color::Muted,
+            "This thread is archived. Unarchive it to send new messages.",
+        )
+        .child(
+            div()
+                .debug_selector(|| "archived-bar-unarchive".into())
+                .child(notice_button(
+                    Button::new("unarchive-thread", "Unarchive")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AgentViewEvent::Unarchive))),
+                )),
+        )
     }
 
-    /// While the thread is snoozed, an Info callout like the archived thread's says when it
-    /// comes back, with Wake Now. The composer stays: a message wakes it.
-    pub(super) fn render_snooze_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// While the thread is snoozed, a notice says when it comes back, with Wake Now. The
+    /// composer stays: a message wakes it.
+    fn render_snooze_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
         if self.is_archived {
             return None;
         }
@@ -84,47 +80,36 @@ impl AgentView {
         let until = store.thread(self.thread_id)?.snoozed_until?;
         let thread_id = self.thread_id;
         Some(
-            div()
-                .debug_selector(|| "snooze-notice".into())
-                .px_2()
-                .pb_2()
-                .child(
-                    Callout::new()
-                        .severity(Severity::Info)
-                        .icon(IconName::Info)
-                        .title(format!("Snoozed until {}", snooze::wake_time(until, now)))
-                        .description(
-                            "It comes back to the list then. Sending a message wakes it now.",
-                        )
-                        .actions_slot(
-                            div().debug_selector(|| "snooze-notice-wake".into()).child(
-                                Button::new("snooze-notice-wake", "Wake Now")
-                                    .style(ButtonStyle::Filled)
-                                    .label_size(LabelSize::Small)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.store.update(cx, |store, cx| {
-                                            store.wake_thread(thread_id, cx)
-                                        });
-                                    })),
-                            ),
-                        ),
-                )
-                .into_any_element(),
+            ComposerNotice::new(
+                "snooze-notice",
+                Severity::Info,
+                format!("Snoozed until {}", snooze::wake_time(until, now)),
+            )
+            .description("It comes back to the list then. Sending a message wakes it now.")
+            .button(
+                "snooze-notice-wake",
+                Button::new("snooze-notice-wake", "Wake Now").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.store
+                            .update(cx, |store, cx| store.wake_thread(thread_id, cx));
+                    },
+                )),
+            ),
         )
     }
 
     /// While the thread's machine is unreachable, in place of the message editor. The draft
     /// stays in the editor for when it's back.
-    pub(super) fn render_offline_notice(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_offline_bar(&self, cx: &App) -> Div {
         let client = self.client.read(cx);
-        let (title, description) = offline_notice_text(client.label(), client.status());
-        Callout::new()
-            .border_position(ui::CalloutBorderPosition::Top)
-            .severity(Severity::Warning)
-            .icon(IconName::Disconnected)
-            .title(title)
-            .description(description)
-            .into_any_element()
+        composer_place_bar(
+            "offline-bar",
+            IconName::Disconnected,
+            Color::Warning,
+            offline_text(client.label(), client.status()),
+        )
+        // The words end the card, with nothing to click after them.
+        .pr_3()
     }
 
     pub(super) fn render_restore_notice(&self, cx: &App) -> Option<AnyElement> {
@@ -212,73 +197,49 @@ impl AgentView {
         )
     }
 
-    /// After a message, the agent's login is a line over the composer offering each of its
-    /// ways to log in, as Zed's "Authentication Required" callout does: the first one filled,
-    /// at the end. Each opens the login dialog on its step.
-    pub(super) fn render_login_notice(
+    /// After a message, the agent's login is a notice over the composer offering each of its
+    /// ways to log in, as Zed's "Authentication Required" callout does: the first one at the
+    /// end. Each opens the login dialog on its step.
+    fn render_login_notice(
         &self,
         has_rows: bool,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+        cx: &mut Context<Self>,
+    ) -> Option<ComposerNotice> {
         if !has_rows || !self.needs_login(cx) {
             return None;
         }
         let agent_name = self.agent_name(cx);
+        let mut notice = ComposerNotice::new(
+            "login-notice",
+            Severity::Info,
+            format!("{agent_name} needs a login to answer"),
+        );
         let methods = self.thread.read(cx).auth_methods().to_vec();
-        let buttons = methods
-            .into_iter()
-            .enumerate()
-            .rev()
-            .map(|(method_index, method)| {
-                let id = method.id().0.to_string();
-                let description = method_description(&method, &agent_name);
-                let selector = format!("login-notice-method-{id}");
-                div()
-                    .id(SharedString::from(format!("login-notice-method-{id}")))
-                    .debug_selector(move || selector)
-                    .when_some(description, |this, description| {
-                        this.tooltip(Tooltip::text(description))
-                    })
-                    .child(
-                        ActionButton::new(
-                            SharedString::from(format!("login-notice-button-{id}")),
-                            method_button_label(&method),
-                        )
-                        .style(if method_index == 0 {
-                            ActionStyle::Primary
-                        } else {
-                            ActionStyle::Outline
-                        })
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_login_dialog(window, cx);
-                                if let Some((dialog, _)) = &this.login_dialog {
-                                    let method = method.clone();
-                                    dialog
-                                        .update(cx, |dialog, cx| dialog.choose(method, window, cx));
-                                }
-                            },
-                        )),
-                    )
-            });
-        Some(
-            div()
-                .debug_selector(|| "login-notice".into())
-                .px_2()
-                .pb_2()
-                .child(
-                    Callout::new()
-                        .severity(Severity::Info)
-                        .title(format!("{agent_name} needs a login to answer"))
-                        .actions_slot(h_flex().gap_1().flex_wrap().children(buttons)),
-                )
-                .into_any_element(),
-        )
+        for method in methods.into_iter().rev() {
+            let id = method.id().0.to_string();
+            let description = method_description(&method, &agent_name);
+            let button = Button::new(
+                SharedString::from(format!("login-notice-button-{id}")),
+                method_button_label(&method),
+            )
+            .when_some(description, |button, description| {
+                button.tooltip(Tooltip::text(description))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_login_dialog(window, cx);
+                if let Some((dialog, _)) = &this.login_dialog {
+                    let method = method.clone();
+                    dialog.update(cx, |dialog, cx| dialog.choose(method, window, cx));
+                }
+            }));
+            notice = notice.button(format!("login-notice-method-{id}"), button);
+        }
+        Some(notice)
     }
 
     /// The agent couldn't load the thread's conversation, so messages sent here wait ("Not sent
-    /// · Resend with Context"): a line over the composer says why.
-    pub(super) fn render_lost_history_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// · Resend with Context"): a notice over the composer says why.
+    fn render_lost_history_notice(&self, cx: &Context<Self>) -> Option<ComposerNotice> {
         if self.is_archived {
             return None;
         }
@@ -292,86 +253,47 @@ impl AgentView {
             LostHistory::Unexplained => format!("{agent_name} couldn't load this conversation."),
         };
         Some(
-            self.notice_column(
-                div()
-                    .debug_selector(|| "lost-history-notice".into())
-                    .child(
-                        Callout::new()
-                            .severity(Severity::Warning)
-                            .title("Conversation not loaded")
-                            .description(description),
-                    )
-                    .into_any_element(),
-            ),
+            ComposerNotice::new(
+                "lost-history-notice",
+                Severity::Warning,
+                "Conversation not loaded",
+            )
+            .description(description),
         )
     }
 
-    /// Zed's session notices: each of the agent's notices as a callout, oldest first, until
-    /// it's dismissed. Past 192px the list scrolls.
-    pub(super) fn render_session_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notices = self.thread.read(cx).notices();
-        if notices.is_empty() {
-            return None;
-        }
-        let callouts: Vec<AnyElement> = notices
-            .iter()
+    /// Zed's session notices: each of the agent's notices, oldest first, until it's dismissed.
+    fn render_session_notices(&self, cx: &mut Context<Self>) -> Vec<ComposerNotice> {
+        let notices = self.thread.read(cx).notices().to_vec();
+        notices
+            .into_iter()
             .map(|notice| {
                 let id = notice.id;
-                let (severity, icon) = match notice.severity {
-                    acp::NoticeSeverity::Info => (Severity::Info, Some(IconName::Info)),
-                    acp::NoticeSeverity::Warning => (Severity::Warning, Some(IconName::Warning)),
-                    acp::NoticeSeverity::Error => (Severity::Error, Some(IconName::XCircle)),
-                    _ => (Severity::Info, None),
+                let severity = match notice.severity {
+                    acp::NoticeSeverity::Warning => Severity::Warning,
+                    acp::NoticeSeverity::Error => Severity::Error,
+                    // One agentZ doesn't know, too.
+                    _ => Severity::Info,
                 };
-                let callout = Callout::new()
-                    .severity(severity)
-                    .title(notice.title.clone())
-                    .when_some(icon, Callout::icon)
-                    .when_some(notice.description.clone(), Callout::description)
-                    .scrollable_description(false)
-                    .dismiss_action(
-                        div()
-                            .debug_selector(move || format!("dismiss-session-notice-{id}"))
-                            .child(
-                                IconButton::new(("dismiss-session-notice", id), IconName::Close)
-                                    .icon_size(IconSize::Small)
-                                    .icon_color(Color::Muted)
-                                    .aria_label(format!("Dismiss notice: {}", notice.title))
-                                    .tooltip(Tooltip::text("Dismiss Notice"))
-                                    .on_click(cx.listener(
-                                        move |this, event: &ClickEvent, window, cx| {
-                                            this.thread.update(cx, |thread, cx| {
-                                                thread.dismiss_notice(id, cx)
-                                            });
-                                            if event.is_keyboard() {
-                                                window.focus(&this.composer.focus_handle(cx), cx);
-                                            }
-                                        },
-                                    )),
-                            ),
-                    );
-                div()
-                    .id(("session-notice", id))
-                    .w_full()
-                    .flex_none()
-                    .child(callout)
-                    .into_any_element()
+                let dismiss = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.thread
+                        .update(cx, |thread, cx| thread.dismiss_notice(id, cx));
+                    if event.is_keyboard() {
+                        window.focus(&this.composer.focus_handle(cx), cx);
+                    }
+                });
+                ComposerNotice::new(format!("session-notice-{id}"), severity, notice.title)
+                    .when_some(notice.description, ComposerNotice::description)
+                    .dismiss(
+                        ("dismiss-session-notice", id),
+                        format!("dismiss-session-notice-{id}"),
+                        "Dismiss Notice",
+                        dismiss,
+                    )
             })
-            .collect();
-        Some(
-            self.notice_column(
-                v_flex()
-                    .id("session-notices")
-                    .debug_selector(|| "session-notices".into())
-                    .w_full()
-                    .flex_shrink_0()
-                    .max_h(rems_from_px(192_f32))
-                    .overflow_y_scroll()
-                    .children(callouts)
-                    .into_any_element(),
-            ),
-        )
+            .collect()
     }
+
     /// A skill the turn left in the account's own folder (design/skills-sharing topic 2 B):
     /// a card under the turn offering to adopt it into agentZ's skills, or to dismiss it.
     pub(super) fn render_made_skill(&self, mark: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -553,7 +475,7 @@ impl AgentView {
     /// While the composer mentions an image and the shown model takes none (`_meta`'s
     /// `supportsImages` flag), a warning says so above the composer. The send isn't blocked:
     /// only some models read them.
-    pub(super) fn render_no_images_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_no_images_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
         if !self
             .mentions
             .values()
@@ -574,25 +496,15 @@ impl AgentView {
         if takes_images != Some(false) {
             return None;
         }
-        Some(
-            div()
-                .debug_selector(|| "no-images-notice".into())
-                .child(
-                    Callout::new()
-                        .severity(Severity::Warning)
-                        .icon(IconName::Warning)
-                        .title("This model takes no images."),
-                )
-                .into_any_element(),
-        )
+        Some(ComposerNotice::new(
+            "no-images-notice",
+            Severity::Warning,
+            "This model takes no images.",
+        ))
     }
 
-    pub(super) fn render_errors(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let line_height = window.line_height();
+    /// The thread's error, the notice next to the message (`design/thread-callouts`, 1 C).
+    pub(super) fn render_errors(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
         // A failed turn says so where its reply stopped (`failed_turns.rs`), one whose agent
         // stopped in the middle of it too.
         let start_error = match self.thread.read(cx).status() {
@@ -627,83 +539,25 @@ impl AgentView {
         if self.dismissed_errors.contains(&key) {
             return None;
         }
-        let actions = h_flex()
-            .gap_0p5()
-            .child(
-                div().debug_selector(|| "copy-error".into()).child(
+        let expanded = self.expanded_error.as_ref() == Some(&key);
+        let description = description.map(|description| {
+            self.render_error_text(description, key.clone(), expanded, None, cx)
+        });
+        // × removes it and the composer is plain again.
+        let dismiss = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.dismissed_errors.insert(key.clone());
+            cx.notify();
+        });
+        Some(
+            ComposerNotice::new("composer-error", Severity::Error, title)
+                .when_some(description, ComposerNotice::description)
+                .icon_button(
+                    "copy-error",
                     CopyButton::new("copy-error", error_text)
                         .icon_size(IconSize::Small)
                         .tooltip_label("Copy Error Message"),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "dismiss-error".into()).child(
-                    IconButton::new("dismiss-error", IconName::Close)
-                        .icon_size(IconSize::Small)
-                        .icon_color(Color::Muted)
-                        .tooltip(Tooltip::text("Dismiss"))
-                        .on_click({
-                            let key = key.clone();
-                            cx.listener(move |this, _, _, cx| {
-                                this.dismissed_errors.insert(key.clone());
-                                cx.notify();
-                            })
-                        }),
-                ),
-            );
-        let description = description.map(|description| {
-            let expanded = self.expanded_error.as_ref() == Some(&key);
-            self.render_error_text(description, key, expanded, None, cx)
-        });
-        // The composer card's top section (`design/thread-callouts`, 1 C): Zed's error
-        // callout drawn here rather than with `Callout`, whose square tint would stick out
-        // of the card's rounded corners; × removes it and the composer is plain again.
-        let colors = cx.theme().colors();
-        Some(
-            h_flex()
-                .debug_selector(|| "composer-error".into())
-                .w_full()
-                .min_w_0()
-                .p_2()
-                .gap_2()
-                .items_start()
-                .rounded_t(COMPOSER_RADIUS - px(1.))
-                .border_b_1()
-                .border_color(colors.border)
-                .bg(cx.theme().status().error.opacity(0.08))
-                .child(
-                    h_flex().h(line_height).child(
-                        Icon::new(IconName::XCircle)
-                            .size(IconSize::Small)
-                            .color(Color::Error),
-                    ),
                 )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .w_full()
-                        .child(
-                            h_flex()
-                                .min_h(line_height)
-                                .w_full()
-                                .gap_1()
-                                .justify_between()
-                                .flex_wrap()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .child(Label::new(title).size(LabelSize::Small)),
-                                )
-                                .child(actions),
-                        )
-                        .children(
-                            description.map(|description| {
-                                div().w_full().text_ui_sm(cx).child(description)
-                            }),
-                        ),
-                )
-                .into_any_element(),
+                .dismiss("dismiss-error", "dismiss-error", "Dismiss", dismiss),
         )
     }
 
@@ -790,26 +644,20 @@ pub(super) fn is_long_error(text: &str) -> bool {
 /// What stands in the composer's place while the thread's machine isn't connected. A thread
 /// kept in the machine's local copy shows while the app first connects, which reads as
 /// connecting, not offline (`server_client/local_copy.rs`).
-pub(super) fn offline_notice_text(label: &str, status: &MachineStatus) -> (String, String) {
+pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
     match status {
-        MachineStatus::NeedsUpdate { server_version } => (
-            format!("Update {label} to open"),
-            format!(
-                "Its server runs agentZ {server_version}, too old for this app. Update it in \
-                 Settings › Machines."
-            ),
+        MachineStatus::NeedsUpdate { server_version } => format!(
+            "Update {label} to open. Its server runs agentZ {server_version}, too old for this \
+             app. Update it in Settings › Machines."
         ),
-        MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => (
-            format!("{label} is offline"),
-            format!("{error}. New messages can be sent once it reconnects."),
-        ),
-        MachineStatus::Connecting => (
-            format!("Connecting to {label}…"),
-            "New messages can be sent once it's connected.".to_string(),
-        ),
-        MachineStatus::Online => (
-            format!("{label} is offline"),
-            "New messages can be sent once it reconnects.".to_string(),
-        ),
+        MachineStatus::Attention { error, .. } | MachineStatus::Reconnecting(error) => {
+            format!("{label} is offline. {error}. New messages can be sent once it reconnects.")
+        }
+        MachineStatus::Connecting => {
+            format!("Connecting to {label}… New messages can be sent once it's connected.")
+        }
+        MachineStatus::Online => {
+            format!("{label} is offline. New messages can be sent once it reconnects.")
+        }
     }
 }

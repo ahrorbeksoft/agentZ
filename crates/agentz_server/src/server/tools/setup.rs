@@ -245,7 +245,9 @@ impl Server {
                     // The card is already taken off: a list that can't be kept still lets
                     // this change run, as Allow does, rather than leave the call waiting.
                     match self.always_allow_tool(pending.tool) {
-                        Ok(()) => self.fold_setup_card(thread_id, card_id, "You always allow it"),
+                        Ok(()) => {
+                            self.fold_setup_card(thread_id, card_id, "You allowed it from now on")
+                        }
                         Err(error) => {
                             log::error!("keeping {} always allowed: {error:#}", pending.tool);
                             self.fold_setup_card(thread_id, card_id, "You allowed it");

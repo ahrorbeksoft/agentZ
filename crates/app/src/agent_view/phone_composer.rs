@@ -4,41 +4,41 @@
 //! `phone_sheet` (topic 9): the model chip opens Thread settings, `+` the Add sheet.
 
 use agentz_protocol::thread::ConnectionStatus;
-use gpui::{AnyElement, Context, Focusable as _, Window, px};
+use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
 use ui::prelude::*;
 
 use super::agent_picker::PickerFor;
 use super::composer::ComposerStyle;
+use super::composer_notices::ComposerNotice;
 use super::model_settings::is_plan_mode;
 use super::phone_sheet::PhoneSheet;
 use super::send_button::SendButtonStyle;
 use super::{AgentView, MAX_CONTENT_WIDTH};
+
+/// The corners of the full composer card.
+const CARD_RADIUS: gpui::Pixels = px(20.);
 
 impl AgentView {
     /// The dock at the bottom of a sent thread on a phone: the composer's card or pill over
     /// the safe area, no strip under it.
     pub(super) fn render_phone_thread_composer(
         &self,
+        notices: Vec<ComposerNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let insets = crate::responsive::SafeAreaInsets::current();
-        let colors = cx.theme().colors();
-        div()
+        self.composer_dock(cx)
             .debug_selector(|| "phone-composer-dock".into())
-            .w_full()
-            .px(px(10.))
-            .pt(px(8.))
-            .pb(px(8.) + insets.bottom)
-            .border_t_1()
-            .border_color(colors.border)
-            .bg(colors.editor_background)
             .child(
                 div()
                     .w_full()
                     .max_w(MAX_CONTENT_WIDTH)
-                    .mx_auto()
-                    .child(self.render_phone_message_editor(ComposerStyle::Thread, window, cx)),
+                    .child(self.render_phone_message_editor(
+                        ComposerStyle::Thread,
+                        notices,
+                        window,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -55,6 +55,7 @@ impl AgentView {
     pub(super) fn render_phone_message_editor(
         &self,
         style: ComposerStyle,
+        notices: Vec<ComposerNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -62,10 +63,12 @@ impl AgentView {
         let fill = crate::theme_colors::composer_background(cx);
         let outline = crate::theme_colors::composer_outline(cx);
         let needs_login = self.thread.read(cx).status() == &ConnectionStatus::AuthRequired;
-        let errors = self.render_errors(window, cx);
+        let error = self.render_errors(cx);
+        let notices = self.render_notice_sections(notices, error, CARD_RADIUS - px(1.), window, cx);
         let edit_chip = self.render_edit_chip(cx);
         let handoff_chips = self.render_handoff_chips(window, cx);
-        let has_chips = errors.is_some() || edit_chip.is_some() || handoff_chips.is_some();
+        // The pill has no room for a notice, so with one the composer is its card.
+        let has_chips = !notices.is_empty() || edit_chip.is_some() || handoff_chips.is_some();
         // Reading: one line (mock composer-A). Not "the composer isn't focused": the shell
         // focuses the composer as it opens a thread, and a thread still opens on the pill —
         // only a tap on the pill opens the card.
@@ -130,35 +133,29 @@ impl AgentView {
             .current_mode_id_and_name(cx)
             .filter(|(id, name)| is_plan_mode(id, name))
             .map(|(_, name)| self.render_plan_pill(name, cx));
-        let focus_editor = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+        let focus_editor = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            // A notice opened the card, not a tap: when it goes, the pill would take the text
+            // being typed in out of the view, with its focus and the keyboard.
+            this.phone_composer_open |= style == ComposerStyle::Thread;
             window.focus(&this.composer.focus_handle(cx), cx);
             window.request_virtual_keyboard();
             cx.notify();
         });
-        self.composer_frame(cx)
+        let contents = self
+            .composer_frame(cx)
             .child(
                 v_flex()
                     .id("phone-composer-card")
-                    .debug_selector(|| "phone-composer-card".into())
                     .w_full()
-                    .max_w(MAX_CONTENT_WIDTH)
                     .min_w_0()
-                    .relative()
                     .pt(px(10.))
                     .pr(px(8.))
                     .pb(px(6.))
                     .pl(px(14.))
                     .gap(px(6.))
-                    .rounded(px(20.))
-                    .border_1()
-                    .border_color(outline)
-                    .bg(fill)
-                    // A draft can still be typed, but the composer reads as waiting on the login.
+                    // A draft can still be typed, but the composer reads as waiting on the login,
+                    // which the notice over it offers.
                     .when(needs_login, |this| this.opacity(0.55))
-                    .children(
-                        errors
-                            .map(|error| div().ml(px(-14.)).mr(px(-8.)).mt(px(-10.)).child(error)),
-                    )
                     .children(edit_chip)
                     .children(handoff_chips)
                     .child(
@@ -192,7 +189,26 @@ impl AgentView {
                     // A tap on the card's padding is meant for the text.
                     .on_click(focus_editor),
             )
+            .into_any_element();
+        self.phone_composer_card(notices, contents, cx)
             .into_any_element()
+    }
+
+    /// The full composer's card around its `contents`, with the notices over them edge to edge
+    /// inside its outline, as the desktop's.
+    fn phone_composer_card(&self, notices: Vec<AnyElement>, contents: AnyElement, cx: &App) -> Div {
+        v_flex()
+            .debug_selector(|| "phone-composer-card".into())
+            .w_full()
+            .max_w(MAX_CONTENT_WIDTH)
+            .min_w_0()
+            .relative()
+            .rounded(CARD_RADIUS)
+            .border_1()
+            .border_color(crate::theme_colors::composer_outline(cx))
+            .bg(crate::theme_colors::composer_background(cx))
+            .children(notices)
+            .child(contents)
     }
 
     /// The `+` circle: filled and bordered at rest, flat in the expanded card's footer.

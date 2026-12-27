@@ -18,6 +18,7 @@ use crate::controls::AgentIcon;
 use crate::machines::Machines;
 use crate::thread_place::render_place;
 
+use super::composer_notices::ComposerNotice;
 use super::thread_panel::panel_row_content;
 use super::{AgentView, DecreaseEffort, IncreaseEffort, KEY_CONTEXT, MAX_CONTENT_WIDTH};
 
@@ -108,56 +109,35 @@ impl AgentView {
         cx.notify();
     }
 
+    /// The composer's card, with `notices` as its top sections.
     pub(super) fn render_message_editor(
         &self,
         style: ComposerStyle,
+        notices: Vec<ComposerNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.is_phone() {
-            return self.render_phone_message_editor(style, window, cx);
+            return self.render_phone_message_editor(style, notices, window, cx);
         }
+        let error = self.render_errors(cx);
+        let notices =
+            self.render_notice_sections(notices, error, COMPOSER_RADIUS - px(1.), window, cx);
         let who_answers = self.render_who_answers(style, cx);
         let thread = self.thread.read(cx);
         let needs_login = thread.status() == &ConnectionStatus::AuthRequired;
         let send_controls = self.render_send_controls(window, cx);
-        self.composer_frame(cx)
+        let contents = self
+            .composer_frame(cx)
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(MAX_CONTENT_WIDTH)
                     .min_w_0()
-                    .relative()
                     .p_2()
                     .gap_2()
-                    // t3code's composer (`ComposerSurface.tsx`, PR #24865): 16 px corners, a
-                    // faint outline, a highlight along the top inside edge on a dark theme, and
-                    // a soft shadow only on a light one.
-                    .rounded(COMPOSER_RADIUS)
-                    .border_1()
-                    .border_color(crate::theme_colors::composer_outline(cx))
-                    .bg(crate::theme_colors::composer_background(cx))
-                    .shadow(crate::theme_colors::composer_shadow(cx))
-                    .children(
-                        crate::theme_colors::composer_highlight(cx).map(|highlight| {
-                            // Inside the outline, as CSS draws an inset shadow inside the border.
-                            div()
-                                .absolute()
-                                .inset(px(1.))
-                                .rounded(COMPOSER_RADIUS - px(1.))
-                                .shadow(vec![
-                                    gpui::BoxShadow::new(px(0.), px(1.), highlight).inset(),
-                                ])
-                        }),
-                    )
-                    // A draft can still be typed, but the composer reads as waiting on the login.
+                    // A draft can still be typed, but the composer reads as waiting on the login,
+                    // which the notice over it offers.
                     .when(needs_login, |this| this.opacity(0.55))
-                    // The thread's error is the card's top section, edge to edge inside its
-                    // outline (`design/thread-callouts`, 1 C).
-                    .children(
-                        self.render_errors(window, cx)
-                            .map(|error| div().mx(px(-8.)).mt(px(-8.)).child(error)),
-                    )
                     .children(self.render_edit_chip(cx))
                     .children(self.render_handoff_chips(window, cx))
                     .child(self.render_composer_input(cx).pt_1().pr_2p5().text_ui(cx))
@@ -203,10 +183,44 @@ impl AgentView {
                                     .children(self.render_dictation_control(cx))
                                     .children(send_controls),
                             ),
-                    )
-                    .child(self.render_thread_place(cx)),
+                    ),
             )
-            .into_any_element()
+            .into_any_element();
+        self.composer_card(notices, contents, cx).into_any_element()
+    }
+
+    /// The card around the composer's `contents`, with the notices over them edge to edge
+    /// inside its outline (`design/consistency`, topic 4).
+    fn composer_card(&self, notices: Vec<AnyElement>, contents: AnyElement, cx: &App) -> Div {
+        v_flex()
+            .debug_selector(|| "composer-card".into())
+            .w_full()
+            .max_w(MAX_CONTENT_WIDTH)
+            .min_w_0()
+            .relative()
+            // t3code's composer (`ComposerSurface.tsx`, PR #24865): 16 px corners, a faint
+            // outline, a highlight along the top inside edge on a dark theme, and a soft shadow
+            // only on a light one.
+            .rounded(COMPOSER_RADIUS)
+            .border_1()
+            .border_color(crate::theme_colors::composer_outline(cx))
+            .bg(crate::theme_colors::composer_background(cx))
+            .shadow(crate::theme_colors::composer_shadow(cx))
+            .children(
+                crate::theme_colors::composer_highlight(cx).map(|highlight| {
+                    // Inside the outline, as CSS draws an inset shadow inside the border.
+                    div()
+                        .absolute()
+                        .inset(px(1.))
+                        .rounded(COMPOSER_RADIUS - px(1.))
+                        .shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(1.), highlight).inset(),
+                        ])
+                }),
+            )
+            .children(notices)
+            .child(contents)
+            .child(self.render_thread_place(cx))
     }
 
     /// The composer's frame: the wrapper carrying its key context and every action, which
@@ -311,29 +325,43 @@ impl AgentView {
             }))
     }
 
-    /// The composer at the end of a sent thread: the card, 16 px in from the thread's sides,
-    /// and in a tab, which has no details card, the strip under it.
+    /// Where the composer is, and what takes its place: 16 px in from the thread's sides with
+    /// 12 px under it, or a phone's dock over the safe area.
+    pub(super) fn composer_dock(&self, cx: &App) -> Div {
+        let insets = crate::responsive::SafeAreaInsets::current();
+        let dock = h_flex().w_full().justify_center();
+        if self.is_phone() {
+            let colors = cx.theme().colors();
+            dock.px(px(10.))
+                .pt(px(8.))
+                .pb(px(8.) + insets.bottom)
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.editor_background)
+        } else {
+            dock.px(px(16.)).pb(px(12.) + insets.bottom)
+        }
+    }
+
+    /// The composer at the end of a sent thread: the card with `notices` on top, and in a
+    /// tab, which has no details card, the strip under it.
     pub(super) fn render_thread_composer(
         &self,
+        notices: Vec<ComposerNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.is_phone() {
-            return self.render_phone_thread_composer(window, cx);
+            return self.render_phone_thread_composer(notices, window, cx);
         }
-        let insets = crate::responsive::SafeAreaInsets::current();
-        h_flex()
-            .w_full()
-            .px(px(16.))
-            .pb(px(12.) + insets.bottom)
-            .justify_center()
+        self.composer_dock(cx)
             .child(
                 v_flex()
                     .w_full()
                     .max_w(MAX_CONTENT_WIDTH)
                     .min_w_0()
                     .gap_1p5()
-                    .child(self.render_message_editor(ComposerStyle::Thread, window, cx))
+                    .child(self.render_message_editor(ComposerStyle::Thread, notices, window, cx))
                     .when(self.shows_thread_strip(), |this| {
                         this.child(self.render_composer_strip(ComposerStyle::Thread, cx))
                     }),

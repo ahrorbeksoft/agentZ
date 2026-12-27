@@ -5,9 +5,10 @@
 
 use agentz_protocol::Request;
 use agentz_protocol::mcp_sign_in::{McpSignInCard, McpSignInRequest};
-use gpui::{AnyElement, ClickEvent, Context, SharedString};
+use gpui::{AnyElement, App, ClickEvent, Context, SharedString};
 use ui::prelude::*;
 
+use crate::answer_line::{AnswerMark, answer_line};
 use crate::controls::{ActionButton, ActionStyle};
 use crate::mcp_sign_in::McpSignInDialog;
 
@@ -31,7 +32,7 @@ impl AgentView {
             return div().into_any_element();
         };
         if card.signed_in {
-            return self.mcp_sign_in_settled(&card, card_index);
+            return Self::mcp_sign_in_settled(&card, card_index, cx);
         }
         let (title, line): (String, String) = if card.waiting {
             (
@@ -199,31 +200,18 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// A done card's quiet line: the plug and a green check (agent-added-B, right).
-    fn mcp_sign_in_settled(&self, card: &McpSignInCard, card_index: usize) -> AnyElement {
-        h_flex()
-            .debug_selector(move || format!("mcp-sign-in-settled-{card_index}"))
-            .w_full()
-            .px_5()
-            .pb_3()
+    /// A done card's line, as every answer leaves.
+    fn mcp_sign_in_settled(card: &McpSignInCard, card_index: usize, cx: &App) -> AnyElement {
+        div()
+            .mx_5()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Plug)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new(format!("Signed in to {}", card.server))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Icon::new(IconName::Check)
-                            .size(IconSize::XSmall)
-                            .color(Color::Success),
-                    ),
+                answer_line(
+                    AnswerMark::Yes,
+                    format!("Signed in to {}", card.server),
+                    None,
+                    cx,
+                )
+                .debug_selector(move || format!("mcp-sign-in-settled-{card_index}")),
             )
             .into_any_element()
     }

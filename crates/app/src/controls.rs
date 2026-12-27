@@ -48,6 +48,7 @@ pub(crate) struct ActionButton {
     style: ActionStyle,
     size: ActionSize,
     end_icon: Option<Icon>,
+    key_binding: Option<ui::KeyBinding>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -60,6 +61,7 @@ impl ActionButton {
             style: ActionStyle::Outline,
             size: ActionSize::Default,
             end_icon: None,
+            key_binding: None,
             disabled: false,
             on_click: None,
         }
@@ -77,6 +79,12 @@ impl ActionButton {
 
     pub(crate) fn end_icon(mut self, icon: impl Into<Icon>) -> Self {
         self.end_icon = Some(icon.into());
+        self
+    }
+
+    /// The key that does the same, small and dim after the label.
+    pub(crate) fn key_binding(mut self, key_binding: ui::KeyBinding) -> Self {
+        self.key_binding = Some(key_binding.size(rems_from_px(10_f32)));
         self
     }
 
@@ -167,6 +175,7 @@ impl RenderOnce for ActionButton {
             .when(self.disabled, |this| this.opacity(0.45))
             .child(self.label)
             .children(self.end_icon.map(|icon| icon.color(icon_color)))
+            .children(self.key_binding)
     }
 }
 

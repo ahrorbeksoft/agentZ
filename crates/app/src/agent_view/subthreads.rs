@@ -24,6 +24,7 @@ use crate::subthread_state::SubthreadState;
 use crate::tabbed_panel::PanelState;
 use crate::thread_entity::AgentThread;
 
+use super::composer_notices::composer_place_bar;
 use super::header::render_crumb_slash;
 use super::thread_panel::load_change_stat;
 use super::{AgentView, AgentViewEvent};
@@ -314,7 +315,7 @@ impl AgentView {
     /// `design/composer-subthreads`, topic 10 A), where an agent's own subagent's composer
     /// would be: why it takes no messages, Stop, as the composer has, while it runs and its
     /// agent lets it be stopped, and Open Parent.
-    pub(super) fn render_read_only_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_read_only_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.is_agents_own_subagent(cx) {
             return None;
         }
@@ -325,75 +326,42 @@ impl AgentView {
             .thread(self.thread_id)
             .and_then(|thread| thread.task.as_ref())
             .is_some_and(projects::Task::can_stop);
-        let colors = cx.theme().colors();
         let text = format!(
             "{} runs this subagent itself, so it takes no messages. Message its parent instead.",
             self.agent_name(cx)
         );
         Some(
-            h_flex()
-                .w_full()
-                .px_4()
-                .pb_3()
-                .justify_center()
-                .child(
-                    h_flex()
-                        .debug_selector(|| "read-only-bar".into())
-                        .w_full()
-                        .max_w(super::MAX_CONTENT_WIDTH)
-                        .min_w_0()
-                        .min_h(px(44.))
-                        .py_1p5()
-                        .pl_3()
-                        .pr_1p5()
-                        .gap_2()
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.panel_background)
-                        .child(
-                            Icon::new(IconName::Lock)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Label::new(text).size(LabelSize::Small).color(Color::Muted)),
-                        )
-                        .when(can_stop, |bar| {
-                            bar.child(
-                                div().debug_selector(|| "read-only-stop".into()).child(
-                                    Button::new("read-only-stop", "Stop")
-                                        .label_size(LabelSize::Small)
-                                        .start_icon(
-                                            Icon::new(IconName::Stop)
-                                                .size(IconSize::Small)
-                                                .color(Color::Error),
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx))),
-                                ),
-                            )
-                        })
-                        .children(parent.map(|parent| {
-                            div()
-                                .debug_selector(|| "read-only-open-parent".into())
-                                .child(
-                                    Button::new("read-only-open-parent", "Open Parent")
-                                        .label_size(LabelSize::Small)
-                                        .start_icon(
-                                            Icon::new(IconName::ArrowUpLeft)
-                                                .size(IconSize::Small)
-                                                .color(Color::Muted),
-                                        )
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_thread(parent, cx)
-                                        })),
+            composer_place_bar("read-only-bar", IconName::Lock, Color::Muted, text)
+                .when(can_stop, |bar| {
+                    bar.child(
+                        div().debug_selector(|| "read-only-stop".into()).child(
+                            Button::new("read-only-stop", "Stop")
+                                .label_size(LabelSize::Small)
+                                .start_icon(
+                                    Icon::new(IconName::Stop)
+                                        .size(IconSize::Small)
+                                        .color(Color::Error),
                                 )
-                        })),
-                )
-                .into_any_element(),
+                                .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx))),
+                        ),
+                    )
+                })
+                .children(parent.map(|parent| {
+                    div()
+                        .debug_selector(|| "read-only-open-parent".into())
+                        .child(
+                            Button::new("read-only-open-parent", "Open Parent")
+                                .label_size(LabelSize::Small)
+                                .start_icon(
+                                    Icon::new(IconName::ArrowUpLeft)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.open_thread(parent, cx)),
+                                ),
+                        )
+                })),
         )
     }
 
