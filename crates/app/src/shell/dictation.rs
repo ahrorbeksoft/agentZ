@@ -17,8 +17,7 @@ impl Shell {
             return None;
         }
         let target = session.target_key()?;
-        let away = self.active_thread != Some(target) || self.has_sheet();
-        if !away {
+        if self.shows_thread(target, cx) {
             return None;
         }
         let title = self

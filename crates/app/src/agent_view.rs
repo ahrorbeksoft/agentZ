@@ -275,6 +275,9 @@ pub enum AgentViewEvent {
     /// The explorer beside a file in the thread's place was left, or the thread's title over a
     /// terminal there clicked: the thread comes back.
     BackToThread,
+    /// The thread is being renamed, maybe from its own tab with another over the thread: it comes
+    /// to the front, where the field is.
+    Renaming,
     /// The terminal of the thread's with this number, or a new one, was asked for: it shows as a
     /// tab of the side panel or in the thread's place, focused.
     OpenTerminal(Option<u32>),
@@ -512,7 +515,7 @@ pub struct AgentView {
     /// stays.
     drawer: Option<(Entity<TerminalDrawer>, Subscription)>,
     is_drawer_open: bool,
-    /// The focus of a drawer whose last terminal ended, for the composer to take over.
+    /// The focus of a drawer that's gone, for the composer to take over.
     ended_drawer_focus: Option<FocusHandle>,
     /// The drawer fills the thread's area.
     drawer_full_screen: bool,

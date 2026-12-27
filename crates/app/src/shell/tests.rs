@@ -10,6 +10,7 @@ use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
 use crate::sound;
+use crate::tabbed_panel::{PanelState, PanelTab};
 
 #[test]
 fn notification_tags_round_trip() {
@@ -338,8 +339,31 @@ echo '{"event":"stopped"}'
         assert_eq!(shell.active_thread, Some(first));
     });
     assert!(cx.debug_bounds("dictation-pill").is_none());
+
+    // The microphone is on out of sight under what covers the thread too, but not in a tab.
+    let changes = |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+        shell.toggle_diff(&crate::ToggleDiff, window, cx)
+    };
+    shell.update_in(cx, changes);
+    cx.run_until_parked();
+    let thread = cx
+        .debug_bounds("dictation-pill-thread")
+        .expect("the changes have its place");
+    cx.simulate_click(thread.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-pill").is_none());
     shell.update_in(cx, |shell, window, cx| {
-        shell.open_thread(second, window, cx)
+        shell.set_panel_state(PanelState::Open, cx);
+        shell.open_thread(second, window, cx);
+        shell.open_in_panel(PanelTab::thread(first), window, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-pill").is_none());
+    shell.update_in(cx, changes);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dictation-pill").is_some());
+    shell.update(cx, |shell, cx| {
+        shell.set_panel_state(PanelState::Closed, cx)
     });
     cx.run_until_parked();
 

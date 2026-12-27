@@ -148,6 +148,10 @@ impl Shell {
     /// ⌘D and the thread panel's Changes row: the changes open, or are selected, or, shown
     /// already, close. The panel stays as it is. A chat has no changes.
     pub(super) fn toggle_diff(&mut self, _: &ToggleDiff, _: &mut Window, cx: &mut Context<Self>) {
+        // Under Settings they would take the keys out of sight.
+        if self.has_sheet() {
+            return;
+        }
         let Some(key) = self.active_thread else {
             return;
         };
@@ -228,6 +232,7 @@ impl Shell {
         let panel = self
             .active_thread
             .map(|key| (key, self.drop_gone_tabs(key, cx)));
+        self.end_lost_tab_drag(panel.as_ref());
         let open = panel
             .as_ref()
             .filter(|(key, _)| self.open_threads.contains_key(key));
@@ -380,12 +385,18 @@ impl Shell {
             self.focus_main(window, cx);
         }
         self.panel_group_focus.retain(|id, _| groups.contains(id));
-        // Back in sight, what the thread did meanwhile is seen.
+        // Back in sight, what a thread did meanwhile is seen.
+        let threads = self.shown_threads(cx);
+        let before = std::mem::replace(&mut self.drawn_threads, threads);
+        if self
+            .drawn_threads
+            .iter()
+            .any(|thread| !before.contains(thread))
+        {
+            self.mark_shown_threads_viewed(window, cx);
+        }
         let is_covered = self.is_thread_covered(cx);
         let was_covered = std::mem::replace(&mut self.was_thread_covered, is_covered);
-        if was_covered && !is_covered {
-            self.mark_active_thread_viewed(window, cx);
-        }
         // The thread may have had the focus as it was covered, which shows once it's no longer
         // drawn. On a phone it's the message box's to keep.
         if is_covered && !was_covered && !self.is_phone {

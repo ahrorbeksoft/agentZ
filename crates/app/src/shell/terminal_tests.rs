@@ -637,6 +637,7 @@ fn a_phone_has_them_under_the_conversation(cx: &mut TestAppContext) {
     resize(1440., cx);
     settle(cx);
     assert!(!is_shown("terminal-drawer", cx));
+    assert!(thread_has_focus(&shell, cx), "it had been in the drawer");
     toggle(cx);
     assert!(is_shown("terminal-place", cx));
 }

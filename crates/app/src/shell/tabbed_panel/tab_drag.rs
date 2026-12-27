@@ -7,10 +7,11 @@ use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
 use ui::prelude::*;
 
 use super::super::Shell;
+use crate::machines::ThreadKey;
 use crate::slide_drag::SlideDrag;
 use crate::tab_line::TAB_LINE_HEIGHT;
-use crate::tabbed_panel::TabDrop;
 use crate::tabbed_panel::layout::NavDirection;
+use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 
 /// A tab being dragged. The shell draws it (`PanelTabDrag`), so nothing is drawn at the
 /// pointer.
@@ -28,6 +29,9 @@ impl Render for DraggedPanelTab {
 
 /// The tab being dragged, and where letting go puts it.
 pub(crate) struct PanelTabDrag {
+    /// Whose panel it's in, and its group's tabs, by whose places it and the others are known.
+    thread: ThreadKey,
+    tabs: Vec<PanelTab>,
     pub(super) group: u64,
     pub(super) index: usize,
     /// Its bar's tabs by their index, sliding while it's held over its bar.
@@ -80,10 +84,13 @@ impl Shell {
         let Some(scroll) = self.panel_bars.get(&dragged.group).map(|bar| &bar.scroll) else {
             return;
         };
-        let order = self
-            .panel_tabs(cx)
-            .map(|(_, tabs)| tabs.drawn_tabs(dragged.group))
-            .unwrap_or_default();
+        let Some((thread, panel)) = self.panel_tabs(cx) else {
+            return;
+        };
+        let Some(group) = panel.group(dragged.group) else {
+            return;
+        };
+        let order = panel.drawn_tabs(dragged.group);
         // The bar last drew the tabs in this order.
         let widths = order
             .iter()
@@ -91,6 +98,8 @@ impl Shell {
             .filter_map(|(place, index)| Some((*index, scroll.bounds_for_item(place)?.size.width)))
             .collect();
         self.panel_tab_drag = Some(PanelTabDrag {
+            thread,
+            tabs: group.tabs.clone(),
             group: dragged.group,
             index: dragged.index,
             slide: SlideDrag::new(dragged.index, order, widths, grab.x, pointer.x),
@@ -100,6 +109,20 @@ impl Shell {
             target: None,
         });
         cx.notify();
+    }
+
+    /// The panel shows `shown` now: with a tab of the dragged one's group come or gone, as by a
+    /// key or a terminal's end, or another thread's panel, its place is another tab's.
+    pub(super) fn end_lost_tab_drag(&mut self, shown: Option<&(ThreadKey, PanelTabs)>) {
+        let is_lost = self.panel_tab_drag.as_ref().is_some_and(|drag| {
+            shown
+                .filter(|(thread, _)| *thread == drag.thread)
+                .and_then(|(_, tabs)| tabs.group(drag.group))
+                .is_none_or(|group| group.tabs != drag.tabs)
+        });
+        if is_lost {
+            self.panel_tab_drag = None;
+        }
     }
 
     /// A group hears every move of a dragged tab, and answers only while it's over it: its

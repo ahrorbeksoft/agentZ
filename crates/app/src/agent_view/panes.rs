@@ -327,8 +327,7 @@ impl AgentView {
             }
             // Its last terminal closed, so the drawer does too.
             TerminalDrawerEvent::Empty => {
-                this.drop_drawer();
-                this.ended_drawer_focus = Some(drawer.focus_handle(cx));
+                this.drop_drawer(cx);
                 cx.notify();
             }
         });
@@ -338,14 +337,16 @@ impl AgentView {
 
     /// Lets go of the drawer, its terminals running on: its last one closed, or the window is no
     /// longer a phone's.
-    pub(super) fn drop_drawer(&mut self) {
-        self.drawer = None;
+    pub(super) fn drop_drawer(&mut self, cx: &App) {
+        self.ended_drawer_focus = self
+            .drawer
+            .take()
+            .map(|(drawer, _)| drawer.focus_handle(cx));
         self.is_drawer_open = false;
         self.drawer_full_screen = false;
     }
 
-    /// Gives the composer the focus that went with the drawer's last terminal, where no key
-    /// would reach the app.
+    /// Gives the composer the focus that went with the drawer, where no key would reach the app.
     pub(super) fn refocus_after_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .ended_drawer_focus

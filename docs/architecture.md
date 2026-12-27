@@ -2185,7 +2185,7 @@ thread, or closing its last tab (`shell/side_panel.rs`).
 - **Full screen**, by the button at the end of the tabs, which is the way back too: the thread is
   a tab of the panel (`PanelTab::Own`), the first until it's dragged. It has no ×, and its header
   goes: its tab has its name, with the title's menu in the tab's own (`AgentView::title_items`),
-  Rename opens where the header was, and what else the header had is at the end of its group's
+  Rename opens where the header was, the thread coming to the front for it, and what else the header had is at the end of its group's
   tabs while its tab shows, Details first of all (`render_tab_tools`; a terminal thread's
   Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`), and shows
   beside the thread again though the thread was in front meanwhile. It's the same
@@ -2196,12 +2196,15 @@ thread, or closing its last tab (`shell/side_panel.rs`).
   nothing opened yet has its changes (`Shell::fill_panel`), behind the thread itself full screen,
   also where it was given them beside it.
   With every tab closed the thread is alone, with its header, until something is opened. What's
-  covered by another tab counts as out of sight (`Shell::is_thread_covered`): its finishing is
-  unread until its tab is picked, and what takes the focus in the thread (Add to Prompt, ⌘⇧E, a
+  covered by another tab counts as out of sight (`Shell::is_thread_covered`), and what a tab
+  shows as in sight (`Shell::shown_threads`): a thread's finishing is
+  unread until its tab is picked, a dictation into it has its pill meanwhile, and what takes the focus in the thread (Add to Prompt, ⌘⇧E, a
   notification, its card again) brings it to the front (`Shell::show_own_thread`). A deleted
   thread's tabs are let go of (`PanelLayouts::forget`).
 
-A phone has no side panel: threads open full screen there, and Changes over the thread.
+A phone has no side panel: threads open full screen there, and Changes over the thread. A window
+narrowed to a phone's width lets go of a file or a terminal in the thread's place
+(`Shell::sync_window`).
 
 The sidebar, the docked thread panel and the side panel resize (`design/panels`, topics 3
 to 5). Each has Zed's invisible edge, a 6 px strip over its border that drags it (never under
@@ -2308,7 +2311,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   nothing. The thread's own tab is always in the model (`PanelTabs`), so its place is kept for
   that thread while it isn't drawn (`PanelTabs::set_shows_own`): beside the thread the others
   close ranks (`drawn_tabs`), and a group with only that tab leaves its half to its neighbor
-  (`draws_node`) until the next full screen has both where they were.
+  (`draws_node`) until the next full screen has both where they were. Until it's been dragged
+  it stays the first of the first group, though another tab makes a group before it there
+  (`put_own_first`). A tab held while its group's tabs change (⌘D, a terminal that ends) or
+  another thread is gone to is let go of where it was (`Shell::end_lost_tab_drag`).
 - **Files** (`file_explorer.rs` with `file_explorer/tree.rs` and `render.rs`, `file_viewer.rs`
   with its modules in `file_viewer/`, `agent_view/files.rs`,
   `shell/tabbed_panel/file_tabs.rs`; `design/panels`, topics 6 E and 12 to 15, and

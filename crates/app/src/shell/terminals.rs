@@ -210,8 +210,6 @@ impl Shell {
             .panel_tabs(cx)
             .is_some_and(|(_, tabs)| tabs.find(&tab).is_some())
         {
-            // The dragged one is known by its place among the others.
-            self.panel_tab_drag = None;
             self.update_panel(|tabs| tabs.remove(&tab), cx);
         }
         // Also from other threads' panels, and this one's while it's closed.

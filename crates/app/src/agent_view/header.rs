@@ -384,6 +384,7 @@ impl AgentView {
             .read(cx)
             .thread(thread_id)
             .map(RenameStart::new);
+        cx.emit(AgentViewEvent::Renaming);
         cx.notify();
         // A menu takes focus two frames after it opens, and gives it back as it closes: the
         // field takes it after both.

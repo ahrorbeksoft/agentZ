@@ -45,13 +45,17 @@ impl Shell {
         let is_phone = crate::responsive::has_phone_chrome(window);
         if self.is_phone != is_phone {
             self.change_panel(
-                |this, _| {
-                    // A phone has the terminals under the conversation.
-                    if is_phone && let Some((_, PanelTab::Terminal { .. })) = this.full_place.open()
-                    {
+                |this, cx| {
+                    this.is_phone = is_phone;
+                    // A phone draws only the changes over its thread, and a window with the
+                    // panel open has nothing in its thread's place.
+                    let is_drawn = match this.full_place.open() {
+                        Some((_, PanelTab::Changes)) => this.panel_state(cx) == PanelState::Closed,
+                        _ => !is_phone,
+                    };
+                    if !is_drawn {
                         this.clear_full_place();
                     }
-                    this.is_phone = is_phone;
                 },
                 cx,
             );

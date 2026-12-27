@@ -289,7 +289,7 @@ impl Shell {
         });
         self.fill_panel(thread_id, cx);
         self.focus_main(window, cx);
-        self.mark_active_thread_viewed(window, cx);
+        self.mark_shown_threads_viewed(window, cx);
         self.sync_panel(cx);
     }
 
@@ -304,6 +304,23 @@ impl Shell {
         }
     }
 
+    /// Whether the thread is on screen, by itself or as a tab, rather than under a sheet or what
+    /// has its place.
+    pub(super) fn shows_thread(&self, thread_id: ThreadKey, cx: &App) -> bool {
+        !self.has_sheet() && self.shown_threads(cx).contains(&thread_id)
+    }
+
+    /// The open thread, unless something covers it, and those whose tabs show.
+    pub(super) fn shown_threads(&self, cx: &App) -> Vec<ThreadKey> {
+        let tabs = self.side_panel(cx).map(|(_, tabs)| tabs);
+        let tabs = tabs.iter().flat_map(|tabs| tabs.shown_tabs());
+        self.active_thread
+            .filter(|_| !self.is_thread_covered(cx))
+            .into_iter()
+            .chain(tabs.filter_map(PanelTab::thread_key))
+            .collect()
+    }
+
     /// Whether the user can see the thread right now, as Zed's `agent_status_visible` decides.
     pub(super) fn is_thread_visible(
         &self,
@@ -311,17 +328,14 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> bool {
-        if !window.is_window_active() || self.has_sheet() {
-            return false;
-        }
-        self.active_thread == Some(thread_id) && !self.is_thread_covered(cx)
+        window.is_window_active() && self.shows_thread(thread_id, cx)
     }
 
-    pub(super) fn mark_active_thread_viewed(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(thread_id) = self.active_thread else {
+    pub(super) fn mark_shown_threads_viewed(&self, window: &Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() || self.has_sheet() {
             return;
-        };
-        if self.is_thread_visible(thread_id, window, cx) {
+        }
+        for thread_id in self.shown_threads(cx) {
             if let Some(store) = self.machines.read(cx).projects(thread_id.machine, cx) {
                 store.update(cx, |store, cx| store.mark_viewed(thread_id.thread, cx));
             }
@@ -400,6 +414,10 @@ impl Shell {
                     // The click took the focus from what had the thread's place.
                     this.focus_main(window, cx);
                 }
+                AgentViewEvent::Renaming if this.active_thread == Some(key) => {
+                    this.show_own_thread(cx)
+                }
+                AgentViewEvent::Renaming => {}
                 AgentViewEvent::OpenTerminal(number) => this.open_terminal(key, *number, cx),
                 AgentViewEvent::TerminalClosed(number) => this.terminal_closed(key, *number, cx),
                 AgentViewEvent::OpenChangesAgainstBase => {

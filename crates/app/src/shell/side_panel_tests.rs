@@ -14,6 +14,7 @@ use super::full_place::tests::{
 use super::panel_tests::{open, set_panel};
 use super::terminal_tests::terminal;
 use super::*;
+use crate::server_client::ServerClient;
 use crate::tabbed_panel::{PanelState, PanelTab};
 use crate::{ToggleDiff, ToggleSidePanel, ToggleTerminal};
 
@@ -142,6 +143,21 @@ fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(state(&shell, cx), expected);
         assert!(thread_has_focus(&shell, cx), "typing goes on");
+    }
+}
+
+/// On a laptop the thread's panel makes way for the side panel, and the files' field in it gives
+/// the keys back to the message box, where the icon's key is heard again.
+#[gpui::test]
+fn the_files_give_the_keys_back(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    press(crate::BrowseFiles, cx);
+    assert!(is_shown("file-explorer", cx) && !thread_has_focus(&shell, cx));
+    for expected in [PanelState::Open, PanelState::Closed] {
+        cx.simulate_keystrokes(crate::platform_keys("cmd-alt-b", "ctrl-alt-b"));
+        cx.run_until_parked();
+        assert_eq!(state(&shell, cx), expected);
+        assert!(thread_has_focus(&shell, cx));
     }
 }
 
@@ -614,6 +630,30 @@ fn dragging_beside_the_thread_goes_by_the_tabs_drawn(cx: &mut TestAppContext) {
     );
 }
 
+/// A tab held while its group's others come or go, as by ⌘D, is let go of there and then: its
+/// place among them is another's, which would go where it was aimed.
+#[gpui::test]
+fn only_the_tab_held_is_dropped(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let readme = PanelTab::file(
+        MachineId::Local,
+        std::path::Path::new("/tmp/demo/README.md"),
+    );
+    set_panel(&shell, PanelState::Open, cx);
+    press(ToggleDiff, cx);
+    open_file(&shell, PAY, cx);
+    open_file(&shell, "/tmp/demo/README.md", cx);
+    click("panel-tab-changes", cx);
+    let group = bounds("panel-group-1", cx);
+    let right = point(group.right() - px(20.), group.center().y);
+    drag(bounds(PAY_TAB, cx).center(), right, cx);
+    assert!(is_shown("panel-tab-target", cx));
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
+    let_go(right, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[pay(), readme]]);
+}
+
 /// The half a dropped tab takes lights up over a terminal, a file and a conversation alike, and
 /// letting go over each splits it there.
 #[gpui::test]
@@ -685,8 +725,11 @@ fn the_threads_tab_has_its_titles_menu(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!is_shown("MENU_ITEM-Archive", cx));
+    // Also with another tab over the thread, which its field is in.
+    click("panel-tab-changes", cx);
     open_menu(cx);
     click("MENU_ITEM-Rename", cx);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Own]);
     let rename = bounds("header-rename", cx);
     assert!(rename.top() > bounds("panel-tab-own", cx).bottom());
     // The field takes the focus after the menu gives it back.
@@ -710,6 +753,52 @@ fn the_threads_tab_has_its_titles_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// The thread finishes, as its machine says.
+fn finish(thread: u64, cx: &mut VisualTestContext) {
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    store.update(cx, |store, cx| {
+        let mut snapshot = store.snapshot();
+        for one in &mut snapshot.threads {
+            if one.id == ThreadId(thread) {
+                one.completed_at = Some(crate::clock::now());
+            }
+        }
+        store.set_snapshot(snapshot, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Whether the thread finished since it was last seen.
+fn is_unread(thread: u64, cx: &mut VisualTestContext) -> bool {
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    store
+        .read_with(cx, |store, _| store.thread_status(ThreadId(thread)))
+        .is_some()
+}
+
+/// Of two threads side by side each is seen as it finishes, and one in a tab behind another
+/// once that's picked.
+#[gpui::test]
+fn a_thread_in_a_tab_is_seen(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.update(|window, _| window.activate_window());
+    set_panel(&shell, PanelState::Open, cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(6)), window, cx)
+    });
+    cx.run_until_parked();
+    for thread in [5, 6] {
+        finish(thread, cx);
+        assert!(!is_unread(thread, cx), "{thread}");
+    }
+    press(ToggleDiff, cx);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Changes]);
+    finish(6, cx);
+    assert!(is_unread(6, cx));
+    click("panel-tab-local-6", cx);
+    assert!(!is_unread(6, cx));
+}
+
 /// A thread finishing behind another tab counts as unread, and its tab picked is it seen.
 #[gpui::test]
 fn a_covered_thread_is_not_seen(cx: &mut TestAppContext) {
@@ -728,24 +817,11 @@ fn a_covered_thread_is_not_seen(cx: &mut TestAppContext) {
     set_panel(&shell, PanelState::FullScreen, cx);
     assert!(!is_visible(cx));
 
-    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
-    store.update(cx, |store, cx| {
-        let mut snapshot = store.snapshot();
-        for thread in &mut snapshot.threads {
-            if thread.id == ThreadId(5) {
-                thread.completed_at = Some(crate::clock::now());
-            }
-        }
-        store.set_snapshot(snapshot, cx);
-    });
-    cx.run_until_parked();
-    let status = |cx: &mut VisualTestContext| {
-        store.read_with(cx, |store, _| store.thread_status(ThreadId(5)))
-    };
-    assert!(status(cx).is_some());
+    finish(5, cx);
+    assert!(is_unread(5, cx));
     click("panel-tab-own", cx);
     assert!(is_visible(cx));
-    assert_eq!(status(cx), None);
+    assert!(!is_unread(5, cx));
 }
 
 /// The open thread deleted full screen gives way to the next one, as a tab of its own panel
@@ -790,6 +866,83 @@ fn a_thread_can_be_a_tab_of_its_own_panel_and_anothers(cx: &mut TestAppContext) 
     assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
     open(&shell, 6, cx);
     assert_eq!(drawn_tabs(&shell, cx), [of_six]);
+}
+
+/// A thread's tab whose machine is switched off in Settings has no view of it, which wouldn't
+/// hear of the thread again, and once it's back a new one.
+#[gpui::test]
+fn a_tab_of_a_machine_gone_has_a_view_once_its_back(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::Open, cx);
+    let other = ThreadKey {
+        machine: MachineId::Remote(1),
+        thread: ThreadId(8),
+    };
+    let set_machines = |has_other: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let mut clients = vec![Machines::local(cx)];
+            if has_other {
+                let client = ServerClient::new_for_test(other.machine, "devbox".into(), cx);
+                let store = client.read(cx).projects().clone();
+                let thread = serde_json::json!({
+                    "id": 8, "project_id": 1, "title": "Elsewhere", "agent_id": "mock",
+                });
+                store.update(cx, |store, cx| {
+                    let snapshot = projects::ProjectsSnapshot {
+                        projects: vec![super::modal_tests::demo_project(1, "/tmp/demo")],
+                        threads: vec![serde_json::from_value(thread).expect("a thread")],
+                        ..Default::default()
+                    };
+                    store.set_snapshot(snapshot, cx)
+                });
+                clients.push(client);
+            }
+            Machines::global(cx).update(cx, |machines, cx| {
+                machines.set_clients_for_test(clients, cx)
+            });
+        });
+        cx.run_until_parked();
+    };
+    let tab_view = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            match shell.panel_views.get(&other).map(|open| &open.view) {
+                Some(ThreadView::Agent(view)) => Some(view.entity_id()),
+                _ => None,
+            }
+        })
+    };
+    set_machines(true, cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(other), window, cx)
+    });
+    cx.run_until_parked();
+    let before = tab_view(cx).expect("the tab's view");
+    assert!(!thread_has_focus(&shell, cx));
+
+    set_machines(false, cx);
+    assert_eq!(tab_view(cx), None);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::thread(other)]);
+    assert!(thread_has_focus(&shell, cx));
+
+    set_machines(true, cx);
+    assert!(tab_view(cx).is_some_and(|view| view != before));
+}
+
+/// ⌘D under Settings opens nothing behind them, where it would have the keys.
+#[gpui::test]
+fn changes_do_not_open_under_settings(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    press(crate::OpenSettings, cx);
+    press(ToggleDiff, cx);
+    let page = shell.read_with(cx, |shell, _| {
+        let (page, _) = shell.settings_page.as_ref().expect("Settings");
+        page.clone()
+    });
+    let has_keys = page.update_in(cx, |page, window, cx| {
+        page.search_focus_handle(cx).is_focused(window)
+    });
+    assert!(has_keys);
+    assert!(!shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 }
 
 /// A terminal thread is a tab too: Restart is at the end of the tabs, and its × is Close
@@ -840,4 +993,36 @@ fn a_phone_has_no_panel(cx: &mut TestAppContext) {
         assert_eq!(state(&shell, cx), kept);
         assert!(!is_shown("full-place", cx));
     }
+}
+
+/// A window narrowed to a phone's width has its thread, not the file that had its place, which a
+/// phone doesn't draw. The changes it shows over the thread aren't there again once a wider
+/// window had the panel in place of them.
+#[gpui::test]
+fn a_phone_keeps_only_what_it_draws(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.update(|window, _| window.activate_window());
+    let to_phone = |cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(px(390.), px(844.)));
+        cx.run_until_parked();
+    };
+    open_file(&shell, PAY, cx);
+    to_phone(cx);
+    assert!(is_shown("agent-conversation", cx));
+    assert!(shell.update_in(cx, |shell, window, cx| {
+        shell.is_thread_visible(key(5), window, cx)
+    }));
+    resize(1440., cx);
+    assert!(!is_shown("full-place", cx));
+
+    press(ToggleDiff, cx);
+    to_phone(cx);
+    assert!(is_shown("diff-panel", cx), "a phone has them too");
+    shell.update(cx, |_, cx| {
+        PanelLayouts::set_side_panel(PanelState::Open, cx)
+    });
+    resize(1440., cx);
+    assert!(!is_shown("diff-panel", cx));
+    to_phone(cx);
+    assert!(!is_shown("diff-panel", cx));
 }
