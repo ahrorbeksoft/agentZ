@@ -306,7 +306,7 @@ impl Server {
 
     /// Counts the files an ended task's thread changed, from its checkpoints, before its
     /// parent is told of its end. The turn's last checkpoint is taken before the turn ends.
-    fn read_task_changes(&mut self, task: ThreadId) {
+    pub(super) fn read_task_changes(&mut self, task: ThreadId) {
         let Some(checkpoints) = self.checkpoints(task) else {
             return;
         };

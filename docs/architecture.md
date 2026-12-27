@@ -3439,7 +3439,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   those that hold) and its own Stop (`render_background_task_rows`). The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
-  keeps the agent from being stopped as idle.
+  keeps the agent from being stopped as idle. *Stop on a task that waits*
+  (`Server::stop_waiting_task`, `tools/task_holds.rs`): a subthread whose turn is over but whose
+  task goes on, waiting for such work (or on v1 for a tool call its turn left running), has no
+  turn to cancel, so its Stop, in its composer or its row (`Request::Cancel`), stops the work it
+  waits for (`AgentThread::stop_awaited_background`) and ends the task as a stopped turn does,
+  which its parent is told. A dev server it left running goes on.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
   With the ACP v2 switch on (Settings › General › Experimental), agentZ asks every agent for v2
@@ -5332,7 +5337,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A): one mark
-  everywhere, the conversation, the agent panel's list, the tabs, the breadcrumbs
+  everywhere, the conversation, the agent panel's list, the tabs
   and Workspace mode's panes and sidebar (`SubthreadMark`): a ring turns round the agent's logo while the subthread works and is
   dashed while it's queued; when it needs the user or has ended, a small sign sits at the
   corner (!, ✓, × or a square), and only needing the user and failing keep a colored ring.
@@ -5368,11 +5373,12 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   Screen Escape goes back to its parent, once nothing it would stop or close is there. In the
   main view it shows t3code's breadcrumb in the header (`ChatHeader.tsx`'s parent link;
   `render_lineage_crumbs`, `agent_view/subthreads.rs`): the project, the parent's title, which a
-  click opens, "/", its own title with a pill for its kind — "Subthread", "Subagent" for an
-  agent's own (`Task::is_agents_own`, topic 10 A), or "Subchat" — and at its end the state, the
-  time and Stop (`design/small-and-wide`, topic 42 A; `agent_view/subthread_head.rs`), an agent's
-  own subagent's Stop only when its agent allows it. In a tab or a workspace pane, which has no
-  header, the same is a line over the conversation (`render_crumb_line`). Under it is the
+  click opens, "/", and its own title with a pill for its kind — "Subthread", "Subagent" for an
+  agent's own (`Task::is_agents_own`, topic 10 A), or "Subchat". It has no mark, time or Stop (the
+  user's word of December 26, 2026, in place of `design/small-and-wide`, topic 42 A): the
+  conversation says how long it has worked, and the composer stops it. In a tab or a workspace
+  pane, which has no header, the parent and the title are a line over the conversation
+  (`render_crumb_line`, `agent_view/subthread_head.rs`). Under it is the
   conversation as any other's: its task is the first message and its result the last, where it
   opens. As t3code's subagent (the user's screenshot of December 8, 2026), the conversation opens
   with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of ·
@@ -5383,10 +5389,14 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   message under it (replacing `design/subthreads-machines` topic 6's four-line fold). A subthread
   has a composer, as t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`):
   the server takes the user's messages to it (`Server::ensure_takes_messages`), without telling
-  its parent, and an ended task keeps its result while the lineage shows it running again. An
+  its parent, and an ended task keeps its result while the lineage shows it running again. Its
+  composer has Stop while its turn runs, and also while the turn is over but its task isn't, as
+  it waits for what its agent left running (`waits_in_background`; Stop on a task that waits,
+  under Background tasks). An
   agent's own subagent is read-only and shows t3code's `ReadOnlyComposerBar` in the composer's
   place (`render_read_only_bar` in `agent_view/subthreads.rs`; topic 10 A): a lock icon, "<agent>
-  runs this subagent itself, so it takes no messages. Message its parent instead." and Open
+  runs this subagent itself, so it takes no messages. Message its parent instead.", Stop while
+  it runs if its agent lets it be stopped, and Open
   Parent. A queued task and one running on another machine stay bar-less without a composer.
   Ctrl-− (Zed's Go Back, on macOS too) runs `agent::OpenParentThread` anywhere in the subthread or
   subchat, which the command palette lists there, and the parent's crumb shows it in its tooltip.

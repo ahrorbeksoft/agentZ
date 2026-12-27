@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::Entry;
+use agentz_protocol::thread::{ConnectionStatus, Entry};
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request};
 use gpui::{AnyElement, App, Context, Entity};
 use projects::ThreadId;
@@ -296,6 +296,30 @@ impl AgentView {
         (tasks.len() - queued, queued)
     }
 
+    /// Whether this is a subthread whose turn has ended but not its task: it waits for what its
+    /// agent left running, a command in the background say, which the composer's Stop stops.
+    /// One that waits for its own subthreads isn't: each has its own Stop.
+    pub(super) fn waits_in_background(&self, cx: &App) -> bool {
+        let thread = self.thread.read(cx);
+        if thread.is_working() || *thread.status() != ConnectionStatus::Ready {
+            return false;
+        }
+        let store = self.store.read(cx);
+        let is_unfinished = |thread: &projects::Thread| {
+            thread
+                .task
+                .as_ref()
+                .is_some_and(|task| task.outcome.is_none() && !task.is_agents_own())
+        };
+        store
+            .thread(self.thread_id)
+            .is_some_and(|thread| is_unfinished(thread) && thread.runs_on().is_none())
+            && !store
+                .subthreads(self.thread_id)
+                .into_iter()
+                .any(is_unfinished)
+    }
+
     /// Stops a subthread's turn from its row, as its own Stop does.
     pub(super) fn stop_subthread(&self, thread_id: ThreadId, cx: &mut Context<Self>) {
         let Some(subthread) = self.store.read(cx).thread(thread_id) else {
@@ -325,12 +349,19 @@ impl AgentView {
 
     /// t3code's read-only bar (`ReadOnlyComposerBar` for provider subagents;
     /// `design/composer-subthreads`, topic 10 A), where an agent's own subagent's composer
-    /// would be: why it takes no messages, and Open Parent.
+    /// would be: why it takes no messages, Stop, as the composer has, while it runs and its
+    /// agent lets it be stopped, and Open Parent.
     pub(super) fn render_read_only_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.is_agents_own_subagent(cx) {
             return None;
         }
         let parent = self.parent(cx);
+        let can_stop = self
+            .store
+            .read(cx)
+            .thread(self.thread_id)
+            .and_then(|thread| thread.task.as_ref())
+            .is_some_and(projects::Task::can_stop);
         let colors = cx.theme().colors();
         let text = format!(
             "{} runs this subagent itself, so it takes no messages. Message its parent instead.",
@@ -368,6 +399,20 @@ impl AgentView {
                                 .min_w_0()
                                 .child(Label::new(text).size(LabelSize::Small).color(Color::Muted)),
                         )
+                        .when(can_stop, |bar| {
+                            bar.child(
+                                div().debug_selector(|| "read-only-stop".into()).child(
+                                    Button::new("read-only-stop", "Stop")
+                                        .label_size(LabelSize::Small)
+                                        .start_icon(
+                                            Icon::new(IconName::Stop)
+                                                .size(IconSize::Small)
+                                                .color(Color::Error),
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx))),
+                                ),
+                            )
+                        })
                         .children(parent.map(|parent| {
                             div()
                                 .debug_selector(|| "read-only-open-parent".into())
@@ -417,23 +462,19 @@ impl AgentView {
 
     /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,
     /// then its own title marked Subthread, Subagent (an agent's own, `design/composer-subthreads`,
-    /// topic 10 A) or Subchat. A subthread's has its mark before its title, and its state, its
-    /// time and Stop at the end (`design/small-and-wide`, topic 42 A).
+    /// topic 10 A) or Subchat.
     pub(super) fn render_lineage_crumbs(
         &self,
         parent: ThreadKey,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let (border, background) = (colors.border, colors.title_bar_background);
+        let border = cx.theme().colors().border;
         let stored = self.store.read(cx).thread(self.thread_id);
         let kind = match stored.and_then(|thread| thread.task.as_ref()) {
             Some(task) if task.is_agents_own() => "Subagent",
             Some(_) => "Subthread",
             None => "Subchat",
         };
-        // Narrow, the state has the kind's room; the divider over the work names the kind.
-        let shows_kind = kind == "Subchat" || !self.is_header_compact();
         h_flex()
             .debug_selector(|| "thread-lineage-crumbs".into())
             .w_full()
@@ -441,7 +482,6 @@ impl AgentView {
             .gap_1()
             .child(self.render_parent_crumb(parent, false, cx))
             .child(render_crumb_slash())
-            .children(self.subthread_mark(background, cx))
             // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
                 div()
@@ -459,27 +499,16 @@ impl AgentView {
                             ),
                     ),
             )
-            .when(shows_kind, |crumbs| {
-                crumbs.child(
-                    div()
-                        .debug_selector(move || format!("thread-header-child-kind-{kind}"))
-                        .flex_none()
-                        .px_1p5()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(border)
-                        .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
-                )
-            })
-            .children(self.render_subthread_status(cx).map(|status| {
-                h_flex()
-                    .flex_1()
-                    .flex_shrink_0()
-                    .justify_end()
-                    .pl_1()
-                    .pr_2()
-                    .child(status)
-            }))
+            .child(
+                div()
+                    .debug_selector(move || format!("thread-header-child-kind-{kind}"))
+                    .flex_none()
+                    .px_1p5()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .child(Label::new(kind).size(LabelSize::XSmall).color(Color::Muted)),
+            )
             .into_any_element()
     }
 }

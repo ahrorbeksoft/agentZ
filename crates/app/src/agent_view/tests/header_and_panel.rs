@@ -1002,7 +1002,6 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
-    assert!(cx.debug_bounds("subthread-status").is_none());
     // The "/" sits halfway between the two titles, as the project's does.
     let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
         cx.debug_bounds(selector)

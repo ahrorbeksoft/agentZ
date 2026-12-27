@@ -1,5 +1,5 @@
 //! How a subthread stands, wherever it shows (`design/small-and-wide`, topic 11 A): one mark for
-//! the conversation, the agent panel's list, its tabs and the breadcrumbs. A ring turns round
+//! the conversation, the agent panel's list and its tabs. A ring turns round
 //! the agent's logo while it works and is dashed while it's queued; when it needs the user or
 //! has ended, a small sign sits at the corner, and only needing the user and failing keep a
 //! colored ring. An agent's own subagents have the same mark (topic 40 A).
@@ -12,7 +12,7 @@ use ui::prelude::*;
 
 use crate::machines::{Machines, ThreadKey};
 use crate::project_store::{ProjectStore, ThreadStatus};
-use crate::subthread_rows::{subthread_ran, thread_agent_icon};
+use crate::subthread_rows::subthread_ran;
 
 /// One turn of the ring.
 const RING_PERIOD: Duration = Duration::from_millis(1400);
@@ -198,17 +198,6 @@ impl SubthreadMark {
         }
     }
 
-    /// The mark of a subthread as it stands now.
-    pub(crate) fn of(
-        store: &ProjectStore,
-        thread: &projects::Thread,
-        background: Hsla,
-        cx: &App,
-    ) -> Option<Self> {
-        let state = SubthreadState::of(store, thread)?;
-        Some(Self::new(state, thread_agent_icon(thread, cx), background))
-    }
-
     /// Its row, a `group`, is drawn over with `hover` while the pointer is on it.
     pub(crate) fn hovered(mut self, group: SharedString, hover: Hsla) -> Self {
         self.hovered = Some((group, self.background.blend(hover)));
@@ -303,41 +292,6 @@ impl RenderOnce for SubthreadMark {
                     )
             }))
     }
-}
-
-/// The state in full with its time, as a breadcrumb's line ends: "Working 1m 4s", "Needs you".
-pub(crate) fn render_state_words(
-    state: SubthreadState,
-    words: &'static str,
-    time: Option<String>,
-) -> impl IntoElement {
-    let color = match state {
-        SubthreadState::Queued | SubthreadState::Stopped => Color::Muted,
-        _ => state.color(),
-    };
-    let time = time.filter(|_| {
-        !matches!(
-            state,
-            SubthreadState::NeedsYou | SubthreadState::Failed | SubthreadState::Queued
-        )
-    });
-    h_flex()
-        .debug_selector(move || format!("subthread-state-{state:?}"))
-        .flex_none()
-        .gap_1()
-        .child(
-            Label::new(words)
-                .size(LabelSize::Small)
-                .weight(gpui::FontWeight::MEDIUM)
-                .color(color)
-                .single_line(),
-        )
-        .children(time.map(|time| {
-            Label::new(time)
-                .size(LabelSize::Small)
-                .color(Color::Placeholder)
-                .single_line()
-        }))
 }
 
 /// How many subthreads stand each way, beside a list's title: "1 needs you · 2 working · 1

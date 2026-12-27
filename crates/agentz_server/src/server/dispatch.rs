@@ -673,14 +673,14 @@ impl Server {
                 message_id,
             } => self.user_prompt(connection, prompt, message_id, false),
             Request::Cancel(connection) => {
-                let is_subagent = match connection {
+                let is_stopped = match connection {
                     ConnectionId::Thread(thread_id) => {
                         self.stop_requested(thread_id);
-                        self.stop_subagent(thread_id)
+                        self.stop_subagent(thread_id) || self.stop_waiting_task(thread_id)
                     }
                     ConnectionId::LoginSession(_) => false,
                 };
-                if !is_subagent {
+                if !is_stopped {
                     self.update_thread(connection, |thread| thread.cancel())?;
                 }
                 Ok(Response::Ok)

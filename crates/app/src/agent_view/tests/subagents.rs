@@ -198,8 +198,8 @@ fn a_request_without_a_line_shows_at_the_end(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_agents_own_subagent_has_no_stop(cx: &mut TestAppContext) {
     let (_, cx) = open_in(subagent_snapshot(true), 12, false, cx);
-    assert!(cx.debug_bounds("thread-lineage-crumbs").is_some());
-    assert!(cx.debug_bounds("subthread-stop").is_none());
+    assert!(cx.debug_bounds("read-only-bar").is_some());
+    assert!(cx.debug_bounds("read-only-stop").is_none());
 }
 
 /// [`subagent_snapshot`] of a running subagent whose agent lets agentZ stop it (ACP's
@@ -214,11 +214,19 @@ fn stoppable_subagent_snapshot() -> ProjectsSnapshot {
     snapshot
 }
 
-/// Its subthread has Stop too.
+/// Its subthread has Stop too, on the bar where another's composer is.
 #[gpui::test]
 fn the_subthread_of_a_stoppable_subagent_has_stop(cx: &mut TestAppContext) {
-    let (_, cx) = open_in(stoppable_subagent_snapshot(), 12, false, cx);
-    assert!(cx.debug_bounds("subthread-stop").is_some());
+    let (view, cx) = open_in(stoppable_subagent_snapshot(), 12, false, cx);
+    let requests = record_requests(&view, cx);
+    click("read-only-stop", cx);
+    assert!(
+        requests
+            .borrow()
+            .contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+                ThreadId(12)
+            )))
+    );
 }
 
 /// And its line in the parent has Stop while it runs, which asks its server to stop it.

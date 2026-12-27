@@ -439,8 +439,8 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
 }
 
 /// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
-/// project, the parent, then the subthread, marked, with the model, how long it works and
-/// Stop), "Subthread of · parent" at the top of the conversation, which opens the parent,
+/// project, the parent, then the subthread, marked), with neither its state nor Stop, which
+/// the composer has, "Subthread of · parent" at the top of the conversation, which opens the parent,
 /// its task as the conversation's first message, folded, and a composer, as the user can
 /// message it. The agent's own subagents are read-only: their conversation runs to the bottom.
 #[gpui::test]
@@ -469,14 +469,17 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         "thread-header-child-title",
         "parent-divider",
         "folded-message-0",
-        "subthread-status",
-        "subthread-stop",
+        "stop-generation",
         "composer",
         "thread-header-child-kind-Subthread",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
-    for selector in ["read-only-bar", "subthread-crumb-line"] {
+    for selector in [
+        "read-only-bar",
+        "subthread-crumb-line",
+        "subthread-mark-Working",
+    ] {
         assert!(
             cx.debug_bounds(selector).is_none(),
             "{selector} is not shown on a subthread"
@@ -514,7 +517,7 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         store.set_snapshot(subthreads_snapshot(&[]), cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subthread-stop").is_none());
+    assert!(cx.debug_bounds("stop-generation").is_none());
     // Ended, it still takes messages.
     assert!(cx.debug_bounds("composer").is_some());
 

@@ -1,5 +1,5 @@
-//! Tests of an open subthread: its breadcrumb's state, time and Stop (`design/small-and-wide`,
-//! topic 42 A), over a conversation like any other, from its task to its result.
+//! Tests of an open subthread: its breadcrumb over a conversation like any other, from its task
+//! to its result, and stopping it.
 
 use super::*;
 
@@ -40,18 +40,15 @@ fn an_ended_subthread_opens_at_its_last_message(cx: &mut TestAppContext) {
     let last = bounds(format!("conversation-row-{last_row}").leak(), cx);
     let conversation = bounds("agent-conversation", cx);
     assert!(last.top() >= conversation.top() && last.bottom() <= conversation.bottom());
-    assert!(cx.debug_bounds("subthread-state-Done").is_some());
-    assert!(cx.debug_bounds("subthread-stop").is_none());
 }
 
 /// In a tab, which has no header, the breadcrumb is a line over the conversation, at the
-/// panel's width too: the parent, which a click goes to, the state and Stop.
+/// panel's width too: the parent, which a click goes to, and its own title.
 #[gpui::test]
 fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
     let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
     set_work(&view, 2, cx);
     view.update(cx, |view, cx| view.show_in_panel_tab(cx));
-    let requests = record_requests(&view, cx);
     for width in [375., 460., 900.] {
         let view = view.clone();
         cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width }));
@@ -64,45 +61,52 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
             bounds("thread-header-parent", cx),
             bounds("thread-header-child-title", cx),
         );
-        let (state, stop) = (
-            bounds("subthread-state-Working", cx),
-            bounds("subthread-stop", cx),
-        );
         assert!(parent.right() <= title.left(), "at {width}");
-        assert!(title.right() <= state.left(), "at {width}");
-        assert!(state.right() <= stop.left(), "at {width}");
-        assert!(stop.right() <= line.right(), "at {width}");
+        assert!(title.right() <= line.right(), "at {width}");
     }
     let opened = opened_threads(&view, cx);
     click_on("thread-header-parent", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
-    click_on("subthread-stop", cx);
+}
+
+/// A subthread whose turn ended but not its task waits for what its agent left running (a
+/// command in the background): the composer has Stop then, and Send once something's typed.
+/// One that waits for a subthread of its own has Send, as its parent does.
+#[gpui::test]
+fn a_subthread_waiting_in_the_background_can_be_stopped(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
+    set_work(&view, 2, cx);
+    let requests = record_requests(&view, cx);
+    assert!(!view.read_with(cx, |view, cx| view.thread.read(cx).is_working()));
+    click("stop-generation", cx);
     assert!(
         requests
             .borrow()
-            .iter()
-            .any(|request| matches!(request, Request::Cancel(_)))
+            .contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+                ThreadId(10)
+            )))
     );
-}
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("Also this", cx))
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("stop-generation").is_none());
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx))
+    });
 
-/// The main header keeps its breadcrumb, with the mark, the state and Stop, whole at a small
-/// window's width too.
-#[gpui::test]
-fn the_header_has_the_state(cx: &mut TestAppContext) {
-    let (view, cx) = open_in(subthreads_snapshot(&[10]), 10, false, cx);
-    set_work(&view, 2, cx);
-    for width in [700., 1440., 3440.] {
-        cx.simulate_resize(gpui::size(px(width), px(900.)));
-        cx.run_until_parked();
-        let crumbs = bounds("thread-lineage-crumbs", cx);
-        let stop = bounds("subthread-stop", cx);
-        assert!(stop.right() <= crumbs.right() + px(1.), "at {width}");
-        assert!(
-            bounds("thread-header-child-title", cx).right()
-                <= bounds("subthread-status", cx).left(),
-            "at {width}"
-        );
-        assert!(cx.debug_bounds("subthread-mark-Working").is_some());
+    let mut nested = subthreads_snapshot(&[10, 11]);
+    for thread in &mut nested.threads {
+        if thread.id == ThreadId(11)
+            && let Some(task) = thread.task.as_mut()
+        {
+            task.parent = ThreadId(10);
+        }
     }
-    assert!(cx.debug_bounds("subthread-crumb-line").is_none());
+    let store = view.read_with(cx, |view, _| view.store.clone());
+    store.update(cx, |store, cx| store.set_snapshot(nested, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("stop-generation").is_none());
 }

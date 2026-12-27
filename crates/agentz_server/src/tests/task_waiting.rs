@@ -214,3 +214,88 @@ async fn a_task_whose_turn_left_a_tool_call_running_keeps_running() {
     assert_eq!(status["status"], json!("running"), "{status}");
     assert_eq!(status["workState"], json!("working"), "{status}");
 }
+
+/// The task's end, its parent told of it once, after the user stopped it with `Request::Cancel`
+/// while its turn was over.
+async fn stopped_while_waiting(
+    client: &mut TestClient,
+    parent: ThreadId,
+    task: ThreadId,
+) -> projects::TaskOutcome {
+    client.ok(Request::Cancel(ConnectionId::Thread(task))).await;
+    client
+        .wait_until(move |client| {
+            client
+                .task(task)
+                .is_some_and(|task| task.outcome.is_some() && task.delivered)
+                && notices(client, parent, task).len() == 1
+                && !client.thread(ConnectionId::Thread(parent)).is_working()
+        })
+        .await;
+    client
+        .task(task)
+        .and_then(|task| task.outcome.clone())
+        .expect("the task ended")
+}
+
+/// Stop on a task whose turn is over and that waits for a command in the background stops the
+/// command and ends the task as a stopped turn does, rather than doing nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_waiting_on_background_work_can_be_stopped() {
+    let Some((_server, mut client, parent)) = delegating_parent(true).await else {
+        return;
+    };
+    let task = task_id(
+        &client
+            .tool(
+                parent,
+                "delegate_task",
+                json!({"task": "background-task 30"}),
+            )
+            .await,
+    );
+    let connection = ConnectionId::Thread(task);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && !thread.state.background_tasks.is_empty()
+        })
+        .await;
+    let outcome = stopped_while_waiting(&mut client, parent, task).await;
+    assert_eq!(outcome.end, projects::TaskEnd::Interrupted, "{outcome:?}");
+    client
+        .wait_until(|client| client.thread(connection).state.background_tasks.is_empty())
+        .await;
+    assert!(!client.thread(connection).is_working());
+}
+
+/// So does Stop on one its turn left a tool call running in, on v1, which lists no
+/// background work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_whose_turn_left_a_tool_call_running_can_be_stopped() {
+    let Some((_server, mut client, parent)) = delegating_parent(false).await else {
+        return;
+    };
+    let call = json!({"title": "Run the tests", "kind": "execute", "status": "in_progress"});
+    let task = task_id(
+        &client
+            .tool(
+                parent,
+                "delegate_task",
+                json!({"task": format!("tool-call {call}")}),
+            )
+            .await,
+    );
+    let connection = ConnectionId::Thread(task);
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && !thread.state.finished_turns.is_empty()
+        })
+        .await;
+    assert!(client.task(task).is_some_and(|task| task.outcome.is_none()));
+    let outcome = stopped_while_waiting(&mut client, parent, task).await;
+    assert_eq!(outcome.end, projects::TaskEnd::Interrupted, "{outcome:?}");
+}
