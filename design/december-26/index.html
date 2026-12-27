@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your list of December 26 · Design Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Lilex:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../board/board.css">
+<link rel="stylesheet" href="../board/mock.css">
+<link rel="stylesheet" href="mock-layout.css">
+<link rel="stylesheet" href="mock-panel.css">
+<script src="../board/theme.js"></script>
+</head>
+<body data-area="december-26" data-title="Your list of December 26" data-dir="design" data-project="agentZ">
+<script src="../board/mock.js"></script>
+<script>
+const TOPICS = [];
+window.ROUND_INTRO = `<p>The parts of <b>your list of December 26</b> that change how agentZ looks: one layout with a side panel (item 2), terminals and files in the agent panel (7 and 8), the machine’s rows and the usage bars (1), what moves on subthreads (4), and the dictation button (11).</p>
+<p>Each option says where it comes from and what it removes from today’s app. What you already decided is drawn as done: no context ring in the composer, no queue for subthreads, and no agent icon, time or Stop in a subthread’s header.</p>`;
+window.ROUND_SOURCES = 'Options say which reference they borrow from (<b>Zed</b>, <b>t3code</b>, <b>herdr</b>, …) or <b>new</b>.';
+</script>
+<script src="mock-panel.js"></script>
+<script src="topics-layout.js"></script>
+<script src="topics-panel.js"></script>
+<script>
+// Every mock is its own iframe and loads each linked stylesheet again; the board's server drops a
+// request when many come at once, and that mock is then drawn without styles. Inline ours once.
+// (design-board's own check runs this page's scripts without a document.)
+if (typeof document !== 'undefined') document.querySelectorAll('link[rel="stylesheet"]:not([href$="board.css"]):not([href^="https:"])').forEach((link) => {
+  if (!link.sheet) return;
+  const style = document.createElement('style');
+  style.textContent = [...link.sheet.cssRules].map((rule) => rule.cssText).join('\n');
+  link.replaceWith(style);
+});
+</script>
+<script src="../board/decisions.js"></script>
+<script src="../board/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+/* December 26 round: the agent panel, subthreads' marks, the sidebar's cards and the composer.
+   One Dark as agentZ draws it: lines and quiet fills are the text's color at a few percent
+   (theme_colors.rs, `quiet`). Every rule is scoped to .m.dp; tokens come from ../board/mock.css. */
+.m.dp {
+  --line: rgba(220,224,229,.08); --hair: rgba(220,224,229,.052);
+  --hover: rgba(220,224,229,.08); --picked: rgba(220,224,229,.11);
+  --row: rgba(220,224,229,.8); --track: rgba(169,175,188,.2);
+}
+.m.dp .i-dp { flex: none; display: block; }
+.m.dp .dp-cap { font-size: 11px; line-height: 16px; color: var(--ph); }
+.m.dp .dp-cap b { font-weight: 500; color: var(--mu); }
+.m.dp .dp-box { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; position: relative; }
+
+/* The panel (thread_panel.rs, thread_inspector/rows.rs): 280 px, a 10 px gutter, 32 px rows. */
+.m.dp .dp-panel { width: 280px; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; flex: none; overflow: hidden; }
+.m.dp .dp-section { padding: 4px 10px; flex: none; }
+.m.dp .dp-section + .dp-section { border-top: 1px solid var(--hair); }
+.m.dp .dp-row { height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 10px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--row); min-width: 0; }
+.m.dp .dp-row > .i-dp { color: var(--mu); }
+.m.dp .dp-row.is-hover { background: var(--hover); }
+.m.dp .dp-heading { height: 28px; padding: 0 10px; display: flex; align-items: center; font-size: 10px; color: var(--mu); }
+
+/* Its meters (machine_load.rs, usage/meters.rs): 28 px rows; labels, bars and values in columns. */
+.m.dp .dp-meter { height: 28px; padding: 0 4px; display: flex; align-items: center; gap: 12px; font-size: 12px; white-space: nowrap; border-radius: 8px; }
+.m.dp .dp-meter > .l { min-width: 56px; color: var(--mu); flex: none; }
+.m.dp .dp-meter > .v { flex: none; text-align: right; color: var(--row); }
+.m.dp .dp-bar { flex: 1; min-width: 0; height: 3px; border-radius: 3px; background: var(--track); position: relative; }
+.m.dp .dp-bar i { position: absolute; left: 0; top: 0; bottom: 0; min-width: 6px; border-radius: 3px; background: var(--mu); }
+.m.dp .dp-bar i.is-swap { border-radius: 0 3px 3px 0; }
+.m.dp .dp-bar s { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgba(220,224,229,.75); }
+.m.dp .dp-tones { display: grid; grid-template-columns: 118px 1fr 1fr; font-size: 12px; line-height: 17px; }
+.m.dp .dp-tones > div { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--row); }
+.m.dp .dp-tones > div:nth-child(-n+3) { border-top: 0; font-weight: 500; }
+.m.dp .dp-tones > div.warnc { color: var(--warn); } .m.dp .dp-tones > div.delc { color: var(--del); }
+.m.dp .dp-tones > div:nth-child(3n+1) { color: var(--mu); font-weight: 400; }
+
+/* The file list (file_explorer/render.rs): 24 px rows, 20 px indents, faint guides. */
+.m.dp .dp-file { height: 24px; display: flex; align-items: center; gap: 6px; padding-right: 8px; position: relative; font-size: 12px; color: var(--t); white-space: nowrap; flex: none; }
+.m.dp .dp-file > .i-dp { color: var(--mu); }
+.m.dp .dp-file .g { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(131,137,148,.3); }
+.m.dp .dp-search { height: 28px; margin: 0 6px 4px; padding: 0 6px; display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--ed); font-size: 14px; color: var(--ph); flex: none; }
+.m.dp .dp-top { height: 36px; padding: 0 10px 0 6px; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ph); flex: none; }
+.m.dp .dp-iconbtn { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--mu); flex: none; }
+.m.dp .dp-split { height: 1px; margin: 6px 10px; background: var(--line); flex: none; }
+
+/* A subthread's mark: 22 px, its sign cut out of what's behind it (subthread_state.rs). */
+.m.dp .dp-mark { width: 22px; height: 22px; flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.m.dp .dp-mark > svg.ring { position: absolute; inset: 0; width: 22px; height: 22px; fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.m.dp .dp-sign { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--under, var(--panel)); color: #282c33; }
+.m.dp .dp-sign svg { width: 7px; height: 7px; fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.m.dp .dp-sign.is-dot { right: 1px; bottom: 1px; width: 7px; height: 7px; }
+.m.dp .dp-word { font-size: 12px; color: var(--ph); flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.m.dp .dp-word b { font-weight: 500; }
+
+/* Where the marks are: the card in the thread, the panel's list, tabs, headers, the sidebar. */
+.m.dp .dp-card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--ed); --under: var(--ed); }
+.m.dp .dp-card-head { height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 8px; background: var(--panel); font-size: 13px; font-weight: 500; }
+.m.dp .dp-card-row { height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); font-size: 13px; min-width: 0; }
+.m.dp .dp-card-row .t { font-weight: 500; white-space: nowrap; flex: none; }
+.m.dp .dp-card-row .s { flex: 1; min-width: 0; font-size: 12px; color: var(--ph); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m.dp .dp-code { font: 12px/18px Lilex, "IBM Plex Mono", Menlo, monospace; color: var(--mu); }
+.m.dp .dp-tree { height: 28px; padding: 0 10px 0 7px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--row); border-radius: 6px; min-width: 0; --under: var(--panel); }
+.m.dp .dp-tabs { height: 36px; display: flex; background: var(--panel); }
+.m.dp .dp-tab { height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--mu); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; flex: none; --under: var(--panel); }
+.m.dp .dp-tab.is-on { background: var(--ed); color: var(--t); border-bottom-color: transparent; --under: var(--ed); }
+.m.dp .dp-header { height: 36px; padding: 0 8px; display: flex; align-items: center; gap: 4px; background: var(--title); font-size: 12px; white-space: nowrap; --under: var(--title); }
+.m.dp .dp-kind { height: 18px; padding: 0 6px; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 9px; font-size: 10px; color: var(--mu); }
+.m.dp .dp-lines { margin: 0 4px 4px 17px; padding-left: 7px; border-left: 1px solid var(--line); }
+.m.dp .dp-lines > .dp-tree { padding: 0 8px 0 5px; }
+
+/* The sidebar's cards (sidebar/thread_card.rs). */
+.m.dp .dp-side { width: 290px; background: var(--panel); padding: 4px; display: flex; flex-direction: column; }
+.m.dp .dp-thread { padding: 8px 10px; margin: 2px 0; border-radius: 6px; }
+.m.dp .dp-thread.is-on { background: var(--picked); }
+.m.dp .dp-thread .a { height: 20px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mu); }
+.m.dp .dp-thread .b { margin-top: 4px; font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m.dp .dp-thread .c { margin-top: 2px; height: 18px; display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mu); }
+.m.dp .dp-state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; flex: none; }
+.m.dp .dp-state > i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+/* The composer (composer.rs, send_button.rs, dictation.rs). */
+.m.dp .dp-composer { padding: 8px; border: 1px solid rgba(255,255,255,.05); border-radius: 16px; background: var(--panel); box-shadow: inset 0 1px rgba(255,255,255,.03); display: flex; flex-direction: column; gap: 8px; }
+.m.dp .dp-input { height: 49px; padding: 4px 10px 0 0; font-size: 14px; line-height: 22.6px; color: var(--t); overflow: hidden; }
+.m.dp .dp-caret { display: inline-block; width: 2px; height: 16px; margin: 0 1px; background: var(--ac); vertical-align: -3px; }
+.m.dp .dp-foot { height: 30px; display: flex; align-items: center; gap: 6px; }
+.m.dp .dp-chip { height: 28px; padding: 0 8px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; background: rgba(220,224,229,.044); font-size: 12px; color: var(--mu); }
+.m.dp .dp-round { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; border: 1px solid transparent; color: var(--mu); }
+.m.dp .dp-round.is-faint { background: rgba(220,224,229,.036); }
+.m.dp .dp-levels { display: flex; align-items: center; gap: 2px; height: 14px; }
+.m.dp .dp-levels i { width: 2px; border-radius: 2px; background: var(--del); }
