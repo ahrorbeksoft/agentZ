@@ -1,7 +1,7 @@
 //! What a thread's side panel holds (`design/panels`, topics 6 to 11; `design/december-26`,
-//! topics 3, 4 and 17): its tabs (its changes, its terminals, files, and threads: subthreads,
-//! side chats and any thread dragged in), in groups split as panes are (`layout`), each group
-//! with its own selected tab, and whether a group is zoomed. Each thread has its own, kept on
+//! topics 3, 4, 8 and 17): its tabs (its changes, each of its terminals, files, and threads:
+//! subthreads, side chats and any thread dragged in), in groups split as panes are (`layout`),
+//! each group with its own selected tab, and whether a group is zoomed. Each thread has its own, kept on
 //! this device by `panel_layouts`, and so is the one [`PanelState`] of the app. The shell draws
 //! it (`shell/tabbed_panel.rs`).
 //!
@@ -40,8 +40,13 @@ pub enum PanelTab {
     Own,
     /// The thread's changes (today's Changes panel).
     Changes,
-    /// The thread's terminals: its drawer, moved into the panel.
-    Terminal,
+    /// One of a thread's terminals, by the number its server gave it: the panel's own thread's,
+    /// or those of a subthread that's a tab there too.
+    Terminal {
+        machine: String,
+        thread: u64,
+        number: u32,
+    },
     /// A thread, live, with its composer: a subthread, a side chat or any other.
     Thread { machine: String, thread: u64 },
     /// A file on a machine, in the viewer (`design/panels`, topics 6 E and 15).
@@ -62,7 +67,33 @@ impl PanelTab {
                 machine: MachineId::from_slug(machine)?,
                 thread: ThreadId(*thread),
             }),
-            Self::Own | Self::Changes | Self::Terminal | Self::File { .. } => None,
+            Self::Own | Self::Changes | Self::Terminal { .. } | Self::File { .. } => None,
+        }
+    }
+
+    pub fn terminal(key: ThreadKey, number: u32) -> Self {
+        Self::Terminal {
+            machine: key.machine.slug(),
+            thread: key.thread.0,
+            number,
+        }
+    }
+
+    /// Whose terminal a terminal's tab shows, and its number.
+    pub fn terminal_place(&self) -> Option<(ThreadKey, u32)> {
+        match self {
+            Self::Terminal {
+                machine,
+                thread,
+                number,
+            } => Some((
+                ThreadKey {
+                    machine: MachineId::from_slug(machine)?,
+                    thread: ThreadId(*thread),
+                },
+                *number,
+            )),
+            Self::Own | Self::Changes | Self::Thread { .. } | Self::File { .. } => None,
         }
     }
 
@@ -88,7 +119,7 @@ impl PanelTab {
                 MachineId::from_slug(machine)?,
                 std::path::PathBuf::from(path),
             )),
-            Self::Own | Self::Changes | Self::Terminal | Self::Thread { .. } => None,
+            Self::Own | Self::Changes | Self::Terminal { .. } | Self::Thread { .. } => None,
         }
     }
 }
@@ -403,7 +434,7 @@ impl PanelTabs {
         }
     }
 
-    /// ⌘D's and ⌘J's toggle: the tab opens or is selected, or, shown already, it closes.
+    /// ⌘D's toggle: the tab opens or is selected, or, shown already, it closes.
     pub fn toggle(&mut self, tab: PanelTab) {
         if self.shows(&tab) {
             self.remove(&tab);

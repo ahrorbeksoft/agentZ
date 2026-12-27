@@ -339,7 +339,7 @@ fn a_saved_panel_loads_without_what_is_gone() {
         "focus": 2,
         "groups": [
             [1, {"tabs": [
-                {"kind": "browser", "page": 3},
+                {"kind": "terminal"},
                 {"kind": "changes"},
                 {"kind": "thread", "machine": "local", "thread": 2},
             ], "selected": 2}],

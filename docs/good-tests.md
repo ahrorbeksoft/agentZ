@@ -81,15 +81,14 @@ Tests that caught a real mistake in agentZ's own code between November 25 and De
 | `a_route_is_held_or_switched_off_from_its_line` | `src/settings_page/machine_routes/tests.rs` | Likely: Holding or switching off a machine's route didn't apply to that machine. |
 | `clean_up_rows_and_try_it` | `src/settings_page/tests/dictation.rs` | Skipping or escaping dictation clean-up updated the composer from inside itself and crashed. |
 | `a_draft_made_again_with_another_agent_shows_no_loading` | `src/shell/kept_threads_tests.rs` | Changing a draft's agent made the new-thread view blink away while loading. |
-| `a_hidden_threads_last_shell_closes_its_own_tab` | `src/shell/panel_places_tests.rs` | Closing a hidden thread's last shell left its terminal tab behind. |
 | `focus_leaves_a_closed_tab` | `src/shell/panel_places_tests.rs` | Opening Changes over a focused file left focus on the hidden file, so shortcuts stopped. |
-| `focus_leaves_an_ended_drawer` | `src/shell/panel_places_tests.rs` | Likely: A hidden thread's terminal tab outlived its last shell. |
 | `the_selected_tab_is_in_view` | `src/shell/panel_places_tests.rs` | The tab bar didn't scroll to a tab opened or selected past its end. |
 | `the_tab_that_takes_a_tabs_place_takes_its_focus` | `src/shell/panel_places_tests.rs` | Pressing ⌘D over a focused file left focus on the file that was no longer shown. |
-| `the_terminals_button_follows_the_panels_full_screen` | `src/shell/panel_places_tests.rs` | The Terminal tab's Full Screen button and the header's dot didn't follow the panel. |
 | `what_takes_the_focus_is_not_behind_the_panel` | `src/shell/panel_places_tests.rs` | With the panel full screen, ⌘J and Add to Prompt focused the terminal or composer behind it. |
 | `a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed` | `src/shell/panel_resize_tests.rs` | A tab dropped in a scrolled tab bar landed in the wrong place. |
-| `the_terminals_move_into_a_tab_and_back` | `src/shell/tabbed_panel_tests.rs` | Hiding the panel left focus on the hidden terminal, so pressing ⌘J again failed. |
+| `a_terminal_moves_into_a_tab_and_back` | `src/shell/tabbed_panel_tests.rs` | Hiding the panel left focus on the hidden terminal, so pressing ⌘J again failed. |
+| `a_hidden_threads_terminal_closes_its_own_tab` | `src/shell/terminal_tests.rs` | Closing a hidden thread's last shell left its terminal tab behind. |
+| `focus_leaves_an_ended_terminal` | `src/shell/terminal_tests.rs` | Likely: A hidden thread's terminal tab outlived its last shell. |
 | `a_drag_ended_with_the_sidebar_away_leaves_nothing_held` | `src/shell/thread_drop_tests.rs` | Likely: A dragged thread stayed held, with its outline left behind, after it left the list. |
 | `a_panel_by_the_sidebars_edge_takes_the_thread` | `src/shell/thread_drop_tests.rs` | The sidebar took a dropped thread by pointer height alone, even far outside its edge. |
 | `a_tabs_composer_does_not_take_its_own_thread` | `src/shell/thread_drop_tests.rs` | The open thread was offered its own composer as a drop target, which did nothing. |

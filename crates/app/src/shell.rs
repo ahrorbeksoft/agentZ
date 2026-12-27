@@ -96,6 +96,9 @@ mod tabbed_panel;
 #[cfg(test)]
 mod tabbed_panel_tests;
 #[cfg(test)]
+mod terminal_tests;
+mod terminals;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod thread_drop_tests;
@@ -293,6 +296,8 @@ pub struct Shell {
         (ThreadKey, crate::tabbed_panel::PanelTab),
         (Entity<crate::file_viewer::FileViewer>, Subscription),
     >,
+    /// The threads' terminals: their views, and which each thread showed last (`terminals.rs`).
+    terminals: terminals::Terminals,
     /// Each group's tab bar, where a dragged tab slides.
     panel_bars: HashMap<u64, tabbed_panel::PanelBar>,
     /// Each group's content's, which holds focus while anything in it has it.
@@ -429,7 +434,8 @@ impl Shell {
                     // A terminal thread belongs to where its shell is now.
                     this.active_project = this.project_of(thread, cx);
                 }
-                // Tabs of deleted threads leave the panel.
+                // Tabs of deleted threads and ended terminals leave the panel.
+                this.follow_terminals(cx);
                 this.sync_panel(cx);
                 this.open_pending_draft(window, cx);
                 this.mark_active_thread_viewed(window, cx);
@@ -578,6 +584,7 @@ impl Shell {
             hidden_diff_panels: HashMap::default(),
             panel_files: HashMap::default(),
             pending_file_open: None,
+            terminals: terminals::Terminals::default(),
             panel_views: HashMap::default(),
             panel_bars: HashMap::default(),
             panel_group_focus: HashMap::default(),
@@ -788,7 +795,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_project_switcher))
             // The open thread's.
             .on_action(cx.listener(Self::toggle_diff))
-            .on_action(cx.listener(Self::toggle_terminal_drawer))
+            .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::browse_files))
             .on_action(cx.listener(Self::open_in_editor))
             // The sidebar's cards.
