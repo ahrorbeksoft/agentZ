@@ -375,7 +375,6 @@ impl Shell {
         {
             self.focus_main(window, cx);
         }
-        self.forget_ended_terminals();
         self.panel_group_focus.retain(|id, _| groups.contains(id));
         // Back in sight, what the thread did meanwhile is seen.
         let is_covered = self.is_thread_covered(cx);
