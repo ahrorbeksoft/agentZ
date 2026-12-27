@@ -24,7 +24,7 @@ This file is for any agent continuing the work. Read it before changing anything
   thread cards, details popover, settings layout and search. Archiving replaces t3code's
   "settle".
 - **herdr** (`references/herdr`, a read-only clone, gitignored, Apache-2.0) is the model for
-  background servers, attention states, terminal panes, SSH machines and Workspace mode.
+  background servers, attention states, split panes and SSH machines.
 - **Ovoz** (`~/projects/dictation`, the user's standalone dictation app, read-only from here)
   is where dictation's speech crates and recording helper come from; agentZ's dictation is its
   own, in the composer only (`design/dictation-2`). **Dictator** (`references/dictator`, a
@@ -32,7 +32,7 @@ This file is for any agent continuing the work. Read it before changing anything
   microphone handling.
 - **Telegram Android** (github.com/DrKLO/Telegram 13.4.6, not cloned; its `DictationRecognizer`
   and `DictationModels`) is the model for dictation's speech recognition with Telegram's
-  tinyasr and tinylid, which are vendored unmodified in `crates/tinyasr` and `crates/tinylid`
+  tinyasr and tinylid, which are vendored unmodified in `crates/tinyasr`, tinylid a module of it
   (GPL-3.0-or-later, models included): which pack and languages a dictation starts in, when
   tinylid moves it, the stop's verdict, and the packs offered.
 - **cow** (`references/cow`, a read-only clone, gitignored, MIT) is the model for copy-on-write
@@ -377,7 +377,7 @@ From Zed's guidelines, which this code follows:
   the mock agent in its `agents/custom.json`. The app starts a server for that directory. Stop it
   afterwards with `AGENTZ_DATA_DIR=<dir> ./target/debug/agentz-server stop`.
 - **UI behavior (hover, layout, focus, timing):** headless GPUI tests in `crates/app`
-  (`gpui` with `test-support` is a dev-dependency). `spaces_view::tests` is the example:
+  (`gpui` with `test-support` is a dev-dependency). `sidebar::view_tests` is the example:
   - `crate::init_for_test` sets up themes and key bindings without the user's settings;
     `ServerClient::new_for_test` is a client that never connects, holding given state (add what
     a test needs), and `machines::init_for_test` makes it the machines' only client. Then
