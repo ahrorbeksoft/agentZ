@@ -39,13 +39,16 @@ impl WheelScrollAmount {
     }
 
     /// The lines, or characters, this many notches scroll in a window that's `window_extent` long
-    /// that way. GPUI's scroll events have no unit for a page, so it's the lines the window shows.
+    /// that way. GPUI's scroll events have no unit for a page, so a page is most of the window.
     pub(crate) fn distance(self, notches: f32, window_extent: Pixels) -> f32 {
         /// What `gpui::list` takes for a line.
         const LINE_HEIGHT: f32 = 20.;
+        /// About what a thread shows of an 800 px window, under its bars and above the message
+        /// box. A whole window would pass over text that was never on the screen.
+        const PAGE_SHARE: f32 = 0.75;
 
         match self {
-            Self::Page => notches * (window_extent.as_f32() / LINE_HEIGHT).max(1.),
+            Self::Page => notches * (window_extent.as_f32() * PAGE_SHARE / LINE_HEIGHT).max(1.),
             Self::Units(units) => notches * units as f32,
         }
     }
@@ -135,9 +138,9 @@ mod tests {
     use gpui::px;
 
     #[test]
-    fn one_screen_at_a_time_scrolls_the_window_height() {
+    fn one_screen_at_a_time_scrolls_most_of_the_window() {
         let distance = |parameter, notches| {
-            WheelScrollAmount::from_system_parameter(parameter).distance(notches, px(600.))
+            WheelScrollAmount::from_system_parameter(parameter).distance(notches, px(800.))
         };
         assert_eq!(distance(3, -2.), -6.);
         assert_eq!(distance(0, 1.), 0.);
