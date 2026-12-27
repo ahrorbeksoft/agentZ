@@ -6,7 +6,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{ConnectionStatus, Entry, ThreadState, ThreadView as Conversation};
+use agentz_protocol::thread::{
+    ConnectionStatus, Entry, SecretRequest, SecretStatus, ThreadState, ThreadView as Conversation,
+};
 use agentz_protocol::{ConnectionId, Request, Response};
 use gpui::{TestAppContext, VisualTestContext};
 use projects::{ProjectsSnapshot, ThreadId};
@@ -15,6 +17,7 @@ use super::draft_tests::{demo_snapshot, init_for_drafts, install_mock_agent};
 use super::modal_tests::demo_project;
 use super::*;
 use crate::server_client::ServerClient;
+use crate::thread_entity::AgentThread;
 
 fn local_thread(id: u64) -> ThreadKey {
     ThreadKey {
@@ -179,6 +182,74 @@ fn only_the_threads_opened_lately_are_kept(cx: &mut TestAppContext) {
     shell.read_with(cx, |shell, _| {
         assert!(shell.open_threads.contains_key(&local_thread(24)));
         assert!(!shell.open_threads.contains_key(&local_thread(23)));
+    });
+}
+
+/// A thread whose secret card holds something typed stays past [`kept_threads::KEPT_THREADS`],
+/// as closing it would lose that.
+#[gpui::test]
+fn a_thread_with_a_secret_typed_is_kept(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let ids: Vec<u64> = (20..32).collect();
+    store.update(cx, |store, cx| {
+        store.set_snapshot(
+            ProjectsSnapshot {
+                projects: vec![demo_project(1, "/tmp/demo")],
+                threads: ids
+                    .iter()
+                    .map(|id| thread_record(*id, false, Some("session")))
+                    .collect(),
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_subscriptions(&client, Rc::new(Cell::new(true)), Rc::default(), cx);
+    // Both ask for a secret, and only 21's card is typed in.
+    for id in [20, 21] {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_thread(local_thread(id), window, cx)
+        });
+        cx.run_until_parked();
+        let thread = cx.update(|_, cx| AgentThread::shared(&client, ThreadId(id), cx));
+        thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(
+                |state| {
+                    state.secret_requests = vec![SecretRequest {
+                        id,
+                        tool_call_id: None,
+                        label: "GitHub token".into(),
+                        reason: "To push the release".into(),
+                        url: None,
+                        placeholder: None,
+                        fields: Vec::new(),
+                        status: SecretStatus::Pending,
+                        asked_at: std::time::SystemTime::UNIX_EPOCH,
+                        answered_at: None,
+                        files: Vec::new(),
+                    }]
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    }
+    let field = cx.debug_bounds("secret-field-21-0").expect("21's card");
+    cx.simulate_click(field.center(), gpui::Modifiers::none());
+    cx.simulate_input("ghp_secret");
+    for id in 22..32 {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_thread(local_thread(id), window, cx)
+        });
+    }
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| {
+        assert!(shell.open_threads.contains_key(&local_thread(21)));
+        assert!(!shell.open_threads.contains_key(&local_thread(20)));
     });
 }
 

@@ -16,7 +16,7 @@ use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::spaces::{PaneContent, PaneTerminal, SpaceRequest};
 use agentz_protocol::terminal::{TerminalInput, TerminalKey};
-use agentz_protocol::thread::{Entry, ThreadView};
+use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
 use futures::StreamExt as _;
 
@@ -283,8 +283,48 @@ fn agent_text(view: &ThreadView) -> String {
         .collect()
 }
 
+/// Hands the server off, and follows the thread on the new one.
+async fn hand_off(
+    connection: Connection,
+    socket: &Path,
+    thread: ConnectionId,
+) -> (
+    Connection,
+    futures::channel::mpsc::UnboundedReceiver<Event>,
+    ThreadView,
+) {
+    let old_pid = connection.welcome().pid;
+    let response = connection
+        .request(Request::HandOff {
+            stop_running_turns: false,
+            executable: None,
+        })
+        .await
+        .expect("hands off");
+    assert_eq!(response, Response::Ok);
+
+    let deadline = Instant::now() + TIMEOUT;
+    let (connection, events) = loop {
+        if let Ok((connection, events)) = connect_app(socket).await
+            && connection.welcome().pid != old_pid
+        {
+            break (connection, events);
+        }
+        assert!(Instant::now() < deadline, "no new server");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let Response::Thread(window) = connection
+        .request(Request::SubscribeThread(thread))
+        .await
+        .expect("subscribes")
+    else {
+        panic!("expected the thread");
+    };
+    (connection, events, window.into_view())
+}
+
 /// An agent in the middle of a turn goes on with it in the new server: the same process, on
-/// the same session, without starting again.
+/// the same session, without starting again. So does a secret card it asked for.
 #[tokio::test(flavor = "multi_thread")]
 async fn hands_agents_to_a_new_server() {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -327,7 +367,6 @@ async fn hands_agents_to_a_new_server() {
     assert!(status.success());
 
     let (connection, mut events) = connect_app(&socket).await.expect("connects");
-    let old_pid = connection.welcome().pid;
     let Response::ProjectAdded(project_id) = connection
         .request(Request::AddProject {
             path: project_dir.path().to_path_buf(),
@@ -376,33 +415,7 @@ async fn hands_agents_to_a_new_server() {
     assert!(view.is_working());
 
     // The turn can be handed over, so the server doesn't ask to stop it.
-    let response = connection
-        .request(Request::HandOff {
-            stop_running_turns: false,
-            executable: None,
-        })
-        .await
-        .expect("hands off");
-    assert_eq!(response, Response::Ok);
-
-    let deadline = Instant::now() + TIMEOUT;
-    let (connection, mut events) = loop {
-        if let Ok((connection, events)) = connect_app(&socket).await
-            && connection.welcome().pid != old_pid
-        {
-            break (connection, events);
-        }
-        assert!(Instant::now() < deadline, "no new server");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    let Response::Thread(window) = connection
-        .request(Request::SubscribeThread(thread))
-        .await
-        .expect("subscribes")
-    else {
-        panic!("expected the thread");
-    };
-    let mut view = window.into_view();
+    let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
     wait_for_thread(&mut events, thread, &mut view, |view| !view.is_working()).await;
     assert_eq!(agent_text(&view), "One two three four five");
     assert_eq!(view.last_stop_reason(), Some(&acp::StopReason::EndTurn));
@@ -427,6 +440,47 @@ async fn hands_agents_to_a_new_server() {
     assert!(!view.entries().iter().any(|entry| {
         matches!(entry, Entry::UserMessage(text) if text.starts_with("Continue where you left off"))
     }));
+
+    // The call that waits on a card doesn't cross over, and the card does.
+    let response = connection
+        .request(Request::Prompt {
+            connection: thread,
+            prompt: agentz_protocol::PromptPart::text(
+                r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#,
+            ),
+            message_id: None,
+        })
+        .await
+        .expect("prompts");
+    assert_eq!(response, Response::Ok);
+    wait_for_thread(
+        &mut events,
+        thread,
+        &mut view,
+        ThreadView::has_pending_secret_request,
+    )
+    .await;
+    let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working() && agent_text(view).ends_with("Secret: waiting_for_user")
+    })
+    .await;
+    assert!(view.has_pending_secret_request());
+    let response = connection
+        .request(Request::AnswerSecretRequest {
+            connection: thread,
+            request: view.secret_requests()[0].id,
+            answer: SecretAnswer::Save {
+                values: [(String::new(), SecretValue::new("0451".into()))].into(),
+            },
+        })
+        .await
+        .expect("saves");
+    assert_eq!(response, Response::Ok);
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        agent_text(view).contains("Secret: saved, 4 characters")
+    })
+    .await;
 
     drop(connection.request(Request::Shutdown));
     let deadline = Instant::now() + TIMEOUT;

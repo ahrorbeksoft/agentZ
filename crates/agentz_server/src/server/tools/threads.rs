@@ -573,6 +573,7 @@ impl Server {
             .get(&thread_id)
             .is_some_and(|thread| thread.is_working());
         if working {
+            self.close_stopped_turns_secrets(thread_id);
             self.update_thread(ConnectionId::Thread(thread_id), |thread| thread.cancel())
                 .map_err(|error| failure("orchestration_error", format!("{error:#}")))?;
         }

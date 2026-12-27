@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{Entry, ThreadView};
+use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{ClientKind, ConnectionId, Event, Request, Response};
 use agentz_server::{AgentControl, AgentDescription, CustomAgent, ServerConfig};
 use futures::channel::mpsc;
@@ -309,6 +309,105 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
     tokio::time::timeout(TIMEOUT, running.server.stopped())
         .await
         .expect("the server stops");
+}
+
+/// An agent whose MCP client gives up on `request_secret`, as most do after a minute: the
+/// bridge passes that on, the card stays, and what the user answers reaches the agent in a
+/// message once its turn has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_card_outlives_a_call_given_up_on_through_the_bridge() {
+    let Some(mut running) = set_up().await else {
+        return;
+    };
+    let Running {
+        ref connection,
+        ref mut events,
+        thread,
+        ref mut view,
+        ..
+    } = running;
+    let folder = running._project_dir.path().to_path_buf();
+    let bridge_connections = async || {
+        let Response::ServerStatus(status) = connection
+            .request(Request::ServerStatus)
+            .await
+            .expect("the status")
+        else {
+            panic!("expected the server's status");
+        };
+        let bridges = status.clients.iter();
+        bridges
+            .filter(|client| client.kind == ClientKind::Mcp)
+            .count()
+    };
+    let response = connection
+        .request(Request::Prompt {
+            connection: thread,
+            prompt: agentz_protocol::PromptPart::text(
+                r#"secret-cancel {"label": "PIN", "reason": "Pairs the phone."}"#,
+            ),
+            message_id: None,
+        })
+        .await
+        .expect("prompt");
+    assert_eq!(response, Response::Ok);
+    wait_for(events, thread, view, ThreadView::has_pending_secret_request).await;
+
+    // The call has a connection of its own beside the bridge's, which goes with it.
+    assert_eq!(bridge_connections().await, 2);
+    std::fs::write(folder.join("give-up"), "").expect("written");
+    tokio::time::timeout(TIMEOUT, async {
+        while bridge_connections().await > 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the bridge passes the cancellation on");
+    let request = view.secret_requests()[0].id;
+    connection
+        .request(Request::AnswerSecretRequest {
+            connection: thread,
+            request,
+            answer: SecretAnswer::Save {
+                values: BTreeMap::from([(String::new(), SecretValue::new("0451".into()))]),
+            },
+        })
+        .await
+        .expect("saved");
+    std::fs::write(folder.join("end-turn"), "").expect("written");
+    wait_for(events, thread, view, |view| {
+        matches!(view.entries(), [.., Entry::AgentMessage(answer)]
+            if answer.starts_with("Secret: saved, 4 characters, sha256 "))
+    })
+    .await;
+
+    running.server.shut_down();
+    tokio::time::timeout(TIMEOUT, running.server.stopped())
+        .await
+        .expect("the server stops");
+}
+
+/// Applies the thread's updates until it `is_so`.
+async fn wait_for(
+    events: &mut mpsc::UnboundedReceiver<Event>,
+    thread: ConnectionId,
+    view: &mut ThreadView,
+    is_so: impl Fn(&ThreadView) -> bool,
+) {
+    tokio::time::timeout(TIMEOUT, async {
+        while !is_so(view) {
+            match events.next().await {
+                Some(Event::Thread {
+                    connection: updated,
+                    update,
+                }) if updated == thread => view.apply(update),
+                Some(_) => {}
+                None => panic!("the server closed the connection"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for the thread");
 }
 
 /// The setup catalog: `agentz_tool_search` finds its actions over the bridge, the CLI's

@@ -3,11 +3,16 @@
 //! holding it ([`crate::secret_files`]), to read inside the command that needs it. A secret
 //! the user already pasted goes to a file the same way with `value`, with no card.
 //!
-//! The call waits as `agentz_thread_wait` does, retried after every change: it ends once the
-//! user saves or declines, the card's time is up, the turn ends (stopped, or a message ended
-//! it), or the call itself goes away. The card never outlives the call, the only thing that can
-//! hand over the file. No agent can read or answer a card: `agentz_pending_request` lists
-//! forms only.
+//! The card stays until the user answers it or stops the turn that asked, however long that
+//! takes; the agent can't shorten it. Its call can't wait as long: agents' MCP clients give up
+//! on one after about a minute without an answer (Claude Code's on an HTTP server, which is
+//! how its adapter serves it agentZ's tools). So the call waits as a setup card's does
+//! ([`Server::card_wait`]), then answers `waiting_for_user`, and once no call waits (that one
+//! answered, or the agent gave up on it sooner) the user's answer goes to the agent as a
+//! message, with the result the call would have given. A script's call (the CLI outside a
+//! thread's agent) waits for as long as the script does, and its card goes with it: there's
+//! nobody to tell. No agent can read or answer a card: `agentz_pending_request` lists forms
+//! only.
 //!
 //! [`Server::answer_secret_request`] and [`Server::delete_secret_files`] are the card's side,
 //! for the app's requests (and any other build that shows the card).
@@ -18,15 +23,18 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::{
-    SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED, SECRET_REQUEST_GONE,
-    SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue, is_web_address,
+    ConnectionStatus, SECRET_NOT_STORED, SECRET_REQUEST_ANSWERED, SECRET_REQUEST_ENDED,
+    SECRET_REQUEST_GONE, SecretAnswer, SecretField, SecretRequest, SecretStatus, SecretValue,
+    is_web_address,
 };
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Result, anyhow};
-use projects::ThreadId;
+use projects::{ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
-use super::{Arguments, Caller, Outcome, PendingToolCall, Server, Step, failure, timestamp};
+use super::{
+    Arguments, Caller, FollowUp, Outcome, PendingToolCall, Server, Step, failure, timestamp,
+};
 
 /// What a `request_secret` with a card goes on as once the card shows: a wait for its answer.
 /// Not a tool agents are offered.
@@ -38,19 +46,21 @@ const MAX_PLACEHOLDER_CHARS: usize = 200;
 const MAX_URL_CHARS: usize = 2_048;
 const MAX_FIELDS: usize = 8;
 const MAX_VALUE_CHARS: usize = 64 * 1024;
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const MIN_TIMEOUT: Duration = Duration::from_secs(1);
-const MAX_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// How long a script's call waits: longer than anyone takes to answer.
+const SCRIPT_WAIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What the agent reads with each ending (t3code's notes, worded for agentZ: topic 14 A).
 const SAVED_NOTE: &str =
     "Read it only inside the command that uses it; never print, copy or move it.";
 const DECLINED_NOTE: &str = "The user declined. Don't ask for it in chat or another way; say \
      what's blocked and go on without it.";
-const CANCELLED_NOTE: &str = "The card closed as the turn ended. Ask again with a new \
-     clientRequestId only if the secret is still needed.";
-const TIMED_OUT_NOTE: &str = "No answer in time. Don't ask in chat; ask again with a new \
-     clientRequestId only if it is still needed.";
+const CANCELLED_NOTE: &str = "The card closed as the user stopped the turn. Ask again with a \
+     new clientRequestId only if the secret is still needed.";
+/// Said while the card goes on without the call.
+const WAITING_NOTE: &str = "The card stays open until the user answers it, and agentZ then sends \
+     this thread a message with the file, or that they declined. Don't ask again, in chat or \
+     another way, and don't wait or poll: go on with work that doesn't need it, or say what \
+     you're waiting for and end the turn.";
 const DELETED_NOTE: &str = "The user deleted it before it could be used. Ask again with a new \
      clientRequestId only if it is still needed.";
 
@@ -81,13 +91,11 @@ impl Server {
         if value.is_some_and(|value| value.chars().count() > MAX_VALUE_CHARS) {
             return Err(invalid_input("value is too long."));
         }
-        let timeout = match arguments.number("timeoutMs")? {
-            None => DEFAULT_TIMEOUT,
-            Some(milliseconds) => Duration::from_millis(milliseconds),
+        let wait = if caller.from_cli {
+            SCRIPT_WAIT
+        } else {
+            self.card_wait()
         };
-        if !(MIN_TIMEOUT..=MAX_TIMEOUT).contains(&timeout) {
-            return Err(invalid_input("timeoutMs must be from 1000 to 3600000."));
-        }
         let request = SecretRequest {
             id: 0,
             tool_call_id: None,
@@ -116,20 +124,37 @@ impl Server {
             && let Some(&(retried_thread, id)) = self.secret_calls.get(key)
             && retried_thread == thread_id
         {
-            return Ok(wait_for(thread_id, id, caller.from_cli, timeout));
+            return Ok(wait_for(thread_id, id, wait));
         }
         let Some(thread) = self.secret_thread(thread_id) else {
             return Err(not_active());
         };
-        // A card can't outlive the turn that asked; a script's call has none to see.
+        // An agent asks in a turn; a script's call has none to see.
         if !caller.from_cli && !thread.is_working() {
             return Err(not_active());
         }
-        let id = thread.add_secret_request(request);
+        // Asked again while its card is open, as an agent does whose call failed: the user
+        // may be typing in that one, so the call waits on it.
+        let open = thread
+            .secret_requests()
+            .iter()
+            .find(|open| {
+                open.is_pending() && open.label == request.label && open.fields == request.fields
+            })
+            .map(|open| open.id)
+            .filter(|_| !caller.from_cli);
+        let id = match open {
+            Some(id) => {
+                // This turn's now, which closes it if it's stopped.
+                thread.set_secret_request(id, |open| open.asked_at = request.asked_at);
+                id
+            }
+            None => thread.add_secret_request(request),
+        };
         if let Some(key) = retry_key {
             self.secret_calls.insert(key, (thread_id, id));
         }
-        Ok(wait_for(thread_id, id, caller.from_cli, timeout))
+        Ok(wait_for(thread_id, id, wait))
     }
 
     /// `value`: a secret the user pasted, written to a file at once, with no card. It's kept
@@ -172,71 +197,99 @@ impl Server {
         let id = arguments
             .number("request")?
             .ok_or_else(|| invalid_input("request is required."))?;
-        let from_cli = arguments.bool("fromCli")?.unwrap_or(false);
         let Some(thread) = self.secret_thread(thread_id) else {
             return Ok(Step::Done(ended("cancelled", CANCELLED_NOTE)));
         };
-        let Some(request) = thread.secret_request(id) else {
-            return Ok(Step::Done(ended("cancelled", CANCELLED_NOTE)));
-        };
-        let (status, name, note) = match &request.status {
-            SecretStatus::Pending if !from_cli && !thread.is_working() => {
-                (SecretStatus::Cancelled, "cancelled", CANCELLED_NOTE)
-            }
-            SecretStatus::Pending if timed_out => {
-                (SecretStatus::TimedOut, "timed_out", TIMED_OUT_NOTE)
-            }
-            SecretStatus::Pending => {
-                thread.link_secret_tool_calls();
-                return Ok(Step::Wait(MAX_TIMEOUT));
-            }
-            SecretStatus::Saved { deleted_at } => {
-                return Ok(Step::Done(saved_result(&request.files, *deleted_at)));
-            }
-            SecretStatus::Declined => return Ok(Step::Done(ended("declined", DECLINED_NOTE))),
-            SecretStatus::Cancelled => {
-                return Ok(Step::Done(ended("cancelled", CANCELLED_NOTE)));
-            }
-            SecretStatus::TimedOut => {
-                return Ok(Step::Done(ended("timed_out", TIMED_OUT_NOTE)));
-            }
-            SecretStatus::Deleted => return Ok(Step::Done(ended("deleted", DELETED_NOTE))),
-        };
-        thread.set_secret_request(id, |request| request.status = status);
-        Ok(Step::Done(ended(name, note)))
+        thread.link_secret_tool_calls();
+        Ok(match thread.secret_request(id) {
+            Some(request) if request.is_pending() && !timed_out => Step::Wait(SCRIPT_WAIT),
+            Some(request) => Step::Done(result_of(request)),
+            None => Step::Done(ended("cancelled", CANCELLED_NOTE)),
+        })
     }
 
-    /// A waiting call whose client went (the agent cancelled it, or its bridge died): its card
-    /// closes, as nothing else could hand over the file.
+    /// A waiting call whose client went: the agent gave up on it, or a script ended. The
+    /// agent's card stays, its answer a message then; a script's goes with it.
     pub(super) fn drop_waiting_call(&mut self, call: &PendingToolCall) {
-        if call.name != SECRET_WAIT {
-            return;
-        }
-        if let Some((thread_id, id)) = waiting_request(&call.arguments)
-            && let Some(thread) = self.secret_thread(thread_id)
-            && thread
-                .secret_request(id)
-                .is_some_and(SecretRequest::is_pending)
+        if call.name == SECRET_WAIT
+            && call.caller.from_cli
+            && let Some((thread_id, id)) = waiting_request(&call.arguments)
         {
-            thread.set_secret_request(id, |request| request.status = SecretStatus::Cancelled);
+            self.close_secret_requests_where(thread_id, |request| request.id == id);
         }
     }
 
-    /// Closes every card before this server hands its agents to a newer one: the calls that
-    /// wait on them don't cross over, so each agent is told to ask again.
-    pub(in crate::server) fn cancel_secret_requests_for_hand_off(&mut self) {
+    /// Answers every call that waits on a card before this server hands its agents to a newer
+    /// one, which the calls don't cross over to. The cards do, and are answered there.
+    pub(in crate::server) fn answer_secret_waits_for_hand_off(&mut self) {
         let (waiting, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_tool_calls)
             .into_iter()
             .partition(|call| call.name == SECRET_WAIT);
         self.pending_tool_calls = rest;
         for call in waiting {
             self.drop_waiting_call(&call);
-            self.send_tool_result(
-                call.client,
-                call.id,
-                super::tool_result(Ok(ended("cancelled", CANCELLED_NOTE))),
-            );
+            let result = waiting_request(&call.arguments)
+                .and_then(|(thread_id, id)| self.threads.get(&thread_id)?.secret_request(id))
+                .map_or_else(|| ended("cancelled", CANCELLED_NOTE), result_of);
+            self.send_tool_result(call.client, call.id, super::tool_result(Ok(result)));
         }
+    }
+
+    /// The user (or a parent's agent) stops the thread's turn: the cards it asked for close
+    /// with it. One asked for in an earlier turn waits on for its answer.
+    pub(in crate::server) fn close_stopped_turns_secrets(&mut self, thread_id: ThreadId) {
+        if let Some(started_at) = self
+            .threads
+            .get(&thread_id)
+            .and_then(|thread| thread.turn_started_at())
+        {
+            self.close_secret_requests_where(thread_id, |request| request.asked_at >= started_at);
+        }
+    }
+
+    /// Closes the thread's cards: it's archived, or its task was cancelled.
+    pub(in crate::server) fn close_secret_requests(&mut self, thread_id: ThreadId) {
+        self.close_secret_requests_where(thread_id, |_| true);
+    }
+
+    fn close_secret_requests_where(
+        &mut self,
+        thread_id: ThreadId,
+        ends: impl Fn(&SecretRequest) -> bool,
+    ) {
+        if let Some(thread) = self.threads.get_mut(&thread_id)
+            && thread.close_secret_requests(ends)
+        {
+            self.thread_changed(ConnectionId::Thread(thread_id));
+        }
+    }
+
+    /// Tells the agent how its request was answered, once no call of its waits for that: into
+    /// its turn when it takes messages there, else as its next prompt, as a finished sign-in's
+    /// word goes. The result names the file, never the value.
+    fn tell_agent_of_secret(&mut self, thread_id: ThreadId, id: u64) {
+        let Some(request) = self
+            .threads
+            .get(&thread_id)
+            .and_then(|thread| thread.secret_request(id))
+        else {
+            return;
+        };
+        let text = format!(
+            "The user answered your request_secret card \"{}\": {}",
+            request.label,
+            result_of(request)
+        );
+        self.follow_ups
+            .entry(thread_id)
+            .or_default()
+            .push_back(FollowUp {
+                text,
+                from: ThreadCreator::Server,
+                task: None,
+                question: None,
+                mcp_notice: true,
+            });
     }
 
     /// The user's answer from a card. Its errors are only the known messages, so none can
@@ -250,23 +303,28 @@ impl Server {
         let ConnectionId::Thread(thread_id) = connection else {
             return Err(anyhow!(SECRET_REQUEST_GONE));
         };
-        let request = self
+        let thread = self
             .threads
             .get(&thread_id)
-            .and_then(|thread| thread.secret_request(id))
+            .ok_or_else(|| anyhow!(SECRET_REQUEST_GONE))?;
+        let agent_failed = matches!(thread.status(), ConnectionStatus::Failed(_));
+        let is_working = thread.is_working();
+        let request = thread
+            .secret_request(id)
             .cloned()
             .ok_or_else(|| anyhow!(SECRET_REQUEST_GONE))?;
         match request.status {
             SecretStatus::Pending => {}
-            SecretStatus::Cancelled | SecretStatus::TimedOut => {
-                return Err(anyhow!(SECRET_REQUEST_ENDED));
-            }
+            SecretStatus::Cancelled => return Err(anyhow!(SECRET_REQUEST_ENDED)),
             _ => return Err(anyhow!(SECRET_REQUEST_ANSWERED)),
         }
-        // Only while a call can still hand the file over, so none is written for nobody.
+        // Whether a call still waits to hand the file over; the agent gets a message otherwise.
+        // One an agent left in a turn that ended may be nobody's any more (the agent failed),
+        // and hearing it twice is better than never.
         let clients = &self.clients;
         let still_asked = self.pending_tool_calls.iter().any(|call| {
             call.name == SECRET_WAIT
+                && (is_working || call.caller.from_cli)
                 && clients.contains_key(&call.client)
                 && waiting_request(&call.arguments) == Some((thread_id, id))
         });
@@ -275,10 +333,6 @@ impl Server {
                 thread.set_secret_request(id, settle);
             }
         };
-        if !still_asked {
-            set(self, &|request| request.status = SecretStatus::Cancelled);
-            return Err(anyhow!(SECRET_REQUEST_ENDED));
-        }
         let now = projects::clock::now();
         let values = match answer {
             SecretAnswer::Decline => {
@@ -286,10 +340,18 @@ impl Server {
                     request.status = SecretStatus::Declined;
                     request.answered_at = Some(now);
                 });
+                if !still_asked {
+                    self.tell_agent_of_secret(thread_id, id);
+                }
                 return Ok(Response::Ok);
             }
             SecretAnswer::Save { values } => values,
         };
+        // No file for an agent that isn't there to read it: the card stays, for once the user
+        // has started it again.
+        if agent_failed && !still_asked {
+            return Err(anyhow!(SECRET_REQUEST_ENDED));
+        }
         let values = values_for(&request, &values).ok_or_else(|| anyhow!(SECRET_NOT_STORED))?;
         let (files, deleted_at) = self
             .secret_files
@@ -303,6 +365,9 @@ impl Server {
             request.answered_at = Some(now);
             request.files = files.clone();
         });
+        if !still_asked {
+            self.tell_agent_of_secret(thread_id, id);
+        }
         Ok(Response::Ok)
     }
 
@@ -361,7 +426,8 @@ impl Server {
         self.mark_secret_requests_deleted(gone);
     }
 
-    /// Deletes the files of archived and deleted threads, and of their subthreads.
+    /// Deletes the files of archived and deleted threads, and of their subthreads, and closes
+    /// their cards.
     pub(in crate::server) fn delete_secrets_of_gone_threads(&mut self) {
         let projects = &self.projects;
         let is_gone = |mut thread_id: ThreadId| loop {
@@ -379,7 +445,18 @@ impl Server {
         let gone = self
             .secret_files
             .delete_where(|file| is_gone(file.thread_id));
+        let asking: Vec<ThreadId> = self
+            .threads
+            .iter()
+            .filter(|(thread_id, thread)| {
+                thread.has_pending_secret_request() && is_gone(**thread_id)
+            })
+            .map(|(thread_id, _)| *thread_id)
+            .collect();
         self.mark_secret_requests_deleted(gone);
+        for thread_id in asking {
+            self.close_secret_requests(thread_id);
+        }
     }
 
     /// The running thread, marked changed so its subscribers hear of what's done to it.
@@ -399,11 +476,11 @@ impl Server {
     }
 }
 
-fn wait_for(thread_id: ThreadId, id: u64, from_cli: bool, timeout: Duration) -> Step {
+fn wait_for(thread_id: ThreadId, id: u64, timeout: Duration) -> Step {
     Step::WaitAs {
         timeout,
         name: SECRET_WAIT,
-        arguments: json!({"threadId": thread_id.0, "request": id, "fromCli": from_cli}),
+        arguments: json!({"threadId": thread_id.0, "request": id}),
     }
 }
 
@@ -438,6 +515,17 @@ fn values_for<'a>(
             (!value.is_empty()).then(|| (name.to_string(), value))
         })
         .collect()
+}
+
+/// What the agent is told of the request as it stands, by its call or in a message.
+fn result_of(request: &SecretRequest) -> Value {
+    match &request.status {
+        SecretStatus::Pending => ended("waiting_for_user", WAITING_NOTE),
+        SecretStatus::Saved { deleted_at } => saved_result(&request.files, *deleted_at),
+        SecretStatus::Declined => ended("declined", DECLINED_NOTE),
+        SecretStatus::Cancelled => ended("cancelled", CANCELLED_NOTE),
+        SecretStatus::Deleted => ended("deleted", DELETED_NOTE),
+    }
 }
 
 fn saved_result(files: &[(String, std::path::PathBuf)], deleted_at: SystemTime) -> Value {
@@ -528,7 +616,9 @@ fn fields(arguments: &Arguments) -> Result<Vec<SecretField>, super::Failure> {
     Ok(fields)
 }
 
-/// The tool's MCP definition. The description is t3code's, tested by its evals.
+/// The tool's MCP definition. The description is t3code's, tested by its evals, but for the
+/// sentence on `waiting_for_user`, which t3code's calls never answer: it raises Claude's and
+/// Codex's own MCP timeouts instead.
 pub(super) fn definitions() -> Vec<Value> {
     let field = json!({
         "type": "object",
@@ -544,7 +634,7 @@ pub(super) fn definitions() -> Vec<Value> {
     vec![json!({
         "name": "request_secret",
         "title": "Ask for a secret",
-        "description": "Ask the user for secrets in a private card, one value per single-line field; never combine values in one. Open it, don't offer it. Returns `file`: an owner-only file to read only inside the command that uses it, e.g. `adb pair <ip:port> \"$(cat <file>)\"`. Never print, copy or move it. Asked how to give you a secret: call this now. Sign-in or setup page: `url`. A secret the user pasted in this thread, for a subthread or a script: `value`. Never from an old thread.",
+        "description": "Ask the user for secrets in a private card, one value per single-line field; never combine values in one. Open it, don't offer it. Returns `file`: an owner-only file to read only inside the command that uses it, e.g. `adb pair <ip:port> \"$(cat <file>)\"`. Never print, copy or move it. Asked how to give you a secret: call this now. Sign-in or setup page: `url`. The card waits as long as the user needs: `waiting_for_user` means a message brings `file` later, so don't ask again. A secret the user pasted in this thread, for a subthread or a script: `value`. Never from an old thread.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -554,7 +644,6 @@ pub(super) fn definitions() -> Vec<Value> {
                 "placeholder": {"type": "string", "maxLength": MAX_PLACEHOLDER_CHARS},
                 "fields": {"type": "array", "items": field, "minItems": 1, "maxItems": MAX_FIELDS, "description": "Values only the user has, in one card, e.g. email + password. Returns files by name."},
                 "value": {"type": "string", "description": "Pasted in this thread; no card."},
-                "timeoutMs": {"type": "integer", "minimum": MIN_TIMEOUT.as_millis() as u64, "maximum": MAX_TIMEOUT.as_millis() as u64, "description": "How long the card waits. Default 10 minutes."},
                 "clientRequestId": {"type": "string", "maxLength": 256, "description": "Retry key: a retry with the same key returns the same file."},
             },
             "required": ["label", "reason"],

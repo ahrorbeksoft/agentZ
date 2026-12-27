@@ -156,9 +156,10 @@ fn several_values_save_together(cx: &mut TestAppContext) {
     assert_eq!(value("password").as_deref(), Some("hunter2"));
 }
 
-/// A failed answer shows the server's known message and puts nothing back in the field.
+/// A failed answer shows the server's known message and puts back what was typed, still
+/// masked, to be sent again.
 #[gpui::test]
-fn a_failed_answer_says_why_and_keeps_nothing(cx: &mut TestAppContext) {
+fn a_failed_answer_says_why_and_puts_back_what_was_typed(cx: &mut TestAppContext) {
     let (card, _, cx) = open_card(secret_request(4, Vec::new()), Err(SECRET_NOT_STORED), cx);
     click("secret-field-4-0", cx);
     cx.simulate_input("ghp_secret");
@@ -169,5 +170,6 @@ fn a_failed_answer_says_why_and_keeps_nothing(cx: &mut TestAppContext) {
         card.read_with(cx, |card, _| card.error()),
         Some(SECRET_NOT_STORED)
     );
-    assert_eq!(typed(&card, 0, cx), "");
+    assert_eq!(typed(&card, 0, cx), "ghp_secret");
+    assert!(is_masked(&card, 0, cx));
 }

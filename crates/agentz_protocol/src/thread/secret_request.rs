@@ -86,17 +86,17 @@ pub struct SecretField {
 /// Where a request stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SecretStatus {
-    /// The card waits for the user.
+    /// The card waits for the user, for as long as it takes: it outlives the call that asked.
     Pending,
     /// The values are in their files until `deleted_at`.
     Saved {
         deleted_at: SystemTime,
     },
     Declined,
-    /// The turn ended, or the call that asked went away, before an answer.
+    /// The user stopped the turn that asked, or its thread went, before an answer. Older
+    /// transcripts also name a card whose time was up.
+    #[serde(alias = "TimedOut")]
     Cancelled,
-    /// No answer in time.
-    TimedOut,
     /// Its files were deleted: their time was up, the user deleted them, or the thread was
     /// archived.
     Deleted,
@@ -201,6 +201,15 @@ mod tests {
         assert_eq!(request.page(), None);
         request.url = Some("https://github.com/settings/tokens".into());
         assert_eq!(request.page(), Some("https://github.com/settings/tokens"));
+    }
+
+    /// A transcript kept while cards had a time limit still loads.
+    #[test]
+    fn a_timed_out_request_loads_as_ended() {
+        assert_eq!(
+            serde_json::from_str::<SecretStatus>("\"TimedOut\"").expect("known"),
+            SecretStatus::Cancelled
+        );
     }
 
     #[test]

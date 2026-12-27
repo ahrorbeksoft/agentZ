@@ -142,8 +142,8 @@ pub fn proxy(
 type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 
 /// What the CLI's output calls for: requests or a refusal ([`RemovalCheck`]) to send it, or
-/// asking again in a second for what it said it couldn't move. A thread of its own sends them, since the CLI may stop reading while
-/// its output isn't read.
+/// asking again in a second for what it said it couldn't move. A thread of its own sends them,
+/// since the CLI may stop reading while its output isn't read.
 enum Ask {
     Now(String),
     InASecond,

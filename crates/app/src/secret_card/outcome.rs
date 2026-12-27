@@ -49,12 +49,6 @@ pub fn render_secret_outcome(
         ),
         SecretStatus::Declined => (IconName::Close, Color::Muted, "Declined".into(), false),
         SecretStatus::Cancelled => (IconName::Dash, Color::Muted, "Request ended".into(), false),
-        SecretStatus::TimedOut => (
-            IconName::Dash,
-            Color::Muted,
-            "No answer in time".into(),
-            false,
-        ),
         SecretStatus::Deleted => (IconName::Trash, Color::Muted, "Deleted".into(), false),
     };
     let colors = cx.theme().colors();

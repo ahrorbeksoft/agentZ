@@ -314,10 +314,13 @@ From Zed's guidelines, which this code follows:
   answers its SSE `data:` payloads or JSON back as lines. With
   `MOCK_MCP_ACP` it takes MCP servers on its ACP connection (MCP-over-ACP), and its `mcp`
   prompts call agentZ's tools there with `mcp/message`; `mcp-cancel <tool> <json>` cancels
-  the call as soon as it's sent ("MCP: error -32800"). `secret <json>` calls `request_secret`
-  that way, reported as Claude Agent reports an MCP call, and answers "Secret: <status>", once
-  saved with each file's length and SHA-256, never the value; `secret-cancel <json>` cancels
-  the call as soon as it's sent.
+  the call as soon as it's sent ("MCP: error -32800"), and `mcp-progress <tool> <json>` counts
+  how often the call said it was still at work ("MCP: progress 4"). `secret <json>` calls
+  `request_secret` that way, reported as Claude Agent reports an MCP call, and answers
+  "Secret: <status>", once saved with each file's length and SHA-256, never the value, as it
+  answers the message agentZ sends for a card answered after its call; `secret-cancel <json>`
+  cancels the call as soon as it's sent, or through the bridge once a `give-up` file is in the
+  session folder, going on with its turn until an `end-turn` one is.
   For accounts, `MOCK_HOME` is its home (the login is then `login` there) and `MOCK_API_KEY`
   logs it in (unless it's `refused`), as does its `mock-env-key` login in a home, which reads
   that variable as a key login does; the server tests' mock is described with

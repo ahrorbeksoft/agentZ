@@ -9,14 +9,19 @@ session/load), calls its first tool, and replies "MCP: <tool result>"; "mcp <too
 <json arguments>" calls that tool instead. With MOCK_MCP_ACP set, it announces that it takes
 MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those it's given with
 `mcp/message` requests instead; "mcp-cancel <tool> <json arguments>" then cancels the call
-(`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer.
+(`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer, and
+"mcp-progress <tool> <json arguments>" replies "MCP: progress <count>", how many times the call
+said it was still at work.
 "mcp-reported <count> <tool> <json arguments>" is "mcp" with the call made that many times, each
 reported first, as agents do. What's sent into the turn meanwhile is taken in once it ends.
 "secret <json arguments>" calls agentZ's `request_secret` that way, reporting the call as Claude
 Agent does (titled `mcp__agentz__request_secret`, the arguments as `rawInput`), and replies
 "Secret: <status>"; once saved, with each file's length and SHA-256 ("Secret: saved, 7
 characters, sha256 …", by field with `fields`), never the value. "secret-cancel <json>" cancels
-the call as soon as it's sent, as "mcp-cancel" does. A prompt of "background" ends its turn at
+the call as soon as it's sent, as "mcp-cancel" does (to a stdio server, with MCP's
+`notifications/cancelled` once a `give-up` file is in the session's folder, and goes on with
+its turn until an `end-turn` one is: "Secret: gave up"). The message agentZ sends once the user answers a
+card its call no longer waits on is answered with "Secret: …" too. A prompt of "background" ends its turn at
 once, then goes on streaming a "." every half second for six seconds, as Claude Agent's
 background tasks report after the turn, and ends that with a usage update with its cost, as
 Claude Agent ends each result. "background-task [seconds]" runs a command in the background
@@ -1637,15 +1642,22 @@ MCP_OVER_ACP_META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                      "io.modelcontextprotocol/clientCapabilities": {}}
 
 
+# How many progress notifications the last MCP request on the ACP connection got.
+mcp_progress = 0
+
+
 def mcp_message(server, method, params, cancel=False):
     """An MCP request to a server on the ACP connection, as an `mcp/message` to the client, and
     the client's whole answer."""
-    global next_request_id
+    global next_request_id, mcp_progress
     next_request_id += 1
     request_id = next_request_id
+    mcp_id = f"mcp-{request_id}"
+    mcp_progress = 0
     send({"jsonrpc": "2.0", "id": request_id, "method": "mcp/message",
-          "params": {"serverId": server["serverId"], "requestId": f"mcp-{request_id}",
-                     "method": method, "params": {**params, "_meta": MCP_OVER_ACP_META}}})
+          "params": {"serverId": server["serverId"], "requestId": mcp_id, "method": method,
+                     "params": {**params, "_meta": {**MCP_OVER_ACP_META,
+                                                    "progressToken": request_id}}}})
     if cancel:
         send({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": request_id}})
     while True:
@@ -1655,6 +1667,12 @@ def mcp_message(server, method, params, cancel=False):
         if v2 and reply.get("method") == "session/prompt":
             # Sent into the turn, it's taken in once that ends.
             v2_ready.append(reply)
+        sent = reply.get("params") or {}
+        if (reply.get("method") == "mcp/message" and sent.get("requestId") == mcp_id
+                and sent["method"] == "notifications/progress"
+                and sent["params"] == {"progressToken": request_id,
+                                       "progress": mcp_progress + 1}):
+            mcp_progress += 1
 
 
 def call_mcp_tool_over_acp(server, name, arguments, cancel):
@@ -1729,6 +1747,10 @@ def read_mcp_reply(opened):
     return json.loads(opened.read() or b"{}")
 
 
+# The stdio servers whose call was cancelled, which stay up.
+kept_mcp_servers = []
+
+
 def call_mcp_tool(name=None, arguments=None, cancel=False, server_name=None):
     """Speaks MCP to a server of the session: MCP-over-ACP for an `acp` one, the stdio
     transport (newline-delimited JSON-RPC) of the named stdio server — or the first,
@@ -1751,6 +1773,11 @@ def call_mcp_tool(name=None, arguments=None, cancel=False, server_name=None):
     process = subprocess.Popen([server["command"], *server.get("args", [])], env=env,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
+    def notify(method, params):
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method,
+                                        "params": params}) + "\n")
+        process.stdin.flush()
+
     def request(request_id, method, params):
         process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": request_id,
                                         "method": method, "params": params}) + "\n")
@@ -1760,29 +1787,43 @@ def call_mcp_tool(name=None, arguments=None, cancel=False, server_name=None):
     try:
         request(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                   "clientInfo": {"name": "mock-agent", "version": "0"}})
-        process.stdin.write(json.dumps({"jsonrpc": "2.0",
-                                        "method": "notifications/initialized"}) + "\n")
+        notify("notifications/initialized", {})
         tools = request(2, "tools/list", {})["result"]["tools"]
+        if cancel:
+            # Given up once the test has seen the call at work, the turn going on without it.
+            process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                            "params": {"name": name, "arguments": arguments}})
+                                + "\n")
+            process.stdin.flush()
+            wait_for_file(os.path.join(session_cwd, "give-up"))
+            notify("notifications/cancelled", {"requestId": 3, "reason": "timed out"})
+            wait_for_file(os.path.join(session_cwd, "end-turn"))
+            # Its server stays up for the next call, as an agent's does.
+            kept_mcp_servers.append(process)
+            return "gave up"
         result = request(3, "tools/call", {"name": name or tools[0]["name"],
                                            "arguments": arguments or {}})["result"]
         return "".join(block.get("text", "") for block in result["content"])
     except Exception as error:
         return "error: " + str(error)
     finally:
-        process.stdin.close()
-        process.wait()
+        if process not in kept_mcp_servers:
+            process.stdin.close()
+            process.wait()
 
 
 secret_calls = 0
+# The marks of the message agentZ sends for a card answered after its call.
+SECRET_ANSWERED = "The user answered your request_secret card "
 
 
 def ask_for_secret(session_id, arguments, cancel):
     """Calls `request_secret` as Claude Agent reports an MCP call, and says what came back: the
     status, and for each saved file its length and SHA-256, never the value."""
-    import hashlib
     global secret_calls
     secret_calls += 1
-    call_id = f"secret-{secret_calls}"
+    # Another after a restart of the agent, which starts the count again.
+    call_id = f"secret-{os.getpid()}-{secret_calls}"
     update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
                         "title": "mcp__agentz__request_secret", "kind": "other",
                         "status": "in_progress", "rawInput": json.loads(arguments)})
@@ -1791,6 +1832,11 @@ def ask_for_secret(session_id, arguments, cancel):
                         "status": "completed",
                         "content": [{"type": "content",
                                      "content": {"type": "text", "text": answer}}]})
+    return secret_outcome(answer)
+
+
+def secret_outcome(answer):
+    import hashlib
     try:
         result = json.loads(answer)
     except ValueError:
@@ -2234,13 +2280,20 @@ for message in incoming():
                                              "status": "completed"})
                 update(params["sessionId"], text_chunk("agent_message_chunk", "MCP: " + answer))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
-        elif prompt_text in ("mcp", "mcp-cancel") or prompt_text.startswith(("mcp ", "mcp-cancel ")):
+        elif prompt_text.startswith(SECRET_ANSWERED):
+            answer = prompt_text[prompt_text.index("{"):]
+            update(params["sessionId"], text_chunk("agent_message_chunk",
+                                                   secret_outcome(answer)))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif (prompt_text in ("mcp", "mcp-cancel")
+              or prompt_text.startswith(("mcp ", "mcp-cancel ", "mcp-progress "))):
             parts = prompt_text.split(" ", 2)
             name = parts[1] if len(parts) > 1 else None
             arguments = json.loads(parts[2]) if len(parts) > 2 else None
-            update(params["sessionId"], text_chunk(
-                "agent_message_chunk",
-                "MCP: " + call_mcp_tool(name, arguments, cancel=parts[0] == "mcp-cancel")))
+            answer = call_mcp_tool(name, arguments, cancel=parts[0] == "mcp-cancel")
+            if parts[0] == "mcp-progress":
+                answer = f"progress {mcp_progress}"
+            update(params["sessionId"], text_chunk("agent_message_chunk", "MCP: " + answer))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text.startswith("cli "):
             # Runs the agentZ CLI the session's environment names (AGENTZ_BIN_PATH), with the

@@ -304,6 +304,7 @@ impl Server {
             });
             self.stop_requested(thread_id);
             self.follow_ups.remove(&thread_id);
+            self.close_secret_requests(thread_id);
             if self
                 .threads
                 .get(&thread_id)

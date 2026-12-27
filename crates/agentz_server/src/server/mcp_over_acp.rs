@@ -3,13 +3,14 @@
 //! agent sends each MCP request as an `mcp/message`. The server id agentZ declares with the
 //! session is the thread's tool credential, so a call has the same caller, and so the same
 //! project, account and policy, as through the bridge. Each call is answered as it finishes,
-//! and one the agent cancels stops waiting, as a call whose bridge went away does.
+//! and one the agent cancels stops waiting, as a call whose bridge went away does. One that
+//! waits reports progress meanwhile, or the agent gives up on it ([`mcp_tools::Progress`]).
 
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::ErrorCode;
-use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, ErrorCode};
 use agentz_protocol::{Response, ServerMessage, ToolCaller};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -27,9 +28,9 @@ impl Server {
     /// Passes the `mcp/message` requests of every thread's agent on to the server.
     pub(super) fn agent_mcp_host(&self) -> agent_thread::McpHost {
         let inputs = self.inputs.clone();
-        std::sync::Arc::new(move |request, responder| {
+        std::sync::Arc::new(move |request, responder, agent| {
             inputs
-                .unbounded_send(Input::AgentMcp(request, responder))
+                .unbounded_send(Input::AgentMcp(request, responder, agent))
                 .ok();
         })
     }
@@ -38,6 +39,7 @@ impl Server {
         &mut self,
         request: acp::MessageMcpRequest,
         responder: Responder<acp::MessageMcpResponse>,
+        agent: ConnectionTo<Agent>,
     ) {
         let token = request.server_id.0.to_string();
         if !self.tool_sessions.contains_key(&token) {
@@ -71,11 +73,25 @@ impl Server {
             "tools/call" => match params.get("name").and_then(Value::as_str) {
                 Some(name) => {
                     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+                    let (server_id, request_id) = (request.server_id, request.request_id);
+                    let progress = mcp_tools::Progress::of(params.get("_meta"), move |params| {
+                        agent
+                            .send_notification(
+                                acp::MessageMcpNotification::new(
+                                    server_id.clone(),
+                                    request_id.clone(),
+                                    mcp_tools::PROGRESS_NOTIFICATION,
+                                )
+                                .params(params),
+                            )
+                            .log_err();
+                    });
                     return self.call_tool_for_agent(
                         caller,
                         name.to_string(),
                         arguments,
                         responder,
+                        progress,
                     );
                 }
                 None => {
@@ -99,6 +115,7 @@ impl Server {
         name: String,
         arguments: Value,
         responder: Responder<acp::MessageMcpResponse>,
+        progress: mcp_tools::Progress,
     ) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let (outgoing, mut messages) = mpsc::unbounded();
@@ -106,14 +123,14 @@ impl Server {
         let cancellation = responder.cancellation();
         let inputs = self.inputs.clone();
         self.runtime.spawn(async move {
-            let answer = async {
+            let answer = progress.during(async {
                 while let Some(message) = messages.next().await {
                     if let ServerMessage::Response { result, .. } = message {
                         return Some(result);
                     }
                 }
                 None
-            };
+            });
             let response =
                 match future::select(Box::pin(answer), Box::pin(cancellation.cancelled())).await {
                     Either::Left((Some(Ok(Response::ToolResult(result))), _)) => Ok(

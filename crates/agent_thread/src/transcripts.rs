@@ -503,6 +503,16 @@ impl AgentThread {
         }
         let entries = self.view.entries.split_off(entry);
         self.cursors.truncate(entry);
+        // The new session never asked for the secrets asked for since: nobody waits for them.
+        let sent_at = self
+            .view
+            .state
+            .sent_times
+            .iter()
+            .find_map(|(index, time)| (*index == entry).then_some(*time));
+        self.close_secret_requests(|request| {
+            sent_at.is_some_and(|sent_at| request.asked_at >= sent_at)
+        });
         let mark = EditMark {
             entry,
             messages: replaced_message_count(&entries),

@@ -245,10 +245,11 @@ impl Server {
         }
         let mut follow_ups = Vec::new();
         for (thread_id, queue) in handed_follow_ups.unwrap_or(saved.follow_ups) {
-            // A continuation that wasn't sent is made again, with the count of restarts.
+            // A continuation that wasn't sent is made again, with the count of restarts. What
+            // the user did about a call is from the server too, but nothing makes it again.
             let queue: Vec<FollowUp> = queue
                 .into_iter()
-                .filter(|follow_up| follow_up.from != ThreadCreator::Server)
+                .filter(|follow_up| follow_up.from != ThreadCreator::Server || follow_up.mcp_notice)
                 .collect();
             if self.threads.contains_key(&thread_id) {
                 self.follow_ups.entry(thread_id).or_default().extend(queue);

@@ -4,9 +4,11 @@
 //! under it, and a field for each value, masked with an eye to show it unless the value isn't
 //! secret; its footer where the values go, Decline, and Save Securely when there are several.
 //!
-//! The card keeps nothing it was given: Save reads its fields, replaces them with empty ones
-//! at once (an emptied field's undo would bring the value back), and sends the values once.
-//! A failure shows only one of the server's known messages (`secret_answer_error`).
+//! The card keeps nothing it gave: Save reads its fields, replaces them with empty ones at
+//! once (an emptied field's undo would bring the value back), and sends the values once. Only
+//! when that fails are they put back, as t3code's card does, so several long values aren't
+//! typed again. A failure shows only one of the server's known messages
+//! (`secret_answer_error`).
 //!
 //! [`SecretCard`] is a standalone component: it answers through the [`SendSecretAnswer`] it's
 //! given, [`SecretCard::for_thread`] the thread's own server's. [`outcome`] is the answered
@@ -263,6 +265,13 @@ impl SecretCard {
             .collect();
     }
 
+    /// Whether something typed waits to be saved, which goes with the card.
+    pub fn has_typed(&self, cx: &App) -> bool {
+        self.inputs
+            .iter()
+            .any(|field| !field.input.read(cx).text().is_empty())
+    }
+
     /// Every value has something in it, as t3code's Save needs.
     fn is_filled(&self, cx: &App) -> bool {
         self.inputs
@@ -275,11 +284,17 @@ impl SecretCard {
         if self.sending || !self.is_filled(cx) {
             return;
         }
+        let typed: Vec<SecretValue> = self
+            .inputs
+            .iter()
+            .map(|field| SecretValue::new(field.input.read(cx).text().to_string()))
+            .collect();
         let values: BTreeMap<String, SecretValue> = self
             .inputs
             .iter()
-            .map(|field| {
-                let value = field.input.read(cx).text().trim().to_string();
+            .zip(&typed)
+            .map(|(field, value)| {
+                let value = value.expose().trim().to_string();
                 (field.key.clone(), SecretValue::new(value))
             })
             .collect();
@@ -304,22 +319,27 @@ impl SecretCard {
         {
             window.focus(&field.input.focus_handle(cx), cx);
         }
-        self.answer(SecretAnswer::Save { values }, cx);
+        self.answer(SecretAnswer::Save { values }, typed, cx);
     }
 
     pub fn decline(&mut self, cx: &mut Context<Self>) {
         if !self.sending {
-            self.answer(SecretAnswer::Decline, cx);
+            self.answer(SecretAnswer::Decline, Vec::new(), cx);
         }
     }
 
-    fn answer(&mut self, answer: SecretAnswer, cx: &mut Context<Self>) {
+    /// Sends the answer. `typed`, what the fields held, is kept only until the server has it.
+    fn answer(&mut self, answer: SecretAnswer, typed: Vec<SecretValue>, cx: &mut Context<Self>) {
         self.sending = true;
         self.error = None;
         cx.notify();
         let response = (self.send)(self.request.id, answer, cx);
         self._send = cx.spawn(async move |this, cx| {
             let result = response.await;
+            if result.is_err() {
+                this.update(cx, |this, cx| this.put_back(&typed, cx)).ok();
+            }
+            // After the fields' changes, which clear an error.
             this.update(cx, |this, cx| {
                 this.sending = false;
                 this.error = result.err();
@@ -327,6 +347,17 @@ impl SecretCard {
             })
             .ok();
         });
+    }
+
+    /// Fills the fields still empty with what was typed in them, whose answer failed.
+    fn put_back(&mut self, typed: &[SecretValue], cx: &mut Context<Self>) {
+        for (field, value) in self.inputs.iter().zip(typed) {
+            field.input.update(cx, |input, cx| {
+                if input.text().is_empty() {
+                    input.set_text(value.expose().to_string(), cx);
+                }
+            });
+        }
     }
 
     /// One value's field: its label above it when there are several, and the eye on a
