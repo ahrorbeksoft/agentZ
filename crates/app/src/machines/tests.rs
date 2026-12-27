@@ -542,6 +542,7 @@ fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui:
                             | Request::SetAcpV2(_)
                             | Request::SetPromptSuggestions(_)
                             | Request::SetContinueAfterRestarts(_)
+                            | Request::SetApproveInBypass(_)
                             | Request::SetNativeSubagents(_)
                             | Request::SetSubthreadLimit(_)
                             | Request::SetAutoArchive(_)

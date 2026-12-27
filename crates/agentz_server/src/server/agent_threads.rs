@@ -302,6 +302,7 @@ impl Server {
             self.acp_v2,
             prompt_suggestions,
         );
+        agent_thread.set_approves_in_bypass(self.approve_in_bypass);
         agent_thread.set_session_login(session_login);
         agent_thread.set_agent_version(self.agent_version(&agent_id));
         agent_thread.set_agent(ThreadAgent {

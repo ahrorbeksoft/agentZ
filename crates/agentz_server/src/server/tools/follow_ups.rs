@@ -270,8 +270,11 @@ impl Server {
                         } else {
                             (
                                 TaskEnd::Completed,
-                                last_agent_message(thread.entries())
-                                    .map(|message| truncate(message, MAX_LAST_MESSAGE_CHARS).0),
+                                with_block(
+                                    last_agent_message(thread.entries())
+                                        .map(|message| truncate(message, MAX_LAST_MESSAGE_CHARS).0),
+                                    thread.blocked_action_words(),
+                                ),
                             )
                         })
                     }
@@ -506,6 +509,15 @@ impl Server {
                 })
                 .ok();
         });
+    }
+}
+
+/// A task's report, with the action Claude Code blocked where it stopped, which the report may
+/// leave out (t3code's delegated threads give their parent the reason too).
+fn with_block(report: Option<String>, block: Option<String>) -> Option<String> {
+    match (report, block) {
+        (Some(report), Some(block)) => Some(format!("{report}\n\n{block}")),
+        (report, block) => report.or(block),
     }
 }
 

@@ -119,7 +119,7 @@ impl ProjectStore {
             } else if let Some(failure) = failed {
                 ThreadStatus::Failed(failure)
             } else if completed {
-                ThreadStatus::Completed
+                ThreadStatus::finished(thread)
             } else if started_waiting {
                 ThreadStatus::Waiting
             } else {

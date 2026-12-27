@@ -118,6 +118,11 @@ pub struct Thread {
     /// sends something ([`ProjectStore::set_thread_failure`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<TurnFailure>,
+    /// The thread's last turn ended on an action its agent blocked by itself, as Claude Code's
+    /// Auto mode does, rather than finding another way: it needs the user until they've seen
+    /// it ([`ProjectStore::set_thread_stopped_at_block`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped_at_block: bool,
     /// Set while a limit of the thread's account stopped it and agentZ sends "Continue." when
     /// the limit resets, at this time. A turn that starts by then cancels it.
     #[serde(

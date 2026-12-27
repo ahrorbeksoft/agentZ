@@ -54,6 +54,7 @@ mod accounts;
 mod agent_resume;
 mod agent_updates;
 mod agents;
+mod approvals;
 mod artifacts;
 mod branch_names;
 mod browser_files;

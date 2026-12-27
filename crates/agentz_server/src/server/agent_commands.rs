@@ -17,7 +17,7 @@ use util::ResultExt as _;
 use crate::accounts::{self};
 use crate::browser;
 
-use super::{ClientId, Input, LoginSession, Server, custom_agents};
+use super::{ClientId, Input, LoginSession, Server, approve_in_bypass, custom_agents};
 
 /// How long an agent waits for its synced account's source to answer before it starts on
 /// the login it has.
@@ -122,6 +122,7 @@ impl Server {
             None => self.registry.command(agent_id),
         };
         let pulled = account.and_then(|account| self.pull_before_start(agent_id, account));
+        let approve_in_bypass = approve_in_bypass::path(&self.data_dir);
         async move {
             // A synced account starts on the source's latest login, if it answers in time.
             if let Some(pulled) = pulled {
@@ -131,6 +132,10 @@ impl Server {
             environment.apply(&mut command)?;
             if claude_agent {
                 crate::claude_steering::steer_through_proxy(&mut command);
+                crate::claude_steering::permissions::follow_setting(
+                    &mut command,
+                    &approve_in_bypass,
+                );
             }
             Ok(command)
         }

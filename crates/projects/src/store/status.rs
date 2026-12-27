@@ -43,7 +43,13 @@ impl ProjectStore {
         }
         self.update_busy_since(id);
         if !waiting && !self.working_threads.contains(&id) {
-            self.complete_thread(id);
+            // A turn that stopped at a block completed there ([`Self::set_thread_stopped_at_block`]).
+            if !self
+                .thread(id)
+                .is_some_and(|thread| thread.stopped_at_block)
+            {
+                self.complete_thread(id);
+            }
             self.record_thread_activity(id);
         } else {
             self.runtime_changed();
@@ -82,6 +88,22 @@ impl ProjectStore {
             && thread.failure != failure
         {
             thread.failure = failure;
+            self.changed();
+        }
+    }
+
+    /// Marks whether the thread's last turn ended on an action its agent blocked by itself. That
+    /// completes it over the background work it left, as t3code has it: the work's end doesn't
+    /// get the agent past the block.
+    pub fn set_thread_stopped_at_block(&mut self, id: ThreadId, stopped: bool) {
+        let waits = self.waiting_threads.contains(&id);
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && thread.stopped_at_block != stopped
+        {
+            thread.stopped_at_block = stopped;
+            if stopped && waits {
+                self.complete_thread(id);
+            }
             self.changed();
         }
     }

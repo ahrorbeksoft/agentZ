@@ -11,7 +11,9 @@ use anyhow::Context as _;
 use base64::Engine as _;
 
 use crate::AgentThread;
+use crate::blocked_actions::BlockedCall;
 use crate::instructions::without_instructions;
+use crate::modes::chosen_mode;
 
 impl AgentThread {
     /// Keeps an image the agent sent, for a message to link to.
@@ -133,7 +135,13 @@ impl AgentThread {
                 )
             }
             acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
-            acp::SessionUpdate::ToolCallUpdate(update) => self.apply_tool_call_update(update),
+            acp::SessionUpdate::ToolCallUpdate(update) => {
+                let blocked = BlockedCall::of(&update);
+                self.apply_tool_call_update(update);
+                if let Some(blocked) = blocked {
+                    self.note_blocked_action(blocked);
+                }
+            }
             acp::SessionUpdate::Plan(plan) => {
                 self.show_plan(plan_items(plan.entries));
             }
@@ -172,6 +180,7 @@ impl AgentThread {
             acp::SessionUpdate::ConfigOptionUpdate(update) => {
                 let mode = self.view.mode_name();
                 self.view.state.config_options = update.config_options;
+                self.mode_confirmed(chosen_mode(&self.view.state.config_options));
                 self.model_reported();
                 self.mode_option_reported();
                 self.note_mode_switch(mode);
@@ -183,6 +192,7 @@ impl AgentThread {
                 if let Some(modes) = &mut self.view.state.modes {
                     modes.current_mode_id = update.current_mode_id;
                 }
+                self.mode_confirmed(Some(reported.clone()));
                 self.agent_mode_reported(Some(reported));
                 self.note_mode_switch(mode);
                 self.remember_choices();

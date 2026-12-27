@@ -564,6 +564,47 @@ fn the_continue_after_restarts_switch_goes_to_every_machine(cx: &mut TestAppCont
     }
 }
 
+/// Approve everything in Bypass permissions is off until switched on in General's Server section,
+/// and goes through Shared to machines that follow it without pushing defaults on connect.
+#[gpui::test]
+fn the_approve_in_bypass_switch_goes_to_every_machine(cx: &mut TestAppContext) {
+    let (local, devbox) = machines_with_copies(cx);
+    cx.update(|cx| {
+        for client in [&local, &devbox] {
+            client.update(cx, |client, cx| client.set_session_loaded_for_test(cx));
+        }
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::General, window, cx)
+    });
+    cx.run_until_parked();
+    let last_sent = |client: &Entity<ServerClient>, cx: &mut gpui::VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .rev()
+                .find_map(|request| match request {
+                    Request::SetApproveInBypass(enabled) => Some(enabled),
+                    _ => None,
+                })
+        })
+    };
+    assert_eq!(last_sent(&local, cx), None);
+    assert_eq!(last_sent(&devbox, cx), None);
+
+    let bounds = cx
+        .debug_bounds("approve-in-bypass")
+        .expect("the switch is shown");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    for client in [&local, &devbox] {
+        assert_eq!(last_sent(client, cx), Some(true));
+    }
+}
+
 /// Settings › Subthreads' "Agents use their own subagents" turns the setting off through Shared
 /// on every following machine, without pushing defaults on connect.
 #[gpui::test]

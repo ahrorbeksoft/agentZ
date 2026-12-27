@@ -74,6 +74,11 @@ impl SettingsPage {
                 general.continue_after_restarts,
                 cx,
             ));
+            server_rows.push(self.render_approve_in_bypass_row(
+                scope,
+                general.approve_in_bypass,
+                cx,
+            ));
         }
         sections.push(render_section("Server", server_rows, cx));
         if show_server_rows {
@@ -148,6 +153,7 @@ impl SettingsPage {
                     change(&mut next);
                     client.update(cx, |client, cx| {
                         client.choose_continue_after_restarts(next.continue_after_restarts, cx);
+                        client.choose_approve_in_bypass(next.approve_in_bypass, cx);
                         client.choose_acp_v2(next.acp_v2, cx);
                         client.choose_prompt_suggestions(next.prompt_suggestions, cx);
                     });
@@ -385,6 +391,46 @@ impl SettingsPage {
                         .on_click(move |_, _, cx| toggle(cx)),
                 )
                 .into_any_element(),
+            cx,
+        )
+    }
+
+    /// Allows what an agent still asks for in a mode that approves everything, kept on each
+    /// machine's server.
+    fn render_approve_in_bypass_row(
+        &self,
+        scope: MachineScope,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle = self.update_general_setting(
+            scope,
+            move |general| general.approve_in_bypass = !enabled,
+            cx,
+        );
+        let default = SharedGeneralSettings::default().approve_in_bypass;
+        let reset = (enabled != default).then(|| -> ResetToDefault {
+            let apply = self.update_general_setting(
+                scope,
+                move |general| general.approve_in_bypass = default,
+                cx,
+            );
+            Box::new(move |_, cx| apply(cx))
+        });
+        render_row_with_reset(
+            "Approve everything in Bypass permissions",
+            "Claude still asks in that mode where your own “ask” rules or its safety checks say \
+             so. On, those are allowed without asking, in subthreads too, as is what Codex asks \
+             in Full access. Questions, plans and forms still come to you, and deletes Claude \
+             Code finds dangerous are refused.",
+            div()
+                .debug_selector(|| "approve-in-bypass".to_string())
+                .child(
+                    Switch::new("approve-in-bypass", enabled.into())
+                        .on_click(move |_, _, cx| toggle(cx)),
+                )
+                .into_any_element(),
+            reset,
             cx,
         )
     }
@@ -830,6 +876,9 @@ fn general_summary(settings: SharedGeneralSettings) -> String {
     } else {
         "Don't continue after restarts"
     });
+    if settings.approve_in_bypass {
+        parts.push("Approve in Bypass");
+    }
     if settings.acp_v2 {
         parts.push("ACP v2");
     }

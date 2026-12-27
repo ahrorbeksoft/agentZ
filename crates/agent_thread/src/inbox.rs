@@ -13,9 +13,7 @@ use futures::channel::oneshot;
 use serde_json::Value;
 
 use crate::hand_off::lock_slot;
-use crate::modes::{
-    ANTIGRAVITY_QUESTION_PREFIX, antigravity_steers_with_prompt, chosen_mode, yolo_approval,
-};
+use crate::modes::{antigravity_steers_with_prompt, chosen_mode};
 use crate::permissions::{cancel_elicitation, cancel_permission, validate_elicitation};
 use crate::prompt_answers::ADOPTED_PROMPT;
 use crate::subagents::subagent_card_id;
@@ -31,6 +29,7 @@ impl AgentThread {
     pub fn handle(&mut self, message: ThreadMessage) {
         self.handle_message(message);
         self.end_quiet_work_once_shown();
+        self.forget_answered_blocks();
     }
 
     fn handle_message(&mut self, message: ThreadMessage) {
@@ -279,17 +278,17 @@ impl AgentThread {
                 result,
             } => match result {
                 // A later change was made since, which its own answer settles.
-                _ if change != self.config_changes => {
-                    if let Err(error) = result {
-                        log::error!("failed to change an agent setting: {error:?}");
-                    }
-                }
+                _ if change != self.config_changes => match result {
+                    Ok(response) => self.mode_confirmed(chosen_mode(&response.config_options)),
+                    Err(error) => log::error!("failed to change an agent setting: {error:?}"),
+                },
                 Ok(response) => {
                     // An agent can decline the user's model and keep its own, answering
                     // with it (t3code's c0caa190c): the turn's divider shows what it kept.
                     // Not while settings are applied, which don't make the turn's dividers.
                     let before = self.current_model_choice();
                     self.view.state.config_options = response.config_options;
+                    self.mode_confirmed(chosen_mode(&self.view.state.config_options));
                     if model_change
                         && self.choices_run.is_none()
                         && before.model != self.view.model_name()
@@ -316,6 +315,7 @@ impl AgentThread {
                 }
             },
             MessageKind::ModeSet {
+                mode,
                 previous_mode,
                 previous_synthetic_yolo,
                 result,
@@ -324,10 +324,12 @@ impl AgentThread {
                     log::error!("failed to change the agent's mode: {error:?}");
                     if self.synthesizes_yolo {
                         self.synthetic_yolo = previous_synthetic_yolo;
-                        self.show_mode(&previous_mode.0);
                     } else if let Some(modes) = &mut self.view.state.modes {
-                        modes.current_mode_id = previous_mode;
+                        modes.current_mode_id = previous_mode.clone();
                     }
+                    self.show_mode(&previous_mode.0);
+                } else {
+                    self.mode_confirmed(Some(mode.0.to_string()));
                 }
                 self.remember_choices();
             }
@@ -453,6 +455,7 @@ impl AgentThread {
                         // user's there is only its tools' results.
                         acp::SessionUpdate::UserMessageChunk(_) => {}
                         update => {
+                            self.note_subagents_blocked_action(&session, &update);
                             if running {
                                 self.emit(AgentThreadEvent::SubagentUpdate { session, update });
                             }
@@ -489,13 +492,14 @@ impl AgentThread {
                     None
                 };
                 let title = request.tool_call.fields.title.clone().unwrap_or_default();
-                // agentZ's YOLO allows what `agy acp` asks, but its questions are the user's.
                 // Answer directly without recording a user answer, so the tool call doesn't
                 // show "You allowed it once" or split the turn like an interactive prompt.
-                if self.synthetic_yolo
-                    && !tool_call_id.0.starts_with(ANTIGRAVITY_QUESTION_PREFIX)
-                    && let Some(option_id) = yolo_approval(&request.options)
-                {
+                if let Some(option_id) = self.approval_without_asking(&request) {
+                    log::info!(
+                        "allowed {}'s request for {} without asking",
+                        self.view.state.agent_name,
+                        tool_call_id.0
+                    );
                     if let Err(error) = responder.respond(acp::RequestPermissionResponse::new(
                         acp::RequestPermissionOutcome::Selected(
                             acp::SelectedPermissionOutcome::new(option_id),
@@ -507,6 +511,7 @@ impl AgentThread {
                     }
                     return;
                 }
+                self.shown_requests.remove(&tool_call_id);
                 self.permission_responders
                     .push((tool_call_id.clone(), responder));
                 self.view.state.permission_requests.push(PermissionRequest {

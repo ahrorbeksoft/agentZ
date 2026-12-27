@@ -264,6 +264,7 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
     assert!(!initial.acp_v2);
     assert!(!initial.prompt_suggestions);
     assert!(initial.continue_after_restarts);
+    assert!(!initial.approve_in_bypass);
     assert!(initial.native_subagents);
     assert_eq!(
         initial.subthread_limit,
@@ -305,6 +306,7 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
     writer.ok(Request::SetAcpV2(true)).await;
     writer.ok(Request::SetPromptSuggestions(true)).await;
     writer.ok(Request::SetContinueAfterRestarts(false)).await;
+    writer.ok(Request::SetApproveInBypass(true)).await;
     writer.ok(Request::SetNativeSubagents(false)).await;
     writer.ok(Request::SetSubthreadLimit(Some(9))).await;
     writer.ok(Request::SetAutoArchive(Some(3))).await;
@@ -330,6 +332,10 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
                     .events
                     .iter()
                     .any(|event| matches!(event, Event::ContinueAfterRestarts(false)))
+                && client
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::ApproveInBypass(true)))
                 && client
                     .events
                     .iter()
@@ -367,6 +373,7 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
     assert!(restarted.acp_v2);
     assert!(restarted.prompt_suggestions);
     assert!(!restarted.continue_after_restarts);
+    assert!(restarted.approve_in_bypass);
     assert!(!restarted.native_subagents);
     assert_eq!(restarted.subthread_limit, Some(9));
     assert_eq!(restarted.auto_archive_days, Some(3));

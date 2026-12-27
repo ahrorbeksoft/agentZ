@@ -331,6 +331,10 @@ pub struct SessionSnapshot {
     /// Whether unfinished turns continue after server restarts (`continue-after-restarts.json`).
     #[serde(default = "default_true")]
     pub continue_after_restarts: bool,
+    /// Whether what an agent still asks for in a mode that approves everything is allowed
+    /// without the user (`approve-in-bypass.json`).
+    #[serde(default)]
+    pub approve_in_bypass: bool,
     /// Whether agents may use their own subagents (`native-subagents.json`).
     #[serde(default = "default_true")]
     pub native_subagents: bool,
@@ -389,6 +393,8 @@ pub enum Event {
     PromptSuggestions(bool),
     /// [`SessionSnapshot::continue_after_restarts`] changed.
     ContinueAfterRestarts(bool),
+    /// [`SessionSnapshot::approve_in_bypass`] changed.
+    ApproveInBypass(bool),
     /// [`SessionSnapshot::native_subagents`] changed.
     NativeSubagents(bool),
     /// [`SessionSnapshot::subthread_limit`] changed.

@@ -301,8 +301,16 @@ pub(super) fn v1_tool_call_fields(fields: Map<String, Value>) -> Map<String, Val
             Some((key, value))
         })
         .collect();
-    // v1 has no tool name, and the thread shows the title.
-    fields.remove("name");
+    if let Some(name) = fields.remove("name") {
+        let claude = fields
+            .entry("_meta")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .map(|meta| meta.entry("claudeCode").or_insert_with(|| json!({})));
+        if let Some(claude) = claude.and_then(Value::as_object_mut) {
+            claude.entry("toolName").or_insert(name);
+        }
+    }
     fields
 }
 

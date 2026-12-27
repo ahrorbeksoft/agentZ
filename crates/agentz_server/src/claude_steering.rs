@@ -27,6 +27,10 @@ use serde_json::Value;
 
 use turn::{Answer, Turn};
 
+pub(crate) mod permissions;
+
+use permissions::RemovalCheck;
+
 /// Set on Claude Agent's process to the Claude Code it would run: `agentz-server` started with
 /// it runs as the steering proxy in front of that CLI.
 pub const REAL_CLI_VARIABLE: &str = "AGENTZ_CLAUDE_CLI";
@@ -97,6 +101,7 @@ pub fn proxy(
         // Nothing the CLI runs should take itself for the proxy.
         .env_remove(REAL_CLI_VARIABLE)
         .env_remove(EXECUTABLE_VARIABLE)
+        .env_remove(agent_thread::REMOVAL_CHECK_VARIABLE)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -136,8 +141,8 @@ pub fn proxy(
 /// the adapter's input ends.
 type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 
-/// What the CLI's output calls for: requests to send it, or asking again in a second for what it
-/// said it couldn't move. A thread of its own sends them, since the CLI may stop reading while
+/// What the CLI's output calls for: requests or a refusal ([`RemovalCheck`]) to send it, or
+/// asking again in a second for what it said it couldn't move. A thread of its own sends them, since the CLI may stop reading while
 /// its output isn't read.
 enum Ask {
     Now(String),
@@ -209,7 +214,7 @@ fn write_requests(to_cli: &ToCli, requests: Option<String>) -> std::io::Result<(
 }
 
 /// The CLI's lines, to the adapter, following its turn. The answers to the proxy's own requests
-/// stay here.
+/// stay here, and so do the deletes it refuses.
 fn pass_output(
     child_output: impl Read,
     mut output: impl Write,
@@ -217,6 +222,7 @@ fn pass_output(
     asks: &mpsc::Sender<Ask>,
 ) {
     let mut child_output = BufReader::new(child_output);
+    let mut removals = RemovalCheck::from_environment();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -229,6 +235,8 @@ fn pass_output(
             }
         }
         if let Ok(message) = serde_json::from_slice::<Value>(&line) {
+            let refusal = removals.refusal(&message);
+            let refused = refusal.is_some();
             let (answer, requests) = {
                 let mut turn = lock(turn);
                 match turn.answered(&message) {
@@ -240,12 +248,12 @@ fn pass_output(
                 Answer::AskAgain => Some(Ask::InASecond),
                 Answer::NotOurs | Answer::Settled => requests.map(Ask::Now),
             };
-            if let Some(ask) = ask
-                && asks.send(ask).is_err()
-            {
-                log::error!("the thread asking the CLI to move work ended");
+            for ask in ask.into_iter().chain(refusal.map(Ask::Now)) {
+                if asks.send(ask).is_err() {
+                    log::error!("the thread writing to the CLI ended");
+                }
             }
-            if answer != Answer::NotOurs {
+            if refused || answer != Answer::NotOurs {
                 continue;
             }
         }

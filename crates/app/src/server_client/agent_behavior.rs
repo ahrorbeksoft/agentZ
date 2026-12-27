@@ -1,7 +1,7 @@
 //! Agent-behavior settings owned by this machine's server: model preferences, ACP v2, prompt
-//! suggestions, restart continuation, native subagents, subthread limit, auto-archive and design
-//! defaults. Each is read from the session snapshot and kept current by server events; user edits
-//! send `Request::Set*` only to this server.
+//! suggestions, restart continuation, approval in Bypass permissions, native subagents, subthread
+//! limit, auto-archive and design defaults. Each is read from the session snapshot and kept
+//! current by server events; user edits send `Request::Set*` only to this server.
 
 use std::collections::BTreeMap;
 
@@ -60,6 +60,7 @@ impl ServerClient {
     pub(crate) fn general_settings(&self) -> SharedGeneralSettings {
         SharedGeneralSettings {
             continue_after_restarts: self.continue_after_restarts,
+            approve_in_bypass: self.approve_in_bypass,
             acp_v2: self.acp_v2,
             prompt_suggestions: self.prompt_suggestions,
         }
@@ -134,6 +135,15 @@ impl ServerClient {
         cx.notify();
     }
 
+    pub fn choose_approve_in_bypass(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled == self.approve_in_bypass {
+            return;
+        }
+        self.send(Request::SetApproveInBypass(enabled), cx);
+        self.approve_in_bypass = enabled;
+        cx.notify();
+    }
+
     pub fn choose_native_subagents(&mut self, native_subagents: bool, cx: &mut Context<Self>) {
         if native_subagents == self.native_subagents {
             return;
@@ -205,6 +215,7 @@ impl ServerClient {
             return;
         }
         self.choose_continue_after_restarts(settings.continue_after_restarts, cx);
+        self.choose_approve_in_bypass(settings.approve_in_bypass, cx);
         self.choose_acp_v2(settings.acp_v2, cx);
         self.choose_prompt_suggestions(settings.prompt_suggestions, cx);
     }
@@ -304,6 +315,13 @@ impl ServerClient {
     ) {
         if enabled != self.continue_after_restarts {
             self.continue_after_restarts = enabled;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_approve_in_bypass_state(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled != self.approve_in_bypass {
+            self.approve_in_bypass = enabled;
             cx.notify();
         }
     }

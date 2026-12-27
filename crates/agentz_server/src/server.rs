@@ -9,6 +9,7 @@ mod agent_threads;
 mod agent_updates;
 mod agent_upkeep;
 mod always_allowed;
+mod approve_in_bypass;
 mod artifact_requests;
 mod attachment_requests;
 mod auto_archive;
@@ -455,6 +456,8 @@ pub(crate) struct Server {
     acp_v2: bool,
     /// Agents are told agentZ takes their predictions of the next prompt.
     prompt_suggestions: bool,
+    /// What agents still ask for in a mode that approves everything is allowed.
+    approve_in_bypass: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves.
     native_subagents: bool,
     /// The user's own instructions, which every account loads (design/skills-sharing topic
