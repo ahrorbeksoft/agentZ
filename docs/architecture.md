@@ -3444,9 +3444,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   translation names a terminal's tool call (`toolCallId`). ACP doesn't say whether the agent
   waits for any of it, so, as t3code decides (`BackgroundTask::holds_turn`), a command holds
   its turn only once the agent marks it awaited (`agentz_background_wait`, t3code's
-  `t3_background_wait`, which the `agentz` server's instructions tell it to call), or when it
-  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back); a dev server
-  doesn't. Subagents and other work hold. While anything holds, and for 15 seconds after the
+  `t3_background_wait`, which the `agentz` server's instructions tell it to call), when it
+  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back), or when the agent
+  ran it in the foreground and a message sent into the turn moved it to the background
+  (`await_moved_commands`, t3code's `945ab375e`); a dev server doesn't. Subagents and other
+  work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
   the thread is Waiting rather than done (`AgentThread::is_waiting`): its card shows t3code's
   grey Waiting pill (`ThreadStatus::Waiting`, below Working), it stays in the Working shelf,
@@ -5244,6 +5246,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   splits off by itself, unasked; off, every subagent is `delegate_task`. `delegate_task`'s and
   `delegate_tasks`' descriptions and the `agentz` MCP server's instructions say the same (the
   bridge reads the setting from `AGENTZ_NATIVE_SUBAGENTS`, as it was when the agent started).
+  Claude Agent's threads are also told, whatever their tools, who moves their commands to the
+  background (Steer).
 - **Refused sends** (`read_only_subagent`, `refuse_steering_into_question`): `task_send` or
   `agentz_thread_send` to an agent's own subagent sends nothing, in t3code's words (#52350):
   it's read-only, `agentz_thread_read` shows its work, and its parent is told to use its own

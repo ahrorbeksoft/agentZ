@@ -188,7 +188,7 @@ impl AgentThread {
         matches!(
             self.agent_state,
             Some(AgentState::Running | AgentState::RequiresAction)
-        ) || self.steered_prompts.iter().any(|prompt| !prompt.taken)
+        ) || self.has_message_to_take()
             || (self.steers_with_prompts && !self.steered_prompts.is_empty())
     }
 

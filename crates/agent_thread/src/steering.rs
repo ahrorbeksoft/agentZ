@@ -52,6 +52,12 @@ impl AgentThread {
         }
     }
 
+    /// Whether a message sent into the turn waits for the agent to take it in, which it does
+    /// only once the calls its step runs return.
+    pub fn has_message_to_take(&self) -> bool {
+        self.steered_prompts.iter().any(|prompt| !prompt.taken)
+    }
+
     /// The steered message went, or it's gone.
     pub(crate) fn steering_ended(&mut self, id: u64) {
         self.view

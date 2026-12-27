@@ -4,9 +4,9 @@
 //! carries — Claude's by an `@` import, every other agent's joined in with the agent's
 //! own file's text behind it when "Also load each agent's own instructions" is on. A file
 //! agentZ writes is marked, and one that isn't is left alone with a warning. Separately,
-//! [`Server::thread_instructions`] adds what a thread's prompt itself must say: the
-//! project instructions file its agent doesn't read by itself, and the project's skills
-//! it isn't to use.
+//! [`Server::thread_instructions`] adds what a thread's prompt itself must say: who moves
+//! Claude's commands to the background, the project instructions file its agent doesn't
+//! read by itself, and the project's skills it isn't to use.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use util::ResultExt as _;
 use super::Server;
 use crate::accounts;
 use crate::agent_settings::{read_json, write_json};
-use crate::orchestration_instructions::prompt_instructions;
+use crate::orchestration_instructions::{CLAUDE_BACKGROUND_MOVES, prompt_instructions};
 use crate::skills::found::check_directory;
 
 /// The first line of an account instructions file agentZ wrote: a file without it is the
@@ -174,9 +174,9 @@ fn sync_account_file(target: &Path, managed: Option<String>) -> Result<Option<bo
 
 impl Server {
     /// The instructions a thread's sessions are told with their first prompt: how to use
-    /// agentZ's tools when the thread's agent has them, then — whatever its control — the
-    /// project instructions file it doesn't read itself, and the skills the project keeps
-    /// off.
+    /// agentZ's tools when the thread's agent has them, then — whatever its control — who moves
+    /// Claude's commands to the background, the project instructions file it doesn't read
+    /// itself, and the skills the project keeps off.
     pub(crate) fn thread_instructions(
         &self,
         thread_id: ThreadId,
@@ -188,6 +188,15 @@ impl Server {
             String::new()
         };
         let thread = self.projects.thread(thread_id);
+        if thread
+            .and_then(|thread| thread.agent_id.as_deref())
+            .is_some_and(|agent_id| self.is_claude_agent(&AgentId::new(agent_id)))
+        {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(CLAUDE_BACKGROUND_MOVES);
+        }
         let folder = self.projects.thread_folder(thread_id);
         if let (Some(thread), Some(folder)) = (thread, folder) {
             let reads: Vec<String> = thread

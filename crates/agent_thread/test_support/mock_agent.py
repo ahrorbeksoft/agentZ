@@ -69,9 +69,9 @@ and replies "Terminal <exit code>: <output>", then releases it. "tool-call <json
 the tool call (or array of them) in the JSON as completed, as given (title, kind, rawInput,
 content, locations), and ends the turn. "big-tool-calls <count> <bytes>" reports that many
 completed commands, each printing that many bytes and "Exit code 0", for a long thread.
-"running" starts a command ("sleep 60") that runs
-until the turn is cancelled, which it then answers as cancelled, without ending the command's
-tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
+"running" starts a command ("sleep 60", or the one
+after "running ", which its input names too) that runs until the turn is cancelled, which it
+then answers as cancelled, without ending the command's tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
 agent retrying a request it can't make may; it answers its prompt only once the next prompt
 comes, as having ended. "hang" does the same without sending anything, as an agent whose
 requests fail and retry. "network-error" starts a reply, then fails as a turn
@@ -2151,10 +2151,13 @@ for message in incoming():
             threading.Thread(target=connect_until_cancelled,
                              args=(message["id"], params["sessionId"], prompt_text.split()[1]),
                              daemon=True).start()
-        elif prompt_text == "running":
+        elif prompt_text == "running" or prompt_text.startswith("running "):
+            command = prompt_text[len("running "):]
             update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "running-1",
-                                         "title": "sleep 60", "kind": "execute",
-                                         "status": "in_progress"})
+                                         "title": command or "sleep 60", "kind": "execute",
+                                         "status": "in_progress",
+                                         **({"rawInput": {"command": command}} if command
+                                            else {})})
             running_turn = message["id"]
         elif prompt_text.startswith("tool-call "):
             calls = json.loads(prompt_text[len("tool-call "):])

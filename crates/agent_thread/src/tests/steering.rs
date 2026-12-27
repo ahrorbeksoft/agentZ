@@ -160,6 +160,68 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
     assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
 }
 
+/// A command the agent waited on until a steered message moved it to the background is one it
+/// still waits for, so the thread isn't done while it runs; one it started there itself is not,
+/// a message sent meanwhile or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn waits_for_a_command_a_steered_message_moved() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("running make build".into()));
+    let running = acp::ToolCallId::new("running-1");
+    thread
+        .wait_until(|thread| has_tool_call(thread, &running))
+        .await;
+    thread.update(|thread| thread.steer(1, "use tabs".into()));
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: use tabs")
+        })
+        .await;
+    assert_eq!(
+        thread.thread.state.background_tasks[0].name.as_ref(),
+        "make build"
+    );
+    assert!(thread.thread.is_waiting(), "it goes on with the build");
+
+    thread.update(|thread| {
+        thread.send(
+            r#"tool-call {"title": "npm run dev", "kind": "execute", "status": "in_progress",
+                "rawInput": {"command": "npm run dev", "run_in_background": true}}"#
+                .into(),
+        )
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && matches!(thread.entries().last(), Some(Entry::ToolCall(tool_call))
+                    if tool_call.title == "npm run dev")
+        })
+        .await;
+    let Some(Entry::ToolCall(dev_server)) = thread.thread.entries().last().cloned() else {
+        panic!("the dev server's entry");
+    };
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| {
+            !thread.is_working() && last_agent_message(thread).as_deref() == Some("Echo: hello")
+        })
+        .await;
+    thread.update(|thread| {
+        thread.background_reported(&[
+            serde_json::json!({"type": "terminal", "toolCallId": dev_server.id}),
+        ])
+    });
+    let tasks = &thread.thread.state.background_tasks;
+    assert_eq!(tasks.len(), 1);
+    assert!(!tasks[0].holds_turn(), "it only leaves the server on");
+}
+
 /// The answer to the prompt a message was steered into reaches the thread after what the
 /// agent sent behind it: it waits for the turn's checkpoint, and for its future, which a busy
 /// machine runs late. The reply to the steered message, begun by then, stays one message.

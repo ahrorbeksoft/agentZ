@@ -88,6 +88,12 @@ with request_secret."
     )
 }
 
+/// What a Claude Agent thread is told of the commands agentZ moves for a message
+/// (`claude_steering`): Claude Code words each move as the user's, and Claude then told the user
+/// they had moved it themselves (t3code's `CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS`).
+pub const CLAUDE_BACKGROUND_MOVES: &str = "\"Manually backgrounded by user\" means agentZ moved \
+it to deliver a message, not the user.";
+
 /// The `agentz` MCP server's instructions.
 pub fn mcp_instructions(native_subagents: bool) -> String {
     let subagents = subagent_rule(native_subagents);
