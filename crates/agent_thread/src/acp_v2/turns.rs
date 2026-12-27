@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::initialize::{v1_commands, v1_config_options};
 use super::{
     ANSWERED_PROMPT, PROMPT_MESSAGE_ID_NOTIFICATION, PROMPT_TAKEN_NOTIFICATION, Prompt, Translator,
-    error_line, response_line, string, update_line,
+    error_line, response_line, string, text_of, update_line,
 };
 
 impl Translator {
@@ -39,12 +39,7 @@ impl Translator {
             "user_message" => {
                 let replaying = self.replaying.contains(&session);
                 // The thread shows its own prompts already.
-                if !replaying
-                    && let Some(index) = self
-                        .prompts
-                        .iter()
-                        .position(|prompt| prompt.session == session && !prompt.echoed)
-                {
+                if !replaying && let Some(index) = self.echoed_prompt(&session, &update) {
                     self.prompts[index].echoed = true;
                     let mut lines = self.take_prompt(index);
                     if let Some(message_id) = string(update.get("messageId")) {
@@ -112,6 +107,17 @@ impl Translator {
             .collect()
     }
 
+    /// The prompt a `user_message` is of: the oldest with its text not echoed yet, since an
+    /// agent can take one in before another sent earlier, or the oldest where it words it anew.
+    fn echoed_prompt(&self, session: &str, update: &Map<String, Value>) -> Option<usize> {
+        let text = text_of(update.get("content"));
+        let waits = |prompt: &Prompt| prompt.session == session && !prompt.echoed;
+        self.prompts
+            .iter()
+            .position(|prompt| waits(prompt) && prompt.text == text)
+            .or_else(|| self.prompts.iter().position(waits))
+    }
+
     /// Notes that the agent took in a prompt, by its `user_message` or its answer, whichever
     /// comes first. One sent into a running turn shows in the thread then.
     pub(super) fn take_prompt(&mut self, index: usize) -> Vec<String> {
@@ -120,14 +126,14 @@ impl Translator {
             return Vec::new();
         }
         prompt.taken = true;
-        if !prompt.steered {
+        let Some(steer) = prompt.steer else {
             return Vec::new();
-        }
+        };
         vec![
             json!({
                 "jsonrpc": "2.0",
                 "method": PROMPT_TAKEN_NOTIFICATION,
-                "params": {"sessionId": prompt.session},
+                "params": {"sessionId": prompt.session, "prompt": steer},
             })
             .to_string(),
         ]

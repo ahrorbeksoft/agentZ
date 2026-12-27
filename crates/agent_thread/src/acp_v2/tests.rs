@@ -203,7 +203,7 @@ fn reports_a_steered_prompt_taken_in() {
     ));
     let steered = translator.outgoing(line(json!({
         "jsonrpc": "2.0", "id": 6, "method": "session/prompt",
-        "params": {"sessionId": "s", "prompt": [], "_meta": {STEERED_PROMPT_META: true}}})));
+        "params": {"sessionId": "s", "prompt": [], "_meta": {STEERED_PROMPT_META: 1}}})));
     assert!(parse(&steered.to_agent)[0]["params"].get("_meta").is_none());
     // Claude Agent takes it in once the first turn ends.
     let idle = parse(&translator.incoming(update(
@@ -236,12 +236,34 @@ fn reports_a_steered_prompt_taken_in() {
     );
 }
 
+/// Claude Code keeps a slash command for the turn's end and takes the message sent after it
+/// first: that one is reported taken in, by the thread's number for it.
+#[test]
+fn reports_which_steered_prompt_was_taken_in() {
+    let mut translator = on_v2();
+    for (id, text) in [(5, "/compact"), (6, "use tabs")] {
+        translator.outgoing(line(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": "s", "prompt": [{"type": "text", "text": text}],
+                       "_meta": {STEERED_PROMPT_META: id - 4}}})));
+    }
+    for (text, prompt) in [("use tabs", 2), ("/compact", 1)] {
+        let taken = parse(&translator.incoming(update(
+            "s",
+            json!({"sessionUpdate": "user_message", "messageId": text,
+                   "content": [{"type": "text", "text": text}]}),
+        )));
+        assert_eq!(taken[0]["method"], PROMPT_TAKEN_NOTIFICATION);
+        assert_eq!(taken[0]["params"]["prompt"], prompt, "{text}");
+    }
+}
+
 #[test]
 fn takes_a_prompt_in_by_its_answer_before_its_echo() {
     let mut translator = on_v2();
     translator.outgoing(line(json!({
         "jsonrpc": "2.0", "id": 6, "method": "session/prompt",
-        "params": {"sessionId": "s", "prompt": [], "_meta": {STEERED_PROMPT_META: true}}})));
+        "params": {"sessionId": "s", "prompt": [], "_meta": {STEERED_PROMPT_META: 1}}})));
     let taken = parse(&translator.incoming(line(json!({
         "jsonrpc": "2.0", "id": 6, "result": {"messageId": "u2"}}))));
     assert_eq!(taken[0]["method"], PROMPT_TAKEN_NOTIFICATION);

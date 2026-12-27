@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 
 use super::tool_calls::v1_tool_call_fields;
 use super::{
-    CANCEL_TOOL_CALL, Prompt, STEERED_PROMPT_META, Translator, error_line, string, take_meta_flag,
+    CANCEL_TOOL_CALL, Prompt, STEERED_PROMPT_META, Translator, error_line, string,
+    take_meta_number, text_of,
 };
 
 impl Translator {
@@ -50,16 +51,17 @@ impl Translator {
                 method
             }
             "session/prompt" => {
-                let steered = params
+                let steer = params
                     .as_object_mut()
-                    .is_some_and(|params| take_meta_flag(params, STEERED_PROMPT_META));
+                    .and_then(|params| take_meta_number(params, STEERED_PROMPT_META));
                 if let (Some(id), Some(session)) = (id, session) {
                     self.prompts.push(Prompt {
                         id: id.clone(),
                         session: session.to_string(),
                         taken: false,
-                        steered,
+                        steer,
                         echoed: false,
+                        text: text_of(params.get("prompt")),
                     });
                 }
                 method

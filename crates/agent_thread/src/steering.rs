@@ -11,6 +11,10 @@ use crate::acp_v2::STEERED_PROMPT_META;
 use crate::message_parts::{MessagePart, message_markdown, trim_message};
 use crate::{AfterTurn, AgentThread, MessageKind, SteeredPrompt, TaskNotice, error_message};
 
+/// How many of the agent's waits a message sent into its turn ends
+/// ([`AgentThread::message_ends_wait`]).
+const WAITS_ENDED: u8 = 3;
+
 impl AgentThread {
     pub fn steer(&mut self, id: u64, text: String) {
         self.steer_message(id, vec![MessagePart::Text(text)]);
@@ -50,6 +54,28 @@ impl AgentThread {
         if !steering.iter().any(|shown| shown.id == message.id) {
             steering.push(message);
         }
+    }
+
+    /// Whether a message sent into the turn waits for the agent to take it in, which it does
+    /// only once the calls its step runs return.
+    pub fn has_message_to_take(&self) -> bool {
+        self.steered_prompts.iter().any(|prompt| !prompt.taken)
+    }
+
+    /// Whether a call in which the agent only waits ends now for a message sent into the turn.
+    /// Each message ends only the first few such calls: more than one, as a step can wait for
+    /// several things in turn, but not every one, as the agent can keep a message until the turn
+    /// ends (Claude Code does a slash command). It'd then start each wait again only to have it
+    /// end at once, a model request each time.
+    pub fn message_ends_wait(&mut self) -> bool {
+        let mut ends = false;
+        for prompt in &mut self.steered_prompts {
+            if !prompt.taken && prompt.waits_ended < WAITS_ENDED {
+                prompt.waits_ended += 1;
+                ends = true;
+            }
+        }
+        ends
     }
 
     /// The steered message went, or it's gone.
@@ -138,16 +164,16 @@ impl AgentThread {
             session.session_id.clone(),
             self.content_blocks(parts.clone()),
         );
+        self.next_steered_prompt += 1;
+        let prompt_id = self.next_steered_prompt;
         // The mark is for agentZ's v2 translation, which takes it out; a v1 agent would get it.
         if is_v2 {
             request = request.meta(acp::Meta::from_iter([(
                 STEERED_PROMPT_META.to_string(),
-                true.into(),
+                prompt_id.into(),
             )]));
         }
         let response = session.connection.send_request(request).block_task();
-        self.next_steered_prompt += 1;
-        let prompt_id = self.next_steered_prompt;
         self.steered_prompts.push_back(SteeredPrompt {
             id: prompt_id,
             steering,
@@ -155,6 +181,7 @@ impl AgentThread {
             from,
             notice,
             taken: false,
+            waits_ended: 0,
         });
         self.spawn(async move {
             MessageKind::SteeredPromptFinished {
@@ -199,12 +226,17 @@ impl AgentThread {
     }
 
     /// The agent took in a message sent into its turn: it shows in the thread now, in the
-    /// turn it joined, or as a turn of its own once the one before it ended.
-    pub(crate) fn steered_prompt_taken(&mut self, session: String) {
+    /// turn it joined, or as a turn of its own once the one before it ended. `prompt` is its
+    /// [`SteeredPrompt::id`]; without one it's the oldest not taken in yet.
+    pub(crate) fn steered_prompt_taken(&mut self, session: String, prompt: Option<u64>) {
         if !self.is_own_session(&session) {
             return;
         }
-        let Some(index) = self.steered_prompts.iter().position(|prompt| !prompt.taken) else {
+        let Some(index) = self
+            .steered_prompts
+            .iter()
+            .position(|waiting| !waiting.taken && prompt.is_none_or(|id| waiting.id == id))
+        else {
             return;
         };
         self.show_steered_prompt(index);

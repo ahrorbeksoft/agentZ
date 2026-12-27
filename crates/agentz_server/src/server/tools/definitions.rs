@@ -166,7 +166,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_wait",
             "title": "Wait for an agentZ thread",
-            "description": "Wait until another thread, in any project, finishes its current turn and the messages queued for it, then return its status and last agent message. An idle thread returns immediately. timeoutMs defaults to 10 minutes; a timeout returns timedOut=true and doesn't interrupt the work, so call again or read the thread later. A task this thread delegated returns its task_status at once: its end is announced to this thread, so end the turn instead of waiting.",
+            "description": "Wait until another thread, in any project, finishes its current turn and the messages queued for it, then return its status and last agent message. An idle thread returns immediately. timeoutMs defaults to 10 minutes; a timeout, or a message sent into this turn, returns timedOut=true and doesn't interrupt the work, so call again or read the thread later. A task this thread delegated returns its task_status at once: its end is announced to this thread, so end the turn instead of waiting.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

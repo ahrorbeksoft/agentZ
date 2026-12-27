@@ -321,9 +321,11 @@ enum MessageKind {
     },
     /// [`BACKGROUND_RESULT_GRACE`] passed since the background work with this count ended.
     BackgroundResultOverdue(u64),
-    /// An agent on ACP v2 took in the oldest message sent into its turn, in the session given.
+    /// The agent took in a message sent into its turn, in the session given: the one of this
+    /// [`SteeredPrompt::id`], or the oldest.
     SteeredTaken {
         session: String,
+        prompt: Option<u64>,
     },
     /// An agent on ACP v2 assigned an id to a prompt the thread already inserted locally.
     PromptMessageId {
@@ -396,6 +398,8 @@ struct SteeredPrompt {
     notice: Option<TaskNotice>,
     /// The agent took it in, and it shows in the thread.
     taken: bool,
+    /// How many of the agent's waits ended for it ([`AgentThread::message_ends_wait`]).
+    waits_ended: u8,
 }
 
 #[derive(Clone)]

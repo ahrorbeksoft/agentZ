@@ -99,6 +99,10 @@ const MAX_TASK_WAIT: Duration = Duration::from_millis(45_000);
 /// What a `delegate_task` in wait mode goes on as once its task has started: a wait for that
 /// task ([`Server::wait_for_task`]). Not a tool agents are offered.
 const TASK_WAIT: &str = "delegate_task (wait)";
+/// How long a call that only waits goes on once a message comes into its turn: the message
+/// first has to reach the agent, or it'd be taken in only after the next step (t3code's
+/// `SECRET_REQUEST_STEER_DELIVERY_WAIT_MS`).
+const MESSAGE_DELIVERY: Duration = Duration::from_millis(500);
 /// Said with a task's result while it still runs, when it was waited for.
 const STILL_RUNNING_NOTE: &str = "The task is still running. Its end wakes this thread with a      message, so don't wait on it or poll it: go on with other work, and end the turn when none      is left.";
 const MAX_TOOL_RESULTS_KEPT: usize = 1_000;
@@ -404,10 +408,14 @@ impl Server {
     pub(super) fn answer_waiting_tool_calls(&mut self) -> Vec<(ClientId, u64, ToolResult)> {
         let now = Instant::now();
         let mut answers = Vec::new();
-        for call in std::mem::take(&mut self.pending_tool_calls) {
+        for mut call in std::mem::take(&mut self.pending_tool_calls) {
             if !self.clients.contains_key(&call.client) {
                 self.drop_waiting_call(&call);
                 continue;
+            }
+            if call.deadline > now + MESSAGE_DELIVERY && self.gives_way_to_a_message(&call) {
+                call.deadline = now + MESSAGE_DELIVERY;
+                self.wake_at(call.deadline);
             }
             let timed_out = now >= call.deadline;
             let outcome = self.run_tool(call.caller, &call.name, &call.arguments, timed_out);
@@ -441,6 +449,27 @@ impl Server {
             }
         }
         answers
+    }
+
+    /// Whether a waiting call ends for a message sent into its turn, which the agent takes in
+    /// only once the call returns: up to an hour later for one that waits for a thread or a
+    /// terminal. Such a wait then ends as at its time limit, and the agent, having read the
+    /// message, can wait again. A message ends only so many waits
+    /// ([`agent_thread::AgentThread::message_ends_wait`]), so this is asked once for a call. A
+    /// script's call isn't the turn's, a card the user has to answer stays for them, and a
+    /// relayed call's turn is another machine's to know.
+    fn gives_way_to_a_message(&mut self, call: &PendingToolCall) -> bool {
+        matches!(
+            call.name.as_str(),
+            "agentz_thread_wait" | "agentz_terminal_wait" | TASK_WAIT
+        ) && !call.caller.from_cli
+            && call.caller.thread_id.is_some_and(|thread_id| {
+                self.queues.is_steering(thread_id)
+                    || self
+                        .threads
+                        .get_mut(&thread_id)
+                        .is_some_and(|thread| thread.message_ends_wait())
+            })
     }
 
     pub(super) fn wake_at(&self, deadline: Instant) {

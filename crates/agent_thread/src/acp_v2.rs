@@ -21,12 +21,14 @@ use serde_json::{Map, Value, json};
 
 use initialize::{ask_for_v2, v1_commands, v1_config_options};
 
-/// Marks a prompt sent into a running turn. It's taken out of the prompt, and
-/// [`PROMPT_TAKEN_NOTIFICATION`] reports when the agent takes the prompt in.
+/// Marks a prompt sent into a running turn, by the thread's number for it. It's taken out of the
+/// prompt, and [`PROMPT_TAKEN_NOTIFICATION`] reports when the agent takes the prompt in.
 pub(crate) const STEERED_PROMPT_META: &str = "agentz/steered";
 
 /// A notification no agent sends: the agent took in a prompt marked [`STEERED_PROMPT_META`]
-/// (v2's `user_message` for it), in the session given.
+/// (v2's `user_message` for it), in the session given. `prompt` is its number, as the agent can
+/// keep one, such as a slash command, for the turn's end and take the next; none on v1, where
+/// it's the oldest.
 pub(crate) const PROMPT_TAKEN_NOTIFICATION: &str = "_agentz/prompt_taken";
 
 /// A notification no agent sends: the agent assigned `messageId` to a prompt the thread
@@ -124,10 +126,15 @@ struct Prompt {
     session: String,
     /// The agent took it in: its turn's end answers it.
     taken: bool,
-    steered: bool,
+    /// The thread's number for one sent into a running turn.
+    #[serde(default)]
+    steer: Option<u64>,
     /// Its `user_message` came, which the thread doesn't show again.
     #[serde(default)]
     echoed: bool,
+    /// Its text as sent, by which its `user_message` is told from another prompt's.
+    #[serde(default)]
+    text: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -325,6 +332,16 @@ impl Translator {
     }
 }
 
+/// The text blocks of a prompt or a message.
+fn text_of(content: Option<&Value>) -> String {
+    content
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect()
+}
+
 fn string(value: Option<&Value>) -> Option<String> {
     value.and_then(Value::as_str).map(str::to_string)
 }
@@ -345,16 +362,16 @@ fn update_line(session: &str, update: Value, meta: Option<Value>) -> String {
     json!({"jsonrpc": "2.0", "method": "session/update", "params": params}).to_string()
 }
 
-/// Takes a flag out of the params' `_meta`, and `_meta` with it once it's empty.
-fn take_meta_flag(params: &mut Map<String, Value>, key: &str) -> bool {
+/// Takes a number out of the params' `_meta`, and `_meta` with it once it's empty.
+fn take_meta_number(params: &mut Map<String, Value>, key: &str) -> Option<u64> {
     let Some(Value::Object(meta)) = params.get_mut("_meta") else {
-        return false;
+        return None;
     };
-    let flag = meta.remove(key).and_then(|flag| flag.as_bool()) == Some(true);
+    let number = meta.remove(key).and_then(|number| number.as_u64());
     if meta.is_empty() {
         params.remove("_meta");
     }
-    flag
+    number
 }
 
 #[cfg(test)]

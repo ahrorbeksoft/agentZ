@@ -1,7 +1,8 @@
 //! What an agent on ACP v2 leaves running past its turn (`state_update`'s `background`), and
 //! which of it the agent waits for. ACP lists the work but doesn't say whether the agent goes
 //! on with it, so, as t3code does, a command holds the turn only once the agent marks it
-//! awaited (`agentz_background_wait`), or when it's a timer the agent set to check back.
+//! awaited (`agentz_background_wait`), when it's a timer the agent set to check back, or when
+//! it's a command the agent waited on until a message sent into the turn moved it here.
 
 use std::collections::HashSet;
 use std::time::SystemTime;
@@ -29,7 +30,9 @@ impl AgentThread {
         let held = previous
             .iter()
             .any(|task| task.holds_turn() && !task.stopping);
-        let tasks: Vec<BackgroundTask> = reported_work(items)
+        let reported = reported_work(items);
+        self.await_moved_commands(&reported, &previous);
+        let tasks: Vec<BackgroundTask> = reported
             .into_iter()
             .map(|work| self.background_task(work, &previous))
             .collect();
@@ -53,6 +56,38 @@ impl AgentThread {
             .collect();
         if held && !holds && !self.is_working() {
             self.expect_background_result();
+        }
+    }
+
+    /// Marks awaited the commands a message sent into the turn just moved to the background: the
+    /// agent ran them in the foreground, for their results, and still goes on with those
+    /// (t3code's 945ab375e). Unmarked, the thread showed as done while its build ran.
+    fn await_moved_commands(&mut self, reported: &[ReportedWork], previous: &[BackgroundTask]) {
+        for work in reported {
+            let ReportedWork::ToolCall { id, shell: true } = work else {
+                continue;
+            };
+            if previous
+                .iter()
+                .any(|task| task.tool_call_id.as_ref() == Some(id))
+            {
+                continue;
+            }
+            // The message waits still, or it was taken in as the command moved: Claude Code can
+            // list the command after either.
+            let mut has_message = self.has_message_to_take();
+            for entry in self.view.entries.iter().rev() {
+                match entry {
+                    Entry::UserMessage(_) => has_message = true,
+                    Entry::ToolCall(tool_call) if &tool_call.id == id => {
+                        if has_message && runs_in_foreground(tool_call.raw_input.as_deref()) {
+                            self.awaited_tool_calls.insert(id.clone());
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -322,12 +357,25 @@ pub(crate) fn reported_work(items: &[Value]) -> Vec<ReportedWork> {
 
 /// The command a tool call runs, from its input as the thread shows it (`raw_input`).
 pub(crate) fn command_of(raw_input: Option<&str>) -> Option<String> {
-    let raw_input = raw_input?;
-    let json = raw_input
+    input_of(raw_input)?
+        .get("command")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Whether the agent ran a command to wait for it, rather than in the background itself.
+fn runs_in_foreground(raw_input: Option<&str>) -> bool {
+    input_of(raw_input).is_some_and(|input| {
+        input.get("command").is_some()
+            && input.get("run_in_background").and_then(Value::as_bool) != Some(true)
+    })
+}
+
+fn input_of(raw_input: Option<&str>) -> Option<Value> {
+    let json = raw_input?
         .strip_prefix("```json\n")
         .and_then(|rest| rest.strip_suffix("\n```"))?;
-    let value: Value = serde_json::from_str(json).ok()?;
-    value.get("command")?.as_str().map(str::to_string)
+    serde_json::from_str(json).ok()
 }
 
 /// Whether a background command only sleeps for a while, then at most prints the time or a

@@ -10,6 +10,8 @@ session/load), calls its first tool, and replies "MCP: <tool result>"; "mcp <too
 MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those it's given with
 `mcp/message` requests instead; "mcp-cancel <tool> <json arguments>" then cancels the call
 (`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer.
+"mcp-reported <count> <tool> <json arguments>" is "mcp" with the call made that many times, each
+reported first, as agents do. What's sent into the turn meanwhile is taken in once it ends.
 "secret <json arguments>" calls agentZ's `request_secret` that way, reporting the call as Claude
 Agent does (titled `mcp__agentz__request_secret`, the arguments as `rawInput`), and replies
 "Secret: <status>"; once saved, with each file's length and SHA-256 ("Secret: saved, 7
@@ -69,9 +71,9 @@ and replies "Terminal <exit code>: <output>", then releases it. "tool-call <json
 the tool call (or array of them) in the JSON as completed, as given (title, kind, rawInput,
 content, locations), and ends the turn. "big-tool-calls <count> <bytes>" reports that many
 completed commands, each printing that many bytes and "Exit code 0", for a long thread.
-"running" starts a command ("sleep 60") that runs
-until the turn is cancelled, which it then answers as cancelled, without ending the command's
-tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
+"running" starts a command ("sleep 60", or the one
+after "running ", which its input names too) that runs until the turn is cancelled, which it
+then answers as cancelled, without ending the command's tool call. "ignore-cancel" starts a command the same way, but ignores `session/cancel`, as an
 agent retrying a request it can't make may; it answers its prompt only once the next prompt
 comes, as having ended. "hang" does the same without sending anything, as an agent whose
 requests fail and retry. "network-error" starts a reply, then fails as a turn
@@ -1650,6 +1652,9 @@ def mcp_message(server, method, params, cancel=False):
         reply = json.loads(sys.stdin.readline())
         if reply.get("id") == request_id and "method" not in reply:
             return reply
+        if v2 and reply.get("method") == "session/prompt":
+            # Sent into the turn, it's taken in once that ends.
+            v2_ready.append(reply)
 
 
 def call_mcp_tool_over_acp(server, name, arguments, cancel):
@@ -2216,6 +2221,19 @@ for message in incoming():
                                                    ask_for_secret(params["sessionId"], arguments,
                                                                   command == "secret-cancel")))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("mcp-reported "):
+            _, count, name, arguments = prompt_text.split(" ", 3)
+            arguments = json.loads(arguments)
+            for call in range(int(count)):
+                tool_call = {"toolCallId": f"mcp-{message['id']}-{call}"}
+                update(params["sessionId"], {"sessionUpdate": "tool_call", **tool_call,
+                                             "title": f"mcp__agentz__{name}", "kind": "other",
+                                             "status": "in_progress", "rawInput": arguments})
+                answer = call_mcp_tool(name, arguments)
+                update(params["sessionId"], {"sessionUpdate": "tool_call_update", **tool_call,
+                                             "status": "completed"})
+                update(params["sessionId"], text_chunk("agent_message_chunk", "MCP: " + answer))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text in ("mcp", "mcp-cancel") or prompt_text.startswith(("mcp ", "mcp-cancel ")):
             parts = prompt_text.split(" ", 2)
             name = parts[1] if len(parts) > 1 else None
@@ -2271,10 +2289,13 @@ for message in incoming():
             threading.Thread(target=connect_until_cancelled,
                              args=(message["id"], params["sessionId"], prompt_text.split()[1]),
                              daemon=True).start()
-        elif prompt_text == "running":
+        elif prompt_text == "running" or prompt_text.startswith("running "):
+            command = prompt_text[len("running "):]
             update(params["sessionId"], {"sessionUpdate": "tool_call", "toolCallId": "running-1",
-                                         "title": "sleep 60", "kind": "execute",
-                                         "status": "in_progress"})
+                                         "title": command or "sleep 60", "kind": "execute",
+                                         "status": "in_progress",
+                                         **({"rawInput": {"command": command}} if command
+                                            else {})})
             running_turn = message["id"]
         elif prompt_text.startswith("tool-call "):
             calls = json.loads(prompt_text[len("tool-call "):])

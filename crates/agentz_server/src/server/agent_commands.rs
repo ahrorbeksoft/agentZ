@@ -93,7 +93,7 @@ impl Server {
             proxy: self.account_proxy_url(agent_id, account)?,
             token_variable: self.synced_token_variable(agent_id, account),
             antigravity: self.is_antigravity(agent_id),
-            claude_agent: agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id),
+            claude_agent: self.is_claude_agent(agent_id),
         })
     }
 
@@ -135,6 +135,12 @@ impl Server {
             Ok(command)
         }
         .boxed()
+    }
+
+    /// Whether the agent is the registry's Claude Agent, whose Claude Code agentZ's steering
+    /// proxy runs (`claude_steering`).
+    pub(super) fn is_claude_agent(&self, agent_id: &AgentId) -> bool {
+        agent_id.0 == "claude-acp" && !self.custom_agents.contains_key(agent_id)
     }
 
     /// Whether the agent is the registry's Antigravity, which `agy acp` runs.

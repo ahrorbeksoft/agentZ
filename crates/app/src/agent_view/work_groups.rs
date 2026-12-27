@@ -287,22 +287,62 @@ impl AgentView {
             })
     }
 
+    /// The call a running turn's live line names: the latest one running. An agent reports the
+    /// calls it sends together as running at once, though each may wait for the one before, and a
+    /// read, a search or a call that only loads something ends almost as it starts, so one still
+    /// running beside another call waits for it and gives way (t3code's `latestRunningWork`,
+    /// #63300): "Loading tools" stood for minutes over the command it waited on. Nothing waits
+    /// for a command left running in the background.
+    pub(super) fn running_step<'a>(&self, group: &Group, cx: &'a App) -> Option<&'a ToolCall> {
+        let thread = self.thread.read(cx);
+        let in_background = |tool_call: &ToolCall| {
+            thread
+                .state
+                .background_tasks
+                .iter()
+                .any(|task| task.tool_call_id.as_ref() == Some(&tool_call.id))
+        };
+        let mut waiting = None;
+        for entry in thread.entries()[group.entries.clone()].iter().rev() {
+            let Entry::ToolCall(tool_call) = entry else {
+                continue;
+            };
+            if !self.draws_step(entry) || !tool_call.is_running() {
+                continue;
+            }
+            let ends_at_once = matches!(
+                WorkAction::of(tool_call),
+                WorkAction::Read | WorkAction::CodeSearch
+            ) || self
+                .described_call(tool_call, cx)
+                .is_some_and(|call| call.is_quiet);
+            if !ends_at_once && (waiting.is_none() || !in_background(tool_call)) {
+                return Some(tool_call);
+            }
+            waiting.get_or_insert(tool_call);
+        }
+        waiting
+    }
+
     /// The running turn's last run, folded to a single live line (t3code's `work-live` row): the
     /// tool call running now, or else the agent's latest thought while it thinks between
     /// steps. Keeping it to one row avoids height jumps as thoughts and tool calls alternate. A
-    /// click opens the run to all its steps.
+    /// click opens the run to all its steps, under what they did so far where the line would only
+    /// repeat one of them.
     fn render_live_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
         let start = group.entries.start;
         let thread = self.thread.read(cx);
-        let running = thread.entries()[group.entries.clone()]
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::ToolCall(tool_call) if self.draws_step(entry) && tool_call.is_running() => {
-                    Some(tool_call)
-                }
-                _ => None,
-            });
+        let running = self.running_step(group, cx);
+        let running_line = running.map(|tool_call| {
+            let (kind, sentence) = self.tool_call_kind(tool_call, cx);
+            let line = self.tool_call_live_line(tool_call, &kind, sentence.as_ref(), cx);
+            let row = group
+                .is_open
+                .then(|| self.tool_call_line(tool_call, &kind, sentence.as_ref(), cx));
+            let repeats_its_row = row.is_some_and(|row| row.plain_text() == line.plain_text());
+            (tool_call, kind, line, repeats_its_row)
+        });
+        let repeats_a_row = matches!(running_line, Some((.., true)));
         // The line under it follows whichever call the words name, and goes with the last.
         let mut calls: Vec<&acp::ToolCallId> = thread.entries()[group.entries.clone()]
             .iter()
@@ -316,14 +356,17 @@ impl AgentView {
             })
             .collect();
         calls.extend(running.map(|call| &call.id));
-        let last_line =
-            self.render_live_last_line("work-live-last-line", start, &calls, running.is_some(), cx);
+        let last_line = self.render_live_last_line(
+            "work-live-last-line",
+            start,
+            &calls,
+            running.is_some() && !repeats_a_row,
+            cx,
+        );
         let row_group = SharedString::from(format!("work-live-{start}"));
         let color = work_row_color(cx);
         let muted = cx.theme().colors().text_muted;
-        let line = if let Some(tool_call) = running {
-            let (kind, sentence) = self.tool_call_kind(tool_call, cx);
-            let line = self.tool_call_live_line(tool_call, &kind, sentence.as_ref(), cx);
+        let line = if let Some((tool_call, kind, line, false)) = running_line {
             let label = render_action_label(
                 h_flex()
                     .debug_selector(move || format!("work-live-step-{start}"))
@@ -348,20 +391,28 @@ impl AgentView {
             let subthreads = self
                 .subthreads_at_work(cx)
                 .map_or(0, |(_, running)| running);
-            let text: SharedString = if subthreads == 1 {
-                "Waiting on 1 subthread".into()
+            let (icon, text): (IconName, SharedString) = if repeats_a_row {
+                let steps = &self.thread.read(cx).entries()[group.entries.clone()];
+                (group_icon(steps), summarize_work(steps).into())
+            } else if subthreads == 1 {
+                (IconName::Brain, "Waiting on 1 subthread".into())
             } else if subthreads > 1 {
-                format!("Waiting on {subthreads} subthreads").into()
+                (
+                    IconName::Brain,
+                    format!("Waiting on {subthreads} subthreads").into(),
+                )
             } else {
-                self.live_thought(cx)
-                    .map_or_else(|| "Thinking".into(), SharedString::from)
+                let text = self
+                    .live_thought(cx)
+                    .map_or_else(|| "Thinking".into(), SharedString::from);
+                (IconName::Brain, text)
             };
             h_flex()
                 .min_h(self.work_row_height())
                 .gap_1p5()
                 .child(
                     h_flex().w(px(24.)).flex_none().justify_center().child(
-                        Icon::new(IconName::Brain)
+                        Icon::new(icon)
                             .size(IconSize::Small)
                             .color(Color::Custom(color)),
                     ),
