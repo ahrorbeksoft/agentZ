@@ -5371,7 +5371,7 @@ of an owner-only file holding it, to read inside the command that needs it
   (`replace_from`), or a script's call (the CLI without a session's credential, which waits as long
   as the script does) ends. It crosses a handoff and a restart (`secret_requests::restored`): a call
   on the ACP connection goes on waiting in the new server, which gets it again, and one through the
-  bridge is answered `waiting_for_user` first (`answer_secret_waits_for_hand_off`). Saving while the
+  bridge is answered `waiting_for_user` once its agent is paused (`answer_secret_waits_for_hand_off`). Saving while the
   thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for when it's
   started again.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at

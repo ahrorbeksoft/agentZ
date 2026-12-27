@@ -141,7 +141,6 @@ impl Server {
 
     fn start_hand_off(&mut self, sockets: Sockets, reply: HandOffReply) {
         self.handing_off = true;
-        self.answer_secret_waits_for_hand_off();
         let mut threads = Vec::new();
         for (thread_id, thread) in &mut self.threads {
             if thread.can_hand_off() && thread.pause() {
@@ -179,6 +178,9 @@ impl Server {
         let Some(pending) = self.pending_hand_off.take() else {
             return;
         };
+        // Only once the agents are paused: an agent goes on with the answer at once, and one that
+        // ends its turn just as it pauses can't be handed over.
+        self.answer_secret_waits_for_hand_off();
         let still_pausing = std::mem::take(&mut self.pausing_threads);
         let mut agents = Vec::new();
         let mut agent_pipes = Vec::new();
