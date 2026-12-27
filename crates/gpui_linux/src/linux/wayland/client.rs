@@ -388,7 +388,7 @@ pub(crate) struct WaylandClientState {
     // Registry global names of the outputs, for `global_remove`.
     output_globals: FxHashMap<u32, ObjectId>,
     keyboard_layout: LinuxKeyboardLayout,
-    keymap_state: Option<xkb::State>,
+    keymap: WaylandKeymap,
     compose_state: Option<xkb::compose::State>,
     drag: DragState,
     external_drag: Option<ExternalDrag>,
@@ -431,7 +431,8 @@ struct DragState<DataOffer = wl_data_offer::WlDataOffer, Window = WaylandWindowS
 }
 
 impl<DataOffer, Window> DragState<DataOffer, Window> {
-    fn begin_uri_read(&mut self) -> u64 {
+    fn begin_uri_read(&mut self, position: Point<Pixels>) -> u64 {
+        self.position = position;
         self.invalidate_uri_read();
         self.uri_read_generation
     }
@@ -465,6 +466,16 @@ where
     DataOffer: FileDragDataOffer + Clone,
     Window: Clone,
 {
+    fn handle_motion(&mut self, position: Point<Pixels>) -> Option<(Window, PlatformInput)> {
+        // Save the position for `Entered` even if the file list is still loading.
+        self.position = position;
+        let window = self.window.clone()?;
+        Some((
+            window,
+            PlatformInput::FileDrop(FileDropEvent::Pending { position }),
+        ))
+    }
+
     fn handle_leave(&mut self) -> Option<(Window, PlatformInput)> {
         self.invalidate_uri_read();
         let window = self.window.clone()?;
@@ -496,7 +507,6 @@ where
         generation: u64,
         data_offer: DataOffer,
         window: Window,
-        position: Point<Pixels>,
         paths: gpui::ExternalPaths,
     ) -> Option<(Window, PlatformInput)> {
         if !self.is_uri_read_current(generation) {
@@ -506,10 +516,12 @@ where
 
         self.data_offer = Some(data_offer);
         self.window = Some(window.clone());
-        self.position = position;
         Some((
             window,
-            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }),
+            PlatformInput::FileDrop(FileDropEvent::Entered {
+                position: self.position,
+                paths,
+            }),
         ))
     }
 }
@@ -543,6 +555,52 @@ pub struct ClickState {
     last_click: Instant,
     last_location: Point<Pixels>,
     current_count: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ModifierMask {
+    depressed: u32,
+    latched: u32,
+    locked: u32,
+    group: u32,
+}
+
+#[derive(Default)]
+struct WaylandKeymap {
+    state: Option<xkb::State>,
+    mask: Option<ModifierMask>,
+}
+
+impl WaylandKeymap {
+    fn load(
+        &mut self,
+        format: WEnum<wl_keyboard::KeymapFormat>,
+        fd: OwnedFd,
+        size: u32,
+    ) -> anyhow::Result<Option<xkb::compose::State>> {
+        self.state = None;
+        anyhow::ensure!(
+            format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+            "received keymap format {format:?}, expected XkbV1"
+        );
+        let context = new_xkb_context()?;
+        let keymap = keymap_from_fd(&context, fd, size as usize)?;
+        self.state = Some(xkb::State::new(&keymap));
+        if let Some(mask) = self.mask {
+            self.set_modifiers(mask);
+        }
+        Ok(get_xkb_compose_state(&context))
+    }
+
+    fn set_modifiers(&mut self, mask: ModifierMask) -> bool {
+        self.mask = Some(mask);
+        let Some(state) = self.state.as_mut() else {
+            return false;
+        };
+        let changes =
+            state.update_mask(mask.depressed, mask.latched, mask.locked, 0, 0, mask.group);
+        changes & xkb::STATE_LAYOUT_EFFECTIVE != 0
+    }
 }
 
 pub(crate) struct KeyRepeat {
@@ -766,10 +824,32 @@ impl WaylandClientStatePtr {
         update_ime_cursor_rectangle(&text_input, &mut state.last_ime_cursor_rectangle, bounds);
     }
 
+    fn handle_modifiers_changed(&self) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let Some(keymap) = &state.keymap.state else {
+            return;
+        };
+        let event = ModifiersChangedEvent {
+            modifiers: modifiers_from_xkb(keymap),
+            capslock: capslock_from_xkb(keymap),
+        };
+        state.modifiers = event.modifiers;
+        state.capslock = event.capslock;
+        let window = state.keyboard_focused_window.clone();
+        drop(state);
+        if let Some(window) = window {
+            // wl_keyboard.enter is followed by a modifiers snapshot. Activate with
+            // that state so already-held modifiers aren't mistaken for new presses.
+            window.set_focused(true);
+            window.handle_input(PlatformInput::ModifiersChanged(event));
+        }
+    }
+
     pub fn handle_keyboard_layout_change(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
-        let changed = if let Some(keymap_state) = &state.keymap_state {
+        let changed = if let Some(keymap_state) = &state.keymap.state {
             let layout_idx = keymap_state.serialize_layout(xkbcommon::xkb::STATE_LAYOUT_EFFECTIVE);
             let keymap = keymap_state.get_keymap();
             let layout_name = keymap.layout_get_name(layout_idx);
@@ -1090,7 +1170,7 @@ impl WaylandConnection {
             windows: FxHashMap::default(),
             common,
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
-            keymap_state: None,
+            keymap: WaylandKeymap::default(),
             compose_state: None,
             drag: DragState {
                 data_offer: None,
@@ -2050,34 +2130,31 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state.repeat.characters_per_second = rate as u32;
                 state.repeat.delay = Duration::from_millis(delay as u64);
             }
-            wl_keyboard::Event::Keymap {
-                format: WEnum::Value(format),
-                fd,
-                size,
-                ..
-            } => {
-                if format != wl_keyboard::KeymapFormat::XkbV1 {
-                    log::error!("Received keymap format {:?}, expected XkbV1", format);
-                    return;
-                }
-                let xkb_context = match new_xkb_context() {
-                    Ok(context) => context,
+            wl_keyboard::Event::Keymap { format, fd, size } => {
+                let compose = match state.keymap.load(format, fd, size) {
+                    Ok(compose) => compose,
                     Err(error) => {
-                        log::error!("Failed to process Wayland keymap: {error:#}");
+                        log::error!("Failed to load the Wayland keymap: {error:#}");
+                        state.compose_state = None;
+                        state.repeat.current_keycode = None;
+                        state.modifiers = Modifiers::none();
+                        state.capslock = Capslock::default();
+                        let window = state.keyboard_focused_window.clone();
+                        let clear_pre_edit = state.pre_edit_text.take().is_some();
+                        drop(state);
+                        if clear_pre_edit && let Some(window) = window {
+                            window.handle_ime(ImeInput::DeleteText);
+                        }
+                        this.handle_keyboard_layout_change();
                         return;
                     }
                 };
-                let keymap = match keymap_from_fd(&xkb_context, fd, size as usize) {
-                    Ok(keymap) => keymap,
-                    Err(error) => {
-                        log::error!("Failed to create the Wayland keymap: {error:#}");
-                        return;
-                    }
-                };
-                state.keymap_state = Some(xkb::State::new(&keymap));
-                state.compose_state = get_xkb_compose_state(&xkb_context);
+                state.compose_state = compose;
+                let has_modifiers = state.keymap.mask.is_some();
                 drop(state);
-
+                if has_modifiers {
+                    this.handle_modifiers_changed();
+                }
                 this.handle_keyboard_layout_change();
             }
             wl_keyboard::Event::Enter { surface, .. } => {
@@ -2088,6 +2165,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 let keyboard_focused_window = get_window(&mut state, &surface.id());
                 state.keyboard_focused_window = None;
                 state.enter_token.take();
+                state.keymap.mask = None;
+                state.modifiers = Modifiers::none();
+                state.capslock = Capslock::default();
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
                 state.repeat.current_id += 1;
                 state.restore_cursor_after_hide();
@@ -2109,30 +2189,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 group,
                 ..
             } => {
-                let focused_window = state.keyboard_focused_window.clone();
-
-                let keymap_state = state.keymap_state.as_mut().unwrap();
-                let old_layout =
-                    keymap_state.serialize_layout(xkbcommon::xkb::STATE_LAYOUT_EFFECTIVE);
-                keymap_state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
-                state.modifiers = modifiers_from_xkb(keymap_state);
-                let keymap_state = state.keymap_state.as_mut().unwrap();
-                state.capslock = capslock_from_xkb(keymap_state);
-
-                let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: state.modifiers,
-                    capslock: state.capslock,
+                let layout_changed = state.keymap.set_modifiers(ModifierMask {
+                    depressed: mods_depressed,
+                    latched: mods_latched,
+                    locked: mods_locked,
+                    group,
                 });
                 drop(state);
-
-                if let Some(focused_window) = focused_window {
-                    // wl_keyboard.enter is followed by a modifiers snapshot. Activate with
-                    // that state so already-held modifiers aren't mistaken for new presses.
-                    focused_window.set_focused(true);
-                    focused_window.handle_input(input);
-                }
-
-                if group != old_layout {
+                this.handle_modifiers_changed();
+                if layout_changed {
                     this.handle_keyboard_layout_change();
                 }
             }
@@ -2159,7 +2224,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     return;
                 };
 
-                let keymap_state = state.keymap_state.as_ref().unwrap();
+                let Some(keymap_state) = &state.keymap.state else {
+                    return;
+                };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
                 let keysym = keymap_state.key_get_one_sym(keycode);
 
@@ -2281,12 +2348,17 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 /// rejects the NUL as a syntax error, and some compositors send none or pad the file with more,
 /// so the whole mapping can't be handed over as it is.
 fn keymap_from_fd(context: &xkb::Context, fd: OwnedFd, size: usize) -> anyhow::Result<xkb::Keymap> {
+    let file = File::from(fd);
+    anyhow::ensure!(
+        size > 0 && size as u64 <= file.metadata()?.len(),
+        "invalid Wayland keymap size: {size}"
+    );
     // SAFETY: The compositor doesn't modify the keymap after sending it, and the mapping is
     // private and read-only, as wl_keyboard version 7 requires.
     let mapped_keymap = unsafe {
         memmap2::MmapOptions::new()
             .len(size)
-            .map_copy_read_only(&File::from(fd))
+            .map_copy_read_only(&file)
     }
     .context("mapping the keymap")?;
     let keymap_text = mapped_keymap
@@ -2965,7 +3037,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     let Some(drag_window) = get_window(&mut state, &surface.id()) else {
                         return;
                     };
-                    let uri_read_generation = state.drag.begin_uri_read();
+                    let uri_read_generation =
+                        state.drag.begin_uri_read(Point::new(x.into(), y.into()));
 
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);
@@ -3009,7 +3082,6 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                     }
                                 })
                                 .collect();
-                            let position = Point::new(x.into(), y.into());
 
                             // Prevent dropping text from other programs.
                             if paths.is_empty() {
@@ -3025,7 +3097,6 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 uri_read_generation,
                                 data_offer,
                                 drag_window,
-                                position,
                                 gpui::ExternalPaths(paths),
                             );
 
@@ -3038,13 +3109,11 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 }
             }
             wl_data_device::Event::Motion { x, y, .. } => {
-                let Some(drag_window) = state.drag.window.clone() else {
+                let Some((drag_window, input)) =
+                    state.drag.handle_motion(Point::new(x.into(), y.into()))
+                else {
                     return;
                 };
-                let position = Point::new(x.into(), y.into());
-                state.drag.position = position;
-
-                let input = PlatformInput::FileDrop(FileDropEvent::Pending { position });
                 drop(state);
                 drag_window.handle_input(input);
             }
@@ -3325,6 +3394,62 @@ mod tests {
     }
 
     #[test]
+    fn modifiers_before_keymap_apply_to_the_first_key() -> anyhow::Result<()> {
+        let mut keymap = WaylandKeymap::default();
+        keymap.set_modifiers(ModifierMask::default());
+        keymap.set_modifiers(ModifierMask {
+            depressed: 1,
+            ..Default::default()
+        });
+        assert!(keymap.state.is_none());
+
+        keymap.load(
+            WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+            keymap_file(TEST_KEYMAP.as_bytes())?,
+            TEST_KEYMAP.len() as u32,
+        )?;
+        let state = keymap.state.as_ref().expect("ready for input");
+        let key = keystroke_from_xkb(state, modifiers_from_xkb(state), Keycode::from(38u32));
+        assert!(key.modifiers.shift);
+        assert_eq!(key.key_char.as_deref(), Some("A"));
+        Ok(())
+    }
+
+    #[test]
+    fn unusable_keymap_disables_input_until_replaced() {
+        use wl_keyboard::KeymapFormat::{NoKeymap, XkbV1};
+
+        let mut keymap = WaylandKeymap::default();
+        let load = |keymap: &mut WaylandKeymap, format, text: &str| {
+            let file = keymap_file(text.as_bytes()).expect("keymap file");
+            keymap.load(format, file, text.len() as u32)
+        };
+        load(&mut keymap, WEnum::Value(XkbV1), TEST_KEYMAP).expect("initial keymap");
+        keymap.set_modifiers(ModifierMask {
+            depressed: 1,
+            ..Default::default()
+        });
+        for (format, text) in [
+            (WEnum::Value(NoKeymap), TEST_KEYMAP),
+            (WEnum::Unknown(99), TEST_KEYMAP),
+            (WEnum::Value(XkbV1), "invalid"),
+        ] {
+            assert!(load(&mut keymap, format, text).is_err());
+            assert!(keymap.state.is_none());
+            load(&mut keymap, WEnum::Value(XkbV1), TEST_KEYMAP).expect("replacement keymap");
+            assert!(modifiers_from_xkb(keymap.state.as_ref().unwrap()).shift);
+        }
+    }
+
+    #[test]
+    fn rejects_keymap_larger_than_its_file() -> anyhow::Result<()> {
+        let context = new_xkb_context()?;
+        let fd = keymap_file(TEST_KEYMAP.as_bytes())?;
+        assert!(keymap_from_fd(&context, fd, TEST_KEYMAP.len() + 1).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn rejects_required_globals_below_supported_versions() {
         assert!(wl_seat_version(4).is_err());
         assert!(wl_output_version(1).is_err());
@@ -3378,7 +3503,6 @@ mod tests {
             generation,
             data_offer,
             window,
-            Point::default(),
             gpui::ExternalPaths(SmallVec::from_vec(vec![PathBuf::from("/tmp/file")])),
         )
     }
@@ -3393,10 +3517,32 @@ mod tests {
     }
 
     #[test]
+    fn motion_during_uri_read_updates_enter_and_drop_positions() {
+        let mut drag = drag_state();
+        let generation = drag.begin_uri_read(point(px(120.), px(180.)));
+        let latest = point(px(460.), px(180.));
+        assert!(drag.handle_motion(latest).is_none());
+
+        let entered =
+            complete_drag_uri_read(&mut drag, generation, FakeDataOffer::new("A"), "window A");
+        let Some((_, PlatformInput::FileDrop(FileDropEvent::Entered { position, .. }))) = entered
+        else {
+            panic!("expected enter after the file list arrived");
+        };
+        assert_eq!(position, latest);
+        let Some((_, PlatformInput::FileDrop(FileDropEvent::Submit { position }))) =
+            drag.handle_drop()
+        else {
+            panic!("expected a drop");
+        };
+        assert_eq!(position, latest);
+    }
+
+    #[test]
     fn leave_discards_pending_drag_uri_read() {
         let mut drag = drag_state();
         let data_offer = FakeDataOffer::new("A");
-        let generation = drag.begin_uri_read();
+        let generation = drag.begin_uri_read(Point::default());
         let mut entered_windows = Vec::new();
 
         record_entered(drag.handle_leave(), &mut entered_windows);
@@ -3415,7 +3561,7 @@ mod tests {
     fn drop_then_leave_discards_pending_drag_uri_read() {
         let mut drag = drag_state();
         let data_offer = FakeDataOffer::new("A");
-        let generation = drag.begin_uri_read();
+        let generation = drag.begin_uri_read(Point::default());
         let mut entered_windows = Vec::new();
 
         record_entered(drag.handle_drop(), &mut entered_windows);
@@ -3437,12 +3583,12 @@ mod tests {
     fn stale_completion_preserves_newer_drag_destination() {
         let mut drag = drag_state();
         let data_offer_a = FakeDataOffer::new("A");
-        let generation_a = drag.begin_uri_read();
+        let generation_a = drag.begin_uri_read(Point::default());
         let mut entered_windows = Vec::new();
         record_entered(drag.handle_leave(), &mut entered_windows);
 
         let data_offer_b = FakeDataOffer::new("B");
-        let generation_b = drag.begin_uri_read();
+        let generation_b = drag.begin_uri_read(Point::default());
         record_entered(
             complete_drag_uri_read(&mut drag, generation_b, data_offer_b.clone(), "window B"),
             &mut entered_windows,
@@ -3601,17 +3747,17 @@ mod tests {
 
     const TEST_KEYMAP: &str = "xkb_keymap {
     xkb_keycodes \"gpui\" { <AC01> = 38; };
-    xkb_types \"gpui\" { };
+    xkb_types \"gpui\" { type \"TWO_LEVEL\" { modifiers = Shift; map[Shift] = Level2; }; };
     xkb_compat \"gpui\" { };
-    xkb_symbols \"gpui\" { key <AC01> { [ a ] }; };
+    xkb_symbols \"gpui\" { key <AC01> { type = \"TWO_LEVEL\", [ a, A ] }; };
 };";
 
     /// A keymap file as a compositor sends it: an unlinked file the client maps.
     fn keymap_file(contents: &[u8]) -> anyhow::Result<OwnedFd> {
         let path = std::env::temp_dir().join(format!(
-            "gpui-wayland-keymap-{}-{}",
+            "gpui-wayland-keymap-{}-{:?}",
             std::process::id(),
-            contents.len()
+            std::thread::current().id()
         ));
         let mut file = OpenOptions::new()
             .read(true)

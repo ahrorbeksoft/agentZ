@@ -267,6 +267,17 @@ impl WindowsWindowInner {
         true
     }
 
+    /// Whether GPUI still has the window. A closed one is unregistered before its queued
+    /// destruction runs, and can get messages until then.
+    pub(crate) fn is_registered(&self) -> bool {
+        !self.destroyed.get()
+            && self
+                .platform
+                .upgrade()
+                .and_then(|platform| platform.window_from_hwnd(self.hwnd))
+                .is_some_and(|window| std::ptr::eq(window.as_ref(), self))
+    }
+
     pub(crate) fn unregister(&self) {
         if let Some(platform) = self.platform.upgrade() {
             platform.unregister_window(self.hwnd);
@@ -894,18 +905,28 @@ impl PlatformWindow for WindowsWindow {
             return;
         }
 
-        let hwnd = self.inner.hwnd;
+        let this = Rc::downgrade(&self.inner);
         self.inner
             .executor
             .spawn(async move {
+                let Some(this) = this.upgrade() else {
+                    return;
+                };
+                // SAFETY: `GetActiveWindow` queries the calling thread's active window with no
+                // pointers.
+                if !this.is_registered() || this.hwnd == unsafe { GetActiveWindow() } {
+                    return;
+                }
                 let info = FLASHWINFO {
                     cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-                    hwnd,
+                    hwnd: this.hwnd,
                     dwFlags: FLASHW_ALL,
                     uCount: 1,
                     dwTimeout: 0,
                 };
-                unsafe { FlashWindowEx(&info).ok().log_err() };
+                // It answers whether the window was drawn active before, not whether it failed.
+                // SAFETY: `this` is registered on this UI thread and `info` lives for the call.
+                let _ = unsafe { FlashWindowEx(&info) };
             })
             .detach();
     }
@@ -937,9 +958,10 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
-        self.state.background_appearance.set(background_appearance);
         let hwnd = self.inner.hwnd;
         let build_number = self.inner.windows_build_number;
+        let background_appearance = drawn_background(background_appearance, build_number);
+        self.state.background_appearance.set(background_appearance);
 
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
@@ -1633,6 +1655,22 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
+/// The background a window gets on this build of Windows. Below 22621 nothing draws Mica, and the
+/// renderer clears a window that isn't opaque to alpha 0: a black window.
+fn drawn_background(
+    requested: WindowBackgroundAppearance,
+    windows_build_number: u32,
+) -> WindowBackgroundAppearance {
+    match requested {
+        WindowBackgroundAppearance::MicaBackdrop | WindowBackgroundAppearance::MicaAltBackdrop
+            if windows_build_number < 22621 =>
+        {
+            WindowBackgroundAppearance::Opaque
+        }
+        requested => requested,
+    }
+}
+
 fn dwm_set_window_composition_attribute(hwnd: HWND, windows_build_number: u32, backdrop_type: u32) {
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
@@ -1964,6 +2002,77 @@ mod tests {
         assert_eq!(captured, Some(load_cursor(CursorStyle::PointingHand)?));
         assert_eq!(released, Some(load_cursor(CursorStyle::Arrow)?));
         Ok(())
+    }
+
+    #[cfg(feature = "d3d11")]
+    #[test]
+    fn a_closed_window_awaiting_destruction_reports_nothing() -> anyhow::Result<()> {
+        use gpui::{PlatformInput, WindowControlArea};
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::UI::{
+            Controls::WM_MOUSELEAVE,
+            WindowsAndMessaging::{SendMessageW, WM_NCHITTEST},
+        };
+
+        let Some((open, closed)) = with_custom_title_bar(|_, hwnd, _, _| {
+            let inner = super::window_from_hwnd(hwnd).expect("the window is registered");
+            let hit_tests = Rc::new(Cell::new(0));
+            let hover_changes = Rc::new(Cell::new(0));
+            let mouse_exits = Rc::new(Cell::new(0));
+            let callbacks = &inner.state.callbacks;
+            callbacks.hit_test_window_control.set(Some(Box::new({
+                let hit_tests = hit_tests.clone();
+                move || {
+                    hit_tests.update(|count| count + 1);
+                    Some(WindowControlArea::Close)
+                }
+            })));
+            callbacks.hovered_status_change.set(Some(Box::new({
+                let hover_changes = hover_changes.clone();
+                move |_| hover_changes.update(|count| count + 1)
+            })));
+            callbacks.input.set(Some(Box::new({
+                let mouse_exits = mouse_exits.clone();
+                move |input| {
+                    if let PlatformInput::MouseExited(_) = input {
+                        mouse_exits.update(|count| count + 1);
+                    }
+                    Default::default()
+                }
+            })));
+            let send = || {
+                // SAFETY: The messages carry no pointers and target this thread's live window.
+                unsafe {
+                    SendMessageW(hwnd, WM_NCHITTEST, None, Some(super::LPARAM(0)));
+                    SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
+                }
+                (hit_tests.take(), hover_changes.take(), mouse_exits.take())
+            };
+            let open = send();
+            // As dropping the window does, before the task that destroys it runs.
+            inner.unregister();
+            (open, send())
+        })?
+        else {
+            return Ok(());
+        };
+        assert_eq!(open, (1, 1, 1));
+        assert_eq!(closed, (0, 0, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn mica_is_opaque_where_windows_cannot_draw_it() {
+        use gpui::WindowBackgroundAppearance::{
+            MicaAltBackdrop, MicaBackdrop, Opaque, Transparent,
+        };
+
+        let drawn = |build| {
+            [MicaBackdrop, MicaAltBackdrop, Transparent]
+                .map(|requested| super::drawn_background(requested, build))
+        };
+        assert_eq!(drawn(19045), [Opaque, Opaque, Transparent]);
+        assert_eq!(drawn(22621), [MicaBackdrop, MicaAltBackdrop, Transparent]);
     }
 
     #[test]

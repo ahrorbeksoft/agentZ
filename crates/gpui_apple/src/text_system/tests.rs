@@ -333,6 +333,36 @@ fn test_layout_line_bounds_its_sized_fonts() {
     assert!(fonts.sized_fonts.0.read().len() <= MAX_SIZED_FONTS);
 }
 
+/// IBM Plex Sans moves the accent up over a capital letter. Positions grow downwards, so its y is
+/// negative.
+#[test]
+fn raised_marks_are_positioned_above_the_baseline() {
+    let fonts = AppleTextSystem::new();
+    fonts
+        .add_fonts(vec![Cow::Borrowed(include_bytes!(
+            "../../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+        ))])
+        .unwrap();
+    let font_id = fonts.font_id(&font("IBM Plex Sans")).unwrap();
+    let text = "X\u{0301}";
+    let layout = fonts.layout_line(
+        text,
+        px(16.),
+        &[FontRun {
+            font_id,
+            len: text.len(),
+        }],
+    );
+    let glyphs = layout
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter())
+        .collect::<Vec<_>>();
+    assert_eq!(glyphs.len(), 2);
+    assert_eq!(glyphs[0].position.y, px(0.));
+    assert!(glyphs[1].position.y < px(0.), "{glyphs:?}");
+}
+
 #[test]
 fn test_layout_line_bom_char() {
     let fonts = AppleTextSystem::new();
