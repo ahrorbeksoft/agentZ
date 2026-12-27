@@ -1018,9 +1018,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
   Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
-  a small mark, cut out of the color behind it (`CornerMark`): a dot while it works, a muted
-  one while it waits on background work, and else the same sign, filled (`icons/marks/`). A
-  terminal's icon has the dot too while something runs in it.
+  a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
+  work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
+  which each place names (the agent panel's is another while it floats,
+  `ThreadInspector::background`). A terminal's icon has the dot too while something runs in it.
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks

@@ -440,7 +440,7 @@ impl Shell {
                     Icon::new(IconName::Terminal).color(Color::Muted),
                     drawer.is_active_running(cx),
                     IconSize::Small,
-                    cx,
+                    cx.theme().colors().title_bar_background,
                 )
                 .into_any_element(),
                 title: drawer.active_name(cx),

@@ -164,6 +164,8 @@ pub struct ThreadInspector {
     previous_expanded: bool,
     /// The threads open beside this one, whose rows are lit.
     open_beside: HashSet<ThreadId>,
+    /// The panel floats over the conversation, as a card.
+    is_floating: bool,
     /// The family's subthreads at work, followed for their latest line.
     followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
@@ -210,6 +212,7 @@ impl ThreadInspector {
             folded_subthreads: HashSet::default(),
             previous_expanded: false,
             open_beside: HashSet::default(),
+            is_floating: false,
             followed: HashMap::default(),
             card_row: None,
             card_delay: None,
@@ -224,6 +227,21 @@ impl ThreadInspector {
 
     fn machine(&self, cx: &App) -> MachineId {
         self.client.read(cx).machine()
+    }
+
+    /// Says where the panel is being drawn.
+    pub(crate) fn set_floating(&mut self, is_floating: bool) {
+        self.is_floating = is_floating;
+    }
+
+    /// What's behind the panel's rows, which their marks are cut out of.
+    pub(crate) fn background(&self, cx: &App) -> Hsla {
+        let colors = cx.theme().colors();
+        if self.is_floating {
+            colors.elevated_surface_background.alpha(1.)
+        } else {
+            colors.panel_background
+        }
     }
 
     fn is_chat(&self, cx: &App) -> bool {

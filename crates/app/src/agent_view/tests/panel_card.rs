@@ -31,6 +31,15 @@ fn the_card_stays_open_over_the_conversation(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1300.), px(700.)));
     cx.run_until_parked();
 
+    // Its rows' marks are cut out of the card's color, which the docked panel doesn't have.
+    let behind = view.read_with(cx, |view, cx| {
+        let inspector = view.inspector.as_ref().expect("the thread's");
+        inspector.read(cx).background(cx)
+    });
+    let colors = cx.update(|_, cx| cx.theme().colors().clone());
+    assert_ne!(behind, colors.panel_background);
+    assert_eq!(behind, colors.elevated_surface_background);
+
     let card = cx.debug_bounds("thread-inspector").expect("the card");
     let conversation = cx
         .debug_bounds("agent-conversation")

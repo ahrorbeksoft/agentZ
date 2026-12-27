@@ -403,11 +403,10 @@ impl ThreadInspector {
         let (border, selected) = (colors.border, colors.element_selected);
         let hover = rows::row_hover(cx);
         let is_open = self.open_beside.contains(&id);
-        let background = if is_open {
-            colors.panel_background.blend(selected)
-        } else {
-            colors.panel_background
-        };
+        let mut background = self.background(cx);
+        if is_open {
+            background = background.blend(selected);
+        }
         let indent = TREE_INDENT * depth.min(MAX_TREE_DEPTH) as f32;
         let group: SharedString = format!("lineage-row-{}", id.0).into();
         let card = (self.card_row == Some(id)).then(|| render_subthread_card(&card, cx));
