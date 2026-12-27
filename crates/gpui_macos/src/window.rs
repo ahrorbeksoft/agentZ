@@ -52,8 +52,8 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
+    NSArray, NSAttributedString, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint,
+    NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
 use parking_lot::Mutex;
@@ -155,6 +155,10 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(resetCursorRects),
                 reset_cursor_rects as extern "C" fn(_, Sel),
+            );
+            decl.add_method(
+                sel!(cursorUpdate:),
+                cursor_update as extern "C" fn(_, Sel, *mut AnyObject),
             );
             decl.add_method(
                 sel!(pressureChangeWithEvent:),
@@ -2937,6 +2941,27 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
     }
 }
 
+/// AppKit can send this every frame while a native view moves, and each set
+/// re-renders a customized pointer, so skip the cursor already showing.
+extern "C" fn cursor_update(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    // SAFETY: AppKit calls this on the main thread for GPUIView instances, whose
+    // WINDOW_STATE_IVAR is initialized when the view is created.
+    unsafe {
+        let window_state = get_window_state(this);
+        let cursor_style = {
+            let lock = window_state.lock();
+            (!native_views::native_view_sets_cursor(&lock)).then_some(lock.cursor_style)
+        };
+        if let Some(style) = cursor_style {
+            let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+            if current == native_cursor(style) {
+                return;
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
+    }
+}
+
 extern "C" fn handle_key_equivalent(
     this: &AnyObject,
     _: Sel,
@@ -4012,12 +4037,8 @@ extern "C" fn attributed_substring_for_proposed_range(
         {
             unsafe { actual_range.write(NSRange::from(adjusted)) };
         }
-        unsafe {
-            let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
-            let string: *mut AnyObject =
-                msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
-        }
+        let string = NSAttributedString::from_nsstring(&NSString::from_str(&selected_text));
+        Some(Retained::autorelease_ptr(string).cast())
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
