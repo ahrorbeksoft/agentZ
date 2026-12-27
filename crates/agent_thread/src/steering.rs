@@ -11,6 +11,10 @@ use crate::acp_v2::STEERED_PROMPT_META;
 use crate::message_parts::{MessagePart, message_markdown, trim_message};
 use crate::{AfterTurn, AgentThread, MessageKind, SteeredPrompt, TaskNotice, error_message};
 
+/// How many of the agent's waits a message sent into its turn ends
+/// ([`AgentThread::message_ends_wait`]).
+const WAITS_ENDED: u8 = 3;
+
 impl AgentThread {
     pub fn steer(&mut self, id: u64, text: String) {
         self.steer_message(id, vec![MessagePart::Text(text)]);
@@ -56,6 +60,22 @@ impl AgentThread {
     /// only once the calls its step runs return.
     pub fn has_message_to_take(&self) -> bool {
         self.steered_prompts.iter().any(|prompt| !prompt.taken)
+    }
+
+    /// Whether a call in which the agent only waits ends now for a message sent into the turn.
+    /// Each message ends only the first few such calls: more than one, as a step can wait for
+    /// several things in turn, but not every one, as the agent can keep a message until the turn
+    /// ends (Claude Code does a slash command). It'd then start each wait again only to have it
+    /// end at once, a model request each time.
+    pub fn message_ends_wait(&mut self) -> bool {
+        let mut ends = false;
+        for prompt in &mut self.steered_prompts {
+            if !prompt.taken && prompt.waits_ended < WAITS_ENDED {
+                prompt.waits_ended += 1;
+                ends = true;
+            }
+        }
+        ends
     }
 
     /// The steered message went, or it's gone.
@@ -161,6 +181,7 @@ impl AgentThread {
             from,
             notice,
             taken: false,
+            waits_ended: 0,
         });
         self.spawn(async move {
             MessageKind::SteeredPromptFinished {

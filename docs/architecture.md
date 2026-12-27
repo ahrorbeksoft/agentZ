@@ -3369,8 +3369,10 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `agentz_thread_wait`, `agentz_terminal_wait` or `delegate_task` in wait mode still waits ends
   the wait half a second later (`Server::gives_way_to_a_message`), once it has reached the
   agent: the call answers as at its time limit, `timedOut: true`, and the agent reads the
-  message with it. A script's wait (`agentz-server call`), one relayed to another machine, a
-  running `agentz_command_run` and a secret's card go on.
+  message with it. Each message ends only the first three such waits
+  (`AgentThread::message_ends_wait`): one the agent keeps for the turn's end, as Claude does a
+  slash command, would end every wait it starts again. A script's wait (`agentz-server call`),
+  one relayed to another machine, a running `agentz_command_run` and a secret's card go on.
   Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
   for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the
   last message is running (or it asks for permission), the server cancels the turn and the

@@ -214,7 +214,9 @@ async fn a_delegated_subthread_picked_mid_turn_switches_the_same_way() {
 }
 
 /// An agent takes a message in once its step's calls return, so one that only waits for another
-/// thread gives way to it: the message waited as long as the call did, up to an hour.
+/// thread gives way to it: the message waited as long as the call did, up to an hour. One the
+/// agent keeps for the turn's end, as Claude does a slash command, doesn't end each wait it
+/// starts again, which had it ask for the same wait over and over.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
     let Some(mut command) = mock_agent() else {
@@ -248,7 +250,7 @@ async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
     let connection = ConnectionId::Thread(thread_id);
     client.wait_until_ready(thread_id).await;
     let wait = format!(
-        "mcp-reported agentz_thread_wait {{\"threadId\": {}}}",
+        "mcp-reported 5 agentz_thread_wait {{\"threadId\": {}}}",
         busy.0
     );
     client
@@ -258,41 +260,65 @@ async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
             message_id: None,
         })
         .await;
-    let answer = |client: &TestClient| {
+    let answers = |client: &TestClient| -> Vec<String> {
         client
             .thread(connection)
             .entries()
             .iter()
-            .find_map(|entry| match entry {
-                Entry::AgentMessage(text) => Some(text.to_string()),
+            .filter_map(|entry| match entry {
+                Entry::AgentMessage(text) if text.starts_with("MCP: ") => Some(text.to_string()),
                 _ => None,
             })
+            .collect()
     };
     tokio::time::timeout(
         Duration::from_millis(700),
-        client.wait_until(|client| answer(client).is_some()),
+        client.wait_until(|client| !answers(client).is_empty()),
     )
     .await
     .expect_err("it waits for the busy thread");
 
-    client.queue(thread_id, "next").await;
-    client
-        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
-        .await;
-    let id = client.thread(connection).state.queued_messages[0].id;
-    client
-        .ok(Request::SteerQueuedMessage { connection, id })
-        .await;
+    steer(&mut client, thread_id, "next").await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        client.wait_until(|client| answers(client).len() == 3),
+    )
+    .await
+    .expect("the waits end while the other thread works on");
+    tokio::time::timeout(
+        Duration::from_millis(1500),
+        client.wait_until(|client| answers(client).len() > 3),
+    )
+    .await
+    .expect_err("the message, still not taken in, ends no more waits");
+
+    steer(&mut client, thread_id, "again").await;
     tokio::time::timeout(
         Duration::from_secs(10),
         client.wait_until(|client| {
-            client.user_messages(thread_id) == [wait.as_str(), "next"]
+            client.user_messages(thread_id) == [wait.as_str(), "next", "again"]
                 && !client.thread(connection).is_working()
         }),
     )
     .await
-    .expect("the message was taken in while the other thread works on");
-    let answer = answer(&client).expect("the call's answer");
-    assert!(answer.contains("\"timedOut\": true"), "{answer}");
+    .expect("another message ends them again");
+    let answers = answers(&client);
+    assert_eq!(answers.len(), 5);
+    for answer in answers {
+        assert!(answer.contains("\"timedOut\": true"), "{answer}");
+    }
     assert!(client.thread(ConnectionId::Thread(busy)).is_working());
+}
+
+/// Queues a message and steers it into the thread's turn.
+async fn steer(client: &mut TestClient, thread_id: ThreadId, text: &str) {
+    client.queue(thread_id, text).await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
+        .await;
+    let connection = ConnectionId::Thread(thread_id);
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SteerQueuedMessage { connection, id })
+        .await;
 }

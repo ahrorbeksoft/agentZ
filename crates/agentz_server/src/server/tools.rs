@@ -413,7 +413,7 @@ impl Server {
                 self.drop_waiting_call(&call);
                 continue;
             }
-            if self.gives_way_to_a_message(&call) && call.deadline > now + MESSAGE_DELIVERY {
+            if call.deadline > now + MESSAGE_DELIVERY && self.gives_way_to_a_message(&call) {
                 call.deadline = now + MESSAGE_DELIVERY;
                 self.wake_at(call.deadline);
             }
@@ -451,12 +451,14 @@ impl Server {
         answers
     }
 
-    /// Whether a waiting call holds back a message sent into its turn, which the agent takes in
+    /// Whether a waiting call ends for a message sent into its turn, which the agent takes in
     /// only once the call returns: up to an hour later for one that waits for a thread or a
     /// terminal. Such a wait then ends as at its time limit, and the agent, having read the
-    /// message, can wait again. A script's call isn't the turn's, a card the user has to answer
-    /// stays for them, and a relayed call's turn is another machine's to know.
-    fn gives_way_to_a_message(&self, call: &PendingToolCall) -> bool {
+    /// message, can wait again. A message ends only so many waits
+    /// ([`agent_thread::AgentThread::message_ends_wait`]), so this is asked once for a call. A
+    /// script's call isn't the turn's, a card the user has to answer stays for them, and a
+    /// relayed call's turn is another machine's to know.
+    fn gives_way_to_a_message(&mut self, call: &PendingToolCall) -> bool {
         matches!(
             call.name.as_str(),
             "agentz_thread_wait" | "agentz_terminal_wait" | TASK_WAIT
@@ -465,8 +467,8 @@ impl Server {
                 self.queues.is_steering(thread_id)
                     || self
                         .threads
-                        .get(&thread_id)
-                        .is_some_and(|thread| thread.has_message_to_take())
+                        .get_mut(&thread_id)
+                        .is_some_and(|thread| thread.message_ends_wait())
             })
     }
 

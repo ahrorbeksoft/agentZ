@@ -385,6 +385,8 @@ struct SteeredPrompt {
     notice: Option<TaskNotice>,
     /// The agent took it in, and it shows in the thread.
     taken: bool,
+    /// How many of the agent's waits ended for it ([`AgentThread::message_ends_wait`]).
+    waits_ended: u8,
 }
 
 #[derive(Clone)]
