@@ -4,7 +4,7 @@ use itertools::Itertools;
 use smallvec::SmallVec;
 use windows::{
     Win32::{
-        Foundation::PROPERTYKEY,
+        Foundation::{E_ACCESSDENIED, PROPERTYKEY},
         Globalization::u_strlen,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, StructuredStorage::PROPVARIANT},
         UI::{
@@ -21,6 +21,8 @@ use windows::{
 };
 
 use gpui::{Action, MenuItem, SharedString};
+
+use crate::platform::encode_arguments;
 
 pub(crate) struct JumpList {
     pub(crate) dock_menus: Vec<DockMenuItem>,
@@ -66,10 +68,20 @@ pub(crate) fn update_jump_list(
     dock_menus: &[(SharedString, SharedString)],
 ) -> anyhow::Result<Vec<SmallVec<[PathBuf; 2]>>> {
     let (list, removed) = create_destination_list()?;
-    add_recent_folders(&list, recent_workspaces, removed.as_ref())?;
-    add_dock_menu(&list, dock_menus)?;
-    unsafe { list.CommitList() }?;
+    fill_destination_list(&list, recent_workspaces, dock_menus, &removed)?;
     Ok(removed)
+}
+
+fn fill_destination_list(
+    list: &ICustomDestinationList,
+    recent_workspaces: &[SmallVec<[PathBuf; 2]>],
+    dock_menus: &[(SharedString, SharedString)],
+    removed: &Vec<SmallVec<[PathBuf; 2]>>,
+) -> anyhow::Result<()> {
+    add_recent_folders(list, recent_workspaces, removed)?;
+    add_dock_menu(list, dock_menus)?;
+    unsafe { list.CommitList() }?;
+    Ok(())
 }
 
 // Copied from:
@@ -140,12 +152,7 @@ fn add_recent_folders(
             CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
 
         for folder_path in entries.iter().filter(|path| !removed.contains(path)) {
-            let argument = HSTRING::from(
-                folder_path
-                    .iter()
-                    .map(|path| format!("\"{}\"", path.display()))
-                    .join(" "),
-            );
+            let argument = HSTRING::from(encode_arguments(folder_path));
 
             let description = HSTRING::from(
                 folder_path
@@ -176,7 +183,14 @@ fn add_recent_folders(
         }
 
         if tasks.GetCount().unwrap_or(0) > 0 {
-            list.AppendCategory(&HSTRING::from("Recent Folders"), &tasks)?;
+            match list.AppendCategory(&HSTRING::from("Recent Folders"), &tasks) {
+                // Windows refuses custom categories while recent items are turned off by the user
+                // or by policy, but still accepts tasks.
+                Err(error) if error.code() == E_ACCESSDENIED => {
+                    log::debug!("Windows doesn't allow recent folders in the jump list: {error}");
+                }
+                result => result?,
+            }
         }
         Ok(())
     }
@@ -203,5 +217,158 @@ fn create_shell_link(
         store.Commit()?;
 
         Ok(link)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, ffi::c_void, rc::Rc};
+
+    use smallvec::smallvec;
+    use windows::{
+        Win32::{
+            Foundation::{E_FAIL, E_NOTIMPL, HLOCAL, LocalFree, S_OK},
+            System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+            UI::Shell::{CommandLineToArgvW, ICustomDestinationList_Impl, KNOWNDESTCATEGORY},
+        },
+        core::{HRESULT, PCWSTR, Ref, Result, implement},
+    };
+
+    use super::*;
+
+    /// A destination list that answers custom categories with `category_result` and records what it
+    /// accepts.
+    #[implement(ICustomDestinationList)]
+    struct FakeList {
+        category_result: HRESULT,
+        accepted: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl ICustomDestinationList_Impl for FakeList_Impl {
+        fn AppendCategory(&self, _: &PCWSTR, links: Ref<IObjectArray>) -> Result<()> {
+            self.category_result.ok()?;
+            let links = links.ok()?;
+            // SAFETY: The caller passes a live array of shell links.
+            for index in 0..unsafe { links.GetCount()? } {
+                let mut arguments = [0; 1024];
+                unsafe {
+                    let link: IShellLinkW = links.GetAt(index)?;
+                    link.GetArguments(&mut arguments)?;
+                }
+                self.accepted
+                    .borrow_mut()
+                    .push(format!("{:?}", parse_arguments(&arguments)));
+            }
+            Ok(())
+        }
+
+        fn AddUserTasks(&self, tasks: Ref<IObjectArray>) -> Result<()> {
+            // SAFETY: The caller passes a live array.
+            let count = unsafe { tasks.ok()?.GetCount()? };
+            self.accepted.borrow_mut().push(format!("{count} tasks"));
+            Ok(())
+        }
+
+        fn CommitList(&self) -> Result<()> {
+            self.accepted.borrow_mut().push("commit".into());
+            Ok(())
+        }
+
+        fn SetAppID(&self, _: &PCWSTR) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+
+        fn BeginList(&self, _: *mut u32, _: *const GUID, _: *mut *mut c_void) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+
+        fn AppendKnownCategory(&self, _: KNOWNDESTCATEGORY) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+
+        fn GetRemovedDestinations(&self, _: *const GUID, _: *mut *mut c_void) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+
+        fn DeleteList(&self, _: &PCWSTR) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+
+        fn AbortList(&self) -> Result<()> {
+            Err(E_NOTIMPL.into())
+        }
+    }
+
+    fn initialize_com() -> anyhow::Result<()> {
+        // SAFETY: Each test runs on a thread of its own, which ends with the test.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+        Ok(())
+    }
+
+    /// The arguments an app started with this null-terminated command line receives.
+    fn parse_arguments(arguments: &[u16]) -> Vec<String> {
+        let command_line = [&*HSTRING::from("app.exe "), arguments].concat();
+        let mut count = 0;
+        // SAFETY: The command line is null-terminated. The returned array holds `count` strings and
+        // is freed after they're copied.
+        unsafe {
+            let parsed = CommandLineToArgvW(PCWSTR(command_line.as_ptr()), &mut count);
+            assert!(!parsed.is_null());
+            let arguments = std::slice::from_raw_parts(parsed, count as usize)[1..]
+                .iter()
+                .map(|argument| argument.to_string().unwrap())
+                .collect();
+            LocalFree(Some(HLOCAL(parsed.cast())));
+            arguments
+        }
+    }
+
+    fn fill_fake_list(
+        category_result: HRESULT,
+        folders: SmallVec<[PathBuf; 2]>,
+    ) -> (anyhow::Result<()>, Vec<String>) {
+        let accepted = Rc::new(RefCell::new(Vec::new()));
+        let list = FakeList {
+            category_result,
+            accepted: accepted.clone(),
+        }
+        .into();
+        let dock_menus = [("New Window".into(), "Opens a new window".into())];
+        let result = fill_destination_list(&list, &[folders], &dock_menus, &Vec::new());
+        (result, accepted.take())
+    }
+
+    #[test]
+    fn dock_menu_is_kept_when_recent_items_are_turned_off() -> anyhow::Result<()> {
+        initialize_com()?;
+        let (result, accepted) = fill_fake_list(E_ACCESSDENIED, smallvec![r"C:\code".into()]);
+        result?;
+        assert_eq!(accepted, ["1 tasks", "commit"]);
+        Ok(())
+    }
+
+    #[test]
+    fn recent_folders_open_with_their_exact_paths() -> anyhow::Result<()> {
+        initialize_com()?;
+        for folders in [
+            vec![r"C:\my code\project"],
+            vec![r"D:\"],
+            vec![r"D:\", r"\\server\share\", r"C:\code"],
+        ] {
+            let (result, accepted) =
+                fill_fake_list(S_OK, folders.iter().map(PathBuf::from).collect());
+            result?;
+            assert_eq!(accepted, [&format!("{folders:?}"), "1 tasks", "commit"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn other_category_errors_are_reported() -> anyhow::Result<()> {
+        initialize_com()?;
+        let (result, accepted) = fill_fake_list(E_FAIL, smallvec![r"C:\code".into()]);
+        assert!(result.is_err());
+        assert!(accepted.is_empty(), "{accepted:?}");
+        Ok(())
     }
 }
