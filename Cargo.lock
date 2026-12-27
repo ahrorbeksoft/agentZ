@@ -8038,7 +8038,6 @@ dependencies = [
  "smol",
  "tempfile",
  "tinyasr",
- "tinylid",
 ]
 
 [[package]]
@@ -8051,7 +8050,6 @@ dependencies = [
  "serde_json",
  "speech",
  "tinyasr",
- "tinylid",
  "wasm-bindgen",
 ]
 
@@ -8717,10 +8715,6 @@ dependencies = [
 
 [[package]]
 name = "tinyasr"
-version = "0.1.0"
-
-[[package]]
-name = "tinylid"
 version = "0.1.0"
 
 [[package]]

@@ -34,30 +34,28 @@ fn main() -> Result<()> {
 
 fn load_all(folder: &Path) -> Result<()> {
     let store = ModelStore::new(folder.to_path_buf());
-    let vad = std::fs::read(store.path(&VAD))?;
+    let vad = store.path(&VAD);
     for pack in &PACKS {
         let path = store.path(&pack.file);
-        let Ok(asr) = std::fs::read(&path) else {
+        let Ok(file) = path.metadata() else {
             println!("{:>20}  not downloaded", pack.id);
             continue;
         };
         let started = Instant::now();
-        match tinyasr::Models::load(tinyasr::Files {
-            asr: &asr,
-            vad: &vad,
-        }) {
+        match tinyasr::Models::load_file(&path, &vad) {
             Ok(models) => println!(
                 "{:>20}  loaded in {:>4} ms  {:>3} MB  {}",
                 pack.id,
                 started.elapsed().as_millis(),
-                asr.len() / 1_000_000,
+                file.len() / 1_000_000,
                 models.langs().join(" ")
             ),
             Err(reason) => println!("{:>20}  REJECTED: {reason}", pack.id),
         }
     }
     let lid = std::fs::read(store.path(&speech::packs::LID))?;
-    let lid = tinylid::Model::from_bytes(&lid).map_err(|reason| anyhow::anyhow!("{reason}"))?;
+    let lid =
+        tinyasr::lid::Model::from_bytes(&lid).map_err(|reason| anyhow::anyhow!("{reason}"))?;
     println!("tinylid: {}", lid.languages().join(" "));
     Ok(())
 }

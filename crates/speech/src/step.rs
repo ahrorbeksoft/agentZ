@@ -9,13 +9,13 @@
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result};
-use tinyasr::{Models, Session, Transcription};
+use tinyasr::{Models, Session};
 
 use crate::lid::{self, MAX_SPEECH_SAMPLES, PAUSE_GROWTH_MS, STEPS, SWITCH_CONFIRMED};
 use crate::packs::Pack;
 use crate::route::{Route, Router};
 use crate::text::append_words;
-use crate::words::{BEAM, MAX_PUSH, Words, codes};
+use crate::words::{MAX_PUSH, Words, codes, live, whole};
 use crate::{Options, Update};
 
 /// How much more audio tinylid needs to look again.
@@ -27,7 +27,7 @@ const LID_STOP_MIN_SPEECH_MS: usize = 500;
 #[derive(Clone, Default)]
 pub struct Loaded {
     pub packs: HashMap<&'static str, &'static Models>,
-    pub lid: Option<&'static tinylid::Model>,
+    pub lid: Option<&'static tinyasr::lid::Model>,
 }
 
 impl Loaded {
@@ -115,18 +115,7 @@ impl StepDictation {
         let models = loaded.models(route.pack)?;
         let codes = route_codes(models, &route, options);
         let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
-        let session = Session::new(
-            models,
-            &codes,
-            tinyasr::Options {
-                start_lang: codes
-                    .first()
-                    .map_or_else(String::new, |code| code.to_string()),
-                beam: BEAM,
-                low_cpu: false,
-                ..tinyasr::Options::default()
-            },
-        );
+        let session = live(models, &codes, None);
         Ok(Running {
             route,
             session,
@@ -246,9 +235,9 @@ impl StepDictation {
         Some(route)
     }
 
-    fn predict(&self, model: &tinylid::Model, speech: &[f32], route: &Route) -> Vec<f32> {
+    fn predict(&self, model: &tinyasr::lid::Model, speech: &[f32], route: &Route) -> Vec<f32> {
         let speech = &speech[..speech.len().min(MAX_SPEECH_SAMPLES)];
-        let probabilities = model.predict(speech, tinylid::Mode::Fast);
+        let probabilities = model.predict(speech, tinyasr::lid::Mode::Fast);
         let allowed = self.router.lid_languages(&self.lid_languages, route);
         if allowed.is_empty() {
             return probabilities;
@@ -332,7 +321,7 @@ impl StepDictation {
         let codes = route_codes(models, route, &self.options);
         let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
         let mut words = Words::default();
-        for piece in Transcription::new(models, &self.audio, &codes, BEAM) {
+        for piece in whole(models, &self.audio, &codes) {
             append_words(&mut words.committed, &piece);
         }
         Ok(words)

@@ -23,7 +23,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 speech.workspace = true
 tinyasr.workspace = true
-tinylid.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen.workspace = true

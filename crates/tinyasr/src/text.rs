@@ -280,9 +280,9 @@ pub fn balance_quotes(ws: Vec<W>) -> Vec<W> {
         .into_iter()
         .map(|mut w| {
             let n = edge(&w.w, true);
-            w.w = alloc::format!("{}{}", w.w[..n].replace('»', "«"), &w.w[n..]);
+            w.w = crate::compat::cat2(&w.w[..n].replace('»', "«"), &w.w[n..]);
             let n = w.w.len() - edge(&w.w, false);
-            w.w = alloc::format!("{}{}", &w.w[..n], w.w[n..].replace('«', "»"));
+            w.w = crate::compat::cat2(&w.w[..n], &w.w[n..].replace('«', "»"));
             w
         })
         .collect();

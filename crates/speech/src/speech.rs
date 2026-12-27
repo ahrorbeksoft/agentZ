@@ -1,12 +1,11 @@
-//! Dictation's speech recognition, in the app and in the browser: tinyasr (`crates/tinyasr`, vendored from
-//! github.com/dkaraush/tinyasr, GPL-3.0-or-later) hears the microphone, and tinylid
-//! (`crates/tinylid`, github.com/dkaraush/tinylid, GPL-3.0-or-later) tells which language it is
-//! hearing. It runs them as Telegram's Android app does for its dictation (13.4.6,
-//! `org.telegram.ui.Dictation`): [`packs`] are tinyasr's model files, [`store`] downloads the ones
-//! the user picks, [`route`] chooses the pack and languages a dictation runs in, [`lid`] is
-//! tinylid's verdicts, [`variants`] the writing systems a language can be written in, and
-//! [`dictation`] runs a live dictation on threads of its own; [`step`] runs one on the calling
-//! thread alone, for the browser's worker, which has no threads.
+//! Dictation's speech recognition, in the app and in the browser: tinyasr (`crates/tinyasr`,
+//! vendored from github.com/dkaraush/tinyasr, GPL-3.0-or-later) hears the microphone, and its
+//! tinylid (`tinyasr::lid`) tells which language it is hearing. It runs them as Telegram's Android
+//! app does for its dictation (13.4.6, `org.telegram.ui.Dictation`): [`packs`] are tinyasr's model
+//! files, [`store`] downloads the ones the user picks, [`route`] chooses the pack and languages a
+//! dictation runs in, [`lid`] is tinylid's verdicts, [`variants`] the writing systems a language
+//! can be written in, and [`dictation`] runs a live dictation on threads of its own; [`step`] runs
+//! one on the calling thread alone, for the browser's worker, which has no threads.
 
 #[cfg(feature = "native")]
 pub mod dictation;

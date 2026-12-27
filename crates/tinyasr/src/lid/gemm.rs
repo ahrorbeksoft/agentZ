@@ -1,11 +1,8 @@
-//! Float kernels. The matrix-multiply micro-kernel is explicit NEON on aarch64; elsewhere it is
-//! written so LLVM auto-vectorizes it (SIMD128 on wasm, SSE on x86-64).
+//! tinylid's float matrix multiply: the 4-row NEON tile it was tuned with (tinyasr's, tuned for its own shapes, ran
+//! tinylid ~30% slower). Same values, bit for bit.
 
 use alloc::vec;
 use alloc::vec::Vec;
-
-#[cfg(not(feature = "std"))]
-use crate::compat::F32Ext;
 
 // Micro-kernel tile: MR rows x NR columns of accumulators. aarch64 has 32 vector registers
 // (4x16 = 16 accumulators); wasm SIMD / x86-64 SSE have 16 (2x16 = 8). Measured, see README.
@@ -58,20 +55,11 @@ pub fn gemm(a: &[f32], m: usize, b: &Packed, bias: Option<&[f32]>) -> Vec<f32> {
     let (n, k) = (b.n, b.k);
     assert!(a.len() >= m * k);
     let mut out = vec![0.0; m * n];
-    #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    {
-        let threads = threads_for(m * n * k);
-        if threads > 1 && m >= 2 * MB {
-            let per = m.div_ceil(threads).next_multiple_of(MR);
-            std::thread::scope(|s| {
-                for (a, out) in a[..m * k].chunks(per * k).zip(out.chunks_mut(per * n)) {
-                    s.spawn(move || gemm_rows(a, b, bias, out));
-                }
-            });
-            return out;
-        }
-    }
-    gemm_rows(&a[..m * k], b, bias, &mut out);
+    // row blocks, each on one thread (when the step is worth splitting): every value is computed the same way
+    let rows = if m < 2 * MB { m.max(1) } else { crate::par::block_rows(m, m).next_multiple_of(MR) };
+    crate::par::chunks_mut(&mut out, rows * n, m * n * k, |i, out| {
+        gemm_rows(&a[i * rows * k..(i * rows + out.len() / n.max(1)) * k], b, bias, out)
+    });
     out
 }
 
@@ -244,80 +232,3 @@ fn kernel<const R: usize>(a: &[f32], k: usize, panel: &[f32], init: &[f32; NR], 
     }
 }
 
-#[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-fn threads_for(work: usize) -> usize {
-    use std::sync::OnceLock;
-    static N: OnceLock<usize> = OnceLock::new();
-    if work < 4_000_000 {
-        return 1;
-    }
-    *N.get_or_init(|| {
-        let env = std::env::var("TINYLID_THREADS").ok().and_then(|v| v.parse().ok());
-        env.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8)))
-    })
-}
-
-pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let k = a.len().min(b.len());
-    let k8 = k / 8 * 8;
-    let (x, y) = (&a[..k8], &b[..k8]);
-    let mut acc = [0f32; 8];
-    for c in 0..k8 / 8 {
-        for l in 0..8 {
-            acc[l] += x[c * 8 + l] * y[c * 8 + l];
-        }
-    }
-    acc.iter().sum::<f32>() + (k8..k).map(|p| a[p] * b[p]).sum::<f32>()
-}
-
-/// Exact GELU, 0.5 x (1 + erf(x / sqrt 2)), with erf from Abramowitz-Stegun 7.1.26 (|err| < 1.5e-7).
-pub fn gelu(x: f32) -> f32 {
-    let z = x * core::f32::consts::FRAC_1_SQRT_2;
-    let t = 1.0 / (1.0 + 0.327_591_1 * z.abs());
-    let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
-    let erf = 1.0 - poly * exp(-z * z);
-    0.5 * x * (1.0 + if z < 0.0 { -erf } else { erf })
-}
-
-/// exp for x <= ~88 via 2^x = 2^i * 2^f with a degree-5 polynomial (rel. err ~2e-7).
-/// Branch-free so loops over it vectorize, unlike the libm call.
-#[inline(always)]
-pub fn exp(x: f32) -> f32 {
-    let t = (x * core::f32::consts::LOG2_E).clamp(-126.0, 126.0);
-    let i = t.floor();
-    let f = t - i;
-    let p = 1.0 + f * (0.693_147_2 + f * (0.240_226_5 + f * (0.055_504_11 + f * (0.009_618_129 + f * 0.001_333_355))));
-    f32::from_bits(((i as i32 + 127) as u32) << 23) * p
-}
-
-/// LayerNorm (eps 1e-5) over each row of length d, in place.
-pub fn layer_norm(x: &mut [f32], d: usize, w: &[f32], b: &[f32]) {
-    for r in x.chunks_exact_mut(d) {
-        let mean = r.iter().sum::<f32>() / d as f32;
-        let var = r.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / d as f32;
-        let inv = 1.0 / (var + 1e-5).sqrt();
-        for ((v, w), b) in r.iter_mut().zip(w).zip(b) {
-            *v = (*v - mean) * inv * w + b;
-        }
-    }
-}
-
-pub fn softmax(x: &mut [f32]) {
-    // 8 independent lanes so the reductions vectorize (float max/sum are not reassociated otherwise)
-    let mut m = [f32::MIN; 8];
-    for c in x.chunks(8) {
-        for (m, v) in m.iter_mut().zip(c) {
-            *m = m.max(*v);
-        }
-    }
-    let max = m.iter().copied().fold(f32::MIN, f32::max);
-    x.iter_mut().for_each(|v| *v = exp(*v - max));
-    let mut s = [0f32; 8];
-    for c in x.chunks(8) {
-        for (s, v) in s.iter_mut().zip(c) {
-            *s += v;
-        }
-    }
-    let inv = 1.0 / s.iter().sum::<f32>();
-    x.iter_mut().for_each(|v| *v *= inv);
-}

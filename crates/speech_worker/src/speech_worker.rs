@@ -112,9 +112,9 @@ pub fn load_lid(bytes: &[u8]) -> Result<()> {
     if WORKER.with_borrow(|worker| worker.loaded.lid.is_some()) {
         return Ok(());
     }
-    let model = tinylid::Model::from_bytes(bytes)
+    let model = tinyasr::lid::Model::from_bytes(bytes)
         .map_err(|reason| anyhow!("tinylid rejected its model: {reason}"))?;
-    let model: &'static tinylid::Model = Box::leak(Box::new(model));
+    let model: &'static tinyasr::lid::Model = Box::leak(Box::new(model));
     WORKER.with_borrow_mut(|worker| worker.loaded.lid = Some(model));
     Ok(())
 }

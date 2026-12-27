@@ -1,14 +1,49 @@
 //! A tinyasr session's words as the dictation shows them, and the codes it's started with:
 //! shared by the threaded dictation (`dictation/session.rs`) and the browser's (`step.rs`).
 
-use tinyasr::Event;
+use tinyasr::{Event, Models, Session, Transcription};
 
 use crate::text::{append_words, base, concat, first_joins};
 
 /// The full-context passes' beam (tinyasr's default; Telegram's on a fast device).
-pub(crate) const BEAM: usize = 4;
+const BEAM: usize = 4;
 /// The most audio pushed at once, so the text keeps coming while the capture is replayed.
 pub(crate) const MAX_PUSH: usize = 320 * 16;
+
+/// A live session in `codes`, starting in the first.
+pub(crate) fn live<'m>(
+    models: &'m Models,
+    codes: &[&str],
+    clock: Option<Box<dyn Fn() -> f64>>,
+) -> Session<'m> {
+    Session::new(
+        models,
+        codes,
+        tinyasr::Options {
+            start_lang: codes
+                .first()
+                .map_or_else(String::new, |code| code.to_string()),
+            clock,
+            beam: BEAM,
+            low_cpu: false,
+            ..tinyasr::Options::default()
+        },
+    )
+}
+
+/// All of `samples` at once in `codes`, the full-context pass alone: the words come piece by
+/// piece.
+pub(crate) fn whole<'m>(
+    models: &'m Models,
+    samples: &[f32],
+    codes: &[&str],
+) -> Transcription<'m> {
+    let mut transcription = Transcription::new(models, codes, BEAM);
+    transcription.push(samples);
+    transcription.finish();
+    transcription
+}
+
 /// The session's words: final ones, and the ones after them that may still change (of which
 /// `open_len` bytes came from the full-context pass).
 #[derive(Default)]

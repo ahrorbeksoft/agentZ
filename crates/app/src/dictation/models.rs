@@ -6,7 +6,7 @@
 //! downloads its pack's file, with the voice detector, tinylid and tinypar that every pack
 //! uses; removing the last language a pack serves removes its file, and those three once no
 //! pack is needed. A download's progress and failure show on its language's row. The loaded
-//! models (some 250 MB with a pack) are let go five minutes after the last dictation; loading
+//! models (some 60 MB with a pack) are let go five minutes after the last dictation; loading
 //! them again takes about 0.2 s.
 
 use std::collections::{HashMap, HashSet};
