@@ -1,22 +1,11 @@
-//! What a workspace has that removing it would lose: uncommitted changes, and commits no
-//! remote or project has.
+//! Which commits a workspace is at, and how many of them aren't pushed. What else removing it
+//! would lose is `losses.rs`'s.
 
 use std::path::Path;
 
 use anyhow::Result;
 
 use crate::git::git;
-
-/// Files with uncommitted changes, new ones included.
-pub(crate) async fn changed_files(folder: &Path) -> Result<usize> {
-    let status = git(
-        folder,
-        &["status", "--porcelain"],
-        &[("GIT_OPTIONAL_LOCKS", "0")],
-    )
-    .await?;
-    Ok(status.lines().count())
-}
 
 /// The commits at the folder's `HEAD` that no remote has, or `None` when the repository has no
 /// remote to push to.
@@ -67,51 +56,4 @@ pub(crate) async fn has_commit(repo: &Path, commit: &str) -> bool {
     )
     .await
     .is_ok()
-}
-
-/// Whether the pasture has commits the project doesn't: at its `HEAD`, on any of its branches
-/// or in a stash. A pasture is a repository of its own, so removing it loses them all, not
-/// only those of the branch it's on.
-pub(crate) async fn has_own_commits(repo: &Path, pasture: &Path) -> bool {
-    let mut tips = std::collections::BTreeSet::new();
-    tips.extend(head_commit(pasture).await);
-    for args in [
-        &["for-each-ref", "--format=%(objectname)", "refs/heads"][..],
-        &["stash", "list", "--format=%H"][..],
-    ] {
-        match git(pasture, args, &[]).await {
-            Ok(output) => tips.extend(output.split_whitespace().map(str::to_string)),
-            // Commits it can't list may be lost.
-            Err(_) => return true,
-        }
-    }
-    if tips.is_empty() {
-        return false;
-    }
-    // A commit the project has comes with all before it, and rev-list fails on one it lacks.
-    let mut args = vec!["rev-list", "--no-walk", "--quiet"];
-    args.extend(tips.iter().map(String::as_str));
-    git(repo, &args, &[]).await.is_err()
-}
-
-/// For a pasture no project keeps, whose project can't say which commits are its own: those no
-/// remote has, on any of its branches or in a stash.
-pub(crate) async fn has_unpushed_commits(folder: &Path) -> bool {
-    git(
-        folder,
-        &[
-            "rev-list",
-            "--count",
-            "HEAD",
-            "--branches",
-            "--glob=refs/stash",
-            "--not",
-            "--remotes",
-        ],
-        &[],
-    )
-    .await
-    .ok()
-    .and_then(|count| count.trim().parse::<u32>().ok())
-    .is_some_and(|count| count > 0)
 }

@@ -80,8 +80,8 @@ mod mid_turn;
 mod network;
 mod orchestration_instructions;
 mod paused_accounts;
-// Its tests make pastures, which are APFS clones.
-#[cfg(target_os = "macos")]
+// Its tests make symbolic links.
+#[cfg(unix)]
 mod pasture_cleanup;
 mod project_details;
 mod project_skills;

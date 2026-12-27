@@ -11,11 +11,7 @@ use agentz_protocol::storage::{
 use projects::{ProjectId, ThreadId, Workspace, WorkspaceKind};
 use util::ResultExt as _;
 
-use crate::git::git;
-use crate::workspaces;
-
-/// Reads mustn't take git's index lock from under the user's own commands.
-const NO_LOCKS: [(&str, &str); 1] = [("GIT_OPTIONAL_LOCKS", "0")];
+use crate::workspaces::{self, Loss};
 
 /// What to measure, from the server's state.
 pub(crate) struct StoragePlan {
@@ -76,7 +72,7 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             branch: checkout.workspace.branch,
             bytes: 0,
             changed_files: 0,
-            has_own_commits: false,
+            own_work: None,
             thread_deleted: false,
             build_bytes: 0,
         };
@@ -92,7 +88,7 @@ pub(crate) async fn measure(plan: StoragePlan) -> Storage {
             branch: None,
             bytes: 0,
             changed_files: 0,
-            has_own_commits: false,
+            own_work: None,
             thread_deleted: false,
             build_bytes: 0,
         };
@@ -174,25 +170,40 @@ async fn blocking<T: Default + Send + 'static>(work: impl FnOnce() -> T + Send +
         .unwrap_or_default()
 }
 
-/// Its branch now, and whether deleting it would lose work: changed or new files, and for a
-/// pasture, commits only it has.
+/// Its branch now, and what deleting it would lose: changed or new files, and anything else
+/// kept only in it.
 async fn read_checkout(checkout: &mut CheckoutStorage, project_folder: Option<&Path>) {
     let path = checkout.path.clone();
     if let Ok(Some(branch)) = workspaces::current_branch(&path).await {
         checkout.branch = Some(branch);
     }
-    checkout.changed_files = git(&path, &["status", "--porcelain"], &NO_LOCKS)
-        .await
-        .map(|status| status.lines().count() as u32)
-        .unwrap_or_default();
-    checkout.has_own_commits = match (checkout.kind, project_folder) {
-        // Its branch is the project's, and stays when it's deleted.
-        (WorkspaceKind::Worktree, _) => false,
-        (WorkspaceKind::Pasture, Some(project_folder)) => {
-            workspaces::has_own_commits(project_folder, &path).await
-        }
-        (WorkspaceKind::Pasture, None) => workspaces::has_unpushed_commits(&path).await,
+    let workspace = Workspace {
+        kind: checkout.kind,
+        path: path.clone(),
+        branch: None,
+        base: None,
+        created_at: std::time::SystemTime::now(),
+        removed: false,
     };
+    // Without a project, only what no remote has counts as its own.
+    let losses = match workspaces::losses(project_folder.unwrap_or(&path), &workspace).await {
+        Ok(losses) => losses,
+        // A worktree whose repository is gone, which every measurement finds again.
+        Err(error) => {
+            log::debug!("couldn't read what {} has: {error:#}", path.display());
+            return;
+        }
+    };
+    for loss in losses {
+        match loss {
+            Loss::Changes(files) => checkout.changed_files = files as u32,
+            // They're no work of its own. Deleting it asks about them.
+            Loss::Submodules => {}
+            loss => {
+                checkout.own_work.get_or_insert_with(|| loss.reason());
+            }
+        }
+    }
 }
 
 /// Worktrees and pastures in the data folder no project keeps: a Workspaces thread's, or a
@@ -213,7 +224,9 @@ fn left_checkouts(data_dir: &Path, known: &[PathBuf]) -> Vec<(PathBuf, Workspace
             };
             let name = repository.file_name().to_string_lossy().into_owned();
             for checkout in checkouts.flatten() {
-                if !checkout.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !checkout.file_type().is_ok_and(|kind| kind.is_dir())
+                    || workspaces::is_leftover(&checkout.file_name())
+                {
                     continue;
                 }
                 // Projects keep their workspaces' paths resolved.
@@ -319,6 +332,7 @@ mod tests {
     use std::time::SystemTime;
 
     use super::*;
+    use crate::git::git;
 
     const IDENTITY: [(&str, &str); 4] = [
         ("GIT_AUTHOR_NAME", "t"),
@@ -468,7 +482,11 @@ mod tests {
         assert_eq!(kept.project_id, Some(ProjectId(1)));
         assert_eq!(kept.repository, "storefront");
         assert_eq!(kept.branch.as_deref(), Some("main"));
-        assert_eq!((kept.changed_files, kept.has_own_commits), (1, true));
+        assert_eq!(kept.changed_files, 1);
+        assert_eq!(
+            kept.own_work.as_deref(),
+            Some("Has commits on main the project doesn't have")
+        );
         assert!(kept.has_changes() && kept.bytes > kept.build_bytes);
         assert!(
             (200_000..250_000).contains(&kept.build_bytes),

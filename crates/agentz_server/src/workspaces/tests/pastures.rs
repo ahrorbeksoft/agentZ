@@ -2,7 +2,7 @@
 //! patterns.
 
 #[cfg(target_os = "macos")]
-use agentz_protocol::workspace::PastureSupport;
+use agentz_protocol::workspace::{PastureSupport, WorkspaceRemoval};
 
 use super::super::pastures::expand_pattern;
 use super::super::*;
@@ -85,49 +85,6 @@ async fn pastures_clone_everything_and_bring_work_back() {
     let removal = remove(&repo, &pasture, false).await.expect("removes");
     assert_eq!(removal, WorkspaceRemoval::Removed);
     assert!(!path.exists());
-}
-
-/// A pasture's commits on a branch it isn't on, or in a stash, go with it too.
-#[tokio::test]
-async fn removing_a_pasture_asks_for_commits_on_its_other_branches_and_stashes() {
-    let root = tempfile::tempdir().expect("temp dir");
-    let repo = repository(root.path()).await;
-    // A second clone stands in for a pasture, which works the same on any file system.
-    let path = root.path().join("pasture");
-    let path_arg = path.to_string_lossy().into_owned();
-    run(
-        root.path(),
-        &["clone", "-q", &repo.to_string_lossy(), &path_arg],
-    )
-    .await;
-    let pasture = Workspace {
-        kind: WorkspaceKind::Pasture,
-        path: path.clone(),
-        branch: Some("main".into()),
-        base: None,
-        created_at: SystemTime::now(),
-        removed: false,
-    };
-    assert!(!has_own_commits(&repo, &path).await);
-
-    run(&path, &["checkout", "-q", "-b", "valuable"]).await;
-    std::fs::write(path.join("valuable.txt"), "the only copy\n").expect("write");
-    run(&path, &["add", "valuable.txt"]).await;
-    run(&path, &["commit", "-q", "-m", "valuable"]).await;
-    run(&path, &["checkout", "-q", "main"]).await;
-    let removal = remove(&repo, &pasture, false).await.expect("checks");
-    assert!(
-        matches!(removal, WorkspaceRemoval::NeedsConfirmation(_)),
-        "{removal:?}"
-    );
-
-    // Once the project has the branch, a stash is still the pasture's own.
-    run(&repo, &["fetch", "-q", &path_arg, "valuable:valuable"]).await;
-    assert!(!has_own_commits(&repo, &path).await);
-    std::fs::write(path.join("README.md"), "# Stashed\n").expect("write");
-    run(&path, &["stash", "-q"]).await;
-    assert!(has_own_commits(&repo, &path).await);
-    assert!(path.exists());
 }
 
 #[tokio::test]

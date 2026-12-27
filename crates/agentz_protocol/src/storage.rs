@@ -69,8 +69,10 @@ pub struct CheckoutStorage {
     pub bytes: u64,
     /// Files with uncommitted changes, new ones included, which deleting it would lose.
     pub changed_files: u32,
-    /// A pasture's commits that the project doesn't have, which deleting it would lose.
-    pub has_own_commits: bool,
+    /// What else deleting it would lose, as the page says it: "A rebase is paused", or a
+    /// pasture's commits the project doesn't have.
+    #[serde(default)]
+    pub own_work: Option<String>,
     /// The project keeps it for a thread that was deleted, rather than for no thread at all.
     #[serde(default)]
     pub thread_deleted: bool,
@@ -83,7 +85,7 @@ pub struct CheckoutStorage {
 impl CheckoutStorage {
     /// Deleting it would lose work, so the page keeps it.
     pub fn has_changes(&self) -> bool {
-        self.changed_files > 0 || self.has_own_commits
+        self.changed_files > 0 || self.own_work.is_some()
     }
 }
 

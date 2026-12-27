@@ -1,8 +1,9 @@
 //! Removing worktrees and pastures on their own (design/archive-cleanup), by t3code's storage
 //! cleanup rules (`references/t3code/apps/server/src/storageCleanup.ts`): some time after their
 //! thread is archived, once it's deleted or inactive, when merged, or when they have nothing of
-//! their own. A workspace with changes or unpushed commits stays, as does one two threads use,
-//! and one a working or open thread or a terminal is in. The rules run every hour, as they
+//! their own. A workspace with changes, unpushed commits or anything else that would go with it
+//! (`workspaces/losses.rs`) stays, as does one two threads use, one a working or open thread or a
+//! terminal is in, and one whose project's folder is missing. The rules run every hour, as they
 //! change, and with Clean Up Now, which also cleans idle pastures' build output by its rule
 //! (`build_output.rs`). A removed workspace stays one of its project's, so its
 //! thread's next message makes it again ([`Server::remake_workspace`]).
@@ -25,7 +26,7 @@ use super::build_output::{Cleaned, clean_pastures};
 use super::{ClientId, Server};
 use crate::agent_settings::{read_json, write_json};
 use crate::storage;
-use crate::workspaces;
+use crate::workspaces::{self, Loss};
 
 /// t3code's hourly cleanup.
 pub(super) const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -254,18 +255,22 @@ impl Server {
     }
 
     /// Forgets workspaces whose folders are gone from disk, except those removed by cleanup
-    /// while a thread still references them (kept hidden so the next message can remake them).
+    /// while a thread still references them (kept hidden so the next message can remake them),
+    /// and those that may only be away with the drive they're on.
     pub(super) fn forget_gone_workspaces(&mut self) {
         let mut gone = Vec::new();
         let mut removed_updates = Vec::new();
         for project in self.projects.projects() {
             for workspace in &project.workspaces {
                 if !workspace.path.exists() {
-                    if self.workspace_users(&workspace.path).is_empty()
-                        || !self.cleanups.is_removed(&workspace.path)
-                    {
+                    let is_gone = if self.cleanups.is_removed(&workspace.path) {
+                        self.workspace_users(&workspace.path).is_empty()
+                    } else {
+                        !workspaces::may_be_away(&workspace.path, &self.data_dir)
+                    };
+                    if is_gone {
                         gone.push((project.id, workspace.path.clone()));
-                    } else if !workspace.removed {
+                    } else if self.cleanups.is_removed(&workspace.path) && !workspace.removed {
                         removed_updates.push((workspace.path.clone(), true));
                     }
                 } else if workspace.removed {
@@ -290,10 +295,12 @@ impl Server {
         let removed_count = self.cleanups.removed.len();
         self.cleanups
             .deleted
-            .retain(|deleted| is_kept(&deleted.path) && deleted.path.exists());
-        self.cleanups
-            .removed
-            .retain(|removed| is_kept(&removed.path) && !removed.path.exists());
+            .retain(|deleted| is_kept(&deleted.path));
+        // One being removed now was noted before its folder went.
+        let removing = &self.cleanups.removing;
+        self.cleanups.removed.retain(|removed| {
+            is_kept(&removed.path) && (!removed.path.exists() || removing.contains(&removed.path))
+        });
         if self.cleanups.deleted.len() != deleted_count
             || self.cleanups.removed.len() != removed_count
         {
@@ -438,13 +445,21 @@ impl Server {
             };
             match removal {
                 Ok(reason) => {
-                    self.cleanups
-                        .removing
-                        .insert(item.candidate.workspace.path.clone());
+                    let path = item.candidate.workspace.path.clone();
+                    self.cleanups.removing.insert(path.clone());
+                    // Noted before its folder goes: a server that stops meanwhile would find
+                    // it gone, and take it for one its thread can't get back.
+                    if item.candidate.thread_id.is_some() {
+                        self.note_removed_workspace(path.clone(), item.head.clone());
+                    }
+                    self.stop_agents_in(&path, item.candidate.thread_id);
                     removals.push((item, reason));
                 }
                 Err(reason) => entries.push(entry(&item, CleanupOutcome::Kept, reason)),
             }
+        }
+        if !removals.is_empty() {
+            self.save_cleanups().log_err();
         }
         let idle = self.idle_pastures(&rules);
         let removing = async move {
@@ -519,8 +534,15 @@ impl Server {
                 }
                 Err(error) => {
                     log::warn!("cleanup couldn't remove {}: {error:#}", path.display());
+                    // Its folder can be gone with some of its files not deleted yet.
+                    if !path.exists() {
+                        self.workspace_cleaned_up(&item);
+                    }
                     failed.push(entry(&item, CleanupOutcome::Failed, format!("{error:#}")));
                 }
+            }
+            if path.exists() {
+                self.cleanups.removed.retain(|removed| removed.path != path);
             }
         }
         removed.extend(failed);
@@ -540,41 +562,40 @@ impl Server {
     }
 
     /// A deleted thread's workspace is forgotten; another's stays its project's, to be made
-    /// again with its thread's next message. The agents that worked there stop.
+    /// again with its thread's next message.
     fn workspace_cleaned_up(&mut self, item: &Inspected) {
         let candidate = &item.candidate;
         let path = &candidate.workspace.path;
-        match candidate.thread_id {
-            None => {
-                self.projects.remove_workspace(candidate.project_id, path);
-                self.cleanups
-                    .deleted
-                    .retain(|deleted| &deleted.path != path);
-            }
-            Some(thread_id) => {
-                self.projects.set_workspace_removed(path, true);
-                self.cleanups
-                    .removed
-                    .retain(|removed| &removed.path != path);
-                self.cleanups.removed.push(RemovedWorkspace {
-                    path: path.clone(),
-                    head: item.head.clone(),
-                });
-                for thread_id in self.projects.thread_and_subthreads(thread_id) {
-                    if self.threads.contains_key(&thread_id) {
-                        self.stop_agent(thread_id);
-                    }
-                }
-            }
-        }
-        for thread_id in self.projects.threads_in_folder(path) {
-            if self.threads.contains_key(&thread_id) {
-                self.stop_agent(thread_id);
-            }
+        if candidate.thread_id.is_some() {
+            self.projects.set_workspace_removed(path, true);
+        } else {
+            self.projects.remove_workspace(candidate.project_id, path);
+            self.cleanups
+                .deleted
+                .retain(|deleted| &deleted.path != path);
         }
         self.storage
             .checkouts
             .retain(|checkout| &checkout.path != path);
+    }
+
+    fn note_removed_workspace(&mut self, path: PathBuf, head: Option<String>) {
+        self.cleanups.removed.retain(|removed| removed.path != path);
+        self.cleanups.removed.push(RemovedWorkspace { path, head });
+    }
+
+    /// Stops the agents working in a workspace about to be removed, and its thread's: they'd be
+    /// left in a deleted folder, which Windows wouldn't let go of while they run.
+    pub(super) fn stop_agents_in(&mut self, path: &Path, thread_id: Option<ThreadId>) {
+        let mut threads = self.projects.threads_in_folder(path);
+        if let Some(thread_id) = thread_id {
+            threads.extend(self.projects.thread_and_subthreads(thread_id));
+        }
+        for thread_id in threads {
+            if self.threads.contains_key(&thread_id) {
+                self.stop_agent(thread_id);
+            }
+        }
     }
 
     fn answer_cleanup_requests(&mut self) {
@@ -706,6 +727,11 @@ async fn removal(
     if let Verdict::Keep(reason) = &candidate.verdict {
         return Err(reason.clone());
     }
+    // On a drive that isn't connected, say: a worktree's git is in it, a pasture's commits
+    // can't be looked for there, and neither could be made again.
+    if !candidate.repo.exists() {
+        return Err("Its project's folder is missing".into());
+    }
     // Fetched before its commits are looked at, so a pasture's merged since count as pushed.
     let mut default = None;
     if let Verdict::CheckBranch { .. } = &candidate.verdict {
@@ -739,22 +765,23 @@ async fn removal(
     }
 }
 
-/// Why removing the folder would lose work: changes, or commits no remote has (or no remote
-/// to push them to).
+/// Why removing the folder would lose work: a paused git operation, changes, commits no remote
+/// has (or no remote to push them to), or what else only it has.
 async fn local_work(candidate: &Candidate) -> Option<String> {
     let path = &candidate.workspace.path;
-    match workspaces::changed_files(path).await {
-        Ok(0) => {}
-        Ok(1) => return Some("Has uncommitted changes (1 file)".into()),
-        Ok(count) => return Some(format!("Has uncommitted changes ({count} files)")),
+    let losses = match workspaces::losses(&candidate.repo, &candidate.workspace).await {
+        Ok(losses) => losses,
         Err(error) => return Some(format!("Couldn't read its changes: {error:#}")),
+    };
+    if let Some(loss @ (Loss::Paused { .. } | Loss::Changes(_))) = losses.first() {
+        return Some(loss.reason());
     }
     let unpushed = match candidate.workspace.kind {
         WorkspaceKind::Worktree => workspaces::unpushed_commits(path).await,
         WorkspaceKind::Pasture => workspaces::pasture_unpushed_commits(&candidate.repo, path).await,
     };
     match unpushed {
-        Ok(Some(0)) => None,
+        Ok(Some(0)) => losses.first().map(Loss::reason),
         Ok(Some(1)) => Some("1 commit not pushed".into()),
         Ok(Some(count)) => Some(format!("{count} commits not pushed")),
         Ok(None) => Some("Not pushed: the repository has no remote".into()),

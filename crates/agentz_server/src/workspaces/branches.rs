@@ -25,10 +25,20 @@ pub(crate) async fn fetch_origin(folder: &Path) -> Result<()> {
 /// it.
 pub(crate) async fn fetch_base(folder: &Path, branch: &str) -> Result<()> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    // agentZ's own fetch runs none of the user's hooks. Without them it leaves git's
-    // housekeeping to the user's commands, since `pre-auto-gc` may be there to hold that off.
+    fetch_for_itself(folder, &[&refspec]).await
+}
+
+/// Fetches origin's branches without the user having asked.
+pub(super) async fn fetch_quietly(folder: &Path) -> Result<()> {
+    fetch_for_itself(folder, &[]).await
+}
+
+/// A fetch of agentZ's own, which runs none of the user's hooks. Without them it leaves git's
+/// housekeeping to the user's commands, since `pre-auto-gc` may be there to hold that off.
+async fn fetch_for_itself(folder: &Path, refspecs: &[&str]) -> Result<()> {
     let mut args = Vec::from(NO_HOOKS);
-    args.extend(["fetch", "--no-auto-gc", "--no-tags", "origin", &refspec]);
+    args.extend(["fetch", "--no-auto-gc", "--no-tags", "origin"]);
+    args.extend(refspecs);
     fetch(folder, &args).await
 }
 

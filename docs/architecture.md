@@ -1879,7 +1879,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
   sidebar and Workspace mode do (`Request::DeleteThread`, `Request::RemoveWorkspace` without
   `force`). A working thread or chat, a checkout whose thread works, and one with uncommitted
-  files or a pasture's own commits are listed with a Working or Has changes tag and no trash.
+  files, a paused git operation or commits only it has (`CheckoutStorage::own_work`, in the words
+  the row shows, from `workspaces/losses.rs`) are listed with a Working or Has changes tag and no
+  trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
   top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
   broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
@@ -1896,7 +1898,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   size for the same version between full checks), and sends it in the session
   snapshot and `Event::Storage`. Worktrees and pastures left in `worktrees/` and `pastures/` by
   a removed project are listed too; without `force`, the server won't remove a left pasture with
-  commits on no remote, as it won't a project's.
+  commits or stashes no remote has, as it won't a project's.
 - **Cleaning up** (`settings_page/storage/cleanup.rs`'s `render_cleanup`, `server/workspace_cleanup.rs`;
   `design/archive-cleanup/`, t3code's storage cleanup, `storageCleanup.ts`): a "Cleaning up"
   group heads the Storage page, for the machine picked. t3code's rules, every one off at
@@ -1921,7 +1923,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   uncommitted changes or commits not pushed (or no remote; for a pasture, as the project's
   remotes have them, fetched before the merged and unchanged rules look, since a pasture's
   own remote branches stay as it was copied and a branch brought back and pushed from the
-  project would look unpushed: `workspaces::pasture_unpushed_commits`), when two threads
+  project would look unpushed: `workspaces::pasture_unpushed_commits`), when removing it would
+  lose anything else (What removing loses, under Worktrees and pastures), when its project's
+  folder is missing, when two threads
   use it ("Shared by 2 threads"), or while a thread there works or is open or a terminal is in it, checked
   again just before it's removed. The merged and unchanged rules fetch the default branch once
   a project. Under the rules, "Last run 2 hours ago. 2.0 GB recovered." and a fold, "Last run:
@@ -1930,7 +1934,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   50 at most, then "N more results.". A removed workspace stays its project's with the commit
   it was at, and the thread's next message makes it again (`Server::remake_workspace`,
   `WorkspaceSetup::remake`, `workspaces::recreate`): a worktree on its branch, a pasture as a
-  new copy put on it, at that commit if the project has it or else at its base. Meanwhile the
+  new copy put on it, at that commit if the project has it or can fetch it from origin, or else
+  at its base. It's noted as removed before its folder goes, so a server that stops meanwhile
+  still makes it again. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
   and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
   an agent is forgotten instead, so there's nothing to make again: a thread that worked there
@@ -5570,7 +5576,7 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   `post_clone`, rollback on failure), then switched to its base, leaving out uncommitted
   changes that don't fit it. A base a branch and a tag both name starts from the branch
   (`refs/heads/<base>`; git would take the tag).
-- `workspaces.rs` makes and removes them (pastures in `workspaces/pastures.rs`, branches in
+- `workspaces.rs` makes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).
 - **Faster checkouts** (`workspaces/checkout_workers.rs`; t3code e2088b0b0, design round
@@ -5596,6 +5602,31 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   threads (`create_threads`) get theirs at once.
 - **Pastures** sync from the project (temporary remote, rebase or merge, abort on conflict) and
   bring their branch back (cow's `sync` and `extract`).
+- **What removing loses** (`workspaces/losses.rs`, t3code's `storageCleanup.ts` and its
+  `PAUSED_OPERATION_STATES`): a git operation paused halfway (a rebase, merge, cherry-pick,
+  revert or bisect), which can leave the status clean and nothing at `HEAD` to push; changed and
+  new files, whatever the user's git settings hide; a worktree's commits on no branch; and, since
+  a pasture is a repository of its own, the commits on any of its branches and tags or a detached
+  `HEAD`, and the stashes, that neither the project nor a remote has. The same is looked for in
+  submodules' repositories, which are inside the workspace. The cleanup rules keep a workspace
+  with any ("A rebase is paused", "Has commits on spike the project doesn't have"), and removing
+  one by hand names them all before Remove Anyway or Delete Anyway. A worktree with submodules
+  checked out always asks, and no rule removes it, as git itself refuses. A pasture copied while
+  the project has an operation paused doesn't keep the copy's.
+- **Removing** (`workspaces/removal.rs`): the folder is renamed to `.removed-<id>` beside it in
+  one step and deleted under that name, so a server that stops halfway, or a file that can't be
+  deleted, never leaves half a checkout where a thread would go on, and nothing is moved back over
+  newer files (t3code's 0d413237b and ee2868383, which move files one by one). What's left of one
+  is deleted before the hourly cleanup. Agents there stop first, since Windows doesn't rename a
+  folder a process works in. A worktree git keeps locked isn't removed, even anyway. Git's entry
+  is dropped for that worktree alone, never with `git worktree prune`, which forgets every
+  worktree whose folder is missing, those on a drive that isn't connected too (t3code's
+  45ec281e7).
+- **A drive that isn't connected** (`workspaces::may_be_away`): with `worktrees` or `pastures` a
+  link to another drive's folder or a drive's mount point, a workspace's folder is missing along
+  with the folder it was in, where one that was deleted leaves its project's folder. The project
+  keeps such a workspace, a message to its thread says to connect the drive in place of making
+  another one, and removing it by hand asks first and then only forgets it.
 - **Cleanup** rules remove them on their own, and a thread's next message makes its removed one
   again (Settings › Storage's Cleaning up, above). Their build output can be deleted on its
   own, keeping them (cow's `clean`, the same `BUILD_ARTIFACT_DIRS` a pasture's copy skips).

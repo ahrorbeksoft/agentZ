@@ -470,9 +470,11 @@ impl Server {
             }
         });
         let inputs = server.inputs.clone();
+        let data_dir = server.data_dir.clone();
         server.runtime.spawn(async move {
             tokio::time::sleep(workspace_cleanup::FIRST_CLEANUP_DELAY).await;
             loop {
+                crate::workspaces::delete_leftovers(&data_dir).await;
                 let cleanup =
                     Input::Run(Box::new(|server: &mut Server| server.clean_up_workspaces()));
                 if inputs.unbounded_send(cleanup).is_err() {

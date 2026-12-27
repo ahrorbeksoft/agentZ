@@ -913,6 +913,9 @@ impl Server {
                 )),
             );
         }
+        if self.cleanups.removing.contains(&path) {
+            return self.respond(client, id, Err(anyhow!("it's being removed already")));
+        }
         let project_workspace = self.projects.projects().iter().find_map(|project| {
             let workspace = project
                 .workspaces
@@ -920,6 +923,23 @@ impl Server {
                 .find(|workspace| workspace.path == path)?;
             Some((project.id, project.path.clone(), workspace.clone()))
         });
+        if let Some((project_id, _, workspace)) = &project_workspace
+            && !workspace.removed
+            && workspaces::may_be_away(&path, &self.data_dir)
+        {
+            let removal = if force {
+                // Only here: git's entry of it is the one on the drive's.
+                self.projects.remove_workspace(*project_id, &path);
+                WorkspaceRemoval::Removed
+            } else {
+                WorkspaceRemoval::NeedsConfirmation(format!(
+                    "{} isn't there. If it's on a drive that isn't connected, connect it first: \
+                     removing it now only forgets it, and leaves what's on the drive.",
+                    path.display()
+                ))
+            };
+            return self.respond(client, id, Ok(Response::WorkspaceRemoval(removal)));
+        }
         let project_id = project_workspace
             .as_ref()
             .map(|(project_id, _, _)| *project_id);
@@ -934,13 +954,6 @@ impl Server {
                     // A Workspaces thread's pasture, or a removed project's, which is a
                     // repository of its own.
                     None if is_inside(&removing, &pastures).await => {
-                        if !force && workspaces::has_unpushed_commits(&removing).await {
-                            return Ok(WorkspaceRemoval::NeedsConfirmation(
-                                "This pasture has commits no remote has. Removing it loses \
-                                 them."
-                                    .to_string(),
-                            ));
-                        }
                         let workspace = Workspace {
                             kind: WorkspaceKind::Pasture,
                             path: removing.clone(),
@@ -949,7 +962,6 @@ impl Server {
                             created_at: SystemTime::now(),
                             removed: false,
                         };
-                        // Its own commits were checked above.
                         (removing, workspace)
                     }
                     None => {
@@ -970,10 +982,45 @@ impl Server {
                         (repo, workspace)
                     }
                 };
-                workspaces::remove(&repo, &workspace, force).await
+                let why_ask = if force {
+                    None
+                } else {
+                    workspaces::why_ask(&repo, &workspace).await?
+                };
+                anyhow::Ok((repo, workspace, why_ask))
             },
-            move |server, removal| {
-                if let Ok(WorkspaceRemoval::Removed) = &removal {
+            move |server, looked| {
+                let (repo, workspace) = match looked {
+                    Ok((repo, workspace, None)) => (repo, workspace),
+                    Ok((_, _, Some(reason))) => {
+                        let removal = WorkspaceRemoval::NeedsConfirmation(reason);
+                        return server.respond(client, id, Ok(Response::WorkspaceRemoval(removal)));
+                    }
+                    Err(error) => return server.respond(client, id, Err(error)),
+                };
+                server.delete_workspace(client, id, repo, workspace, project_id)
+            },
+        );
+    }
+
+    /// Deletes a workspace's folder, asked about already, and forgets the workspace.
+    fn delete_workspace(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        repo: PathBuf,
+        workspace: Workspace,
+        project_id: Option<ProjectId>,
+    ) {
+        let path = workspace.path.clone();
+        self.cleanups.removing.insert(path.clone());
+        self.stop_agents_in(&path, None);
+        self.spawn_then(
+            async move { workspaces::delete(&repo, &workspace).await },
+            move |server, deleted| {
+                server.cleanups.removing.remove(&path);
+                // Its folder can be gone with some of its files not deleted yet.
+                if !path.exists() {
                     if let Some(project_id) = project_id {
                         server.projects.remove_workspace(project_id, &path);
                     }
@@ -981,12 +1028,12 @@ impl Server {
                         .storage
                         .checkouts
                         .retain(|checkout| checkout.path != path);
-                    // Their agents would be left in a deleted folder.
-                    for thread_id in server.projects.threads_in_folder(&path) {
-                        server.stop_agent(thread_id);
-                    }
                 }
-                server.respond(client, id, removal.map(Response::WorkspaceRemoval));
+                server.respond(
+                    client,
+                    id,
+                    deleted.map(|()| Response::WorkspaceRemoval(WorkspaceRemoval::Removed)),
+                );
             },
         );
     }

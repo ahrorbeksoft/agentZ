@@ -45,7 +45,7 @@ fn checkout(path: &str, kind: WorkspaceKind, branch: &str, changed_files: u32) -
         branch: Some(branch.into()),
         bytes: 300 * 1024 * 1024,
         changed_files,
-        has_own_commits: false,
+        own_work: None,
         thread_deleted: false,
         build_bytes: 0,
     }
