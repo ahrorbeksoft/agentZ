@@ -293,7 +293,7 @@ impl UsageView {
 
 /// Pooled percentage in the unified agent card's header (`design/usage-stats-2` topic 2 A).
 fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App) -> AnyElement {
-    let color = tone_of(pool.left_percent, pool.fast_pace).text_color(Color::Default);
+    let color = tone_of(pool.left_percent, pool.fast_pace).text_color();
     let selector = format!("usage-tile-{agent}-{index}");
     v_flex()
         .debug_selector(move || selector)
@@ -341,7 +341,7 @@ fn render_window_card(
     // The pace is said in its tier's color once it's off course, as the panel's bar is.
     let pace_emphasized = has_runs_out && tone != UsageTone::Healthy;
     let pace_color = if has_runs_out {
-        tone.text_color(Color::Muted)
+        tone.text_color()
     } else {
         Color::Muted
     };
@@ -364,7 +364,7 @@ fn render_window_card(
         render_figure_text(
             format!("{left}% left"),
             HeadlineSize::XSmall,
-            tone.text_color(Color::Default),
+            tone.text_color(),
             cx,
         )
         .into_any_element()

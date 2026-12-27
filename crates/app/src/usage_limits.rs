@@ -3,7 +3,7 @@
 //! it resets. The bar is colored by pace, as OpenUsage's meters are: whether the window lasts
 //! until its reset at the rate it's been used. Also the cell tables show a window in, and the
 //! usage popover the panel's rows and the composer's gauge open, whose rows draw `meter`'s
-//! calm bars as the panel's do. `model_limits` says which of an account's limits a model
+//! bars as the panel's do. `model_limits` says which of an account's limits a model
 //! spends.
 
 pub(crate) mod meter;
@@ -124,7 +124,7 @@ fn render_window(
     } else if left == 0 {
         Some(Label::new("Used up").color(Color::Error))
     } else {
-        Some(Label::new(format!("{left}% left")))
+        Some(Label::new(format!("{left}% left")).color(usage_tone(window, now).text_color()))
     };
     let note = pace(window, now).and_then(|pace| render_pace_note(key, index, pace));
     let selector = format!("limit-{key}-window-{index}");
@@ -203,7 +203,7 @@ pub(crate) fn render_limit_cell(
     } else if left == 0 {
         ("Used up".to_string(), Color::Error)
     } else {
-        (format!("{left}%"), Color::Default)
+        (format!("{left}%"), usage_tone(window, now).text_color())
     };
     v_flex()
         .min_w_0()

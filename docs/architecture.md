@@ -1347,7 +1347,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
-  `UsageTone::hsla`, shared with the panel: the rows' text color while there's room, amber
+  `UsageTone::hsla`, shared with the panel: green while there's room, amber
   at 15% or less or ahead of pace, red at 10% or less; `Used up` a red pill), percentages
   and pace words in the same tier's color,
   and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
@@ -1650,17 +1650,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
   usage round topic 1): one window of an account in the Account tab and (as a cell) the
-  account lines (the usage popover draws the panel's calm bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
+  account lines (the usage popover draws the panel's bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
   of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
   "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
   date). The fill is colored by pace (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and
   `meterState`): what's used so far, projected to the reset at the same rate. Landing with 10%
-  or more to spare is the rows' text color; in the last 10% it's yellow, with "~4% spare"
+  or more to spare is green, as is the percentage; in the last 10% it's yellow, with "~4% spare"
   under the reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or
   "runs out at the reset" when it lands right there). There's no pace in the first 1% of the window (at least a
   minute), with nothing used, or for a warning under 5% used (OpenUsage's guards); then the
-  fill is the rows' text color, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
+  fill is green, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
   tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
   the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
   "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
@@ -2761,12 +2761,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   px row per window that limits the composer's model (the session's, or the one the account would
   start on: a model's own window, Claude's "Weekly · Fable", shows only while that model is in
   use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
-  calm bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
+  bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
   `rows::bar_track`, which shows on every theme where `element.background` can be the panel's own
-  color; the fill in the rows' text color while there's room, amber or red only when it warns; a 1
+  color; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
+  of the rows' text color since December 12), amber or red once it warns; a 1
   px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
-  just wide enough for "100%" (`USAGE_VALUE_WIDTH`, so the bar runs on where the load's wider
-  values begin). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
+  just wide enough for "100%" (`USAGE_VALUE_WIDTH`, the load's rows' too). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
   less or ahead of pace. A used-up window fades to half with no tick, its reset ("15h 48m") in red
   where the value goes; Use Reset and Switch Account are the popover's and the model picker's, not
   the panel's (the user's word on that round). Past its reset a row says "Resetting" across its
@@ -4006,7 +4006,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   read, and not while it's found logged out. A click opens that account's windows, as
   OpenUsage's card (`design/usage-panel-2` topic 6 C, `usage_limits/popover.rs`, 320 px): the
   avatar, name, plan and ↗ for the agent's usage page; pool tabs for an account with several
-  (`design/model-picker-4`); a 24 px row a window (its label, the panel's calm bar, "63%" and
+  (`design/model-picker-4`); a 24 px row a window (its label, the panel's bar, "63%" and
   its reset lane, "3d 4h"; a used-up one faded with its reset in red, one past its reset
   "Resetting"), the pace note on a line under a row off pace only; the card's limit resets
   line, whose Use Reset closes it for the thread's question (`usage_limits::LimitResetAction`),
