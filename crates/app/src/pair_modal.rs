@@ -18,7 +18,7 @@ use ui::{ListItem, ListItemSpacing, prelude::*};
 
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
-    dialog_surface, footer_button, footer_note, in_sheet, sheet_header, sheet_header_action,
+    dialog_surface, footer_button, in_sheet, sheet_header, sheet_header_action,
 };
 use crate::discovery::FoundMachine;
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};

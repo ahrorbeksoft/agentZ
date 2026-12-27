@@ -15,7 +15,7 @@ use crate::controls::{AgentIcon, account_fill_color};
 use crate::machines::{MachineId, Machines};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
-use crate::status_marks::{CornerMark, render_status_icon};
+use crate::status_marks::render_status_icon;
 pub(crate) use crate::times::format_relative_time;
 use crate::{OpenSettings, OpenUsage};
 

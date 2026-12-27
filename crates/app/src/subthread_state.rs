@@ -4,8 +4,6 @@
 //! when it needs the user or has ended (`status_marks.rs`). An agent's own subagents have the
 //! same mark (topic 40 A of the first).
 
-use std::time::Duration;
-
 use gpui::{App, Hsla};
 use projects::TaskEnd;
 use ui::prelude::*;

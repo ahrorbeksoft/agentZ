@@ -247,11 +247,15 @@ async fn a_starting_server_brings_an_older_app_along() {
         return;
     };
     let deadline = std::time::Instant::now() + TIMEOUT;
-    while marker(&machine.app) != "0.0.0-test" {
+    loop {
+        // There's no app for a moment, as the new one is swapped in.
+        let marker = std::fs::read_to_string(machine.app.join("marker"));
+        if marker.as_deref().ok() == Some("0.0.0-test") {
+            break;
+        }
         assert!(
             std::time::Instant::now() < deadline,
-            "the app wasn't updated: {}",
-            marker(&machine.app)
+            "the app wasn't updated: {marker:?}"
         );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
