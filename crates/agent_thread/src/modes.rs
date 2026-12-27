@@ -354,19 +354,30 @@ pub(crate) fn has_synthetic_yolo_entry(
         modes.available_modes.iter().any(|mode| {
             &*mode.id.0 == YOLO_MODE && mode.description.as_deref() == Some(YOLO_DESCRIPTION)
         })
-    }) || config_options
-        .iter()
-        .filter(|option| is_mode_option(option))
-        .any(|option| match &option.kind {
-            acp::SessionConfigKind::Select(select) => match &select.options {
-                acp::SessionConfigSelectOptions::Ungrouped(options) => options.iter().any(|opt| {
-                    &*opt.value.0 == YOLO_MODE
-                        && opt.description.as_deref() == Some(YOLO_DESCRIPTION)
-                }),
-                _ => false,
-            },
-            _ => false,
+    }) || config_options.iter().any(has_synthetic_yolo_choice)
+}
+
+fn has_synthetic_yolo_choice(option: &acp::SessionConfigOption) -> bool {
+    let acp::SessionConfigKind::Select(select) = &option.kind else {
+        return false;
+    };
+    let acp::SessionConfigSelectOptions::Ungrouped(choices) = &select.options else {
+        return false;
+    };
+    is_mode_option(option)
+        && choices.iter().any(|choice| {
+            &*choice.value.0 == YOLO_MODE && choice.description.as_deref() == Some(YOLO_DESCRIPTION)
         })
+}
+
+/// Whether `value` is the YOLO agentZ put among the choices of `option`, which the agent
+/// doesn't know.
+pub(crate) fn is_synthetic_yolo(
+    option: &acp::SessionConfigOption,
+    value: &acp::SessionConfigOptionValue,
+) -> bool {
+    matches!(value, acp::SessionConfigOptionValue::ValueId { value } if &*value.0 == YOLO_MODE)
+        && has_synthetic_yolo_choice(option)
 }
 
 /// Whether the thread's state currently displays YOLO as its chosen mode.

@@ -561,6 +561,8 @@ pub struct AgentThread {
     /// ([`Self::started_login_unasked`]).
     waits_for_login: bool,
     defaults: SessionDefaults,
+    /// The options the agent listed before this thread's sessions ([`Self::set_listed_options`]).
+    listed_options: Vec<acp::SessionConfigOption>,
     /// The session's settings as the thread last had them, kept with its transcript and
     /// applied to each session it opens ([`Self::apply_choices`]).
     choices: Option<SessionDefaults>,
@@ -942,6 +944,7 @@ impl AgentThread {
             authenticate_once_connected: None,
             waits_for_login: false,
             defaults: SessionDefaults::default(),
+            listed_options: Vec::new(),
             choices: None,
             replaced: Vec::new(),
             choices_run: None,

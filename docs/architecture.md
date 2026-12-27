@@ -2434,8 +2434,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   with the create or agent switch and is merged over those choices then
   (`AgentThread::choose_for_next_session`). Agents load a session on their own defaults
   (Claude Agent's "Default (recommended)" model and Default effort), so a thread whose
-  agent stopped while idle or with the server came back on them. They go one at a time,
-  each once the one before
+  agent stopped while idle or with the server came back on them. An agent that takes them
+  with `session/new` (ACP's `session/options`, stable since schema 1.26) gets a new session's
+  there (`initial_config_options`), in the order it last listed its options, since one can
+  decide which values another accepts, and opens on them; the account's `known_config_options`
+  give a thread's first session that order (`set_listed_options`). Any it left alone, and
+  every other agent's, go one at a time, each once the one before
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
   the model as it was, and the turn ran on it. A turn whose prompt waited for them (sent

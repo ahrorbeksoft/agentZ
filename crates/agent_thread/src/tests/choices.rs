@@ -467,3 +467,64 @@ async fn a_declined_model_change_shows_the_model_kept() {
         "opus\n"
     );
 }
+
+/// An agent that takes settings with `session/new` opens on the thread's, sent in the order it
+/// last listed its options: its model resets the effort, so an effort sent first wouldn't
+/// hold. What it hasn't listed, such as another agent's setting, isn't sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_opens_on_the_threads_settings() {
+    for acp_v2 in [false, true] {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let notes = folder.path().join("options");
+        let Some(mut command) = v2_mock_agent(&[]) else {
+            return;
+        };
+        command.env.insert(
+            "MOCK_SESSION_OPTIONS".to_string(),
+            notes.to_string_lossy().into_owned(),
+        );
+        let mut thread = start_asking(command, None, acp_v2);
+        thread.update(|thread| {
+            let mut config_options = choose("opus", "high");
+            config_options.reverse();
+            config_options.extend([
+                (
+                    acp::SessionConfigId::new("speed"),
+                    acp::SessionConfigOptionValue::value_id("fastest".to_string()),
+                ),
+                (
+                    acp::SessionConfigId::new("fast"),
+                    acp::SessionConfigOptionValue::boolean(true),
+                ),
+            ]);
+            thread.set_defaults(SessionDefaults {
+                mode: None,
+                config_options,
+            });
+            let select = |id: &str, value: &str| {
+                let choice = acp::SessionConfigSelectOption::new(value.to_string(), value);
+                acp::SessionConfigOption::select(
+                    id.to_string(),
+                    id,
+                    value.to_string(),
+                    vec![choice],
+                )
+            };
+            thread.set_listed_options(vec![
+                select("model", "sonnet"),
+                select("effort", "medium"),
+                acp::SessionConfigOption::boolean("fast", "Fast", false),
+            ]);
+        });
+        assert_eq!(
+            reply_to(&mut thread, "settings").await,
+            "Settings: opus high"
+        );
+        assert_eq!(thread.thread.is_v2(), acp_v2);
+        assert_eq!(
+            std::fs::read_to_string(&notes).expect("the settings it took"),
+            "new model=opus\nnew effort=high\nnew fast=True\n",
+            "nothing is left to set once the session is open"
+        );
+    }
+}

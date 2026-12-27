@@ -35,14 +35,17 @@ impl Translator {
             "session/new" | "session/resume" | "session/fork" => {
                 if let Some(params) = params.as_object_mut() {
                     v2_mcp_servers(params);
+                    if let Some(Value::Array(options)) = params.get_mut("configOptions") {
+                        for option in options.iter_mut().filter_map(Value::as_object_mut) {
+                            v2_config_value(option);
+                        }
+                    }
                 }
                 method
             }
             "session/set_config_option" => {
-                if let Some(params) = params.as_object_mut()
-                    && !params.contains_key("type")
-                {
-                    params.insert("type".into(), "id".into());
+                if let Some(params) = params.as_object_mut() {
+                    v2_config_value(params);
                 }
                 method
             }
@@ -136,6 +139,13 @@ impl Translator {
         }
         params.insert("toolCall".into(), Value::Object(tool_call));
     }
+}
+
+/// v2 tags an option's value that's one of its choices, which v1 leaves bare.
+fn v2_config_value(option: &mut Map<String, Value>) {
+    option
+        .entry("type")
+        .or_insert_with(|| Value::String("id".into()));
 }
 
 /// v2 tags every MCP server, stdio ones too, and has no SSE servers.

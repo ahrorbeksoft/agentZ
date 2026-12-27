@@ -36,6 +36,13 @@ impl AgentThread {
         }
     }
 
+    /// The options the agent last listed for the thread's account, whose order the defaults go
+    /// in with the thread's first session ([`Self::initial_config_options`]). Set it right
+    /// after starting.
+    pub fn set_listed_options(&mut self, options: Vec<acp::SessionConfigOption>) {
+        self.listed_options = options;
+    }
+
     pub(crate) fn open_session(&mut self) {
         if self.transcript_pending {
             return;
@@ -68,6 +75,7 @@ impl AgentThread {
             self.previous_session.clone(),
             self.fork_source.clone(),
             self.mcp_servers.clone(),
+            self.initial_config_options(),
         );
         self.spawn(async move {
             MessageKind::SessionOpened {
@@ -380,7 +388,7 @@ impl AgentThread {
 
 /// Opens the thread's session: loads or resumes
 /// `previous_session` when the agent supports it (in that order, like Zed), or else forks
-/// `fork_source` when the agent can, otherwise starts a new one.
+/// `fork_source` when the agent can, otherwise starts a new one on `config_options`.
 async fn open_session(
     connection: ConnectionTo<Agent>,
     capabilities: acp::AgentCapabilities,
@@ -388,6 +396,7 @@ async fn open_session(
     previous_session: Option<acp::SessionId>,
     fork_source: Option<acp::SessionId>,
     mcp_servers: Vec<acp::McpServer>,
+    config_options: Vec<acp::InitialSessionConfigOption>,
 ) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
     let mcp_servers = servers_the_agent_takes(&capabilities.mcp_capabilities, mcp_servers);
     open_session_with(
@@ -397,6 +406,7 @@ async fn open_session(
         previous_session,
         fork_source,
         mcp_servers,
+        config_options,
     )
     .await
 }
@@ -435,6 +445,7 @@ async fn open_session_with(
     previous_session: Option<acp::SessionId>,
     fork_source: Option<acp::SessionId>,
     mcp_servers: Vec<acp::McpServer>,
+    config_options: Vec<acp::InitialSessionConfigOption>,
 ) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
     let had_previous_session = previous_session.is_some();
     if let Some(session_id) = previous_session {
@@ -516,7 +527,11 @@ async fn open_session_with(
     }
 
     let new_session = connection
-        .send_request(acp::NewSessionRequest::new(cwd).mcp_servers(mcp_servers))
+        .send_request(
+            acp::NewSessionRequest::new(cwd)
+                .mcp_servers(mcp_servers)
+                .config_options(config_options),
+        )
         .block_task()
         .await?;
     Ok(SessionSetup {

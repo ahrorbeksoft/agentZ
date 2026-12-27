@@ -213,6 +213,12 @@ place of opus/sonnet/haiku, with Thinking and Speed rows as the file says, as De
 trimmed). A model switch resets Thinking to the effort the value (or a fusion value's
 lead) ends in, and Speed to what the model offers, as Devin's do.
 
+With MOCK_SESSION_OPTIONS set (a file), it takes settings with `session/new` (`configOptions`,
+ACP's `session/options`), in their order, and leaves alone those that don't fit an option it
+offers then; a change of model resets its effort to medium. It notes each setting it took in
+that file, a line each: "new model=opus" of `session/new`'s, "set model=opus" of a change.
+Without it, `session/new` with settings fails, as they're only for agents that take them.
+
 With MOCK_RESUME set, it resumes sessions (`session/resume`) without replaying them, as agents
 that can't load sessions do. With MOCK_RESUME=fail, resuming fails.
 
@@ -636,6 +642,9 @@ takes_rewind = False
 rewind_turn = 0
 last_rewind_call = None
 
+# Where it notes the settings its sessions take (MOCK_SESSION_OPTIONS).
+SESSION_OPTIONS_FILE = os.environ.get("MOCK_SESSION_OPTIONS")
+
 
 def antigravity_steers():
     version = (ANTIGRAVITY or "").removeprefix("agy_acp_server_").removeprefix("v")
@@ -704,8 +713,37 @@ def apply_config_value(config_id, value):
     Devin's does."""
     if catalog and config_id == "model":
         catalog.apply_model(settings, value)
-    else:
-        settings[config_id] = value
+        return
+    if SESSION_OPTIONS_FILE and config_id == "model" and settings["model"] != value:
+        settings["effort"] = "medium"
+    settings[config_id] = value
+
+
+def note_setting(origin, config_id, value):
+    if SESSION_OPTIONS_FILE:
+        with open(SESSION_OPTIONS_FILE, "a") as file:
+            file.write(f"{origin} {config_id}={value}\n")
+
+
+def take_new_session_options(entries):
+    """`session/new`'s settings. Returns why it refuses the session for them, if it does."""
+    if not entries:
+        return None
+    if not SESSION_OPTIONS_FILE:
+        return "configOptions without session/options"
+    if v2 and any("type" not in entry for entry in entries):
+        return "a value without its type"
+    for entry in entries:
+        config_id, value = entry["configId"], entry["value"]
+        offered = next((option for option in config_options() if option["id"] == config_id), {})
+        if offered.get("type") == "boolean":
+            fits = isinstance(value, bool)
+        else:
+            fits = value in [choice["value"] for choice in offered.get("options", [])]
+        if fits:
+            apply_config_value(config_id, value)
+            note_setting("new", config_id, value)
+    return None
 
 
 # Background work writes too.
@@ -764,7 +802,7 @@ def v2_initialize(result):
     mcp = capabilities.get("mcpCapabilities") or {}
     session = {"prompt": {key: {} for key in ("image", "embeddedContext") if prompt.get(key)},
                "mcp": {"stdio": {}, **{key: {} for key in ("http", "acp") if mcp.get(key)}}}
-    for key in ("fork", "title", "delete"):
+    for key in ("fork", "title", "delete", "options"):
         if key in (capabilities.get("sessionCapabilities") or {}):
             session[key] = {}
     methods = [{"type": method.get("type", "agent"), "methodId": method["id"],
@@ -1782,6 +1820,8 @@ for message in incoming():
             session_capabilities["resume"] = {}
         if DELETED_FILE:
             session_capabilities["delete"] = {}
+        if SESSION_OPTIONS_FILE:
+            session_capabilities["options"] = {}
         agent_info = {"name": "mock-agent", "title": "Mock Agent",
                       "version": os.environ.get("MOCK_AGENT_VERSION", "1.2.3")}
         if ANTIGRAVITY:
@@ -1815,6 +1855,10 @@ for message in incoming():
           and not logged_in() and not os.environ.get("MOCK_OPENS_LOGGED_OUT")):
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32000, "message": "\n\nYour code: MOCK-1234\n\nClick Log In."}})
+    elif (method == "session/new"
+          and (refusal := take_new_session_options(message["params"].get("configOptions")))):
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32602, "message": f"Invalid params: {refusal}"}})
     elif method == "session/new":
         mcp_servers = message["params"].get("mcpServers", [])
         session_cwd = message["params"].get("cwd", session_cwd)
@@ -1948,6 +1992,7 @@ for message in incoming():
     elif method == "session/set_config_option":
         params = message["params"]
         apply_config_value(params["configId"], params["value"])
+        note_setting("set", params["configId"], params["value"])
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"configOptions": config_options()}})
     elif (method == "session/prompt" and not logged_in()
           and os.environ.get("MOCK_OPENS_LOGGED_OUT")):
