@@ -15,6 +15,7 @@ use super::super::search::wrap_section;
 use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, render_row, render_row_with_note, render_section_with_note};
 use super::{SIZE_WIDTH, format_size, long_ago, render_tag};
+use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::{SettingsSelect as _, StepperButton, render_stepper};
@@ -198,15 +199,7 @@ impl SettingsPage {
                     .gap_1p5()
                     .cursor_pointer()
                     .hover(|row| row.bg(colors.ghost_element_hover))
-                    .child(
-                        Icon::new(if is_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    )
+                    .child(fold_arrow(is_open))
                     .child(
                         Label::new(summary)
                             .size(LabelSize::Small)

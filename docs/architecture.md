@@ -3121,8 +3121,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   command's `\`-newline continuations too); a spinner while it runs, "Failed" when it fails
   (marks at its end, icons with their words on hover: a red ✕ with the exit code when it
   failed, a warning for grep's or diff's code 1, Stop when the turn's stop cut it off, a
-  slash when a command printed nothing; "Denied", dim, when the user said no to it), a
-  chevron on hover only when there's something to open. Every row starts closed and a click
+  slash when a command printed nothing; "Denied", dim, when the user said no to it), an
+  arrow on hover only when there's something to open (`render_row_arrow`; a folded run, its
+  live line and a thought have it too). Every row starts closed and a click
   opens a block under it, at its words (`design/tool-calls-4`, card C), up to 24 rems tall;
   long lines stay on one line and scroll sideways. Right-click opens the row's menu: Copy
   Command, and What the Agent Sent, which shows the ACP messages the agent sent of the call
@@ -4686,7 +4687,10 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `waiting_row`).
 - **Controls** (`controls.rs`): the login, account and input-request surfaces' buttons with a
   solid accent or red fill, fields with a focus ring, avatars, icon tiles and code boxes,
-  where `ui`'s styles fall short.
+  where `ui`'s styles fall short. And what the whole app draws one way
+  (`design/consistency/`): `fold_arrow`, the arrow of whatever opens in place, › closed and ⌄
+  open, 12 px and gray (`ui`'s `Disclosure` and the agent panel's `rows::fold_chevron` are the
+  same), where a ⌄ that doesn't change is a menu's.
 - **Background turns** (`agentz_server`, herdr): agents keep working when the app quits; the app
   reattaches with a snapshot, then live events.
 

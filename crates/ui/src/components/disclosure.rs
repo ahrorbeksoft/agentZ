@@ -99,7 +99,7 @@ impl RenderOnce for Disclosure {
             },
         )
         .icon_color(Color::Muted)
-        .icon_size(IconSize::Small)
+        .icon_size(IconSize::XSmall)
         .aria_label(if self.is_open { "Collapse" } else { "Expand" })
         .aria_expanded(self.is_open)
         .disabled(self.disabled)

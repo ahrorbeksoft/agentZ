@@ -17,6 +17,7 @@ use super::{
     trash_button,
 };
 use crate::confirm_dialog::ConfirmRequest;
+use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
@@ -115,15 +116,7 @@ impl SettingsPage {
         };
         let lead = h_flex()
             .gap_1p5()
-            .child(
-                Icon::new(if is_open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .child(fold_arrow(is_open))
             .child(icon)
             .into_any_element();
         let count = project.threads.len();

@@ -14,6 +14,7 @@ use web_time::SystemTime;
 
 use super::{render_route, round_trip_text};
 use crate::app_settings::SavedRoute;
+use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::server_client::{RouteSource, RouteStatus, ServerClient, route_icon};
 use crate::settings_page::SettingsPage;
@@ -119,15 +120,7 @@ impl SettingsPage {
             .label_size(LabelSize::Small)
             .color(Color::Muted)
             .toggle_state(open)
-            .end_icon(
-                Icon::new(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .end_icon(fold_arrow(open))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open_routes.remove(&machine) {
                     this.open_routes.insert(machine);

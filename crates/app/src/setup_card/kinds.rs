@@ -8,7 +8,7 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
+    ActionButton, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, spinner, text_field,
 };
 
 use super::SetupCardView;
@@ -195,6 +195,7 @@ impl SetupCardView {
                 h_flex().child(
                     h_flex()
                         .id(("setup-card-show-address", id))
+                        .debug_selector(move || format!("setup-card-show-address-{id}"))
                         .gap_1()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -209,7 +210,8 @@ impl SetupCardView {
                             })
                             .size(LabelSize::Small)
                             .color(Color::Muted),
-                        ),
+                        )
+                        .child(fold_arrow(shows_address)),
                 ),
             )
             .when(shows_address, |this| {

@@ -12,6 +12,7 @@ use ui::{LOOPING_ANIMATION_FPS, prelude::*};
 use util::ResultExt as _;
 
 use crate::animated_height::animated_height;
+use crate::controls::fold_arrow;
 use crate::tool_calls::{self, OwnTool, ToolCallKind};
 
 use super::AgentView;
@@ -132,15 +133,7 @@ impl AgentView {
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_turn(start, cx)),
                 )
-                .child(
-                    Icon::new(if head.is_open && !self.is_turn_closing(start) {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-                )
+                .child(fold_arrow(head.is_open && !self.is_turn_closing(start)))
                 .children((!self.is_touch()).then_some(sent_at).flatten().map(|time| {
                     div()
                         .ml_auto()
@@ -209,6 +202,21 @@ impl AgentView {
             .into_any_element()
     }
 
+    /// The arrow of a row of work that opens in place, after its words, under the pointer.
+    /// Touch can't hover: there it's always shown.
+    pub(super) fn render_row_arrow(
+        &self,
+        selector: String,
+        is_open: bool,
+        row_group: SharedString,
+    ) -> impl IntoElement + use<> {
+        div()
+            .flex_none()
+            .debug_selector(move || selector)
+            .when(!self.is_touch(), |arrow| arrow.visible_on_hover(row_group))
+            .child(fold_arrow(is_open))
+    }
+
     /// A finished run's line: the icon of what it mostly did and t3code's words for it.
     fn render_group_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
         let start = group.entries.start;
@@ -252,13 +260,17 @@ impl AgentView {
             ))
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(self.work_text_size())
                     .text_color(color)
                     .child(summary),
             )
+            .child(self.render_row_arrow(
+                format!("work-group-arrow-{start}"),
+                group.is_open,
+                row_group.clone(),
+            ))
             .children(
                 (!self.is_touch())
                     .then_some(started_at)
@@ -364,6 +376,11 @@ impl AgentView {
             cx,
         );
         let row_group = SharedString::from(format!("work-live-{start}"));
+        let arrow = self.render_row_arrow(
+            format!("work-live-arrow-{start}"),
+            group.is_open,
+            row_group.clone(),
+        );
         let color = work_row_color(cx);
         let muted = cx.theme().colors().text_muted;
         let line = if let Some((tool_call, kind, line, false)) = running_line {
@@ -386,6 +403,7 @@ impl AgentView {
                 .child(h_flex().w(px(24.)).flex_none().justify_center().child(icon))
                 .child(label)
                 .children(marks)
+                .child(arrow)
                 .into_any_element()
         } else {
             let subthreads = self
@@ -420,11 +438,11 @@ impl AgentView {
                 .child(
                     div()
                         .debug_selector(move || format!("work-live-label-{start}"))
-                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .child(shimmering_label(("live-thinking", start), text, muted, cx)),
                 )
+                .child(arrow)
                 .into_any_element()
         };
         v_flex()
@@ -521,9 +539,11 @@ impl AgentView {
                 "Thought".into()
             }
         };
+        let row_group = SharedString::from(format!("thinking-row-{index}"));
         let row = h_flex()
             .id(("thinking-block", index))
             .debug_selector(|| format!("thinking-row-{index}"))
+            .group(row_group.clone())
             .min_h(self.work_row_height())
             .gap_1p5()
             .px_0p5()
@@ -547,13 +567,13 @@ impl AgentView {
             )
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(self.work_text_size())
                     .text_color(color)
                     .child(label),
-            );
+            )
+            .child(self.render_row_arrow(format!("thinking-arrow-{index}"), is_open, row_group));
         let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx).with_muted_text(cx);
         // Opened, the whole thought under the row, its left border under its icon, its text
         // where a tool call's output starts.

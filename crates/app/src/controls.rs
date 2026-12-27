@@ -1,7 +1,8 @@
 //! agentZ's own controls for the login, account and input-request surfaces, where `ui`'s
 //! styles fall short: buttons with a solid accent or red fill, a field frame with a focus
 //! ring, an account avatar, an agent's icon on its account's color, an icon tile, a one-time
-//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures.
+//! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures. And what
+//! the whole app draws one way: the arrow of what opens in place.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -577,6 +578,18 @@ pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla) -> AnyEl
         .child(div().size(px(6.)).rounded_full().bg(color))
         .child(label.into())
         .into_any_element()
+}
+
+/// The arrow of what opens in place, wherever it does: › closed, ⌄ open (design/consistency,
+/// topic 5). A ⌄ that doesn't change is a menu's.
+pub(crate) fn fold_arrow(is_open: bool) -> Icon {
+    Icon::new(if is_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    })
+    .size(IconSize::XSmall)
+    .color(Color::Muted)
 }
 
 /// A spinner, the icon Zed spins for work in progress.

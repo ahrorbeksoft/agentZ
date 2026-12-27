@@ -15,6 +15,7 @@ use super::thread_card::render_checkout_marker;
 use super::{
     ARCHIVED_PAGE_COUNT, ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, ThreadCheckout, thread_element_id,
 };
+use crate::controls::fold_arrow;
 use crate::machines::{ThreadKey, project_at};
 use crate::project_store::ProjectStore;
 use crate::snooze;
@@ -64,15 +65,7 @@ impl Sidebar {
                                     .color(color),
                             ),
                     )
-                    .child(
-                        Icon::new(if is_expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(color),
-                    )
+                    .child(fold_arrow(is_expanded).color(color))
                     .on_click(cx.listener(move |this, _, _, cx| on_toggle(this, cx))),
             )
             .into_any_element()

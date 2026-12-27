@@ -19,6 +19,7 @@ use super::lineage::{
 };
 use super::{LINEAGE_INITIAL_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_view::format_elapsed;
+use crate::controls::fold_arrow;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{
     latest_line, result_line, thread_agent_icon, wants_other_place, working_thread,
@@ -300,11 +301,7 @@ impl ThreadInspector {
                                     ),
                             )
                         })
-                        .child(rows::row_chevron(if is_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })),
+                        .child(rows::fold_chevron(is_open)),
                 )
                 .when(is_open, |group| {
                     group.children(self.render_tree_group(LineageGroup::Previous, placed, cx))
@@ -583,15 +580,7 @@ impl ThreadInspector {
             .gap_0p5()
             .rounded_sm()
             .hover(move |style| style.bg(hover))
-            .child(
-                Icon::new(if is_folded {
-                    IconName::ChevronRight
-                } else {
-                    IconName::ChevronDown
-                })
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-            )
+            .child(fold_arrow(!is_folded))
             .when(is_folded, |fold| {
                 fold.child(
                     div()

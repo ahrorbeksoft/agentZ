@@ -445,7 +445,7 @@ impl ThreadInspector {
                                 .child(rows::row_label(branch, cx).truncate()),
                         )
                         .when(is_busy && open, |row| row.child(spinner()))
-                        .child(chevron(open)),
+                        .child(rows::fold_chevron(open)),
                 )
                 .when(open, |block| block.child(self.render_branch_menu(cx)))
                 .children(self.render_outcome(InspectorMenu::Branches))
@@ -487,7 +487,7 @@ impl ThreadInspector {
                         .when(is_busy && open && self.pushing.is_none(), |row| {
                             row.child(spinner())
                         })
-                        .child(chevron(open)),
+                        .child(rows::fold_chevron(open)),
                 )
                 .when(open, |block| block.child(self.render_commit_menu(cx)))
                 .children(self.render_outcome(InspectorMenu::Commit))
@@ -568,15 +568,6 @@ impl ThreadInspector {
                 .into_any_element(),
         )
     }
-}
-
-/// A row's chevron, up while its menu is open below it.
-fn chevron(open: bool) -> Icon {
-    rows::row_chevron(if open {
-        IconName::ChevronUp
-    } else {
-        IconName::ChevronDown
-    })
 }
 
 /// A branch switch or a commit on its way.

@@ -423,24 +423,11 @@ impl AgentView {
             })
             .children(marks)
             .when(is_openable, |this| {
-                // Touch can't hover: the chevron is always there.
-                this.child(
-                    div()
-                        .flex_none()
-                        .debug_selector(move || format!("tool-call-chevron-{index}"))
-                        .when(!self.is_touch(), |chevron| {
-                            chevron.visible_on_hover(row_group.clone())
-                        })
-                        .child(
-                            Icon::new(if is_open {
-                                IconName::ChevronUp
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                        ),
-                )
+                this.child(self.render_row_arrow(
+                    format!("tool-call-chevron-{index}"),
+                    is_open,
+                    row_group.clone(),
+                ))
             })
             .children(
                 (!self.is_touch())

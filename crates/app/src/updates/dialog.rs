@@ -10,7 +10,7 @@ use ui::prelude::*;
 
 use super::Updates;
 use super::plan::{AppPlan, UpdatePlan};
-use crate::controls::{ActionButton, ActionStyle};
+use crate::controls::{ActionButton, ActionStyle, fold_arrow};
 use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::server_client::VERSION;
 use crate::theme_colors::dialog_footer_fill;
@@ -265,15 +265,7 @@ impl Render for UpdateDialog {
                             this.shows_skipped = !this.shows_skipped;
                             cx.notify();
                         }))
-                        .child(
-                            Icon::new(if self.shows_skipped {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                        )
+                        .child(fold_arrow(self.shows_skipped))
                         .child(
                             Label::new(format!("{skipped_count} skipped"))
                                 .size(LabelSize::XSmall)

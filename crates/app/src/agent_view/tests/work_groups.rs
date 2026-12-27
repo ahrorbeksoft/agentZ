@@ -439,8 +439,17 @@ fn a_run_opens_to_its_steps(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_on("turn-head-1", cx);
     assert!(cx.debug_bounds("tool-call-row-1").is_none());
+    // Its arrow follows its words, as a command's does, not at the row's end.
+    let row = cx.debug_bounds("work-group-1").expect("the run's line");
+    let arrow = cx.debug_bounds("work-group-arrow-1").expect("its arrow");
+    assert_eq!(arrow.size.width, px(12.));
+    assert!(arrow.left() > row.left() + px(30.), "{arrow:?} in {row:?}");
+    assert!(arrow.right() < row.center().x, "{arrow:?} in {row:?}");
     click_on("work-group-1", cx);
     click_on("tool-call-row-1", cx);
+    let row = cx.debug_bounds("thinking-row-2").expect("the thought");
+    let arrow = cx.debug_bounds("thinking-arrow-2").expect("its arrow");
+    assert!(arrow.right() < row.center().x, "{arrow:?} in {row:?}");
     click_on("thinking-row-2", cx);
     assert!(cx.debug_bounds("tool-call-output-1").is_some());
     assert!(cx.debug_bounds("thinking-content-2").is_some());

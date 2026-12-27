@@ -12,6 +12,8 @@ use projects::ThreadId;
 use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use crate::controls::fold_arrow;
+
 use super::AgentView;
 use super::format::day_aware_time;
 use super::messages::user_message_background;
@@ -442,15 +444,7 @@ impl AgentView {
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                     )
-                    .child(
-                        Icon::new(if replaced.is_some() {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
+                    .child(fold_arrow(replaced.is_some())),
             )
             .child(line());
         let messages = replaced
