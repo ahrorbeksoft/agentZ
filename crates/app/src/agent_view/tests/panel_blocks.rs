@@ -533,7 +533,7 @@ fn a_short_panel_scrolls_its_blocks(cx: &mut TestAppContext) {
     let top = bounds("thread-panel-top", cx);
     assert!(top.bottom() <= foot(cx));
     assert!(bounds(files, cx).bottom() > foot(cx), "more than fits");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: top.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-1000.))),
         ..Default::default()
