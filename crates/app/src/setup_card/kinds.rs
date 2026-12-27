@@ -10,29 +10,25 @@ use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
     ActionButton, CONTROL_TEXT_SIZE, code_boxes, link_host, spinner, text_field,
 };
+use crate::status_marks::render_failed_icon;
 
 use super::SetupCardView;
 
-/// The card's icon and title.
-pub(super) fn heading(card: &SetupCard) -> (IconName, String) {
+/// The card's title.
+pub(super) fn heading(card: &SetupCard) -> String {
     match &card.kind {
-        SetupKind::Confirm { title, .. } => (IconName::Shield, title.clone()),
+        SetupKind::Confirm { title, .. } => title.clone(),
         SetupKind::Login {
             name,
             session: None,
             ..
-        } => (IconName::Person, format!("Sign in to {name} here?")),
-        SetupKind::Login { name, .. } => (IconName::Person, format!("Sign in to {name}")),
-        SetupKind::McpSignIn { server, .. } => {
-            (IconName::Lock, format!("{server} needs you to sign in"))
-        }
-        SetupKind::Pairing { browsers, .. } => (
-            IconName::Shield,
-            format!(
-                "Pair {} with {}?",
-                if *browsers { "a browser" } else { "a device" },
-                card.machine
-            ),
+        } => format!("Sign in to {name} here?"),
+        SetupKind::Login { name, .. } => format!("Sign in to {name}"),
+        SetupKind::McpSignIn { server, .. } => format!("{server} needs you to sign in"),
+        SetupKind::Pairing { browsers, .. } => format!(
+            "Pair {} with {}?",
+            if *browsers { "a browser" } else { "a device" },
+            card.machine
         ),
     }
 }
@@ -46,11 +42,7 @@ fn error_line(id: u64, error: SharedString) -> AnyElement {
         .debug_selector(move || format!("setup-card-error-{id}"))
         .items_start()
         .gap_1p5()
-        .child(
-            Icon::new(IconName::Warning)
-                .size(IconSize::XSmall)
-                .color(Color::Error),
-        )
+        .child(render_failed_icon().size(IconSize::XSmall))
         .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
         .into_any_element()
 }

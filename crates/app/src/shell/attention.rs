@@ -9,7 +9,6 @@ use super::{MainView, Shell};
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::sidebar::AWAITING_INPUT_COLOR;
 use crate::sound;
 use crate::spaces_view::PaneKey;
 
@@ -145,10 +144,7 @@ impl Shell {
 
 /// A count in the most urgent waiting state's color, for the view switch.
 pub(super) fn render_waiting_badge(count: usize, status: ThreadStatus, cx: &App) -> Div {
-    let color = match status {
-        ThreadStatus::PendingApproval => cx.theme().status().warning,
-        _ => AWAITING_INPUT_COLOR.color(cx),
-    };
+    let color = status.color().color(cx);
     div()
         .min_w(px(16.))
         .h(px(16.))

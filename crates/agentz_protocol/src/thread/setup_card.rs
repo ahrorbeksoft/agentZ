@@ -68,6 +68,17 @@ pub enum SetupKind {
     },
 }
 
+impl SetupKind {
+    /// Whether the card asks for a yes, as an agent's permission request does: a change to
+    /// allow, or a pairing. The sign-ins ask for something the user does.
+    pub fn asks_approval(&self) -> bool {
+        match self {
+            Self::Confirm { .. } | Self::Pairing { .. } => true,
+            Self::Login { .. } | Self::McpSignIn { .. } => false,
+        }
+    }
+}
+
 /// The user's answer to a card; which fit its kind is the server's to check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SetupAnswer {

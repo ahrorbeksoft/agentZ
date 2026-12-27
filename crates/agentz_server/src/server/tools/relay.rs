@@ -163,6 +163,8 @@ pub(in crate::server) struct Relays {
 pub(in crate::server) struct RemoteTask {
     pub(super) thread_status: &'static str,
     pub(super) work_state: &'static str,
+    /// Its agent waits for a permission (`pendingApproval`), which it can't go on without.
+    pub(super) asks_approval: bool,
 }
 
 impl Relays {
@@ -727,6 +729,7 @@ impl Server {
             RemoteTask {
                 thread_status,
                 work_state,
+                asks_approval: !remote["pendingApproval"].is_null(),
             },
         );
         let questions: Vec<u64> = remote["pendingRequestIds"]

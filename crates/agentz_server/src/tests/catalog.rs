@@ -89,6 +89,14 @@ async fn call_answered(client: &mut TestClient, id: u64) -> ToolResult {
     .expect("the call was answered")
 }
 
+/// Follows the machine's threads, whose statuses the sidebar shows.
+async fn follow_threads(client: &mut TestClient) {
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+}
+
 /// The one open card on the thread, once there is one.
 async fn wait_for_card(client: &mut TestClient, connection: ConnectionId) -> u64 {
     client
@@ -302,8 +310,9 @@ async fn arguments_are_checked_and_secrets_refused() {
     assert_eq!(failure.value["code"], json!("invalid_request"));
 }
 
-/// `Asks` actions raise the user's card: `Allow` runs the change, the call waiting on the card
-/// gets its answer, and the card folds to the outcome.
+/// `Asks` actions raise the user's card, which waits for an approval as a permission does:
+/// `Allow` runs the change, the call waiting on the card gets its answer, and the card folds to
+/// the outcome.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_cards_allow_runs_the_change() {
     let Some(server) = catalog_server() else {
@@ -321,6 +330,7 @@ async fn the_cards_allow_runs_the_change() {
         .await;
 
     let mut user = server.connect().await;
+    follow_threads(&mut user).await;
     let connection = ConnectionId::Thread(thread_id);
     user.subscribe_thread(connection).await;
     let id = call_started(
@@ -331,6 +341,13 @@ async fn the_cards_allow_runs_the_change() {
     )
     .await;
     let card_id = wait_for_card(&mut user, connection).await;
+    let is_pending_approval = move |client: &TestClient| {
+        client.projects.as_ref().is_some_and(|projects| {
+            projects.blocked_threads.contains(&thread_id)
+                && !projects.awaiting_input_threads.contains(&thread_id)
+        })
+    };
+    user.wait_until(is_pending_approval).await;
     user.ok(Request::AnswerSetupCard {
         thread_id,
         id: card_id,
@@ -340,6 +357,8 @@ async fn the_cards_allow_runs_the_change() {
     let result = call_answered(&mut client, id).await;
     assert!(!result.is_error, "{}", result.value);
     assert_eq!(result.value["deleted"], json!("the-skill"));
+    user.wait_until(move |client| !is_pending_approval(client))
+        .await;
     user.wait_until(|client| {
         client
             .thread(connection)

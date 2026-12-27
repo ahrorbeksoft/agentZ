@@ -129,6 +129,7 @@ impl Server {
         let is_idle = *thread.status() == ConnectionStatus::Ready
             && !thread.is_working()
             && !thread.is_waiting()
+            && !thread.is_pending_approval()
             && !thread.is_awaiting_input()
             && !thread.is_paused()
             && !self.handing_off

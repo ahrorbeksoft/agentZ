@@ -306,7 +306,7 @@ impl Render for UpdateButton {
                 true,
             ),
             ButtonState::Failed { label } => {
-                (IconName::Warning, label.clone(), Color::Error, false)
+                (IconName::StatusFailed, label.clone(), Color::Error, false)
             }
         };
         let reloads_web = matches!(state, ButtonState::ReloadWeb);

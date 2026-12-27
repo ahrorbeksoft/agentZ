@@ -192,7 +192,7 @@ impl Shell {
         parts.join(" · ").into()
     }
 
-    /// The thread's status for the dot under its title.
+    /// The thread's status, for the icon under its title.
     fn thread_status(&self, key: ThreadKey, cx: &App) -> Option<ThreadStatus> {
         self.machines
             .read(cx)
@@ -200,8 +200,8 @@ impl Shell {
             .and_then(|store| store.read(cx).thread_status(key.thread))
     }
 
-    /// The slim banner under the header when another thread waits (mock `questions-A`): its
-    /// dot — warning for an approval, the awaiting-input purple for a question — the text
+    /// The slim banner under the header when another thread waits (mock `questions-A`), in the
+    /// color of what it waits for (`design/consistency`, topic 1): its status's icon, the text
     /// and a chevron; a tap opens that thread.
     pub(super) fn render_mobile_attention_banner(
         &self,
@@ -209,7 +209,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let (key, status, text) = self.other_waiting_thread(cx)?;
         let colors = cx.theme().colors();
-        let warning = cx.theme().status().warning;
+        let color = status.color().color(cx);
         Some(
             h_flex()
                 .id("mobile-attention-banner")
@@ -219,9 +219,9 @@ impl Shell {
                 .px(px(14.))
                 .gap(px(8.))
                 .items_center()
-                .bg(warning.opacity(0.12))
+                .bg(color.opacity(0.12))
                 .border_b_1()
-                .border_color(warning.opacity(0.35))
+                .border_color(color.opacity(0.35))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_thread(key, window, cx);

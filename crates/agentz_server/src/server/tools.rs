@@ -818,7 +818,7 @@ impl Server {
         match thread.status() {
             ConnectionStatus::Failed(_) => "failed",
             ConnectionStatus::AuthRequired => "needs_login",
-            _ if !thread.state.permission_requests.is_empty() => "waiting_for_approval",
+            _ if thread.is_pending_approval() => "waiting_for_approval",
             _ if thread.is_awaiting_input() => "waiting_for_input",
             // Waiting on background work it goes on with (v2) is part of the work.
             _ if thread.is_working() || thread.is_waiting() => "running",
@@ -842,7 +842,9 @@ impl Server {
     pub(super) fn has_work(&self, thread_id: ThreadId) -> bool {
         self.is_busy(thread_id)
             && self.threads.get(&thread_id).is_none_or(|thread| {
-                thread.is_working() || thread.is_waiting() || !thread.is_awaiting_input()
+                thread.is_working()
+                    || thread.is_waiting()
+                    || !(thread.is_awaiting_input() || thread.has_open_approval_card())
             })
     }
 

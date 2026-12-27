@@ -14,10 +14,11 @@ use util::ResultExt as _;
 use super::agent_panel::SessionList;
 use super::rows::{render_rows, render_status_row};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
-use crate::controls::{ActionButton, ActionStyle, spinner, status_dot};
+use crate::controls::{ActionButton, ActionStyle, spinner};
 use crate::machines::ThreadKey;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::sidebar::format_relative_time;
+use crate::status_marks::render_failed_icon;
 
 impl SettingsPage {
     pub(super) fn list_agent_sessions(&mut self, cx: &mut Context<Self>) {
@@ -124,7 +125,6 @@ impl SettingsPage {
         let Some(panel) = self.agent_panel() else {
             return div().into_any_element();
         };
-        let status_colors = cx.theme().status().clone();
         let connection = panel.external.connection.read(cx);
         let agent_name = connection.agent_name().clone();
         let client = connection.client().clone();
@@ -148,7 +148,7 @@ impl SettingsPage {
                 Vec::new(),
             )),
             Some(SessionList::Failed(error)) => rows.push(render_status_row(
-                status_dot(status_colors.error).into_any_element(),
+                render_failed_icon().into_any_element(),
                 format!("Couldn't list {agent_name}'s threads").into(),
                 Some((error.clone(), Color::Error)),
                 vec![

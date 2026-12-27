@@ -594,16 +594,34 @@ impl ThreadView {
         self.state.workspace_setup.as_ref()
     }
 
+    /// Whether something waits for the user's yes: an agent's permission request, or one of
+    /// agentZ's own cards that asks to allow a change or a pairing.
+    pub fn is_pending_approval(&self) -> bool {
+        !self.state.permission_requests.is_empty() || self.has_open_approval_card()
+    }
+
+    /// Whether one of agentZ's own cards waits for a yes. Its call answers `waiting_for_user`
+    /// within a minute, so it may stay open past the turn, as a sign-in's does.
+    pub fn has_open_approval_card(&self) -> bool {
+        self.open_setup_cards()
+            .any(|card| card.kind.asks_approval())
+    }
+
     /// Whether the agent is waiting on the user to answer a request for input — a
-    /// question it asked, or a tool call held on an MCP sign-in's card.
+    /// question it asked, a sign-in, a secret, or a tool call held on an MCP sign-in's card.
     pub fn is_awaiting_input(&self) -> bool {
         self.is_held_by_input()
             || self
-                .state
-                .setup_cards
-                .iter()
-                .any(|card| card.outcome.is_none())
+                .open_setup_cards()
+                .any(|card| !card.kind.asks_approval())
             || self.has_pending_secret_request()
+    }
+
+    fn open_setup_cards(&self) -> impl Iterator<Item = &SetupCard> {
+        self.state
+            .setup_cards
+            .iter()
+            .filter(|card| card.outcome.is_none())
     }
 
     /// Whether the agent goes no further until the user answers a request for input. A setup

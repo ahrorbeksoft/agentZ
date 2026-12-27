@@ -1009,7 +1009,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   reading; t3code's own code lets a read Approval recede), an unseen Completed, a Woke one
   and one whose machine is offline keep a full title in the medium weight. Project, machine
   and time stay muted, a step below. Statuses take t3code's colors
-  (`parts::status_color`, everywhere a status is drawn): Working the theme's info
+  (`ThreadStatus::color`, everywhere a status is drawn): Working the theme's info
   blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
   Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
@@ -1048,16 +1048,25 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   loaded them (`AgentAccounts::give_colors`, `colors_given`), so No Color from the account's
   Color menu stays. They're drawn at 60% of their saturation (`controls::account_color`,
   `account_fill_color`), as Tailwind's shades glowed beside the theme's grays.
-- **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16)
-  is drawn the same everywhere, and nothing in it moves. Where a status shows by itself (the
-  sidebar's cards, the phone's list, thread header and attention banner, the project picker) it
-  has an icon of its own (`render_status_icon`), lucide's outlines in the status's color
-  (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
+- **How a thread stands** (`status_marks.rs`; `design/december-26`, topics 13 A, 14 B and 16,
+  and `design/consistency`, topics 1 to 3) is said and drawn the same everywhere, and nothing
+  in it moves. `project_store/status.rs` has each status's name, icon and color
+  (`ThreadStatus::label`, `icon`, `color`), and no view has its own. Where a status shows by
+  itself (the sidebar's cards, the phone's list, thread header and attention banner, the project
+  picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
+  color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
   Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
   a small mark, cut out of the color behind it (`CornerMark`): a dot while it works, a muted
   one while it waits on background work, and else the same sign, filled (`icons/marks/`). A
   terminal's icon has the dot too while something runs in it.
+  What in the thread has a status starts with that status's icon: a question, form, page,
+  secret or sign-in with Awaiting Input's, a request to allow something (a subthread's, agentZ's
+  own card, a pairing, the phone's approval) with Pending Approval's, which the row of a tool
+  call that waits for a choice ends in. The pill "Claude Agent is waiting for you" and the
+  phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
+  message not sent, a download) has Failed's (`render_failed_icon`); the triangle only warns, in
+  amber.
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
@@ -1871,7 +1880,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   - *In a thread*: a call that fails for an ended sign-in gets a notice once per turn ("linear
     needs a sign-in in agentZ", Authenticate), settling to "Signed in to linear" once signed in;
     one still unanswered from an earlier turn moves down to the new turn rather than showing
-    twice. It's a neutral box with an amber ⚠ and a Filled 22 px Authenticate
+    twice. It's a neutral box with an amber ⚠, as it only warns, and a Filled 22 px Authenticate
     (`design/thread-callouts`, 3 D).
     `Server::wait_for_mcp_sign_in` is the seam for an agent's add call
     (`design/agent-control-everything` decides that tool; it has no caller but tests yet): the
@@ -3146,7 +3155,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   code font, "Edited" and the path (or "Edited N files") with +added −removed, or the agent's
   title with the thread folder stripped, always on one line (`one_line`: newlines and runs of
   spaces become one space, as t3code's truncated rows show a multi-line command, and a
-  command's `\`-newline continuations too); a spinner while it runs, "Failed" when it fails
+  command's `\`-newline continuations too); its words shimmer while it runs, and Pending
+  Approval's icon stands at its end while it waits for the user's choice; "Failed" when it fails
   (marks at its end, icons with their words on hover: a red ✕ with the exit code when it
   failed, a warning for grep's or diff's code 1, Stop when the turn's stop cut it off, a
   slash when a command printed nothing; "Denied", dim, when the user said no to it), a
@@ -3429,8 +3439,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   necessary state"): nothing for a message that went through, a faint "Sending…" under it
   once the server hasn't answered for a second (`pending::SENDING_AFTER`), a faint "Not read
   yet" while the server has it but the agent hasn't taken it in (a mark unread: the server
-  reads its files first, or it waits for the turn to end), and "Not sent · Retry" with the
-  thread's warning icon in its error color when the request failed (refused, or the
+  reads its files first, or it waits for the turn to end), and "Not sent · Retry" with
+  Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then, also across a reconnect. A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
@@ -5043,8 +5053,10 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
 herdr's states, t3code's labels and colors, Zed's notifications and sound, herdr's two sounds.
 Designed in `design/sounds/` and `design/notifications/`.
 
-- The server sends facts: `working_threads`, `blocked_threads` (a permission waiting, its own
-  or a subthread's), `awaiting_input_threads` (a request for input waiting),
+- The server sends facts: `working_threads`, `blocked_threads` (a yes waited for, its own
+  or a subthread's: a permission, or one of agentZ's own cards that asks to allow a change or a
+  pairing, `ThreadView::is_pending_approval`), `awaiting_input_threads` (a request for input
+  waiting, `ThreadView::is_awaiting_input`: a question, a sign-in, a secret),
   `waiting_threads` (`Server::is_waiting`: the turn ended with background work it waits for,
   or within 15 seconds of that ending by itself, while the agent is due to go on with its
   result, `AgentThread::is_waiting`, on ACP v2 (Background tasks); or with subthreads whose
@@ -5056,10 +5068,10 @@ Designed in `design/sounds/` and `design/notifications/`.
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
 - Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
-  player color; a waiting secret card counts, `ThreadView::is_awaiting_input`), Working, what
+  player color), Working, what
   a failed turn says (error), Waiting, Completed (Awaiting Input for a turn that stopped at an
   action Claude Code blocked, until it's seen). `ThreadStatus::label` names each, for every
-  view that does. Agent control's tools report `waiting_for_input`.
+  view that does. Agent control's tools report `waiting_for_approval` and `waiting_for_input`.
 - **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
   36 D): what went wrong, in two words: "Connection lost", "Limit reached", "Login needed",
   "Verification needed", "Service busy", "Agent stopped" (it exited in the middle of a turn),
@@ -5235,7 +5247,8 @@ for `t3_`.
   yet, so the tool answers `not_available`. Not Now, Deny and Cancel fold every kind
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
-  conversation's end with the other requests and count for the waiting pill, a card
+  conversation's end with the other requests and count for the waiting pill (a change to
+  allow and a pairing as Pending Approval, the sign-ins as Awaiting Input), a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
   folds to a line under the entry that raised it.
@@ -5393,7 +5406,8 @@ of an owner-only file holding it, to read inside the command that needs it
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
 - **The card** (`app/src/secret_card.rs`, topic 1 A): t3code's `SecretRequestCard` inside the
-  form card's frame: a lock and the label in its header; the reason, "Open {host}" with the
+  form card's frame: Awaiting Input's icon and the label in its header; the reason, "Open
+  {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
   `secret: false`) in its body; Save Securely beside a single field or in the footer for

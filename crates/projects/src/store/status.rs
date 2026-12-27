@@ -112,15 +112,15 @@ impl ProjectStore {
         self.blocked_threads.contains(&id)
     }
 
-    /// The thread, or a subthread of it at any depth, is waiting for a permission answer. A
-    /// subthread's requests are answered from its parent.
+    /// The thread, or a subthread of it at any depth, waits for the user's yes: a permission,
+    /// or a change to allow. A subthread's requests are answered from its parent.
     pub fn is_thread_or_subthread_blocked(&self, id: ThreadId) -> bool {
         self.thread_and_subthreads(id)
             .into_iter()
             .any(|id| self.blocked_threads.contains(&id))
     }
 
-    /// Marks whether the thread is waiting for a permission answer.
+    /// Marks whether the thread waits for the user's yes.
     pub fn set_thread_blocked(&mut self, id: ThreadId, blocked: bool) {
         let changed = if blocked {
             self.thread(id).is_some() && self.blocked_threads.insert(id)
@@ -137,8 +137,8 @@ impl ProjectStore {
     }
 
     /// The thread, or a subthread of it at any depth, waits for the user to answer a request
-    /// for input: a question, a change to allow or a secret. A subthread's shows in its
-    /// parent's conversation, where it's answered.
+    /// for input: a question, a sign-in or a secret. A subthread's shows in its parent's
+    /// conversation, where it's answered.
     pub fn is_thread_or_subthread_awaiting_input(&self, id: ThreadId) -> bool {
         self.thread_and_subthreads(id)
             .into_iter()

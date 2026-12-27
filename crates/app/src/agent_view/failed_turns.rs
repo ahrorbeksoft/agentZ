@@ -10,6 +10,7 @@ use projects::TurnFailure;
 use ui::{CopyButton, prelude::*};
 use util::ResultExt as _;
 
+use crate::status_marks::render_failed_icon;
 use crate::thread_entity::AgentThread;
 
 use super::AgentView;
@@ -245,11 +246,10 @@ impl AgentView {
                     .border_color(error.opacity(0.4))
                     .bg(error.opacity(0.08))
                     .child(
-                        h_flex().h(first_line).flex_none().child(
-                            Icon::new(IconName::XCircle)
-                                .size(IconSize::Small)
-                                .color(Color::Error),
-                        ),
+                        h_flex()
+                            .h(first_line)
+                            .flex_none()
+                            .child(render_failed_icon()),
                     )
                     .child(
                         words

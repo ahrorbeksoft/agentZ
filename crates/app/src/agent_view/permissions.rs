@@ -6,6 +6,8 @@ use agentz_protocol::thread::{PermissionOption, SetupAnswer, ToolAnswer, ToolCal
 use gpui::{AnyElement, App, Context, Entity, Focusable};
 use ui::prelude::*;
 
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 
 use super::tool_call::tool_call_motion_key;
@@ -215,7 +217,9 @@ impl AgentView {
                     div().p_0p5().bg(Self::tool_card_header_bg(cx)).child(
                         h_flex()
                             .px_1()
+                            .gap_1p5()
                             .min_h(px(24.))
+                            .child(render_status_icon(ThreadStatus::PendingApproval))
                             .child(div().flex_1().min_w_0().child(self.render_tool_call_label(
                                 None,
                                 &tool_call,

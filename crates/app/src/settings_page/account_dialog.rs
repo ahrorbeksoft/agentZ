@@ -20,6 +20,7 @@ use super::{
 use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
 use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, spinner};
 use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
+use crate::status_marks::render_failed_icon;
 use crate::usage_limits::render_limit_windows;
 
 /// An agent's account dialog: an account's whole card, opened from its line, or Add Account
@@ -420,9 +421,8 @@ impl SettingsPage {
                     Some(error) => div()
                         .debug_selector(|| "add-account-read-failed".into())
                         .child(centered(vec![
-                            Icon::new(IconName::XCircle)
+                            render_failed_icon()
                                 .size(IconSize::Medium)
-                                .color(Color::Error)
                                 .into_any_element(),
                             Label::new("Couldn't read the account").into_any_element(),
                             Label::new(error)
@@ -462,9 +462,8 @@ impl SettingsPage {
                     })
                     .unwrap_or_else(|| format!("Couldn't start {agent_name}").into());
                 let body = centered(vec![
-                    Icon::new(IconName::XCircle)
+                    render_failed_icon()
                         .size(IconSize::Medium)
-                        .color(Color::Error)
                         .into_any_element(),
                     Label::new(format!("Couldn't start {agent_name}")).into_any_element(),
                     Label::new(error)

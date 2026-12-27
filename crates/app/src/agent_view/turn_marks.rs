@@ -30,7 +30,7 @@ impl AgentView {
                     .map(|agent| SharedString::from(agent.name.clone()))
                     .unwrap_or_else(|| self.agent_name(cx));
                 (
-                    IconName::XCircle,
+                    IconName::StatusFailed,
                     Color::Error,
                     format!("{agent} refused to respond"),
                     Some(format!(

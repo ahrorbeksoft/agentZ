@@ -17,6 +17,7 @@ use super::super::rows::{
 };
 use crate::app_settings::DictationSettings;
 use crate::dictation::models::{DictationModels, PackStatus};
+use crate::status_marks::render_failed_icon;
 
 /// A download's size as Finder writes it.
 fn megabytes(bytes: u64) -> String {
@@ -148,11 +149,7 @@ impl SettingsPage {
                 Button::new(SharedString::from(format!("retry-{code}")), "Retry")
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
-                    .start_icon(
-                        Icon::new(IconName::Warning)
-                            .size(IconSize::Small)
-                            .color(Color::Warning),
-                    )
+                    .start_icon(render_failed_icon())
                     .on_click(|_, _, cx| {
                         if let Some(models) = DictationModels::global(cx) {
                             models.update(cx, |models, cx| models.retry(cx));

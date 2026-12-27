@@ -1,6 +1,8 @@
-//! A thread's state in words, for every view that names it.
+//! A thread's state in words, with its icon and its color: the one place that says how each
+//! reads and looks, for every view that shows it (`status_marks.rs` draws them).
 
 use projects::Thread;
+use ui::prelude::*;
 
 use super::ThreadStatus;
 
@@ -13,6 +15,34 @@ impl ThreadStatus {
             Self::Working => "Working",
             Self::Waiting => "Waiting",
             Self::Completed => "Completed",
+        }
+    }
+
+    pub(crate) fn icon(self) -> IconName {
+        match self {
+            Self::PendingApproval => IconName::StatusPendingApproval,
+            Self::AwaitingInput => IconName::StatusAwaitingInput,
+            Self::Failed(_) => IconName::StatusFailed,
+            Self::Working => IconName::StatusWorking,
+            Self::Waiting => IconName::StatusWaiting,
+            Self::Completed => IconName::StatusCompleted,
+        }
+    }
+
+    /// t3code's status colors (`SidebarThreadRow`'s `runStatus`): Working in the info color,
+    /// Waiting muted, Approval warning, and Done in the success color, which shows only while
+    /// the turn hasn't been seen. A failed turn is the error color's
+    /// (`design/small-and-wide`, topic 36 D).
+    pub(crate) fn color(self) -> Color {
+        match self {
+            Self::PendingApproval => Color::Warning,
+            // Purple, apart from the other statuses' colors. Every bundled theme's fourth
+            // player color is one, and `Color::Player` skips the first (the local user's).
+            Self::AwaitingInput => Color::Player(2),
+            Self::Failed(_) => Color::Error,
+            Self::Working => Color::Info,
+            Self::Waiting => Color::Muted,
+            Self::Completed => Color::Success,
         }
     }
 

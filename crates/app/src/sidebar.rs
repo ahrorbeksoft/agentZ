@@ -80,9 +80,9 @@ use drag_rows::{LetGo, ShelvesSlide};
 use held_thread::FadingLabel;
 pub(crate) use held_thread::{DraggedThread, SidebarLine, render_carried_label, render_held_label};
 pub(crate) use parts::{
-    AWAITING_INPUT_COLOR, format_relative_time, listed_subthreads, regenerate_title,
-    render_agent_with_state, render_chat_icon, render_folder_icon, render_sidebar_foot,
-    status_color, thread_agent_icon, with_regenerate_title,
+    format_relative_time, listed_subthreads, regenerate_title, render_agent_with_state,
+    render_chat_icon, render_folder_icon, render_sidebar_foot, thread_agent_icon,
+    with_regenerate_title,
 };
 use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
 use selection::CardSelection;

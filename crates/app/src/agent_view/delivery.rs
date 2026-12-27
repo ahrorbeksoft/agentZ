@@ -7,6 +7,7 @@
 use gpui::{AnyElement, ClickEvent, Context};
 use ui::prelude::*;
 
+use crate::status_marks::render_failed_icon;
 use crate::thread_entity::Delivery;
 
 use super::AgentView;
@@ -42,11 +43,7 @@ impl AgentView {
             Delivery::NotSent => h_flex()
                 .debug_selector(move || format!("{name}-not-sent-{index}"))
                 .gap_1()
-                .child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::XSmall)
-                        .color(Color::Error),
-                )
+                .child(render_failed_icon().size(IconSize::XSmall))
                 .child(
                     Label::new("Not sent")
                         .size(LabelSize::XSmall)

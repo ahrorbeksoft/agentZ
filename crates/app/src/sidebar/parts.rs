@@ -149,10 +149,6 @@ pub(crate) fn thread_account_color(machine: MachineId, thread: &Thread, cx: &App
     account_fill_color(hex)
 }
 
-/// Purple, apart from the other statuses' colors. Every bundled theme's fourth player color is
-/// one, and `Color::Player` skips the first (the local user's).
-pub(crate) const AWAITING_INPUT_COLOR: Color = Color::Player(2);
-
 /// The thread's subthreads that the parent's badge counts.
 pub(crate) fn listed_subthreads(
     store: &projects::ProjectStore,
@@ -231,28 +227,13 @@ pub(super) fn is_listed_in_sidebar(thread: &Thread) -> bool {
     thread.parent().is_none() && thread.remote_parent().is_none()
 }
 
-/// t3code's status colors (`SidebarThreadRow`'s `runStatus`): Working in the info color,
-/// Waiting muted, Approval warning, Input indigo (the theme's purple here), and Done in the
-/// success color, which shows only while the turn hasn't been seen. A failed turn is the error
-/// color's (`design/small-and-wide`, topic 36 D).
-pub(crate) fn status_color(status: ThreadStatus) -> Color {
-    match status {
-        ThreadStatus::PendingApproval => Color::Warning,
-        ThreadStatus::AwaitingInput => AWAITING_INPUT_COLOR,
-        ThreadStatus::Working => Color::Info,
-        ThreadStatus::Waiting => Color::Muted,
-        ThreadStatus::Failed(_) => Color::Error,
-        ThreadStatus::Completed => Color::Success,
-    }
-}
-
 /// t3code's status pill: the status's icon and its label in the status color.
 pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
     h_flex().gap_1().child(render_status_icon(status)).child(
         Label::new(status.label())
             .size(LabelSize::Small)
             .weight(FontWeight::MEDIUM)
-            .color(status_color(status)),
+            .color(status.color()),
     )
 }
 

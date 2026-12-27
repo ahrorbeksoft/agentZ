@@ -142,7 +142,7 @@ impl RenderOnce for Callout {
                 cx.theme().status().warning_background.opacity(0.2),
             ),
             Severity::Error => (
-                IconName::XCircle,
+                IconName::StatusFailed,
                 Color::Error,
                 cx.theme().status().error.opacity(0.08),
             ),
@@ -294,7 +294,7 @@ impl Component for Callout {
                 "Scrollable Long Description",
                 Callout::new()
                     .severity(Severity::Error)
-                    .icon(IconName::XCircle)
+                    .icon(IconName::StatusFailed)
                     .title("Very Long API Error Description")
                     .description_slot(
                         v_flex().gap_1().children(
@@ -347,7 +347,7 @@ impl Component for Callout {
                 "Error",
                 Callout::new()
                     .severity(Severity::Error)
-                    .icon(IconName::XCircle)
+                    .icon(IconName::StatusFailed)
                     .title("System maintenance scheduled for tonight")
                     .actions_slot(single_action())
                     .into_any_element(),

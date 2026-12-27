@@ -13,6 +13,8 @@ use super::form::{
     single_select_options,
 };
 use crate::controls::text_field;
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::touch_controls::touch_button;
 
 impl ElicitationCard {
@@ -29,7 +31,7 @@ impl ElicitationCard {
             (colors.panel_background, colors.text_placeholder)
         };
         let error_color = cx.theme().status().error;
-        let purple = crate::sidebar::AWAITING_INPUT_COLOR.color(cx);
+        let purple = ThreadStatus::AwaitingInput.color().color(cx);
         let acp::ElicitationMode::Form(mode) = &self.elicitation.request.mode else {
             return div().into_any_element();
         };
@@ -60,11 +62,11 @@ impl ElicitationCard {
             .pb(px(6.))
             .gap(px(8.))
             .child(
-                div().h(px(22.)).flex().items_center().child(
-                    Icon::new(IconName::CircleHelp)
-                        .size(IconSize::Small)
-                        .color(Color::Custom(purple)),
-                ),
+                div()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .child(render_status_icon(ThreadStatus::AwaitingInput)),
             )
             .child(
                 div()

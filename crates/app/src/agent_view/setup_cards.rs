@@ -59,11 +59,6 @@ impl AgentView {
             .collect()
     }
 
-    /// Whether an open card waits on the user, for the waiting pill.
-    pub(super) fn has_open_setup_card(&self) -> bool {
-        !self.setup_cards.is_empty()
-    }
-
     /// ⌘Y and ⌘⌥Z on the first open change to allow, this thread's or a subthread's; `false`
     /// when there's none.
     pub(super) fn answer_first_setup_card(

@@ -17,6 +17,8 @@ use ui::prelude::*;
 
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::controls::CONTROL_TEXT_SIZE;
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 
 /// Keeps one view per open card on the thread, in its order, keeping each one's state (the
@@ -86,6 +88,15 @@ pub struct SetupCardView {
 }
 
 impl SetupCardView {
+    /// What the card is waiting for, as the thread's own status has it.
+    pub(crate) fn status(&self) -> ThreadStatus {
+        if self.card.kind.asks_approval() {
+            ThreadStatus::PendingApproval
+        } else {
+            ThreadStatus::AwaitingInput
+        }
+    }
+
     fn new(
         thread: Entity<AgentThread>,
         card: SetupCard,
@@ -262,7 +273,7 @@ impl Render for SetupCardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors();
         let id = self.card.id;
-        let (icon, heading) = kinds::heading(&self.card);
+        let heading = kinds::heading(&self.card);
         // Who asks heads a card outside its thread, with what it asks under it.
         let (title, heading) = match &self.asker {
             Some(asker) => (format!("{asker} asks"), Some(heading)),
@@ -282,13 +293,7 @@ impl Render for SetupCardView {
                     .px(px(14.))
                     .py(px(10.))
                     .gap_2()
-                    .child(Icon::new(icon).size(IconSize::Small).color(
-                        if icon == IconName::Shield {
-                            Color::Warning
-                        } else {
-                            Color::Accent
-                        },
-                    ))
+                    .child(render_status_icon(self.status()))
                     .child(
                         div().flex_1().min_w_0().child(
                             Label::new(title)

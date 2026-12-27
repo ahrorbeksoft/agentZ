@@ -21,6 +21,8 @@ use ui::{CopyButton, Tooltip, prelude::*};
 use crate::agent_login::login_elicitation;
 use crate::controls::{ActionButton, ActionStyle, CONTROL_TEXT_SIZE, key_hint, link_host, spinner};
 use crate::form_fields::{FocusNextField, FocusPreviousField};
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 use fields::one_line;
 use form::{Field, FormState, property_description};
@@ -583,15 +585,7 @@ impl Render for ElicitationCard {
                     .px(px(14.))
                     .py(px(10.))
                     .gap_2()
-                    .child(
-                        Icon::new(if is_url {
-                            IconName::ToolWeb
-                        } else {
-                            IconName::Chat
-                        })
-                        .size(IconSize::Small)
-                        .color(Color::Accent),
-                    )
+                    .child(render_status_icon(ThreadStatus::AwaitingInput))
                     .child(
                         div().flex_1().min_w_0().child(
                             Label::new(title)

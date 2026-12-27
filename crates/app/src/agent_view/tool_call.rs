@@ -9,9 +9,11 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{FileDiff, ToolAnswer, ToolCall};
 use gpui::{AnyElement, App, Context, Entity, Window};
 use markdown::{MarkdownFont, MarkdownStyle};
-use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::commands;
 use crate::tool_calls::{
@@ -405,12 +407,12 @@ impl AgentView {
                         ),
                 )
             })
-            .when(is_running && !is_live, |this| {
+            .when(needs_confirmation, |this| {
                 this.child(
-                    Icon::new(IconName::LoadCircle)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted)
-                        .with_rotate_animation(2),
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("tool-call-waiting-{index}"))
+                        .child(render_status_icon(ThreadStatus::PendingApproval)),
                 )
             })
             .when_some(status, |this, (word, color)| {

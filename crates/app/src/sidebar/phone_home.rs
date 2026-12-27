@@ -13,7 +13,7 @@ use ui::prelude::*;
 use ui::rems_from_px;
 
 use super::parts::{format_relative_time, thread_agent_icon};
-use super::{AWAITING_INPUT_COLOR, SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
+use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::ThreadStatus;
@@ -471,7 +471,7 @@ impl Sidebar {
                 .into_any_element(),
             Some(ThreadStatus::AwaitingInput) => Label::new("needs input")
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(AWAITING_INPUT_COLOR)
+                .color(ThreadStatus::AwaitingInput.color())
                 .into_any_element(),
             Some(status @ ThreadStatus::Working) => render_status_icon(status).into_any_element(),
             Some(ThreadStatus::Waiting) => Label::new("waiting")

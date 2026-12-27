@@ -1,14 +1,15 @@
 //! How a thread stands, drawn the same everywhere (`design/december-26`, topics 13 A, 14 B and
-//! 16). A status that shows by itself, on a card or beside a name, has an icon of its own, an
+//! 16), as `project_store/status.rs` says each status looks. A status that shows by itself, on a
+//! card, beside a name or on what in the thread waits or failed, has an icon of its own, an
 //! outline in the status's color. At the corner of an agent's icon, a tab's or a row's, there's
 //! room only for a mark: a dot while it works, and a small sign once it needs the user or has
 //! ended. Threads and subthreads have the same ones, and none of them moves.
 
 use gpui::{App, Hsla, px, svg};
+use projects::TurnFailure;
 use ui::prelude::*;
 
 use crate::project_store::ThreadStatus;
-use crate::sidebar::status_color;
 use crate::subthread_state::SubthreadState;
 
 const NEEDS_YOU: &str = "icons/marks/needs_you.svg";
@@ -23,24 +24,23 @@ const SIGN_REACH: f32 = 5.;
 /// What's cut out of the icon round a mark, in the color behind them.
 const CUT_OUT: f32 = 1.5;
 
-/// A status's icon, where it shows by itself.
+/// A status's icon, where it shows by itself: on a thread's card, or on what in the thread
+/// has that status, a question or a request to allow something (`design/consistency`, topic 1).
 pub(crate) fn render_status_icon(status: ThreadStatus) -> Icon {
-    let icon = match status {
-        ThreadStatus::Working => IconName::StatusWorking,
-        ThreadStatus::AwaitingInput => IconName::StatusAwaitingInput,
-        ThreadStatus::PendingApproval => IconName::StatusPendingApproval,
-        ThreadStatus::Completed => IconName::StatusCompleted,
-        ThreadStatus::Failed(_) => IconName::StatusFailed,
-        ThreadStatus::Waiting => IconName::StatusWaiting,
-    };
-    Icon::new(icon)
+    Icon::new(status.icon())
         .size(IconSize::Small)
-        .color(status_color(status))
+        .color(status.color())
+}
+
+/// The mark of anything that failed: a turn, a login, a download. Beside small text it's
+/// `IconSize::XSmall`. The triangle only warns, in amber.
+pub(crate) fn render_failed_icon() -> Icon {
+    render_status_icon(ThreadStatus::Failed(TurnFailure::Other))
 }
 
 /// The dot of something at work.
 pub(crate) fn render_working_dot(cx: &App) -> Div {
-    render_dot(status_color(ThreadStatus::Working), cx)
+    render_dot(ThreadStatus::Working.color(), cx)
 }
 
 fn render_dot(color: Color, cx: &App) -> Div {
@@ -90,7 +90,7 @@ impl CornerMark {
             ThreadStatus::Completed => Some(DONE),
             ThreadStatus::Failed(_) => Some(FAILED),
         };
-        Self::new(status_color(status), sign, background)
+        Self::new(status.color(), sign, background)
     }
 
     pub(crate) fn of_subthread(state: SubthreadState, background: Hsla) -> Self {

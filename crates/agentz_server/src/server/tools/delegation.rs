@@ -73,11 +73,14 @@ impl Server {
             .is_some_and(|task| task.outcome.is_some())
             && !self.reading_task_changes.contains(&task);
         let questions = self.pending_questions(task);
-        let asks_approval = self
-            .threads
-            .get(&task)
-            .is_some_and(|thread| !thread.state.permission_requests.is_empty())
-            || self.task_thread_status(task) == "waiting_for_approval";
+        // Not one of agentZ's own cards, which its agent goes on beside.
+        let asks_approval = match self.relays.remote_task(task) {
+            Some(remote) => remote.asks_approval,
+            None => self
+                .threads
+                .get(&task)
+                .is_some_and(|thread| !thread.state.permission_requests.is_empty()),
+        };
         let blocked = !ended && (!questions.is_empty() || asks_approval);
         if !ended && !blocked && !timed_out {
             return Ok(Step::Wait(MAX_TASK_WAIT));

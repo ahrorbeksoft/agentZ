@@ -27,8 +27,8 @@ pub(super) fn on_page(
     }
 }
 
-/// The account card's first row: a status dot or spinner, what it means and why, and what to
-/// do about it.
+/// The account card's first row: a status dot, a spinner or what failed's icon, what it means
+/// and why, and what to do about it.
 pub(super) fn render_status_row(
     indicator: AnyElement,
     title: SharedString,
@@ -39,7 +39,7 @@ pub(super) fn render_status_row(
         .px_4()
         .py_3()
         .gap_3()
-        .child(div().w(px(7.)).flex().justify_center().child(indicator))
+        .child(div().flex_none().child(indicator))
         .child(
             v_flex()
                 .flex_1()

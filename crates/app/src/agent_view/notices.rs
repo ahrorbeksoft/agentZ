@@ -20,6 +20,7 @@ use crate::model_picker::model_and_effort;
 use crate::server_client::MachineStatus;
 use crate::settings_page::account_entry;
 use crate::snooze;
+use crate::status_marks::render_failed_icon;
 
 use super::composer::COMPOSER_RADIUS;
 use super::failed_turns::retry_label;
@@ -184,11 +185,7 @@ impl AgentView {
             h_flex()
                 .debug_selector(|| "message-not-sent".into())
                 .gap_1()
-                .child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::XSmall)
-                        .color(Color::Error),
-                )
+                .child(render_failed_icon().size(IconSize::XSmall))
                 .child(
                     Label::new("Not sent")
                         .size(LabelSize::XSmall)
@@ -320,7 +317,7 @@ impl AgentView {
                 let (severity, icon) = match notice.severity {
                     acp::NoticeSeverity::Info => (Severity::Info, Some(IconName::Info)),
                     acp::NoticeSeverity::Warning => (Severity::Warning, Some(IconName::Warning)),
-                    acp::NoticeSeverity::Error => (Severity::Error, Some(IconName::XCircle)),
+                    acp::NoticeSeverity::Error => (Severity::Error, Some(IconName::StatusFailed)),
                     _ => (Severity::Info, None),
                 };
                 let callout = Callout::new()
@@ -671,13 +668,7 @@ impl AgentView {
                 .border_b_1()
                 .border_color(colors.border)
                 .bg(cx.theme().status().error.opacity(0.08))
-                .child(
-                    h_flex().h(line_height).child(
-                        Icon::new(IconName::XCircle)
-                            .size(IconSize::Small)
-                            .color(Color::Error),
-                    ),
-                )
+                .child(h_flex().h(line_height).child(render_failed_icon()))
                 .child(
                     v_flex()
                         .min_w_0()
