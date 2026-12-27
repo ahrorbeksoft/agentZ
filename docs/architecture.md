@@ -3457,7 +3457,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   agent's own terminals, shown by their output, CRLF read as one line end), plans by id as v1's
   `plan_update` and `plan_removed`, context usage as patches (schema 1.24: a count left out
   keeps its value, `null` clears it; `acp_v2/usage.rs` keeps each session's counts and sends
-  v1 both, an unknown one as 0, and a window of size 0 shows as none), and permission
+  v1 both, an unknown one as 0, and a window of size 0 shows as none; the tokens of each model
+  call, `token_usage`, and the session's running total, `cumulativeUsage`, go unread, as agentZ
+  shows no token counts but the context's), and permission
   requests about a subject. `auth/status`,
   `auth/status_update` and `session/set_title` pass as they are. `replay_complete` ends a
   session's history (`AgentThread::replays`): a subagent's state after it is live, though the

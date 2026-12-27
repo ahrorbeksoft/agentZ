@@ -201,10 +201,8 @@ fn turn_answer(idle: &Map<String, Value>) -> Result<Value, Value> {
         _ => "end_turn",
     };
     let mut result = json!({"stopReason": stop_reason});
-    for key in ["usage", "_meta"] {
-        if let Some(value) = idle.get(key).filter(|value| !value.is_null()) {
-            result[key] = value.clone();
-        }
+    if let Some(meta) = idle.get("_meta").filter(|meta| !meta.is_null()) {
+        result["_meta"] = meta.clone();
     }
     Ok(result)
 }

@@ -155,15 +155,13 @@ fn answers_a_prompt_when_its_turn_goes_idle() {
     let idle = translator.incoming(update(
         "s",
         json!({
-        "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled",
-        "usage": {"totalTokens": 3, "inputTokens": 2, "outputTokens": 1}}),
+        "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled"}),
     ));
     let idle = parse(&idle);
     assert_eq!(idle.len(), 2);
     assert_eq!(idle[0]["params"]["update"]["state"], "idle");
     assert_eq!(idle[1]["id"], 5);
     assert_eq!(idle[1]["result"]["stopReason"], "cancelled");
-    assert_eq!(idle[1]["result"]["usage"]["totalTokens"], 3);
     // The agent's own work after it answers nothing.
     let idle = translator.incoming(update(
         "s",
