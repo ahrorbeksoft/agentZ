@@ -56,6 +56,10 @@ impl AskingSubthread {
     pub(super) fn setup_cards(&self) -> &[Entity<SetupCardView>] {
         &self.setup_cards
     }
+
+    pub(super) fn secret_cards(&self) -> &[Entity<SecretCard>] {
+        &self.secret_cards
+    }
 }
 
 /// A permission one of the subthreads waits for.

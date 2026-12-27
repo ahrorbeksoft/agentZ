@@ -33,11 +33,16 @@ impl AgentView {
             .any(|card| card.read(cx).is_waiting())
     }
 
-    /// Whether a card here holds something typed and not saved, which only the view has: it's
-    /// never kept as a draft is.
+    /// Whether a card here, a subthread's included, holds something typed and not saved, which
+    /// only the view has: it's never kept as a draft is.
     pub(crate) fn has_typed_secret(&self, cx: &App) -> bool {
-        self.waiting_secret_cards()
+        self.secret_cards
             .iter()
+            .chain(
+                self.asking_subthreads
+                    .values()
+                    .flat_map(|asking| asking.secret_cards()),
+            )
             .any(|card| card.read(cx).has_typed(cx))
     }
 
