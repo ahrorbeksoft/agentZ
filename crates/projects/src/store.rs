@@ -63,6 +63,7 @@ impl ProjectStore {
             thread_order: state.thread_order,
             archived_expanded: state.archived_expanded,
             workspaces_expanded: state.workspaces_expanded,
+            workspace_shells: state.workspace_shells,
             chats_folder: None,
             working_threads: HashSet::default(),
             blocked_threads: HashSet::default(),
@@ -461,6 +462,7 @@ impl ProjectStore {
                 thread_order: snapshot.thread_order,
                 archived_expanded: snapshot.archived_expanded,
                 workspaces_expanded: snapshot.workspaces_expanded,
+                workspace_shells: BTreeMap::new(),
             },
             None,
         );
@@ -533,6 +535,7 @@ impl ProjectStore {
             thread_order: self.thread_order,
             archived_expanded: self.archived_expanded,
             workspaces_expanded: self.workspaces_expanded,
+            workspace_shells: self.workspace_shells.clone(),
         });
     }
 }

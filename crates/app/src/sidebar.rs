@@ -435,12 +435,17 @@ impl Render for Sidebar {
                 }),
             )
             .child(self.render_header(window, cx))
-            // Chats need no project.
-            .child(if has_projects || Machines::chats_enabled(cx) {
-                self.render_threads(has_projects, window, cx)
-            } else {
-                self.render_empty_state().into_any_element()
-            })
+            // Chats need no project, nor do terminals.
+            .child(
+                if has_projects
+                    || Machines::chats_enabled(cx)
+                    || self.machines.read(cx).has_threads(cx)
+                {
+                    self.render_threads(has_projects, window, cx)
+                } else {
+                    self.render_empty_state().into_any_element()
+                },
+            )
             .children(self.render_held_thread(window, cx))
             .children(self.render_snooze_menu())
             .children(self.render_subthreads_menu())

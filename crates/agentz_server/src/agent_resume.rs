@@ -61,7 +61,7 @@ struct SavedSession {
 pub(crate) struct AgentSessions {
     /// In the order they were learned, which is the order they're resumed in.
     sessions: Vec<(TerminalKey, AgentSession)>,
-    /// Those that ran in Workspace mode's panes, until [`Self::move_pane`].
+    /// Those that ran in Workspace mode's panes, until [`Self::forget_panes`].
     panes: Vec<(u64, AgentSession)>,
     saver: Option<Saver<SavedSessions>>,
 }
@@ -86,11 +86,23 @@ impl AgentSessions {
         this
     }
 
-    /// The pane's shell is a terminal thread's now, `key`.
+    /// The pane's shell is a terminal thread's now, `key`. The pane keeps its session too, for
+    /// the next server if this one ends before the thread is saved.
     pub(crate) fn move_pane(&mut self, pane: u64, key: TerminalKey) {
-        if let Some(index) = self.panes.iter().position(|(other, _)| *other == pane) {
-            let (_, session) = self.panes.remove(index);
+        if self.get(&key).is_some() {
+            return;
+        }
+        let session = self.panes.iter().find(|(other, _)| *other == pane);
+        if let Some(session) = session.map(|(_, session)| session.clone()) {
             self.set(key, session);
+        }
+    }
+
+    /// Workspace mode's shells are all saved as threads.
+    pub(crate) fn forget_panes(&mut self) {
+        if !self.panes.is_empty() {
+            self.panes.clear();
+            self.save();
         }
     }
 
