@@ -899,22 +899,8 @@ impl Server {
     /// A project's worktree or pasture, or any linked worktree (herdr's Delete worktree
     /// checkout), found from the folder alone.
     fn remove_workspace(&mut self, client: ClientId, id: u64, path: PathBuf, force: bool) {
-        if self
-            .projects
-            .threads_in_folder(&path)
-            .into_iter()
-            .any(|thread_id| self.projects.is_thread_working(thread_id))
-        {
-            return self.respond(
-                client,
-                id,
-                Err(anyhow!(
-                    "a thread is working there; stop it before removing it"
-                )),
-            );
-        }
-        if self.cleanups.removing.contains(&path) {
-            return self.respond(client, id, Err(anyhow!("it's being removed already")));
+        if let Err(error) = self.ensure_removable(&path) {
+            return self.respond(client, id, Err(error));
         }
         let project_workspace = self.projects.projects().iter().find_map(|project| {
             let workspace = project
@@ -998,9 +984,29 @@ impl Server {
                     }
                     Err(error) => return server.respond(client, id, Err(error)),
                 };
+                // Reading a big checkout takes a while: work begun there since wasn't looked at.
+                if let Err(error) = server.ensure_removable(&workspace.path) {
+                    return server.respond(client, id, Err(error));
+                }
                 server.delete_workspace(client, id, repo, workspace, project_id)
             },
         );
+    }
+
+    fn ensure_removable(&self, path: &Path) -> Result<()> {
+        anyhow::ensure!(
+            !self
+                .projects
+                .threads_in_folder(path)
+                .into_iter()
+                .any(|thread_id| self.projects.is_thread_working(thread_id)),
+            "a thread is working there; stop it before removing it"
+        );
+        anyhow::ensure!(
+            !self.cleanups.removing.contains(path),
+            "it's being removed already"
+        );
+        Ok(())
     }
 
     /// Deletes a workspace's folder, asked about already, and forgets the workspace.

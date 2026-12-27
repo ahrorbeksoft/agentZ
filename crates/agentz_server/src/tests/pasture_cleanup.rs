@@ -274,6 +274,74 @@ async fn a_pasture_stays_for_what_only_it_holds() {
     assert!(path.join("work.md").exists());
 }
 
+/// A turn that starts while a removal by hand still reads the checkout has work the removal
+/// didn't look at, so the folder stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_begun_while_a_removal_looks_keeps_its_pasture() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (remotes, repository, _origin) = project_with_origin(&server).await;
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&repository).await;
+    let (thread, path) = client.thread_in_new_pasture(project_id).await;
+    // git asks this what changed as it reads the status, which holds the removal there.
+    let (asked, answer) = (remotes.path().join("asked"), remotes.path().join("answer"));
+    let monitor = remotes.path().join("fsmonitor");
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\ntries=0\nwhile [ ! -e '{}' ] && [ $tries -lt 300 ]; do\n  \
+         sleep 0.1\n  tries=$((tries + 1))\ndone\nexit 1\n",
+        asked.display(),
+        answer.display()
+    );
+    std::fs::write(&monitor, script).expect("a script");
+    std::fs::set_permissions(&monitor, std::fs::Permissions::from_mode(0o755)).expect("a script");
+    let monitor = monitor.to_string_lossy();
+    git(&path, &["config", "core.fsmonitor", &monitor]).await;
+
+    let mut other = server.connect().await;
+    let removing = tokio::spawn({
+        let path = path.clone();
+        async move {
+            other
+                .request(Request::RemoveWorkspace { path, force: false })
+                .await
+        }
+    });
+    tokio::time::timeout(TIMEOUT, async {
+        while !asked.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it reads the status");
+    let connection = ConnectionId::Thread(thread);
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("running"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| client.thread(connection).is_working())
+        .await;
+    std::fs::write(&answer, "").expect("a file");
+    let refused = removing
+        .await
+        .expect("it ends")
+        .expect_err("a thread works there now");
+    assert_eq!(
+        refused.message,
+        "a thread is working there; stop it before removing it"
+    );
+    assert!(path.join("README.md").exists());
+    client.ok(Request::Cancel(connection)).await;
+}
+
 /// Pastures kept on another drive, whose folder is gone while it isn't connected: the project
 /// still has them, a message to one's thread says so instead of making another, and once the
 /// drive is back all is as it was.
