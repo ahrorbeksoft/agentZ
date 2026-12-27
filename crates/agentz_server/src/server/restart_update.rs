@@ -87,7 +87,7 @@ impl Server {
             .threads
             .iter()
             // A subagent goes on with the agent that runs it.
-            .filter(|(thread_id, thread)| self.is_busy(**thread_id) && !thread.runs_in_parent())
+            .filter(|(thread_id, thread)| self.has_work(**thread_id) && !thread.runs_in_parent())
             .filter_map(|(thread_id, _)| self.projects.thread(*thread_id))
             .map(|thread| thread.title.to_string())
             .collect();

@@ -5,6 +5,11 @@ use super::*;
 /// Pauses the thread, hands its agent to a new thread as another server would, and
 /// drops the old one.
 pub(super) async fn hand_to_new_thread(mut old: TestThread) -> TestThread {
+    pause(&mut old).await;
+    hand_paused_to_new_thread(old)
+}
+
+async fn pause(old: &mut TestThread) {
     old.update(|thread| assert!(thread.pause(), "pausing starts"));
     old.wait_until(|thread| thread.wire.as_ref().is_some_and(Wire::is_paused))
         .await;
@@ -13,6 +18,9 @@ pub(super) async fn hand_to_new_thread(mut old: TestThread) -> TestThread {
             .iter()
             .any(|event| matches!(event, AgentThreadEvent::Paused))
     );
+}
+
+fn hand_paused_to_new_thread(mut old: TestThread) -> TestThread {
     let handed_off = old.thread.hand_off().expect("the thread can be handed off");
     old.thread.release();
     // As the snapshot crosses to the other server.
@@ -111,6 +119,45 @@ async fn hands_off_a_v2_turn_in_progress() {
     thread.wait_until(|thread| !thread.is_working()).await;
     assert!(agent_text(&thread.thread).ends_with("Echo: hello"));
     assert_eq!(user_messages(&thread.thread), ["slow", "hello"]);
+}
+
+/// Word that a tool call is still at work, sent just as the connection paused, doesn't keep
+/// the agent from being handed over: the new server gets the call again and says so itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_with_progress_not_sent_yet() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("slow".into()));
+    thread
+        .wait_until(|thread| agent_text(thread).contains("One"))
+        .await;
+    pause(&mut thread).await;
+    let progress: acp::MessageMcpNotification = serde_json::from_value(serde_json::json!({
+        "serverId": "agentz",
+        "requestId": "mcp-1",
+        "method": "notifications/progress",
+        "params": {"progressToken": 1, "progress": 1},
+    }))
+    .unwrap();
+    thread
+        .thread
+        .session
+        .as_ref()
+        .unwrap()
+        .connection
+        .send_notification(progress)
+        .unwrap();
+    // It reaches the paused pipe.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mut thread = hand_paused_to_new_thread(thread);
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(agent_text(&thread.thread), "One two three four five");
 }
 
 /// A permission request the agent waits on is asked again on the new connection, which

@@ -310,7 +310,7 @@ impl Server {
     fn agents_work(&self) -> bool {
         let threads_work = self.threads.iter().any(|(thread_id, thread)| {
             let waits_on_user =
-                !thread.state.permission_requests.is_empty() || thread.is_awaiting_input();
+                !thread.state.permission_requests.is_empty() || thread.is_held_by_input();
             ((thread.is_working() && !waits_on_user) || thread.is_waiting())
                 && self
                     .projects

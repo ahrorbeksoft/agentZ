@@ -66,7 +66,7 @@ pub(crate) struct UnfinishedWork {
     /// again if the continuation is cut short too.
     #[serde(default)]
     pub lost: Vec<BackgroundWork>,
-    /// Waiting on the user: a permission, a question or a login.
+    /// Going no further without the user: a permission, a question or a login.
     #[serde(default)]
     pub waits_on_user: bool,
     /// The user, or the parent of the delegated task, asked the turn to stop.
@@ -372,13 +372,16 @@ impl Server {
     }
 
     /// The user or the task's parent stopped the thread's turn: a restart before it has
-    /// stopped doesn't continue it, and a continuation not sent yet doesn't go.
+    /// stopped doesn't continue it, and a continuation not sent yet doesn't go. What the user
+    /// did about a call still does, as nothing else tells the agent.
     pub(super) fn stop_requested(&mut self, thread_id: ThreadId) {
         if let Some(work) = self.restarts.work.get_mut(&thread_id) {
             work.stop_requested = true;
         }
         if let Some(queue) = self.follow_ups.get_mut(&thread_id) {
-            queue.retain(|follow_up| follow_up.from != ThreadCreator::Server);
+            queue.retain(|follow_up| {
+                follow_up.from != ThreadCreator::Server || follow_up.mcp_notice
+            });
         }
         self.restarts.shown_continuations.remove(&thread_id);
     }
@@ -438,7 +441,7 @@ impl Server {
             next.unanswered_continuation = working && ends_with_continuation(thread);
             next.background = background;
             next.waits_on_user = !thread.state.permission_requests.is_empty()
-                || thread.is_awaiting_input()
+                || thread.is_held_by_input()
                 || thread.state.authenticating.is_some()
                 || *thread.status() == ConnectionStatus::AuthRequired;
             work.insert(thread_id, next);

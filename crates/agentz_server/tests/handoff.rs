@@ -295,8 +295,9 @@ fn agent_text(view: &ThreadView) -> String {
         .collect()
 }
 
-/// A server running the mock agent, by its data directory. `None` without python3 to run it.
-fn start_with_the_mock() -> Option<tempfile::TempDir> {
+/// A server running the mock agent, by its data directory. `env` is the mock's. `None` without
+/// python3 to run it.
+fn start_with_the_mock(env: serde_json::Value) -> Option<tempfile::TempDir> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(python) = std::env::split_paths(&path)
         .map(|dir| dir.join("python3"))
@@ -315,7 +316,7 @@ fn start_with_the_mock() -> Option<tempfile::TempDir> {
     std::fs::write(
         data_dir.path().join("agents/custom.json"),
         serde_json::json!({"mock": {"name": "Mock", "command": {
-            "path": python, "args": [script], "env": {}},
+            "path": python, "args": [script], "env": env},
             "accounts": {"home_variables": {"MOCK_HOME": ""}}}})
         .to_string(),
     )
@@ -424,11 +425,21 @@ async fn hand_off(
     (connection, events, window.into_view())
 }
 
+/// Ends the server, and waits for it.
+async fn shut_down(connection: Connection, socket: &Path) {
+    drop(connection.request(Request::Shutdown));
+    let deadline = Instant::now() + TIMEOUT;
+    while socket.exists() {
+        assert!(Instant::now() < deadline, "the new server didn't stop");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// What an agent left running goes on in the new server, which ends it as it stops.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_agent_left_running_ends_with_the_last_server() {
-    let Some(data_dir) = start_with_the_mock() else {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({})) else {
         return;
     };
     let project_dir = tempfile::tempdir().expect("temp dir");
@@ -464,7 +475,7 @@ async fn what_an_agent_left_running_ends_with_the_last_server() {
 /// the same session, without starting again. So does a secret card it asked for.
 #[tokio::test(flavor = "multi_thread")]
 async fn hands_agents_to_a_new_server() {
-    let Some(data_dir) = start_with_the_mock() else {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({})) else {
         return;
     };
     let project_dir = tempfile::tempdir().expect("temp dir");
@@ -533,10 +544,55 @@ async fn hands_agents_to_a_new_server() {
     })
     .await;
 
-    drop(connection.request(Request::Shutdown));
-    let deadline = Instant::now() + TIMEOUT;
-    while socket.exists() {
-        assert!(Instant::now() < deadline, "the new server didn't stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    shut_down(connection, &socket).await;
+}
+
+/// On the agent's ACP connection, as Claude Agent takes agentZ's tools, a `request_secret` that
+/// waits crosses over with the turn: the new server gets the call again, and the user's answer
+/// goes to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_call_on_the_acp_connection_waits_on_in_the_new_server() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_MCP_ACP": "1"})) else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    prompt(
+        &connection,
+        thread,
+        r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#,
+    )
+    .await;
+    wait_for_thread(
+        &mut events,
+        thread,
+        &mut view,
+        ThreadView::has_pending_secret_request,
+    )
+    .await;
+
+    let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
+    assert!(view.is_working(), "the turn goes on");
+    assert!(view.has_pending_secret_request());
+    let response = connection
+        .request(Request::AnswerSecretRequest {
+            connection: thread,
+            request: view.secret_requests()[0].id,
+            answer: SecretAnswer::Save {
+                values: [(String::new(), SecretValue::new("0451".into()))].into(),
+            },
+        })
+        .await
+        .expect("saves");
+    assert_eq!(response, Response::Ok);
+    wait_for_thread(&mut events, thread, &mut view, |view| !view.is_working()).await;
+    assert!(
+        agent_text(&view).starts_with("Secret: saved, 4 characters"),
+        "{:?}",
+        view.entries()
+    );
+    assert_eq!(view.secret_requests().len(), 1);
+    shut_down(connection, &socket).await;
 }

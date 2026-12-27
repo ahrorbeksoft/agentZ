@@ -103,7 +103,7 @@ impl Server {
     fn other_working_threads(&self, thread_id: ThreadId) -> Vec<(String, PathBuf)> {
         self.threads
             .keys()
-            .filter(|other| **other != thread_id && self.is_busy(**other))
+            .filter(|other| **other != thread_id && self.has_work(**other))
             .filter_map(|other| {
                 let title = self
                     .projects

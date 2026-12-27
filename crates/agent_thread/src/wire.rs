@@ -501,8 +501,8 @@ impl Wire {
     }
 
     /// Copies what a paused connection is handed over with. Fails when the SDK wrote anything
-    /// since it paused, or a request other than the prompt is in flight: then the connection
-    /// should resume here.
+    /// since it paused but the progress of a call the agent waits on, or a request other than
+    /// the prompt is in flight: then the connection should resume here.
     #[cfg(unix)]
     pub(crate) fn hand_off(&mut self) -> Result<WireHandoff> {
         let parked = self
@@ -510,7 +510,10 @@ impl Wire {
             .as_mut()
             .context("the connection isn't paused")?;
         while let Ok(line) = parked.stdin.lines.try_recv() {
-            parked.stdin.queued.push_back(line);
+            // The new connection receives the call again, and says so itself.
+            if !is_progress(&line) {
+                parked.stdin.queued.push_back(line);
+            }
         }
         anyhow::ensure!(
             parked.stdin.queued.is_empty(),
@@ -550,6 +553,17 @@ impl Drop for Wire {
             running.stderr.abort();
         }
     }
+}
+
+/// Whether the line tells the agent that a call it made to an MCP server on the connection is
+/// still at work.
+#[cfg(unix)]
+fn is_progress(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|message| {
+        message.get("id").is_none()
+            && message["method"] == "mcp/message"
+            && message["params"]["method"] == "notifications/progress"
+    })
 }
 
 fn lock<State>(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {

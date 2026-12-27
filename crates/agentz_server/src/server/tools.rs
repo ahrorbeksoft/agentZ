@@ -837,6 +837,15 @@ impl Server {
         )
     }
 
+    /// Whether the thread is busy with more than a card for the user, which stays open past its
+    /// turn (a secret's, a setup's).
+    pub(super) fn has_work(&self, thread_id: ThreadId) -> bool {
+        self.is_busy(thread_id)
+            && self.threads.get(&thread_id).is_none_or(|thread| {
+                thread.is_working() || thread.is_waiting() || !thread.is_awaiting_input()
+            })
+    }
+
     fn thread_summary(&self, caller: Caller, thread: &projects::Thread) -> Value {
         let mut summary = self.project_thread_summary(caller, thread);
         // Named when it isn't the caller's: a chat's list spans projects, and a thread id

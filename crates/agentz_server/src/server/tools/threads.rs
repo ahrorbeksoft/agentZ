@@ -565,10 +565,7 @@ impl Server {
             ));
         }
         self.stop_requested(thread_id);
-        let dropped = self
-            .follow_ups
-            .remove(&thread_id)
-            .map_or(0, |queue| queue.len());
+        let dropped = self.keep_only_notices(thread_id);
         let working = self
             .threads
             .get(&thread_id)

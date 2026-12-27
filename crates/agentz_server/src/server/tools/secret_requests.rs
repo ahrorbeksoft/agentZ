@@ -124,6 +124,7 @@ impl Server {
             && let Some(&(retried_thread, id)) = self.secret_calls.get(key)
             && retried_thread == thread_id
         {
+            self.ask_again(thread_id, id, request.asked_at);
             return Ok(wait_for(thread_id, id, wait));
         }
         let Some(thread) = self.secret_thread(thread_id) else {
@@ -133,20 +134,18 @@ impl Server {
         if !caller.from_cli && !thread.is_working() {
             return Err(not_active());
         }
-        // Asked again while its card is open, as an agent does whose call failed: the user
-        // may be typing in that one, so the call waits on it.
+        // Asked again while its card is open, as an agent does whose call failed, or one a
+        // newer server got again: the user may be typing in that one, so the call waits on it.
+        // Only the very same ask, as two secrets may share a label ("Password").
         let open = thread
             .secret_requests()
             .iter()
-            .find(|open| {
-                open.is_pending() && open.label == request.label && open.fields == request.fields
-            })
+            .find(|open| open.is_pending() && open.asks_the_same(&request))
             .map(|open| open.id)
             .filter(|_| !caller.from_cli);
         let id = match open {
             Some(id) => {
-                // This turn's now, which closes it if it's stopped.
-                thread.set_secret_request(id, |open| open.asked_at = request.asked_at);
+                self.ask_again(thread_id, id, request.asked_at);
                 id
             }
             None => thread.add_secret_request(request),
@@ -155,6 +154,17 @@ impl Server {
             self.secret_calls.insert(key, (thread_id, id));
         }
         Ok(wait_for(thread_id, id, wait))
+    }
+
+    /// The open card is this turn's now, which closes it if it's stopped.
+    fn ask_again(&mut self, thread_id: ThreadId, id: u64, asked_at: SystemTime) {
+        if let Some(thread) = self.secret_thread(thread_id) {
+            thread.set_secret_request(id, |request| {
+                if request.is_pending() {
+                    request.asked_at = asked_at;
+                }
+            });
+        }
     }
 
     /// `value`: a secret the user pasted, written to a file at once, with no card. It's kept
@@ -219,13 +229,21 @@ impl Server {
         }
     }
 
-    /// Answers every call that waits on a card before this server hands its agents to a newer
-    /// one, which the calls don't cross over to. The cards do, and are answered there.
+    /// Answers the calls that wait on a card before this server hands its agents to a newer
+    /// one, which a call through the bridge or a script's doesn't cross over to. The cards do,
+    /// and are answered there. A call on an agent's ACP connection goes with it: the newer
+    /// server gets it again, and an answer now would keep the agent from being handed over.
     #[cfg(unix)]
     pub(in crate::server) fn answer_secret_waits_for_hand_off(&mut self) {
+        let clients = &self.clients;
         let (waiting, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_tool_calls)
             .into_iter()
-            .partition(|call| call.name == SECRET_WAIT);
+            .partition(|call| {
+                call.name == SECRET_WAIT
+                    && clients
+                        .get(&call.client)
+                        .is_none_or(|client| !client.is_internal())
+            });
         self.pending_tool_calls = rest;
         for call in waiting {
             self.drop_waiting_call(&call);

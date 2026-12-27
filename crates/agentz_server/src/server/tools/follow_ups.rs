@@ -46,7 +46,12 @@ impl Server {
                 continue;
             }
             let Some(thread) = self.threads.get(&thread_id) else {
-                self.follow_ups.remove(&thread_id);
+                let record = self.projects.thread(thread_id);
+                if record.is_none_or(|thread| thread.archived_at.is_some()) {
+                    self.follow_ups.remove(&thread_id);
+                } else {
+                    self.keep_only_notices(thread_id);
+                }
                 continue;
             };
             // Handed to the next server with the thread.
@@ -59,7 +64,7 @@ impl Server {
             let steers = self.can_steer_task_notice(thread_id);
             match thread.status() {
                 ConnectionStatus::Failed(_) => {
-                    self.follow_ups.remove(&thread_id);
+                    self.keep_only_notices(thread_id);
                     continue;
                 }
                 ConnectionStatus::Ready if !thread.is_working() && !thread.waits_for_resend() => {}
@@ -140,6 +145,22 @@ impl Server {
             self.thread_changed(ConnectionId::Thread(thread_id));
         }
         self.follow_ups.retain(|_, queue| !queue.is_empty());
+    }
+
+    /// Drops the messages queued for a thread whose agent stopped, but for what the user did
+    /// about a call of its, which nothing else tells it: that waits for the agent to be started
+    /// again. Returns how many were dropped.
+    pub(super) fn keep_only_notices(&mut self, thread_id: ThreadId) -> usize {
+        let Some(queue) = self.follow_ups.get_mut(&thread_id) else {
+            return 0;
+        };
+        let queued = queue.len();
+        queue.retain(|follow_up| follow_up.mcp_notice);
+        let kept = queue.len();
+        if kept == 0 {
+            self.follow_ups.remove(&thread_id);
+        }
+        queued - kept
     }
 
     /// The message that tells a parent its tasks ended, after t3code's: each task's status,
