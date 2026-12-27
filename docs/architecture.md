@@ -3321,25 +3321,52 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `CLAUDE_CODE_EXECUTABLE` names. So the server names itself (`claude_steering`,
   `steer_through_proxy` from `Server::agent_command`, for the registry's Claude Agent only):
   `agentz-server` started with `AGENTZ_CLAUDE_CLI` set runs the real CLI (the `claude` beside
-  the adapter, or the one the account's Environment names) and passes every line between them
-  unchanged. It follows the CLI's foreground tasks (`task_started` with `is_backgrounded:
-  false`, until `task_updated` backgrounds or `task_notification` ends them, or the turn's
-  `result`), and when a user message (a steer, a task's result, an agent's message) reaches a
-  turn whose foreground work runs, it sends `background_tasks`, whose answer the adapter never
-  sees. Claude Code reports a command as foreground work only some seconds after it starts
-  it, and a message that comes while Claude writes waits behind the command it writes next, so
-  a message waits on its step (the assistant message being written or whose tool calls run, by
-  its `message.id`), and the foreground work that step reports goes to the background at once.
-  The next assistant message ends the wait: its request took the message in. A message that
-  starts a turn waits on nothing. Claude Code starts a batch's next call (the tool calls of
-  one assistant message) as soon as one moves to the background, so while a later call in a
-  foreground task's batch hasn't returned (a read of the file a command writes), nothing is
-  moved and the message waits on the batch; once that call returns, or the batch's next command
-  is reported, the work moves (t3code's `1b7ab4987`). A later call that's foreground work itself
-  already runs beside the first and holds nothing. The work goes
-  on in the background, listed in v2's `background`, and the turn takes the message in at
-  once; tested by hand with the real CLI and adapter. A steer
-  never stops the turn.
+  the adapter, or the one the account's Environment names) and passes the lines between them.
+  `claude_steering/turn.rs` follows the main conversation's turn: its tool calls that haven't
+  returned, by the assistant message they came in (a batch), and the user messages (a steer, a
+  task's result, an agent's message) Claude Code hasn't taken in. While one waits, the proxy
+  sends `background_tasks` for each call that holds it, by its `tool_use_id`, whatever the
+  tool, and the adapter never sees the answers. Claude Code registers a command as work it can
+  move only some 3 seconds after it starts it, and answers that nothing moved until then, so a
+  call is asked for at once and again every second, 15 times, and anew once Claude Code reports
+  it as foreground work (`task_started` with `is_backgrounded: false`), a call before it
+  returned, or another message came (t3code's `f13285dab`). A message waits until Claude Code
+  says what became of it (`command_lifecycle`, by the message's `uuid`, or its echo), over the
+  step it came in and the next, whose request can have gone out just before it came; past those
+  Claude Code keeps it for another reason, and moving more work wouldn't help. So one sent as a
+  turn ends, behind another message, or into a turn Claude Code began by itself waits as any
+  does. A CLI that doesn't report messages has the next assistant message end the wait, and a
+  message that starts a turn waits on nothing.
+  Claude Code runs a batch's calls one after another unless they only read, and starts the next
+  as soon as one moves, so a call stays in the foreground, and the message waits, while a later
+  one in its batch hasn't returned (a read of the file a command writes; t3code's
+  `1b7ab4987`), or while that assistant message is still being written and one may come
+  (`message_start` to `message_stop`). A later call holds nothing once Claude Code shows it
+  runs already (a `task_started`, `tool_progress`, permission request or hook of its own), nor
+  when it needs nothing a command does (`NEEDS_NO_COMMAND`: ToolSearch, WebSearch and Claude's
+  own to-do list). Before those exceptions, loading tools behind a build waited for the build,
+  the build was kept for it, and the message waited for both. By the Agent SDK's account only
+  shell commands and subagents move; for any other call (an MCP server's) Claude Code answers
+  that nothing moved, and the message waits for it to return.
+  Two kinds of message Claude Code keeps until the turn ends are changed on their way: one the
+  adapter sends as `later`, since a permission request or form is open somewhere in the
+  session (a background subagent's too), goes as `next`, as t3code sends every steer; and one
+  that starts with a path, which Claude Code takes for a slash command, goes with
+  `client_composed`, also as t3code's. A slash command waits for the turn's end as before, and
+  moves nothing.
+  The work goes on in the background, listed in v2's `background`, and the turn takes the
+  message in at once. The thread waits for a command moved so (Background tasks), and Claude
+  Agent's threads are told that "Manually backgrounded by user", Claude Code's words for every
+  move, means agentZ moved it (`CLAUDE_BACKGROUND_MOVES`, t3code's `0633beaea`). A steer never
+  stops the turn. Moving all foreground work was tested by hand with the real CLI and adapter;
+  asking by call and the two changed messages follow t3code and the SDK's types, and were only
+  tested with a fake CLI.
+  agentZ's own tools hold a turn as any MCP call does. A message sent into a turn whose
+  `agentz_thread_wait`, `agentz_terminal_wait` or `delegate_task` in wait mode still waits ends
+  the wait half a second later (`Server::gives_way_to_a_message`), once it has reached the
+  agent: the call answers as at its time limit, `timedOut: true`, and the agent reads the
+  message with it. A script's wait (`agentz-server call`), one relayed to another machine, a
+  running `agentz_command_run` and a secret's card go on.
   Other v1 agents take one prompt at a time, so Steer moves the message to the front and waits
   for the step the agent is on (`ThreadState::steering_queued`): once no tool call since the
   last message is running (or it asks for permission), the server cancels the turn and the

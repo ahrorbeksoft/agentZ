@@ -5,27 +5,27 @@
 //! minutes behind a build. Claude Code still backgrounds its foreground work on request
 //! (Ctrl-B, the Agent SDK's `backgroundTasks`, the `background_tasks` control request), but
 //! Claude Agent's ACP adapter never asks. It runs the CLI that `CLAUDE_CODE_EXECUTABLE`
-//! names, so agentZ names itself: `agentz-server` with [`REAL_CLI_VARIABLE`] set passes every
-//! line between the adapter and the real CLI unchanged, and when a user message reaches a turn
-//! whose foreground work runs, it asks the CLI to move that work to the background. The work
-//! goes on, and the turn takes the message in at once. Claude Code reports a command as
-//! foreground work only some seconds after it starts it, so a message that comes before then
-//! waits on the step it came in, the assistant message being written or whose tool calls run,
-//! and that step's commands are moved once they're reported, those it starts later too. Claude
-//! Code starts the next call of a batch (an assistant message's tool calls) as soon as one moves
-//! to the background, so work that a later call in its batch waits on, such as a read of the
-//! file a command writes, stays in the foreground until that call no longer waits.
+//! names, so agentZ names itself: `agentz-server` with [`REAL_CLI_VARIABLE`] set passes the
+//! lines between the adapter and the real CLI, and while a user message waits in a turn, it asks
+//! the CLI to move the calls that hold it to the background. The work goes on, and the turn
+//! takes the message in at once. [`turn`] follows the turn and says what to ask for. Lines pass
+//! unchanged but for a message Claude Code would keep past the step it came in
+//! ([`turn::Turn::message_arrives`]).
 
-use std::collections::{HashMap, HashSet};
+mod turn;
+
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
 use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use turn::{Answer, Turn};
 
 /// Set on Claude Agent's process to the Claude Code it would run: `agentz-server` started with
 /// it runs as the steering proxy in front of that CLI.
@@ -34,8 +34,8 @@ pub const REAL_CLI_VARIABLE: &str = "AGENTZ_CLAUDE_CLI";
 /// The variable by which Claude Agent's adapter runs another Claude Code.
 pub const EXECUTABLE_VARIABLE: &str = "CLAUDE_CODE_EXECUTABLE";
 
-/// Marks the control requests the proxy sends, whose answers the adapter never asked for.
-const REQUEST_PREFIX: &str = "agentz-background-";
+/// How long after the CLI said it moved nothing it's asked again, as t3code does.
+const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Makes Claude Agent run its Claude Code through this binary's proxy: the CLI beside the
 /// adapter, as it ships, or the one the account's environment names.
@@ -106,15 +106,21 @@ pub fn proxy(
         child.stdin.take().context("the CLI's stdin")?,
     )));
     let child_output = child.stdout.take().context("the CLI's stdout")?;
-    let state = Arc::new(Mutex::new(State::default()));
+    let turn = Arc::new(Mutex::new(Turn::default()));
+    let (asks, to_ask) = mpsc::channel();
 
     let output_thread = std::thread::spawn({
-        let state = state.clone();
+        let turn = turn.clone();
+        move || pass_output(child_output, output, &turn, &asks)
+    });
+    // It ends with the CLI's output.
+    std::thread::spawn({
+        let turn = turn.clone();
         let to_cli = to_cli.clone();
-        move || pass_output(child_output, output, &state, &to_cli)
+        move || ask(&to_ask, &turn, &to_cli)
     });
     // It ends with the adapter's input, or the CLI's.
-    std::thread::spawn(move || pass_input(input, &to_cli, &state));
+    std::thread::spawn(move || pass_input(input, &to_cli, &turn));
 
     if let Err(error) = output_thread
         .join()
@@ -126,97 +132,21 @@ pub fn proxy(
     Ok(status.code().unwrap_or(1))
 }
 
-/// The CLI's input, written by both threads: the adapter's lines, and the proxy's requests
-/// once the CLI reports work a message waits on. The input thread closes it as the adapter's
-/// input ends.
+/// The CLI's input: the adapter's lines, and the proxy's requests. The input thread closes it as
+/// the adapter's input ends.
 type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 
-/// What the proxy knows of the CLI's turn: its foreground work, the tool calls in progress,
-/// the message waiting to be taken in, and the requests it sent.
-#[derive(Default)]
-struct State {
-    /// The tasks running in the foreground (Claude Code's `task_started` with
-    /// `is_backgrounded: false`): commands and subagents the turn waits on, each with the tool
-    /// call that started it.
-    foreground: HashMap<String, Option<String>>,
-    /// The main conversation's tool calls that haven't returned, in the order they came.
-    running_tools: Vec<RunningTool>,
-    /// Whether a turn runs, so a user message comes into it rather than starting one.
-    turn_runs: bool,
-    /// The user message that came into the turn and isn't taken in yet: the foreground work
-    /// its step reports goes to the background at once.
-    waiting_message: Option<WaitingMessage>,
-    requests_sent: u64,
+/// What the CLI's output calls for: requests to send it, or asking again in a second for what it
+/// said it couldn't move. A thread of its own sends them, since the CLI may stop reading while
+/// its output isn't read.
+enum Ask {
+    Now(String),
+    InASecond,
 }
 
-/// A user message Claude Code takes in once the step it came in ends.
-struct WaitingMessage {
-    /// The assistant message whose tool calls it waits on. Unknown while none of it has come,
-    /// as when the message arrives while Claude is still writing it.
-    step: Option<String>,
-}
-
-/// A tool call of the main conversation that hasn't returned.
-struct RunningTool {
-    id: String,
-    /// The assistant message whose batch it's in.
-    batch: Option<String>,
-}
-
-impl State {
-    /// Whether a later call in a foreground task's batch hasn't started: Claude Code would run
-    /// it as soon as the task moved to the background, before what it waits on is done. One
-    /// that's foreground work itself runs beside the task and waits on nothing.
-    fn batch_waits_on_foreground(&self) -> bool {
-        let started: HashSet<&String> = self.foreground.values().flatten().collect();
-        self.foreground.values().flatten().any(|tool_id| {
-            let Some(position) = self
-                .running_tools
-                .iter()
-                .position(|tool| &tool.id == tool_id)
-            else {
-                return false;
-            };
-            let batch = &self.running_tools[position].batch;
-            batch.is_some()
-                && self.running_tools[position + 1..]
-                    .iter()
-                    .any(|later| &later.batch == batch && !started.contains(&later.id))
-        })
-    }
-
-    /// The request to background the foreground work a waiting message needs moved, once
-    /// nothing in its batch waits on it.
-    fn request_for_waiting_message(&mut self) -> Option<String> {
-        if self.waiting_message.is_none()
-            || self.foreground.is_empty()
-            || self.batch_waits_on_foreground()
-        {
-            return None;
-        }
-        Some(background_request(self))
-    }
-
-    /// Follows the step a waiting message came in, as a block of the assistant message `step`
-    /// comes: the one Claude was writing then, or a later one, whose request took the message
-    /// in.
-    fn note_step(&mut self, step: Option<&str>) {
-        self.turn_runs = true;
-        let Some(waiting) = &mut self.waiting_message else {
-            return;
-        };
-        match &waiting.step {
-            None => waiting.step = step.map(String::from),
-            Some(waits_on) if Some(waits_on.as_str()) != step => self.waiting_message = None,
-            Some(_) => {}
-        }
-    }
-}
-
-/// The adapter's lines, to the CLI. A user message that finds foreground work running is
-/// followed by the request to move it to the background; one that comes before its step's
-/// commands are reported, or even started, has them moved as they are (see [`note_work`]).
-fn pass_input(input: impl Read, to_cli: &ToCli, state: &Mutex<State>) {
+/// The adapter's lines, to the CLI. A user message that comes into a turn is followed by the
+/// requests to move the calls it waits on to the background.
+fn pass_input(input: impl Read, to_cli: &ToCli, turn: &Mutex<Turn>) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     loop {
@@ -229,15 +159,21 @@ fn pass_input(input: impl Read, to_cli: &ToCli, state: &Mutex<State>) {
                 break;
             }
         }
-        let background = if is_user_message(&line) {
-            state
-                .lock()
-                .ok()
-                .and_then(|mut state| message_arrived(&mut state))
-        } else {
-            None
-        };
-        if let Err(error) = write_to_cli(to_cli, &line, background.as_deref()) {
+        let message = user_message(&line);
+        let is_message = message.is_some();
+        // It counts as waiting from before the CLI has it, so the CLI's word that it took it in
+        // is never missed, and moves work only from after.
+        if let Some(mut message) = message
+            && lock(turn).message_arrives(&mut message)
+        {
+            line = format!("{message}\n").into_bytes();
+        }
+        let mut written = write_to_cli(to_cli, &line);
+        if is_message && written.is_ok() {
+            let requests = lock(turn).message_sent();
+            written = write_requests(to_cli, requests);
+        }
+        if let Err(error) = written {
             log::error!("writing to the CLI: {error}");
             break;
         }
@@ -248,56 +184,37 @@ fn pass_input(input: impl Read, to_cli: &ToCli, state: &Mutex<State>) {
     }
 }
 
-fn write_to_cli(to_cli: &ToCli, line: &[u8], request: Option<&str>) -> std::io::Result<()> {
+fn user_message(line: &[u8]) -> Option<Value> {
+    serde_json::from_slice::<Value>(line)
+        .ok()
+        .filter(|message| message.get("type").and_then(Value::as_str) == Some("user"))
+}
+
+fn write_to_cli(to_cli: &ToCli, lines: &[u8]) -> std::io::Result<()> {
     let mut to_cli = to_cli
         .lock()
         .map_err(|_| std::io::Error::other("the CLI's input lock is poisoned"))?;
     let Some(to_cli) = to_cli.as_mut() else {
         return Ok(());
     };
-    to_cli.write_all(line)?;
-    if let Some(request) = request {
-        to_cli.write_all(request.as_bytes())?;
-    }
+    to_cli.write_all(lines)?;
     to_cli.flush()
 }
 
-/// A user message for the CLI: the request to background the foreground work, if any runs
-/// and nothing later in its batch waits on it. The message waits on its step until it's taken
-/// in, whose commands Claude Code may not have reported yet, or not even started: one that
-/// comes while Claude writes would otherwise sit behind the command it writes next. A message
-/// that starts a turn waits on nothing.
-fn message_arrived(state: &mut State) -> Option<String> {
-    if !std::mem::replace(&mut state.turn_runs, true) {
-        return None;
+fn write_requests(to_cli: &ToCli, requests: Option<String>) -> std::io::Result<()> {
+    match requests {
+        Some(requests) => write_to_cli(to_cli, requests.as_bytes()),
+        None => Ok(()),
     }
-    state.waiting_message = Some(WaitingMessage {
-        step: state
-            .running_tools
-            .last()
-            .and_then(|tool| tool.batch.clone()),
-    });
-    state.request_for_waiting_message()
 }
 
-/// The request that moves every foreground task to the background (Ctrl-B).
-fn background_request(state: &mut State) -> String {
-    state.requests_sent += 1;
-    let request = json!({
-        "type": "control_request",
-        "request_id": format!("{REQUEST_PREFIX}{}", state.requests_sent),
-        "request": {"subtype": "background_tasks"},
-    });
-    format!("{request}\n")
-}
-
-/// The CLI's lines, to the adapter, noting its foreground work. The answers to the proxy's own
-/// requests stay here.
+/// The CLI's lines, to the adapter, following its turn. The answers to the proxy's own requests
+/// stay here.
 fn pass_output(
     child_output: impl Read,
     mut output: impl Write,
-    state: &Mutex<State>,
-    to_cli: &ToCli,
+    turn: &Mutex<Turn>,
+    asks: &mpsc::Sender<Ask>,
 ) {
     let mut child_output = BufReader::new(child_output);
     let mut line = Vec::new();
@@ -312,17 +229,24 @@ fn pass_output(
             }
         }
         if let Ok(message) = serde_json::from_slice::<Value>(&line) {
-            if is_own_answer(&message) {
-                continue;
-            }
-            let background = state
-                .lock()
-                .ok()
-                .and_then(|mut state| note_work(&mut state, &message));
-            if let Some(request) = background
-                && let Err(error) = write_to_cli(to_cli, b"", Some(&request))
+            let (answer, requests) = {
+                let mut turn = lock(turn);
+                match turn.answered(&message) {
+                    Answer::NotOurs => (Answer::NotOurs, turn.follow(&message)),
+                    answer => (answer, None),
+                }
+            };
+            let ask = match answer {
+                Answer::AskAgain => Some(Ask::InASecond),
+                Answer::NotOurs | Answer::Settled => requests.map(Ask::Now),
+            };
+            if let Some(ask) = ask
+                && asks.send(ask).is_err()
             {
-                log::error!("writing to the CLI: {error}");
+                log::error!("the thread asking the CLI to move work ended");
+            }
+            if answer != Answer::NotOurs {
+                continue;
             }
         }
         if let Err(error) = output.write_all(&line).and_then(|()| output.flush()) {
@@ -332,119 +256,39 @@ fn pass_output(
     }
 }
 
-fn is_user_message(line: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(line)
-        .is_ok_and(|message| message.get("type").and_then(Value::as_str) == Some("user"))
-}
-
-fn is_own_answer(message: &Value) -> bool {
-    message.get("type").and_then(Value::as_str) == Some("control_response")
-        && message
-            .pointer("/response/request_id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with(REQUEST_PREFIX))
-}
-
-/// Follows the CLI's tool calls and tasks: started in the foreground, moved to the background,
-/// ended, and all of a turn's work ended with its result. Returns the request to background
-/// foreground work that a waiting message needs moved.
-fn note_work(state: &mut State, message: &Value) -> Option<String> {
-    let task_id = || {
-        message
-            .get("task_id")
-            .and_then(Value::as_str)
-            .map(String::from)
-    };
-    match (
-        message.get("type").and_then(Value::as_str),
-        message.get("subtype").and_then(Value::as_str),
-    ) {
-        (Some("assistant"), _) if is_main_conversation(message) => {
-            // Claude Code sends each of a message's blocks on its own, under the message's id.
-            let batch = message
-                .pointer("/message/id")
-                .and_then(Value::as_str)
-                .map(String::from);
-            state.note_step(batch.as_deref());
-            for id in content_ids(message, "tool_use", "id") {
-                if !state.running_tools.iter().any(|tool| tool.id == id) {
-                    state.running_tools.push(RunningTool {
-                        id,
-                        batch: batch.clone(),
-                    });
-                }
+/// Sends the CLI the proxy's requests, and those it moved nothing for again a second later, for
+/// as long as a message waits: it answers so of a command it has started but not registered yet
+/// as work it can move.
+fn ask(asks: &mpsc::Receiver<Ask>, turn: &Mutex<Turn>, to_cli: &ToCli) {
+    let mut again_at: Option<Instant> = None;
+    loop {
+        let ask = match again_at {
+            Some(at) => asks.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => asks
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        };
+        let requests = match ask {
+            Ok(Ask::Now(requests)) => Some(requests),
+            Ok(Ask::InASecond) => {
+                again_at.get_or_insert_with(|| Instant::now() + RETRY_INTERVAL);
+                None
             }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                again_at = None;
+                lock(turn).ask_again()
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        if let Err(error) = write_requests(to_cli, requests) {
+            log::error!("writing to the CLI: {error}");
         }
-        (Some("user"), _) if is_main_conversation(message) => {
-            let returned = content_ids(message, "tool_result", "tool_use_id");
-            if returned.is_empty() {
-                return None;
-            }
-            let was_held = state.batch_waits_on_foreground();
-            for id in returned {
-                state.running_tools.retain(|tool| tool.id != id);
-            }
-            // The last call waiting on the foreground work returned while it still runs.
-            if was_held {
-                return state.request_for_waiting_message();
-            }
-        }
-        (Some("system"), Some("task_started")) => {
-            if message.get("is_backgrounded").and_then(Value::as_bool) == Some(false)
-                && let Some(task_id) = task_id()
-            {
-                let tool_id = message
-                    .get("tool_use_id")
-                    .and_then(Value::as_str)
-                    .map(String::from);
-                state.turn_runs = true;
-                state.foreground.insert(task_id, tool_id);
-                return state.request_for_waiting_message();
-            }
-        }
-        (Some("system"), Some("task_updated")) => {
-            if message
-                .pointer("/patch/is_backgrounded")
-                .and_then(Value::as_bool)
-                == Some(true)
-                && let Some(task_id) = task_id()
-            {
-                state.foreground.remove(&task_id);
-            }
-        }
-        (Some("system"), Some("task_notification")) => {
-            if let Some(task_id) = task_id() {
-                state.foreground.remove(&task_id);
-            }
-        }
-        // Nothing runs in the foreground past its turn.
-        (Some("result"), _) => {
-            state.foreground.clear();
-            state.running_tools.clear();
-            state.turn_runs = false;
-            state.waiting_message = None;
-        }
-        _ => {}
     }
-    None
 }
 
-/// Whether a message is the main conversation's, not a subagent's.
-fn is_main_conversation(message: &Value) -> bool {
-    message.get("parent_tool_use_id").is_none_or(Value::is_null)
-}
-
-/// The `field` of each content block of `kind` in a message.
-fn content_ids(message: &Value, kind: &str, field: &str) -> Vec<String> {
-    message
-        .pointer("/message/content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some(kind))
-        .filter_map(|block| block.get(field).and_then(Value::as_str))
-        .map(String::from)
-        .collect()
+fn lock(turn: &Mutex<Turn>) -> MutexGuard<'_, Turn> {
+    // What's known of the turn stays usable, so a panic in the other thread mustn't end steering.
+    turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use serde_json::json;
 
 use super::*;
 
@@ -129,28 +129,31 @@ fn backgrounds_foreground_work_when_a_message_arrives() {
     assert_eq!(code, 0);
 }
 
-/// A Claude Code that starts a tool call and reports its command as foreground work only after
-/// a user message came, as it does some seconds into a command.
-const LATE_REPORTING_CLI: &str = r#"
+/// A Claude Code that runs a command it can move only from the third time it's asked, as it does
+/// one it hasn't registered as work of its own yet.
+const REFUSING_CLI: &str = r#"
 import json, sys
 print(json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
-    "role": "assistant", "content": [{"type": "tool_use", "id": "call1", "name": "Bash"}]}}),
-    flush=True)
+    "id": "msg1", "role": "assistant",
+    "content": [{"type": "tool_use", "id": "call1", "name": "Bash"}]}}), flush=True)
+asked = 0
 for line in sys.stdin:
     message = json.loads(line)
     print(json.dumps({"type": "got", "message": message}), flush=True)
-    if message.get("type") == "user":
-        print(json.dumps({"type": "system", "subtype": "task_started", "task_id": "t1",
-                          "tool_use_id": "call1", "is_backgrounded": False}), flush=True)
+    if message.get("type") == "control_request":
+        asked += 1
+        print(json.dumps({"type": "control_response", "response": {
+            "subtype": "success", "request_id": message["request_id"],
+            "response": {"backgrounded": asked >= 3}}}), flush=True)
 "#;
 
-/// A message that comes before the running command is reported waits on its tool call, and
-/// the command is moved to the background once it's reported.
+/// A command is asked for as soon as a message comes, by its call, and again each second until
+/// Claude Code moves it; the adapter sees none of the answers.
 #[test]
-fn backgrounds_work_reported_after_a_message_came() {
+fn asks_again_until_the_command_moves() {
     let python = python();
     let script = tempfile::NamedTempFile::new().expect("script");
-    std::fs::write(script.path(), LATE_REPORTING_CLI).expect("writing the script");
+    std::fs::write(script.path(), REFUSING_CLI).expect("writing the script");
     let (input, mut adapter) = std::io::pipe().expect("pipe");
     let output = Output::default();
     let proxied = std::thread::spawn({
@@ -164,15 +167,25 @@ fn backgrounds_work_reported_after_a_message_came() {
             .any(|message| message["type"] == "assistant")
     });
 
-    let steer = json!({"type": "user", "priority": "next",
-                       "message": {"role": "user", "content": "wyd?"}});
+    let steer = user_message_json("m1", "wyd?");
     writeln!(adapter, "{steer}").expect("writing");
-    let messages = output.wait_for(|messages| got(messages).len() == 2);
+    let messages = output.wait_for(|messages| got(messages).len() == 4);
     let received = got(&messages);
-    assert_eq!(received[0], steer);
-    assert_eq!(
-        received[1]["request"],
-        json!({"subtype": "background_tasks"})
+    assert_eq!(received[0], steer, "the message goes first");
+    for request in &received[1..] {
+        assert_eq!(
+            request["request"],
+            json!({"subtype": "background_tasks", "tool_use_id": "call1"})
+        );
+    }
+    std::thread::sleep(RETRY_INTERVAL + Duration::from_millis(300));
+    let messages = output.messages();
+    assert_eq!(got(&messages).len(), 4, "moved, it isn't asked for again");
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message["type"] == "control_response"),
+        "the answers are the proxy's: {messages:#?}"
     );
 
     drop(adapter);
@@ -180,133 +193,17 @@ fn backgrounds_work_reported_after_a_message_came() {
     assert_eq!(code, 0);
 }
 
-/// Once a step's tool calls return, its waiting message is taken in, and the next step's
-/// command runs in the foreground.
-#[test]
-fn a_returned_tool_call_takes_its_message_in() {
-    let mut state = State::default();
-    note_work(&mut state, &tool_use("msg1", "call1"));
-    assert!(
-        message_arrived(&mut state).is_none(),
-        "nothing reported yet"
-    );
-    note_work(&mut state, &tool_result("call1"));
-    note_work(&mut state, &tool_use("msg2", "call2"));
-    assert!(
-        note_work(&mut state, &task_started("t2", "call2")).is_none(),
-        "no message waits"
-    );
-
-    // A subagent's tool calls aren't the turn's step.
-    let mut state = State::default();
-    let subagent_call = json!({"type": "assistant", "parent_tool_use_id": "agent1",
-        "message": {"content": [{"type": "tool_use", "id": "call2"}]}});
-    note_work(&mut state, &subagent_call);
-    assert!(state.running_tools.is_empty());
-}
-
-/// A message that comes while Claude writes waits behind the command it writes next, which
-/// moves once it's reported; the step after that took the message in.
-#[test]
-fn moves_a_command_started_after_the_message_came() {
-    let text = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
-        "id": "msg1", "content": [{"type": "text", "text": "Building it."}]}});
-    // Whether some of what Claude writes has come by then or none of it.
-    for written_before in [true, false] {
-        let mut state = State::default();
-        message_arrived(&mut state);
-        if written_before {
-            note_work(&mut state, &text);
-        }
-        assert!(message_arrived(&mut state).is_none(), "nothing runs yet");
-        note_work(&mut state, &text);
-        note_work(&mut state, &tool_use("msg1", "build"));
-        let request = note_work(&mut state, &task_started("t1", "build"))
-            .expect("the message waits on the command");
-        assert!(request.contains("background_tasks"), "{request}");
-        note_work(
-            &mut state,
-            &json!({"type": "system", "subtype": "task_updated", "task_id": "t1",
-                    "patch": {"is_backgrounded": true}}),
-        );
-        note_work(&mut state, &tool_result("build"));
-        note_work(&mut state, &tool_use("msg2", "test"));
-        assert!(note_work(&mut state, &task_started("t2", "test")).is_none());
-    }
-}
-
-/// The message that starts a turn waits on nothing: its commands run in the foreground.
-#[test]
-fn a_turns_first_message_moves_nothing() {
-    let mut state = State::default();
-    for turn in ["first", "second"] {
-        assert!(message_arrived(&mut state).is_none());
-        note_work(&mut state, &tool_use(turn, turn));
-        assert!(
-            note_work(&mut state, &task_started(turn, turn)).is_none(),
-            "the {turn} turn"
-        );
-        note_work(&mut state, &json!({"type": "result", "subtype": "success"}));
-    }
-}
-
-/// Commands of a batch that run at once wait on nothing in it, so a message moves them all.
-#[test]
-fn moves_commands_that_run_side_by_side() {
-    let mut state = State::default();
-    note_work(&mut state, &tool_use("msg1", "first"));
-    note_work(&mut state, &tool_use("msg1", "second"));
-    note_work(&mut state, &task_started("t1", "first"));
-    note_work(&mut state, &task_started("t2", "second"));
-    assert!(message_arrived(&mut state).is_some());
-
-    // One that comes before the second is reported goes once it is.
-    let mut state = State::default();
-    note_work(&mut state, &tool_use("msg1", "first"));
-    note_work(&mut state, &tool_use("msg1", "second"));
-    note_work(&mut state, &task_started("t1", "first"));
-    assert!(message_arrived(&mut state).is_none());
-    assert!(note_work(&mut state, &task_started("t2", "second")).is_some());
-}
-
-/// Other lines and messages to an idle turn pass as they are.
-#[test]
-fn passes_everything_else_unchanged() {
-    let mut state = State::default();
-    note_work(
-        &mut state,
-        &json!({"type": "system", "subtype": "task_started", "task_id": "t1",
-                "is_backgrounded": true}),
-    );
-    assert!(state.foreground.is_empty(), "already in the background");
-    note_work(
-        &mut state,
-        &json!({"type": "system", "subtype": "task_started", "task_id": "t2",
-                "is_backgrounded": false}),
-    );
-    note_work(
-        &mut state,
-        &json!({"type": "system", "subtype": "task_notification", "task_id": "t2",
-                "status": "completed"}),
-    );
-    assert!(state.foreground.is_empty(), "it ended");
-    note_work(
-        &mut state,
-        &json!({"type": "system", "subtype": "task_started", "task_id": "t3",
-                "is_backgrounded": false}),
-    );
-    note_work(&mut state, &json!({"type": "result", "subtype": "success"}));
-    assert!(state.foreground.is_empty(), "the turn ended");
-    assert!(message_arrived(&mut state).is_none());
-    assert!(!is_user_message(b"not json\n"));
-    assert!(!is_user_message(br#"{"type":"control_request"}"#));
+/// A message as the adapter sends one into a turn.
+fn user_message_json(id: &str, text: &str) -> Value {
+    json!({"type": "user", "uuid": id, "priority": "next",
+           "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
 }
 
 /// The main conversation's call `id`, sent as Claude Code sends each block of assistant
 /// message `batch`.
-fn tool_use(batch: &str, id: &str) -> Value {
+fn tool_use(batch: &str, id: &str, name: &str) -> Value {
     json!({"type": "assistant", "parent_tool_use_id": null, "message": {
-        "id": batch, "content": [{"type": "tool_use", "id": id}]}})
+        "id": batch, "content": [{"type": "tool_use", "id": id, "name": name}]}})
 }
 
 /// The main conversation's call `id` returning.
@@ -321,61 +218,280 @@ fn task_started(task: &str, tool: &str) -> Value {
            "tool_use_id": tool, "is_backgrounded": false})
 }
 
-/// A command that a later call in its batch waits on, such as a read of the file it writes,
-/// stays in the foreground when a message comes: Claude Code would start the read as soon as
-/// the command moved. Once the later call returns, the command is moved.
-#[test]
-fn keeps_work_a_later_call_in_its_batch_waits_on() {
-    let mut state = State::default();
-    note_work(&mut state, &tool_use("msg1", "write"));
-    note_work(&mut state, &tool_use("msg1", "read"));
-    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
-                         "tool_use_id": "write", "is_backgrounded": false});
-    assert!(note_work(&mut state, &started).is_none());
-    assert!(
-        message_arrived(&mut state).is_none(),
-        "the read waits on the command"
-    );
-
-    let read_returned = json!({"type": "user", "parent_tool_use_id": null, "message": {
-        "content": [{"type": "tool_result", "tool_use_id": "read"}]}});
-    let request = note_work(&mut state, &read_returned).expect("the command moves now");
-    assert!(request.contains("background_tasks"), "{request}");
-
-    // A batch's last call, or a call alone in its batch, moves at once.
-    let mut state = State::default();
-    note_work(&mut state, &tool_use("msg1", "read"));
-    note_work(&mut state, &tool_use("msg1", "write"));
-    note_work(&mut state, &tool_use("msg2", "other"));
-    let started = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
-                         "tool_use_id": "write", "is_backgrounded": false});
-    note_work(&mut state, &started);
-    assert!(message_arrived(&mut state).is_some());
+/// Claude Code saying what became of the message `id`.
+fn lifecycle(id: &str, state: &str) -> Value {
+    json!({"type": "command_lifecycle", "command_uuid": id, "state": state})
 }
 
-/// A message held behind a batch moves the batch's next foreground command once it's
-/// reported, unless a call after that one waits on it too.
+/// Claude starting to write the assistant message `id`, or, without one, ending it.
+fn writing(id: Option<&str>) -> Value {
+    let event = match id {
+        Some(id) => json!({"type": "message_start", "message": {"id": id}}),
+        None => json!({"type": "message_stop"}),
+    };
+    json!({"type": "stream_event", "parent_tool_use_id": null, "event": event})
+}
+
+/// The calls the requests ask to have moved.
+fn calls(requests: Option<String>) -> Vec<String> {
+    requests
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let request: Value = serde_json::from_str(line).expect("a request a line");
+            request["request"]["tool_use_id"]
+                .as_str()
+                .expect("a call")
+                .to_string()
+        })
+        .collect()
+}
+
+impl Turn {
+    /// The message `id` comes and reaches Claude Code: the calls it has moved.
+    fn message_comes(&mut self, id: &str) -> Vec<String> {
+        self.message_arrives(&mut user_message_json(id, "use tabs"));
+        calls(self.message_sent())
+    }
+
+    fn follows(&mut self, message: Value) -> Vec<String> {
+        calls(self.follow(&message))
+    }
+}
+
+/// The user's stuck messages: Claude loaded tools in the message it ran a build from, so the
+/// call waited on the build, the build stayed for the call, and the message waited on both.
+#[test]
+fn loading_tools_behind_a_command_doesnt_keep_it() {
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "build", "Bash"));
+    turn.follows(tool_use("msg1", "load", "ToolSearch"));
+    assert_eq!(turn.message_comes("m1"), ["build", "load"]);
+
+    // A read of what the command writes does keep it: Claude Code would start the read as soon
+    // as the command moved.
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "write", "Bash"));
+    turn.follows(tool_use("msg1", "read", "Read"));
+    assert_eq!(turn.message_comes("m1"), ["read"]);
+    assert!(turn.follows(task_started("t1", "write")).is_empty());
+    assert_eq!(turn.follows(tool_result("read")), ["write"]);
+}
+
+/// A later call of a batch that already runs waits on nothing, whatever Claude Code said of it.
+#[test]
+fn calls_that_run_side_by_side_keep_nothing() {
+    for started in [
+        task_started("t2", "second"),
+        json!({"type": "tool_progress", "tool_use_id": "second", "parent_tool_use_id": null}),
+        json!({"type": "tool_progress", "tool_use_id": "second-heartbeat-1",
+               "parent_tool_use_id": "second"}),
+        json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "can_use_tool", "tool_name": "mcp__x__y", "tool_use_id": "second"}}),
+        json!({"type": "control_request", "request_id": "r1", "request": {
+            "subtype": "hook_callback", "callback_id": "hook_0", "tool_use_id": "second"}}),
+    ] {
+        let mut turn = Turn::default();
+        turn.follows(tool_use("msg1", "first", "Bash"));
+        turn.follows(tool_use("msg1", "second", "mcp__x__y"));
+        assert_eq!(turn.message_comes("m1"), ["second"]);
+        assert_eq!(turn.follows(started.clone()), ["first"], "{started}");
+    }
+}
+
+/// While Claude writes on, a call that needs the command may come yet.
+#[test]
+fn keeps_a_command_until_its_message_is_written() {
+    let mut turn = Turn::default();
+    turn.follows(writing(Some("msg1")));
+    turn.follows(tool_use("msg1", "write", "Bash"));
+    assert!(turn.message_comes("m1").is_empty());
+    assert!(turn.follows(task_started("t1", "write")).is_empty());
+    assert_eq!(turn.follows(writing(None)), ["write"]);
+
+    // One that broke off isn't waited for: its end never comes.
+    let mut turn = Turn::default();
+    turn.follows(lifecycle("start", "started"));
+    turn.follows(writing(Some("msg1")));
+    turn.follows(tool_use("msg1", "write", "Bash"));
+    assert!(turn.message_comes("m1").is_empty());
+    assert_eq!(
+        turn.follows(tool_use("msg2", "again", "Bash")),
+        ["write", "again"]
+    );
+}
+
+/// A message that comes while Claude writes waits behind the command it writes next, which
+/// moves; the step after that took the message in.
+#[test]
+fn moves_a_command_started_after_the_message_came() {
+    let text = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+        "id": "msg1", "content": [{"type": "text", "text": "Building it."}]}});
+    // Whether some of what Claude writes has come by then or none of it.
+    for written_before in [true, false] {
+        let mut turn = Turn::default();
+        turn.message_comes("start");
+        if written_before {
+            turn.follows(text.clone());
+        }
+        assert!(turn.message_comes("m1").is_empty(), "nothing runs yet");
+        turn.follows(text.clone());
+        assert_eq!(turn.follows(tool_use("msg1", "build", "Bash")), ["build"]);
+        turn.follows(tool_result("build"));
+        assert!(turn.follows(tool_use("msg2", "test", "Bash")).is_empty());
+        assert!(turn.follows(task_started("t2", "test")).is_empty());
+    }
+}
+
+/// Where Claude Code says when it takes a message in, that's what ends its wait: one that came
+/// as the step's results had just gone to Claude waits on the next step too.
+#[test]
+fn a_message_waits_until_claude_code_says_it_took_it_in() {
+    let mut turn = Turn::default();
+    turn.message_comes("start");
+    turn.follows(lifecycle("start", "started"));
+    turn.follows(tool_use("msg1", "edit", "Edit"));
+    turn.message_comes("m1");
+    turn.follows(lifecycle("m1", "queued"));
+    turn.follows(tool_result("edit"));
+    assert_eq!(turn.follows(tool_use("msg2", "build", "Bash")), ["build"]);
+    turn.follows(tool_result("build"));
+    turn.follows(lifecycle("m1", "started"));
+    assert!(turn.follows(tool_use("msg3", "test", "Bash")).is_empty());
+
+    // Claude Code keeps one for another reason past that: moving more commands is no help.
+    turn.message_comes("m2");
+    assert_eq!(turn.follows(tool_use("msg4", "lint", "Bash")), ["lint"]);
+    assert!(turn.follows(tool_use("msg5", "docs", "Bash")).is_empty());
+}
+
+/// A message sent as a turn ends, or into one Claude Code began by itself before it said
+/// anything, still has the commands that turn runs moved.
+#[test]
+fn a_message_waits_on_a_turn_that_starts_unseen() {
+    let mut turn = Turn::default();
+    turn.message_comes("start");
+    turn.follows(lifecycle("start", "started"));
+    turn.follows(json!({"type": "result", "subtype": "success"}));
+    // Claude Code goes on with a background command's result, which only it knows yet.
+    turn.message_comes("m1");
+    assert_eq!(turn.follows(tool_use("msg1", "build", "Bash")), ["build"]);
+    turn.follows(tool_result("build"));
+    turn.follows(lifecycle("m1", "started"));
+
+    // Of two sent as the turn ends, the first starts the next turn and the second waits in it.
+    turn.message_comes("m2");
+    turn.message_comes("m3");
+    turn.follows(json!({"type": "result", "subtype": "success"}));
+    turn.follows(lifecycle("m2", "started"));
+    assert_eq!(turn.follows(tool_use("msg2", "test", "Bash")), ["test"]);
+
+    // Withdrawn, it waits no more.
+    turn.follows(lifecycle("m3", "cancelled"));
+    assert!(turn.follows(tool_use("msg2", "lint", "Bash")).is_empty());
+}
+
+/// The message that starts a turn waits on nothing: its commands run in the foreground.
+#[test]
+fn a_turns_first_message_moves_nothing() {
+    let mut turn = Turn::default();
+    for id in ["first", "second"] {
+        assert!(turn.message_comes(id).is_empty());
+        assert!(turn.follows(tool_use(id, id, "Bash")).is_empty());
+        assert!(
+            turn.follows(task_started(id, id)).is_empty(),
+            "the {id} turn"
+        );
+        turn.follows(json!({"type": "result", "subtype": "success"}));
+    }
+}
+
+/// A subagent's commands are its own: moving one would only leave the subagent without it.
+#[test]
+fn leaves_a_subagents_commands_alone() {
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "agent", "Agent"));
+    turn.follows(
+        json!({"type": "assistant", "parent_tool_use_id": "agent", "message": {
+            "id": "sub1", "content": [{"type": "tool_use", "id": "inner", "name": "Bash"}]}}),
+    );
+    assert_eq!(turn.message_comes("m1"), ["agent"]);
+    assert!(turn.follows(task_started("t1", "inner")).is_empty());
+}
+
+/// Claude Code is asked only so often for a call it can't move, such as an MCP server's, and
+/// anew once it reports the call as work it can or another message comes.
+#[test]
+fn stops_asking_for_a_call_that_never_moves() {
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "call", "Bash"));
+    let mut asked = turn.message_comes("m1");
+    let mut request = 0;
+    let mut ask_until_it_stops = |turn: &mut Turn, mut asked: Vec<String>| {
+        let mut times = 0;
+        while !asked.is_empty() {
+            assert_eq!(asked, ["call"]);
+            times += 1;
+            request += 1;
+            let answer = json!({"type": "control_response", "response": {
+                "subtype": "success", "request_id": format!("agentz-background-{request}"),
+                "response": {"backgrounded": false}}});
+            let answer = turn.answered(&answer);
+            assert_ne!(answer, Answer::NotOurs);
+            asked = calls(turn.ask_again());
+            assert_eq!(asked.is_empty(), answer == Answer::Settled);
+        }
+        times
+    };
+    assert_eq!(ask_until_it_stops(&mut turn, asked), 15);
+    asked = turn.follows(task_started("t1", "call"));
+    assert_eq!(ask_until_it_stops(&mut turn, asked), 15);
+    asked = turn.message_comes("m2");
+    assert_eq!(ask_until_it_stops(&mut turn, asked), 15);
+}
+
+/// A message held behind a batch moves the batch's next command as the first ends.
 #[test]
 fn moves_a_batchs_next_command_for_a_held_message() {
-    let mut state = State::default();
-    for id in ["first", "second", "read"] {
-        note_work(&mut state, &tool_use("msg1", id));
+    let mut turn = Turn::default();
+    for id in ["first", "second", "third"] {
+        turn.follows(tool_use("msg1", id, "Bash"));
     }
-    let first = json!({"type": "system", "subtype": "task_started", "task_id": "t1",
-                       "tool_use_id": "first", "is_backgrounded": false});
-    note_work(&mut state, &first);
-    assert!(message_arrived(&mut state).is_none());
-    note_work(
-        &mut state,
-        &json!({"type": "system", "subtype": "task_notification", "task_id": "t1"}),
-    );
-    let returned = json!({"type": "user", "parent_tool_use_id": null, "message": {
-        "content": [{"type": "tool_result", "tool_use_id": "first"}]}});
-    assert!(note_work(&mut state, &returned).is_none());
-    let second = json!({"type": "system", "subtype": "task_started", "task_id": "t2",
-                        "tool_use_id": "second", "is_backgrounded": false});
+    assert_eq!(turn.message_comes("m1"), ["third"], "it's last");
     assert!(
-        note_work(&mut state, &second).is_none(),
-        "the read waits on the second command too"
+        turn.follows(tool_result("first")).is_empty(),
+        "the third waits on the second"
     );
+    assert_eq!(turn.follows(tool_result("third")), ["second"]);
+}
+
+/// What Claude Code would keep a message for until the turn ends: its priority while a request
+/// is open, and a path it takes for a command. A command it keeps anyway moves nothing.
+#[test]
+fn a_message_claude_code_would_keep_goes_into_the_turn() {
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "build", "Bash"));
+
+    let mut later = user_message_json("m1", "use tabs");
+    later["priority"] = json!("later");
+    assert!(turn.message_arrives(&mut later));
+    assert_eq!(later, user_message_json("m1", "use tabs"));
+
+    let mut path = user_message_json("m2", "/etc/hosts is wrong");
+    assert!(turn.message_arrives(&mut path));
+    assert_eq!(path["client_composed"], true);
+
+    let mut plain = user_message_json("m3", "see /etc/hosts");
+    assert!(!turn.message_arrives(&mut plain));
+    assert_eq!(plain, user_message_json("m3", "see /etc/hosts"));
+
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "build", "Bash"));
+    let mut command = user_message_json("m1", "/compact keep the plan");
+    assert!(!turn.message_arrives(&mut command));
+    assert!(calls(turn.message_sent()).is_empty());
+
+    // Starting a turn, a path's message goes as the adapter sent it.
+    let mut turn = Turn::default();
+    assert!(!turn.message_arrives(&mut user_message_json("m1", "/etc/hosts is wrong")));
 }
