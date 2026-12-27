@@ -1,5 +1,5 @@
 //! The panel's Terminals: a row for each of the thread's shells, idle ones too, as its server
-//! lists them, and New Terminal. A click shows the shell where the layout mode has the
+//! lists them, and New Terminal. A click shows the shell where the app has the
 //! terminals (`agent_view/open_terminal.rs`), and × ends it as the drawer's tabs do.
 
 use gpui::{AnyElement, Context, Pixels, Window};

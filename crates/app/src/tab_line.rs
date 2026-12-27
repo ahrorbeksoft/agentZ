@@ -1,7 +1,8 @@
 //! A line of boxed tabs with a few buttons at its end (`design/small-and-wide`, topic 5 B):
 //! the tabbed panel's bar.
 //!
-//! Every tab has its icon, its state as a dot at the icon's corner, its title and a ×. In a bar
+//! Every tab has its icon, its state as a dot at the icon's corner, its title and a × (but the
+//! one of the panel's own thread). In a bar
 //! too narrow for them all the longest titles give way first, down to as wide as the next one,
 //! so a short title is cut only once every other is as short. The icon and the × always fit;
 //! narrower than that, the bar scrolls (`FollowedTab` keeps the selected one in view).
@@ -183,7 +184,9 @@ impl RenderOnce for LineTab {
         } else {
             (colors.tab_inactive_background, colors.text_muted)
         };
-        let end = if self.is_selected && !is_raised {
+        // The thread's own tab has no ×.
+        let shows_close = self.is_selected && !is_raised && self.on_close.is_some();
+        let end = if shows_close {
             GAP + CLOSE_SIZE + CLOSE_PADDING
         } else {
             SIDE_PADDING
@@ -197,7 +200,7 @@ impl RenderOnce for LineTab {
         // to rounding.
         let title_whole = title_width(&self.title, title_size(), window);
         let whole = SIDE_PADDING + icon_size + GAP + title_whole.ceil() + px(1.) + end + BORDER;
-        let min_width = if self.is_selected {
+        let min_width = if shows_close {
             MIN_SELECTED_WIDTH
         } else {
             MIN_TAB_WIDTH

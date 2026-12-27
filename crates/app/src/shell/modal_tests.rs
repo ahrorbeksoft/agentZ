@@ -1,15 +1,14 @@
 //! The shell's view tests: its modals and overlays and the focus they give back, the command
-//! palette, Go To, Settings, the sidebar toggle and each thread's Changes panel. Drafts have
+//! palette, Go To, Settings, the sidebar toggle and a narrow thread's Changes. Drafts have
 //! their own, in `draft_tests`.
 
 use agentz_protocol::artifacts::Artifact;
-use gpui::{Modifiers, MouseButton, TestAppContext, point};
+use gpui::{Modifiers, TestAppContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
 #[cfg(target_os = "macos")]
 use super::title_bar::TRAFFIC_LIGHTS_WIDTH;
 use super::*;
-use crate::ToggleDiff;
 use crate::artifacts_list::ShowInList;
 use crate::server_client::ServerClient;
 
@@ -294,6 +293,8 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
         window.focus(&shell.focus_handle, cx)
     });
     cx.run_until_parked();
+    // Its Changes open beside the thread, so the focus stays where it was.
+    super::panel_tests::set_panel(&shell, crate::tabbed_panel::PanelState::Open, cx);
     let is_open = |cx: &mut gpui::VisualTestContext| {
         shell.read_with(cx, |shell, _| {
             shell.overlay_kind() == Some(OverlayKind::CommandPalette)
@@ -543,97 +544,6 @@ fn cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     assert!(!hidden(cx));
 }
 
-/// Each thread keeps its Changes panel as it was left there: shown or hidden, and as wide
-/// as it was dragged.
-#[gpui::test]
-fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
-        let projects = client.read(cx).projects().clone();
-        let thread = |id: u64, title: &str| -> projects::Thread {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "project_id": 1,
-                "title": title,
-                "agent_id": "mock",
-            }))
-            .expect("a thread")
-        };
-        projects.update(cx, |store, cx| {
-            store.set_snapshot(
-                ProjectsSnapshot {
-                    projects: vec![demo_project(1, "/tmp/demo")],
-                    threads: vec![thread(5, "Fix the login"), thread(6, "Add a test")],
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
-        crate::machines::init_for_test(vec![client], cx);
-        crate::sidebar::init(cx);
-    });
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    // Wide enough that Changes, dragged wider, needn't shrink beside the thread panel. Until
-    // then it's half of what the sidebar and the thread panel leave.
-    cx.simulate_resize(gpui::size(px(2000.), px(800.)));
-    let default_width = px(715.);
-    let open = |thread: u64, cx: &mut gpui::VisualTestContext| {
-        shell.update_in(cx, |shell, window, cx| {
-            let key = ThreadKey {
-                machine: MachineId::Local,
-                thread: ThreadId(thread),
-            };
-            shell.open_thread(key, window, cx);
-            // The thread's composer isn't drawn without its agent, so its focus would
-            // leave the keys nowhere.
-            window.focus(&shell.focus_handle, cx);
-        });
-        cx.run_until_parked();
-    };
-    let panel_width = |cx: &mut gpui::VisualTestContext| {
-        cx.debug_bounds("tabbed-panel")
-            .map(|bounds| bounds.size.width)
-    };
-
-    // Shown in one thread and dragged wider there.
-    open(5, cx);
-    assert_eq!(panel_width(cx), None);
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(default_width));
-    let edge = cx
-        .debug_bounds("tabbed-panel-resize-edge")
-        .expect("the edge drags");
-    let none = gpui::Modifiers::none();
-    cx.simulate_mouse_down(edge.center(), MouseButton::Left, none);
-    // The first move picks the edge up; the next ones move it.
-    let picked_up = edge.center() - point(px(2.), px(0.));
-    cx.simulate_mouse_move(picked_up, MouseButton::Left, none);
-    let dragged = edge.center() - point(px(100.), px(0.));
-    cx.simulate_mouse_move(dragged, MouseButton::Left, none);
-    cx.simulate_mouse_move(dragged, MouseButton::Left, none);
-    cx.simulate_mouse_up(dragged, MouseButton::Left, none);
-    cx.run_until_parked();
-    let wider = panel_width(cx).expect("the panel is shown");
-    assert!(wider > default_width + px(90.), "{wider:?}");
-
-    // The other thread's stays hidden, and opens at its own width.
-    open(6, cx);
-    assert_eq!(panel_width(cx), None);
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(default_width));
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-
-    // Back in the first, it's as it was left.
-    open(5, cx);
-    assert_eq!(panel_width(cx), Some(wider));
-    open(6, cx);
-    assert_eq!(panel_width(cx), None);
-}
-
 /// A narrow thread's panel floats from its header's button, and its changes row shows and
 /// hides the Changes panel.
 #[gpui::test]
@@ -688,6 +598,7 @@ fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
+    super::panel_tests::set_panel(&shell, crate::tabbed_panel::PanelState::Open, cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
     click("thread-header-details", cx);
     click("inspector-changes", cx);

@@ -95,7 +95,8 @@ pub fn init(cx: &mut App) {
         // Zed's Go Back in its agent thread, which leaves a subagent for its parent. Ctrl on
         // macOS too, as in Zed.
         KeyBinding::new("ctrl--", OpenParentThread, Some(THREAD_KEY_CONTEXT)),
-        // Without a composer, which has its own: back from a subthread in Full Screen.
+        // Without a composer, which has its own: back from a subthread in its
+        // parent's place.
         KeyBinding::new("escape", menu::Cancel, Some(THREAD_KEY_CONTEXT)),
         // Zed's keys for going between the user's messages, from anywhere in the thread. A
         // terminal keeps them for its scrollback.

@@ -395,7 +395,7 @@ impl AgentView {
 
     /// A line of the card: its mark, title and what it does now, and at the right the lines it
     /// changed and its time, which give way to Stop and Open under the pointer. A click opens
-    /// it where the layout mode says, ⌘-click or a middle click in the thread's place.
+    /// it where the shell opens things, ⌘-click or a middle click in the thread's place.
     fn render_started_subthread(
         &self,
         start: usize,
@@ -561,7 +561,7 @@ impl AgentView {
             .into_any_element()
     }
 
-    /// Open, which a click takes where the layout mode says.
+    /// Open, which a click takes where the shell opens things.
     pub(super) fn render_open_subthread(
         &self,
         selector: String,

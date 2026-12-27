@@ -1,6 +1,6 @@
-//! Where a subthread or subchat of this thread opens: a click opens it where the layout mode
-//! says (`Shell::open_in_panel`), beside this thread in Side, ⌘-click or a middle click in this
-//! thread's place.
+//! Where a subthread or subchat of this thread opens: a click opens it where the shell opens
+//! things (`Shell::open_in_panel`), as a tab of the side panel while that's open and else in
+//! this thread's place, as ⌘-click or a middle click always does.
 
 use gpui::Context;
 use projects::ThreadId;
@@ -38,10 +38,11 @@ impl AgentView {
         }
     }
 
-    /// Shows the view as a tab of the tabbed panel, without a header or a thread panel of its
+    /// Shows the view as a tab of the side panel, without a header or a thread panel of its
     /// own. What it opens as a tab opens beside it.
     pub fn show_in_panel_tab(&mut self, cx: &mut Context<Self>) {
         self.is_panel_tab = true;
+        self.set_terminal_in_panel(false, false, cx);
         self.inspector = None;
         self._inspector_events.clear();
         cx.notify();

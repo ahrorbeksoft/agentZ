@@ -200,8 +200,6 @@ pub enum IconName {
     Keyboard,
     Laptop,
     Layers,
-    LayoutFullScreen,
-    LayoutSide,
     LayoutDashboard,
     LineHeight,
     Link,

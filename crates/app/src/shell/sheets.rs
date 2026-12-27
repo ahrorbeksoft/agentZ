@@ -74,6 +74,17 @@ impl UsageSheet {
 }
 
 impl Shell {
+    /// Closes the sheets over the thread, which gets the focus.
+    pub(super) fn leave_sheets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_page = None;
+        self.usage_sheet = None;
+        self.sheet_previous_focus = None;
+        self.focus_main(window, cx);
+        self.mark_active_thread_viewed(window, cx);
+        self.sync_panel(cx);
+        self.open_pending_draft(window, cx);
+    }
+
     /// Whether a sheet is over the window: Settings, Usage or Stats.
     pub(super) fn has_sheet(&self) -> bool {
         self.settings_page.is_some() || self.usage_sheet.is_some()

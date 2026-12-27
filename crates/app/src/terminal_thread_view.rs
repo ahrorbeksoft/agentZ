@@ -5,11 +5,12 @@ use std::time::SystemTime;
 use agentz_protocol::CAPABILITY_THREAD_DIFF;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyBinding, PromptLevel, Subscription, Task,
-    Window, actions,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, PromptLevel,
+    Subscription, Task, Window, actions,
 };
 use projects::ThreadId;
-use ui::{Tooltip, prelude::*};
+use ui::{ContextMenu, Tooltip, prelude::*};
+use util::ResultExt as _;
 
 use crate::agent_view::{ChangeStat, TOOLBAR_HEIGHT, load_change_stat, render_changes_button};
 use crate::server_client::ServerClient;
@@ -44,6 +45,8 @@ pub struct TerminalThreadView {
     /// An agent CLI runs in it, whose session a restart would end.
     has_agent: bool,
     is_diff_open: bool,
+    /// A tab of its own panel, which has its name: it has no toolbar.
+    is_own_tab: bool,
     client: Entity<ServerClient>,
     thread_id: ThreadId,
     /// What its agent CLIs changed, for the changes button, as an agent thread's header shows.
@@ -78,6 +81,7 @@ impl TerminalThreadView {
             command,
             has_agent: false,
             is_diff_open: false,
+            is_own_tab: false,
             client: client.clone(),
             thread_id,
             changes,
@@ -151,6 +155,39 @@ impl TerminalThreadView {
         }
     }
 
+    pub fn set_own_tab(&mut self, is_own_tab: bool, cx: &mut Context<Self>) {
+        if self.is_own_tab != is_own_tab {
+            self.is_own_tab = is_own_tab;
+            cx.notify();
+        }
+    }
+
+    /// What its toolbar has that its own tab doesn't, for the end of the tabs.
+    pub fn render_tab_tools(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .debug_selector(|| "own-tab-tools".into())
+            .flex_none()
+            .gap_1p5()
+            .children(self.render_exit(cx))
+            .children(self.render_restart(cx))
+            .into_any_element()
+    }
+
+    /// Adds the toolbar's × to its own tab's menu, where one by the tabs would look like
+    /// theirs.
+    pub fn add_title_items(view: &Entity<Self>, menu: ContextMenu) -> ContextMenu {
+        let view = view.downgrade();
+        menu.entry(
+            "Close Terminal",
+            Some(Box::new(CloseTerminal)),
+            move |window, cx| {
+                view.update(cx, |view, cx| view.close(&CloseTerminal, window, cx))
+                    .log_err();
+            },
+        )
+        .separator()
+    }
+
     /// Deletes the thread, which ends its shell. As Ghostty does, it asks first while a program
     /// runs in front of the shell.
     fn close(&mut self, _: &CloseTerminal, window: &mut Window, cx: &mut Context<Self>) {
@@ -182,10 +219,53 @@ impl TerminalThreadView {
         .detach();
     }
 
+    /// How its shell ended.
+    fn render_exit(&self, cx: &App) -> Option<impl IntoElement> {
+        let exit = self.terminal.read(cx).frame()?.exited.clone()?;
+        let status = match (exit.code, exit.signal) {
+            (_, Some(signal)) => format!("Ended by {signal}"),
+            (Some(0), None) => "Exited".to_string(),
+            (Some(code), None) => format!("Exited with code {code}"),
+            (None, None) => "Exited".to_string(),
+        };
+        Some(
+            Label::new(status)
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+        )
+    }
+
+    /// Not while an agent CLI runs: one click would end its session.
+    fn render_restart(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.has_agent {
+            return None;
+        }
+        let has_exited = self
+            .terminal
+            .read(cx)
+            .frame()
+            .is_some_and(|frame| frame.exited.is_some());
+        Some(
+            Button::new("restart-terminal", "Restart")
+                .label_size(LabelSize::Small)
+                .start_icon(Icon::new(IconName::RotateCw).size(IconSize::XSmall))
+                .style(if has_exited {
+                    ButtonStyle::Outlined
+                } else {
+                    ButtonStyle::Subtle
+                })
+                .tooltip(Tooltip::text("Run the command again"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.terminal
+                        .update(cx, |terminal, cx| terminal.restart(cx));
+                    window.focus(&this.view.focus_handle(cx), cx);
+                })),
+        )
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let focus_handle = self.view.focus_handle(cx);
         let terminal = self.terminal.read(cx);
-        let exit = terminal.frame().and_then(|frame| frame.exited.clone());
         let window_title = terminal
             .frame()
             .and_then(|frame| frame.title.clone())
@@ -195,13 +275,6 @@ impl TerminalThreadView {
             .command
             .clone()
             .unwrap_or_else(|| "login shell".to_string());
-        let status = exit.map(|exit| match (exit.code, exit.signal) {
-            (_, Some(signal)) => format!("Ended by {signal}"),
-            (Some(0), None) => "Exited".to_string(),
-            (Some(code), None) => format!("Exited with code {code}"),
-            (None, None) => "Exited".to_string(),
-        });
-        let has_exited = status.is_some();
         h_flex()
             .h(TOOLBAR_HEIGHT)
             .flex_none()
@@ -228,27 +301,8 @@ impl TerminalThreadView {
                     .truncate(),
             )
             .child(div().flex_1())
-            .children(status.map(|status| {
-                Label::new(status)
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-            }))
-            // Not while an agent CLI runs: one click would end its session.
-            .when(!self.has_agent, |toolbar| {
-                toolbar.child(
-                    Button::new("restart-terminal", "Restart")
-                        .label_size(LabelSize::Small)
-                        .start_icon(Icon::new(IconName::RotateCw).size(IconSize::XSmall))
-                        .when(!has_exited, |button| button.style(ButtonStyle::Subtle))
-                        .when(has_exited, |button| button.style(ButtonStyle::Outlined))
-                        .tooltip(Tooltip::text("Run the command again"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.terminal
-                                .update(cx, |terminal, cx| terminal.restart(cx));
-                            window.focus(&this.view.focus_handle(cx), cx);
-                        })),
-                )
-            })
+            .children(self.render_exit(cx))
+            .children(self.render_restart(cx))
             .child(render_changes_button(self.changes, self.is_diff_open))
             .child(
                 div().debug_selector(|| "close-terminal".into()).child(
@@ -280,7 +334,7 @@ impl Render for TerminalThreadView {
             .on_action(cx.listener(Self::close))
             .size_full()
             .bg(cx.theme().colors().terminal_background)
-            .child(self.render_toolbar(cx))
+            .when(!self.is_own_tab, |this| this.child(self.render_toolbar(cx)))
             .child(div().flex_1().min_h_0().py_1().child(self.view.clone()))
     }
 }

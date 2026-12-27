@@ -264,8 +264,8 @@ fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
     }
 }
 
-/// A click opens the subthread where the layout mode says, a tab beside its parent in Side
-/// (`design/panels`, topic 7 A); ⌘-click opens it in its parent's place.
+/// A click opens the subthread where the shell opens things, a tab beside its parent while the
+/// side panel is open (`design/panels`, topic 7 A); ⌘-click opens it in its parent's place.
 #[gpui::test]
 fn a_subthread_opens_as_a_tab_beside_its_parent(cx: &mut TestAppContext) {
     let (view, cx) = open_parent(subthreads_snapshot(&[10]), cx);

@@ -108,7 +108,7 @@ pub(super) struct SetWidths {
     pub(super) is_full_screen: bool,
     /// The thread panel's, while the thread docks it with nothing open beside it.
     pub(super) agent_panel: Option<Pixels>,
-    /// The tabbed panel leaves the thread panel no room to dock.
+    /// The tabbed panel beside the thread leaves the thread panel no room to dock.
     pub(super) is_agent_panel_undocked: bool,
 }
 
@@ -116,13 +116,19 @@ impl SetWidths {
     /// The widths they draw at.
     pub(super) fn fit(self) -> Fitted {
         let changes = self.changes.filter(|_| !self.is_full_screen);
-        if !self.is_agent_panel_undocked {
+        if !self.undocks_agent_panel() {
             return fit(self.window, self.sidebar, changes, self.agent_panel);
         }
         // The docked panel may have narrowed the sidebar. Opening something in its place keeps
         // it so, or the sidebar would widen just as the thread loses room.
         let sidebar = fit(self.window, self.sidebar, None, self.agent_panel).sidebar;
         fit(self.window, sidebar, changes, None)
+    }
+
+    /// Whether the thread panel makes way for the tabbed panel. Full screen, the thread is a tab
+    /// of that one, with its panel in it where its own width has room.
+    pub(super) fn undocks_agent_panel(self) -> bool {
+        self.is_agent_panel_undocked && !self.is_full_screen
     }
 
     /// Whether the tabbed panel fits beside the thread once the panels have given way. Full
@@ -145,7 +151,7 @@ impl Shell {
     pub(super) fn set_widths(&self, window: &Window, cx: &App) -> SetWidths {
         let panel = self.side_panel(cx);
         SetWidths {
-            is_full_screen: panel.as_ref().is_some_and(|(_, tabs)| tabs.is_full_screen),
+            is_full_screen: panel.is_some() && self.is_panel_full(cx),
             ..self.set_widths_with(panel.is_some(), window, cx)
         }
     }

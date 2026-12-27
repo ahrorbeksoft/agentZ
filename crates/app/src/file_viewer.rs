@@ -175,8 +175,7 @@ pub struct FileViewer {
     pending_line: Option<usize>,
     /// Its tab is drawn. A hidden one doesn't read the file until it's shown again.
     is_shown: bool,
-    /// In the thread's place in Full Screen, where the header over it names the file and has
-    /// its tools.
+    /// In the thread's place, where the header over it names the file and has its tools.
     is_in_place: bool,
     /// Whether the machine was connected when last heard of, to read again once it's back.
     is_online: bool,

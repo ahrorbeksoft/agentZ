@@ -8,7 +8,7 @@ use base64::Engine as _;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use projects::ThreadId;
 
-use super::panel_tests::{open, open_shell};
+use super::panel_tests::{open, open_beside, open_shell};
 use super::*;
 use crate::tabbed_panel::PanelTab;
 
@@ -75,7 +75,7 @@ fn cmd_shift_e_shows_the_threads_files(cx: &mut TestAppContext) {
 fn a_file_from_the_explorer_opens_as_a_tab_and_sends_lines(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     click("inspector-files", cx);
     assert!(cx.debug_bounds("file-explorer").is_some());
     click("file-explorer-back", cx);
@@ -119,7 +119,7 @@ fn a_file_from_the_explorer_opens_as_a_tab_and_sends_lines(cx: &mut TestAppConte
 fn a_link_opens_its_file_as_a_tab_at_its_line(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     shell.update_in(cx, |shell, window, cx| {
         shell.open_file_in_panel(
             MachineId::Local,
@@ -176,7 +176,7 @@ fn open_picture(
             })
         });
     });
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     let view = shell
         .read_with(cx, |shell, _| shell.active_agent_view())
         .expect("the thread's view");

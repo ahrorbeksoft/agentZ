@@ -387,8 +387,8 @@ impl ThreadInspector {
     }
 
     /// One line: the mark, the title and its marks, and its time or state; a running one's Stop
-    /// takes the time's place on hover. A click opens it where the layout mode says, ⌘-click or a
-    /// middle click in the thread's place.
+    /// takes the time's place on hover. A click opens it where the shell opens things,
+    /// ⌘-click or a middle click in the thread's place.
     fn render_tree_row(
         &self,
         row: TreeRow,

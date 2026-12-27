@@ -296,7 +296,7 @@ pub struct AppSettings {
     /// Appearance sets (`text_size`): everything else, code and terminals included, keeps its
     /// size relative to it.
     pub text_size: f32,
-    /// The sidebar was hidden with Cmd-B, in every layout mode.
+    /// The sidebar was hidden with Cmd-B.
     pub is_sidebar_hidden: bool,
     /// Zed's `agent.use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
     pub use_modifier_to_send: bool,

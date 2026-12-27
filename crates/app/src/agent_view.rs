@@ -273,14 +273,12 @@ pub enum AgentViewEvent {
         path: PathBuf,
         line: Option<u32>,
     },
-    /// The explorer beside a file in Full Screen was left: the thread comes back.
+    /// The explorer beside a file in the thread's place was left: the thread comes back.
     BackToThread,
-    /// The header's panel button: the tabbed panel shows or hides.
-    TogglePanel,
-    /// One of the thread's terminals was asked for while they're in the tabbed panel or the
-    /// thread's place: they show there, focused.
+    /// One of the thread's terminals was asked for: they show in the side panel or the
+    /// thread's place, focused.
     ShowTerminalTab,
-    /// ⌘J with the terminals in the tabbed panel: their tab shows, or the panel hides.
+    /// ⌘J: the terminals show there, or go.
     ToggleTerminalTab,
     /// The terminals' Full Screen, as a tab: the panel's.
     TerminalTabFullScreen,
@@ -315,6 +313,9 @@ pub struct AgentView {
     /// A tab of the shell's tabbed panel, which shows its title and the agent's options: it has
     /// no header, terminal drawer or thread panel of its own.
     is_panel_tab: bool,
+    /// A tab of its own panel, while that's full screen: its name is there, in place of a
+    /// header, and the header's buttons are at the end of the tabs. The rest is as beside it.
+    is_own_tab: bool,
     in_mobile_shell: bool,
     /// Where the composer is in the window, as last drawn, and how it shows that it takes a
     /// thread held from the sidebar.
@@ -334,9 +335,6 @@ pub struct AgentView {
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
-    /// The tabbed panel beside this thread: whether it shows, or `None` when it has nothing
-    /// to show (a chat with no tabs).
-    tabbed_panel: Option<bool>,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -786,6 +784,7 @@ impl AgentView {
             is_archived: false,
             is_on_new_thread_screen: false,
             is_panel_tab: false,
+            is_own_tab: false,
             in_mobile_shell: false,
             composer_bounds: Rc::default(),
             thread_place: None,
@@ -795,7 +794,6 @@ impl AgentView {
             phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
-            tabbed_panel: None,
             client,
             store,
             registry,

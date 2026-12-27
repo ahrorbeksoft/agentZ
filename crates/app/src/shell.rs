@@ -9,7 +9,7 @@ use gpui::{
     AnyView, App, Context, Decorations, Entity, FocusHandle, Focusable, Subscription, Task, Window,
 };
 use projects::Thread;
-use ui::{PopoverMenuHandle, prelude::*};
+use ui::{ContextMenu, PopoverMenuHandle, prelude::*};
 use util::ResultExt as _;
 
 use crate::add_project_modal::AddProjectModal;
@@ -69,9 +69,6 @@ mod modal_tests;
 mod modals;
 #[cfg(test)]
 mod model_menu_tests;
-mod modes;
-#[cfg(test)]
-mod modes_tests;
 #[cfg(test)]
 mod narrow_tests;
 mod navigation;
@@ -90,6 +87,9 @@ mod sheets;
 mod sheets_tests;
 #[cfg(test)]
 mod side_layout_tests;
+mod side_panel;
+#[cfg(test)]
+mod side_panel_tests;
 #[cfg(test)]
 mod switching_tests;
 mod tabbed_panel;
@@ -108,6 +108,7 @@ use sheets::UsageSheet;
 use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
+pub use full_place::KEY_CONTEXT as FULL_PLACE_KEY_CONTEXT;
 
 /// The project a draft opens in when there's no thread to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +167,31 @@ impl ThreadView {
         }
     }
 
+    /// What the thread's header has beside its title, for the end of the line of tabs its own
+    /// is in.
+    fn render_tab_tools(&self, cx: &mut App) -> AnyElement {
+        match self {
+            Self::Agent(view) => view.update(cx, |view, cx| view.render_tab_tools(cx)),
+            Self::Terminal(view) => view.update(cx, |view, cx| view.render_tab_tools(cx)),
+        }
+    }
+
+    /// Adds what the menu on the thread's title in its header has to its own tab's.
+    fn add_title_items(&self, menu: ContextMenu, cx: &mut Context<ContextMenu>) -> ContextMenu {
+        match self {
+            Self::Agent(view) => AgentView::add_title_items(view, menu, cx),
+            Self::Terminal(view) => TerminalThreadView::add_title_items(view, menu),
+        }
+    }
+
+    /// Whether the thread is a tab of its own panel, which has its name in place of a header.
+    fn set_own_tab(&self, is_own_tab: bool, cx: &mut App) {
+        match self {
+            Self::Agent(view) => view.update(cx, |view, cx| view.set_own_tab(is_own_tab, cx)),
+            Self::Terminal(view) => view.update(cx, |view, cx| view.set_own_tab(is_own_tab, cx)),
+        }
+    }
+
     fn into_any_element(self) -> AnyElement {
         match self {
             Self::Agent(view) => view.into_any_element(),
@@ -205,8 +231,12 @@ struct Overlay {
 pub struct Shell {
     focus_handle: FocusHandle,
     machines: Entity<Machines>,
-    /// Whether the window last drew as a phone, which has one layout (`modes.rs`).
+    /// Whether the window last drew as a phone, which has no side panel (`side_panel.rs`).
     is_phone: bool,
+    /// Whether it had no room for the panel beside the thread: open, the panel fills it.
+    lacks_panel_room: bool,
+    /// Whether something else had the open thread's place as it was last drawn.
+    was_thread_covered: bool,
     sidebar: Entity<Sidebar>,
     update_button: Entity<crate::updates::UpdateButton>,
     /// A draft New Thread is making, so another press doesn't make a second.
@@ -245,9 +275,9 @@ pub struct Shell {
     /// A draft to open once there's no thread to show and one can start, as
     /// t3code's index route drops into one: at launch, and after the open thread is deleted.
     pending_draft: Option<DraftLanding>,
-    /// What has the active thread's place in Full Screen (`full_place.rs`).
+    /// What has the active thread's place while the side panel is closed (`full_place.rs`).
     full_place: full_place::FullPlace,
-    /// The active thread's changes while its Changes tab is open.
+    /// The active thread's changes while they're open.
     diff_panel: Option<Entity<DiffPanel>>,
     _diff_panel_events: Option<Vec<Subscription>>,
     /// The Changes of the other kept threads, and of a hidden panel, as they were left; they
@@ -324,6 +354,11 @@ impl Shell {
                     .map(|key| (*key, this.thread(*key, cx)))
                     .collect();
                 let is_live = |key: ThreadKey| threads.get(&key).is_some_and(Option::is_some);
+                for key in threads.keys().filter(|key| !is_live(**key)) {
+                    if this.is_deleted(*key, cx) {
+                        PanelLayouts::forget(*key, cx);
+                    }
+                }
                 this.open_threads.retain(|key, _| is_live(*key));
                 let machines = this.machines.read(cx);
                 let states: Vec<(ThreadView, SharedString, bool, bool)> = this
@@ -417,6 +452,7 @@ impl Shell {
                         window.activate_window();
                         cx.activate(true);
                         this.go_to(Place::Thread(*thread), window, cx);
+                        this.show_own_thread(cx);
                     }
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
@@ -492,7 +528,10 @@ impl Shell {
                 .update(cx, |_, window, cx| {
                     window.activate_window();
                     shell
-                        .update(cx, |shell, cx| shell.open_thread(thread, window, cx))
+                        .update(cx, |shell, cx| {
+                            shell.open_thread(thread, window, cx);
+                            shell.show_own_thread(cx);
+                        })
                         .ok();
                 })
                 .log_err();
@@ -508,6 +547,8 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             machines,
             is_phone: crate::responsive::has_phone_chrome(window),
+            lacks_panel_room: false,
+            was_thread_covered: false,
             sidebar,
             update_button,
             _starting_draft: None,
@@ -562,6 +603,15 @@ impl Shell {
             .read(cx)
             .thread(key.thread)
             .cloned()
+    }
+
+    /// Whether the thread is gone from its machine, as the machine says once it has loaded.
+    fn is_deleted(&self, key: ThreadKey, cx: &App) -> bool {
+        let Some(store) = self.machines.read(cx).projects(key.machine, cx) else {
+            return false;
+        };
+        let store = store.read(cx);
+        store.has_snapshot() && store.thread(key.thread).is_none()
     }
 
     /// With no thread open. Before the first project, Zed's Welcome page.
@@ -670,7 +720,7 @@ impl Render for Shell {
             self.sync_route(window, cx);
             self.sync_badge(cx);
         }
-        self.sync_phone(window, cx);
+        self.sync_window(window, cx);
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;
@@ -703,20 +753,17 @@ impl Render for Shell {
             .as_ref()
             .is_some_and(|panel| panel.read(cx).has_undo_notice());
         // Beside the thread, or filling its area when full screen or when there's no room.
-        let is_panel_full_screen = panel
-            .as_ref()
-            .is_some_and(|(_, tabs)| tabs.is_full_screen || !panel_fits_beside);
+        let is_panel_full = panel.is_some() && self.is_panel_full(cx);
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
         let is_agent_panel_undocked =
-            widths.is_agent_panel_undocked || self.side_room_undocks_agent_panel(window, cx);
+            widths.undocks_agent_panel() || self.side_room_undocks_agent_panel(window, cx);
         if let Some(ThreadView::Agent(view)) = &active_view {
             view.update(cx, |view, _| {
                 view.set_in_mobile_shell(is_phone_shell);
                 view.set_undocked(is_agent_panel_undocked);
             });
         }
-        let is_covered = is_panel_full_screen || self.thing_in_place(cx).is_some();
-        self.sync_hidden_terminal_threads(is_covered, cx);
+        self.sync_hidden_terminal_threads(self.is_thread_covered(cx), cx);
         let decorations = window_decorations::frame(window);
         text_size::apply(window, cx);
 
@@ -734,11 +781,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_stats))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(|_: &crate::ResetLayout, _, cx| PanelLayouts::reset_sizes(cx))
-            // A phone has one layout.
+            // A phone has no side panel.
             .when(!is_phone_shell, |shell| {
-                shell
-                    .on_action(cx.listener(Self::show_full_screen))
-                    .on_action(cx.listener(Self::show_side))
+                shell.on_action(cx.listener(Self::toggle_side_panel))
             })
             .on_action(cx.listener(Self::toggle_project_switcher))
             // The open thread's.
@@ -858,7 +903,8 @@ impl Render for Shell {
                         .when(show_inline_sidebar, |row| {
                             row.child(self.render_inline_sidebar(sidebar_width, window, cx))
                         })
-                        .when(!is_panel_full_screen, |row| {
+                        // Full, the panel has the thread as one of its tabs.
+                        .when(!is_panel_full, |row| {
                             row.child(
                                 div()
                                     .flex_1()
@@ -879,7 +925,7 @@ impl Render for Shell {
                             row.child(self.render_tabbed_panel(
                                 &tabs,
                                 tabbed_panel::PanelPlacement {
-                                    is_full_screen: is_panel_full_screen,
+                                    is_full_screen: is_panel_full,
                                     fits_beside: panel_fits_beside,
                                     width: fitted.changes,
                                     is_touch,

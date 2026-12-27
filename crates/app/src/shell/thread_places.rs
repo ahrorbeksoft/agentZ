@@ -15,11 +15,10 @@ use ui::prelude::*;
 use super::panel_sizes::{Fitted, SetWidths};
 use super::{Shell, ThreadView};
 use crate::agent_view::AgentView;
-use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
 use crate::sidebar::{CarriedThread, DraggedThread, thread_agent_icon};
 use crate::slide_drag::eased_progress;
-use crate::tabbed_panel::PanelTab;
+use crate::tabbed_panel::{PanelState, PanelTab};
 use crate::thread_place::{PlaceLook, render_place};
 
 /// The right side's outline while nothing is open there, and the space around it.
@@ -33,7 +32,7 @@ const PLACE_RADIUS: Pixels = px(12.);
 pub(super) enum ThreadPlace {
     /// The message box of a thread, which mentions the held one.
     MessageBox(ThreadKey),
-    /// The right side, which opens it beside the thread.
+    /// The side panel, or where it will be, which opens it as a tab.
     Side,
 }
 
@@ -42,7 +41,7 @@ impl ThreadPlace {
     pub(super) fn does(self) -> &'static str {
         match self {
             Self::MessageBox(_) => "Mention",
-            Self::Side => "Open in Side",
+            Self::Side => "Open in Panel",
         }
     }
 }
@@ -103,13 +102,12 @@ impl Shell {
         window: &Window,
         cx: &App,
     ) -> Vec<(ThreadPlace, Bounds<Pixels>)> {
-        let mut places = Vec::new();
         // The sidebar as a drawer dims and covers what's under it.
         if self.has_sheet()
             || self.tablet_drawer_open
             || crate::responsive::has_phone_chrome(window)
         {
-            return places;
+            return Vec::new();
         }
         let side = self
             .side_width(held, window, cx)
@@ -120,24 +118,26 @@ impl Shell {
                     area.bottom_right(),
                 )
             });
-        places.extend(side.map(|side| (ThreadPlace::Side, side)));
-
-        let panel = self.side_panel(cx);
-        let fills = panel.as_ref().is_some_and(|(_, tabs)| {
-            tabs.is_full_screen || !self.set_widths(window, cx).panel_fits_beside()
-        });
-        // A panel that takes the thread covers the message boxes in its tabs.
-        let tabs = panel
+        let own_box = self
+            .active_thread
+            .filter(|_| !self.is_thread_covered(cx))
+            .and_then(|key| self.message_box(key, held, cx));
+        let mut places: Vec<_> = side
+            .map(|side| (ThreadPlace::Side, side))
+            .into_iter()
+            .chain(own_box)
+            .collect();
+        // A panel with the thread as a tab lies around its message box.
+        if self.is_panel_full(cx) {
+            places.reverse();
+        }
+        // A panel that takes the thread covers the message boxes in its other tabs.
+        let tabs = self
+            .side_panel(cx)
             .filter(|_| side.is_none())
             .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
-        // So does what has the thread's place in Full Screen.
-        let is_covered = fills || self.thing_in_place(cx).is_some();
-        let boxes = self
-            .active_thread
-            .filter(|_| !is_covered)
-            .into_iter()
-            .chain(tabs.iter().filter_map(PanelTab::thread_key));
+        let boxes = tabs.iter().filter_map(PanelTab::thread_key);
         places.extend(boxes.filter_map(|key| self.message_box(key, held, cx)));
         places
     }
@@ -157,16 +157,16 @@ impl Shell {
     }
 
     /// How wide the right side takes `held`: as wide as the panel open there, the room open
-    /// for it, or its outline at the window's edge. Full Screen has nothing beside the thread:
-    /// only the message box takes one there.
+    /// for it, or its outline at the window's edge while the thread is alone for want of tabs.
+    /// Closed, the panel takes none: only the message box does.
     fn side_width(&self, held: ThreadKey, window: &Window, cx: &App) -> Option<Pixels> {
-        if self.mode(cx) != LayoutMode::Side || !self.opens_beside(held, cx) {
+        if self.panel_state(cx) == PanelState::Closed || !self.opens_beside(held, cx) {
             return None;
         }
         let widths = self.set_widths(window, cx);
-        if let Some((_, tabs)) = self.shown_panel(cx) {
+        if self.shown_panel(cx).is_some() {
             let fitted = widths.fit();
-            return Some(if tabs.is_full_screen || !widths.panel_fits_beside() {
+            return Some(if self.is_panel_full(cx) {
                 widths.window - fitted.sidebar
             } else {
                 fitted.changes
@@ -187,9 +187,10 @@ impl Shell {
         Some(room.unwrap_or(outline).max(outline))
     }
 
-    /// The window's widths with the panel open beside the thread, if there's room for it.
+    /// The window's widths with the panel open beside the thread, if that's where it opens.
     fn with_side_room(&self, window: &Window, cx: &App) -> Option<SetWidths> {
-        Some(self.set_widths_with(true, window, cx)).filter(|widths| widths.panel_fits_beside())
+        (self.panel_state(cx) == PanelState::Open && !self.lacks_panel_room)
+            .then(|| self.set_widths_with(true, window, cx))
     }
 
     fn is_side_room_open(&self) -> bool {

@@ -177,7 +177,7 @@ impl FileViewer {
         })
     }
 
-    /// What acts on the file, for its header, or for the one over it in Full Screen: the lines
+    /// What acts on the file, for its header, or for the one over it in the thread's place: the lines
     /// selected with Add to Prompt and Copy, Find, Open in, and a menu with the rest.
     pub(crate) fn render_tools(&self, is_crowded: bool, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.focus_handle.clone();

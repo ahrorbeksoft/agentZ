@@ -78,7 +78,7 @@ pub struct FileExplorer {
     /// The rows shown: the tree's open folders, or a search's results.
     rows: Vec<Row>,
     selected: Option<usize>,
-    /// The file open in Full Screen, relative to the folder, marked in the tree.
+    /// The file open in the thread's place, relative to the folder, marked in the tree.
     open_file: Option<String>,
     /// The file to open the tree to once the folder is listed.
     revealing: Option<PathBuf>,

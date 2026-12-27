@@ -1,7 +1,14 @@
-//! What a thread's tabbed panel holds (`design/panels`, topics 6 to 11): its tabs (Changes, and
-//! threads: subthreads, side chats and any thread dragged in), in groups split as panes are
-//! (`layout`), each group with its own selected tab, and whether the panel is open, full screen or has a group zoomed. Each thread has its own, kept
-//! on this device by `panel_layouts`. The shell draws it (`shell/tabbed_panel.rs`).
+//! What a thread's side panel holds (`design/panels`, topics 6 to 11; `design/december-26`,
+//! topics 3, 4 and 17): its tabs (its changes, its terminals, files, and threads: subthreads,
+//! side chats and any thread dragged in), in groups split as panes are (`layout`), each group
+//! with its own selected tab, and whether a group is zoomed. Each thread has its own, kept on
+//! this device by `panel_layouts`, and so is the one [`PanelState`] of the app. The shell draws
+//! it (`shell/tabbed_panel.rs`).
+//!
+//! While the panel is full screen the thread itself is one of its tabs, [`PanelTab::Own`],
+//! which is dragged and split as the others are and never closes. Beside the thread it keeps
+//! its place among them without being drawn, and so does a group it has for itself: what's
+//! drawn is what [`PanelTabs::set_shows_own`] says.
 
 use layout::{Direction, NavDirection, Node, PaneId, TileLayout};
 use projects::ThreadId;
@@ -11,10 +18,26 @@ use crate::machines::{MachineId, ThreadKey};
 
 pub mod layout;
 
+/// How the side panel is, one state for the whole app: only its icon and its Full Screen
+/// button change it, not what's opened nor going to another thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelState {
+    /// What's opened takes the thread's place.
+    #[default]
+    Closed,
+    /// It's a tab beside the thread.
+    Open,
+    /// The same, over the thread's place, the thread being a tab too.
+    FullScreen,
+}
+
 /// One tab's contents.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PanelTab {
+    /// The thread whose panel it is, a tab only while the panel is full screen.
+    Own,
     /// The thread's changes (today's Changes panel).
     Changes,
     /// The thread's terminals: its drawer, moved into the panel.
@@ -39,7 +62,7 @@ impl PanelTab {
                 machine: MachineId::from_slug(machine)?,
                 thread: ThreadId(*thread),
             }),
-            Self::Changes | Self::Terminal | Self::File { .. } => None,
+            Self::Own | Self::Changes | Self::Terminal | Self::File { .. } => None,
         }
     }
 
@@ -65,23 +88,51 @@ impl PanelTab {
                 MachineId::from_slug(machine)?,
                 std::path::PathBuf::from(path),
             )),
-            Self::Changes | Self::Terminal | Self::Thread { .. } => None,
+            Self::Own | Self::Changes | Self::Terminal | Self::Thread { .. } => None,
         }
     }
 }
 
 /// A group's tabs, side by side in its bar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedTabGroup")]
 pub struct TabGroup {
     pub tabs: Vec<PanelTab>,
-    pub selected: usize,
+    /// The thread's own, where it was selected last, also while it isn't drawn: what shows is
+    /// [`PanelTabs::selected`].
+    selected: usize,
+}
+
+/// A group as saved, whose tabs may be of kinds agentZ had before: those are left out.
+#[derive(Deserialize)]
+struct SavedTabGroup {
+    tabs: Vec<serde_json::Value>,
+    selected: usize,
+}
+
+impl From<SavedTabGroup> for TabGroup {
+    fn from(saved: SavedTabGroup) -> Self {
+        let mut group = Self {
+            tabs: Vec::with_capacity(saved.tabs.len()),
+            selected: saved.selected,
+        };
+        for (index, tab) in saved.tabs.into_iter().enumerate() {
+            match serde_json::from_value(tab) {
+                Ok(tab) => group.tabs.push(tab),
+                Err(error) => {
+                    log::info!("left out a saved tab: {error}");
+                    if index < saved.selected {
+                        group.selected -= 1;
+                    }
+                }
+            }
+        }
+        group.selected = group.selected.min(group.tabs.len().saturating_sub(1));
+        group
+    }
 }
 
 impl TabGroup {
-    pub fn selected_tab(&self) -> Option<&PanelTab> {
-        self.tabs.get(self.selected)
-    }
-
     /// Takes a tab out, keeping the selected one selected; the next along is when it was it.
     fn remove(&mut self, index: usize) {
         self.tabs.remove(index);
@@ -108,13 +159,12 @@ pub struct PanelTabs {
     focus: PaneId,
     /// By the group's id.
     groups: Vec<(u64, TabGroup)>,
-    #[serde(default)]
-    pub is_open: bool,
-    #[serde(default)]
-    pub is_full_screen: bool,
     /// A group filling the panel, by its id.
     #[serde(default)]
-    pub zoomed: Option<u64>,
+    zoomed: Option<u64>,
+    /// Whether the thread's own tab is drawn, as the panel is now rather than as it's kept.
+    #[serde(skip)]
+    shows_own: bool,
 }
 
 impl Default for PanelTabs {
@@ -123,9 +173,8 @@ impl Default for PanelTabs {
             root: Node::Pane(PaneId(1)),
             focus: PaneId(1),
             groups: vec![(1, TabGroup::default())],
-            is_open: false,
-            is_full_screen: false,
             zoomed: None,
+            shows_own: false,
         }
     }
 }
@@ -140,17 +189,90 @@ impl PanelTabs {
         self.root = layout.into_root();
     }
 
+    /// The whole tree, whose groups that aren't drawn ([`Self::draws_node`]) leave their half
+    /// to the other.
     pub fn root(&self) -> &Node {
         &self.root
     }
 
-    /// The focused group's id, which a new tab goes to.
-    pub fn focused(&self) -> u64 {
-        self.focus.0
+    /// Has the thread's own tab drawn with the others, or not. Until it's been dragged it's the
+    /// first.
+    pub fn set_shows_own(&mut self, shows_own: bool) {
+        self.shows_own = shows_own;
+        if !shows_own || self.find(&PanelTab::Own).is_some() {
+            return;
+        }
+        let first = self.layout().pane_ids().first().map(|pane| pane.0);
+        if let Some(group) = first.and_then(|id| self.group_mut(id)) {
+            if !group.tabs.is_empty() {
+                group.selected += 1;
+            }
+            group.tabs.insert(0, PanelTab::Own);
+        }
     }
 
+    /// Makes what shows now what's selected, before the thread's own tab joins it: it stays in
+    /// front, though the thread was there when its tab was last drawn.
+    pub fn keep_selected(&mut self) {
+        self.focus = PaneId(self.focused());
+        self.zoomed = self.zoomed();
+        for id in self.drawn_groups().collect::<Vec<_>>() {
+            if let Some(selected) = self.selected(id)
+                && let Some(group) = self.group_mut(id)
+            {
+                group.selected = selected;
+            }
+        }
+    }
+
+    fn draws(&self, tab: &PanelTab) -> bool {
+        self.shows_own || *tab != PanelTab::Own
+    }
+
+    /// Whether the group has a tab to draw: one with only the thread's own has none beside the
+    /// thread.
+    fn draws_group(&self, id: u64) -> bool {
+        self.group(id)
+            .is_some_and(|group| group.tabs.iter().any(|tab| self.draws(tab)))
+    }
+
+    /// Whether anything of a part of the tree is drawn.
+    pub fn draws_node(&self, node: &Node) -> bool {
+        match node {
+            Node::Pane(id) => self.draws_group(id.0),
+            Node::Split { first, second, .. } => self.draws_node(first) || self.draws_node(second),
+        }
+    }
+
+    fn drawn_groups(&self) -> impl Iterator<Item = u64> {
+        self.groups
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| self.draws_group(*id))
+    }
+
+    /// The group's tabs as its bar has them, by their indexes in it.
+    pub fn drawn_tabs(&self, id: u64) -> Vec<usize> {
+        self.group(id)
+            .map(|group| {
+                (0..group.tabs.len())
+                    .filter(|index| self.draws(&group.tabs[*index]))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The focused group's id, which a new tab goes to.
+    pub fn focused(&self) -> u64 {
+        if self.draws_group(self.focus.0) {
+            return self.focus.0;
+        }
+        self.drawn_groups().next().unwrap_or(self.focus.0)
+    }
+
+    /// How many groups are drawn, the zoomed one's neighbors too.
     pub fn group_count(&self) -> usize {
-        self.groups.len()
+        self.drawn_groups().count()
     }
 
     pub fn group(&self, id: u64) -> Option<&TabGroup> {
@@ -174,38 +296,61 @@ impl PanelTabs {
             .flat_map(|(id, group)| group.tabs.iter().map(move |tab| (*id, tab)))
     }
 
+    /// The group filling the panel.
+    pub fn zoomed(&self) -> Option<u64> {
+        self.zoomed.filter(|id| self.draws_group(*id))
+    }
+
     /// The groups drawn: the zoomed one alone, or all of them.
     pub fn visible_groups(&self) -> Vec<u64> {
-        match self.zoomed.filter(|id| self.group(*id).is_some()) {
+        match self.zoomed() {
             Some(id) => vec![id],
-            None => self.groups.iter().map(|(id, _)| *id).collect(),
+            None => self.drawn_groups().collect(),
         }
     }
 
-    /// The tabs drawn now: each visible group's selected tab, while the panel is open.
+    /// The tab a group shows. Beside the thread, where its own was selected it's the next one,
+    /// or the last.
+    pub fn selected(&self, id: u64) -> Option<usize> {
+        let selected = self.group(id)?.selected;
+        let drawn = self.drawn_tabs(id);
+        drawn
+            .iter()
+            .find(|index| **index >= selected)
+            .or(drawn.last())
+            .copied()
+    }
+
+    pub fn selected_tab(&self, id: u64) -> Option<&PanelTab> {
+        self.group(id)?.tabs.get(self.selected(id)?)
+    }
+
+    /// The tabs that show now: each visible group's selected one. With nothing opened there's
+    /// no panel, and the thread shows as itself.
     pub fn shown_tabs(&self) -> Vec<&PanelTab> {
-        if !self.is_open {
+        if self.is_empty() {
             return Vec::new();
         }
         self.visible_groups()
             .into_iter()
-            .filter_map(|id| self.group(id)?.selected_tab())
+            .filter_map(|id| self.selected_tab(id))
             .collect()
     }
 
+    /// Whether nothing is opened: the thread itself doesn't count.
     pub fn is_empty(&self) -> bool {
-        self.groups.iter().all(|(_, group)| group.tabs.is_empty())
+        self.tabs().all(|(_, tab)| *tab == PanelTab::Own)
     }
 
-    /// The group showing `tab`, and its index there.
+    /// The group that has `tab`, and its index there.
     pub fn find(&self, tab: &PanelTab) -> Option<(u64, usize)> {
         self.groups
             .iter()
             .find_map(|(id, group)| Some((*id, group.tabs.iter().position(|shown| shown == tab)?)))
     }
 
-    /// Whether `tab` shows: the panel is open and it's the selected tab of a group drawn now,
-    /// which a zoomed group's neighbors aren't.
+    /// Whether `tab` shows: it's the selected tab of a group drawn now, which a zoomed group's
+    /// neighbors aren't.
     pub fn shows(&self, tab: &PanelTab) -> bool {
         self.shown_tabs().contains(&tab)
     }
@@ -216,23 +361,32 @@ impl PanelTabs {
         }
     }
 
-    /// Opens the panel at `tab`: selected where it already is, or added after the focused
-    /// group's selected tab.
+    /// Shows `tab`: selected where it already is, or added after the focused group's selected
+    /// tab.
     pub fn open(&mut self, tab: PanelTab) {
-        self.is_open = true;
         if let Some((group, index)) = self.find(&tab) {
             self.select(group, index);
             return;
         }
         let focused = self.focused();
+        let at = self
+            .selected(focused)
+            .or_else(|| self.group(focused)?.tabs.len().checked_sub(1))
+            .map_or(0, |selected| selected + 1);
         if let Some(group) = self.group_mut(focused) {
-            let at = if group.tabs.is_empty() {
-                0
-            } else {
-                group.selected + 1
-            };
             group.tabs.insert(at, tab);
             group.selected = at;
+        }
+        self.focus = PaneId(focused);
+    }
+
+    /// With nothing opened yet there's `first`, behind the thread itself where that's a tab.
+    pub fn fill(&mut self, first: PanelTab) {
+        if self.is_empty() {
+            self.open(first);
+            if self.shows_own {
+                self.open(PanelTab::Own);
+            }
         }
     }
 
@@ -249,67 +403,63 @@ impl PanelTabs {
         }
     }
 
-    /// ⌘D's toggle: Changes opens or is selected, or, shown already, the panel closes.
+    /// ⌘D's and ⌘J's toggle: the tab opens or is selected, or, shown already, it closes.
     pub fn toggle(&mut self, tab: PanelTab) {
         if self.shows(&tab) {
-            self.is_open = false;
-            self.is_full_screen = false;
+            self.remove(&tab);
         } else {
             self.open(tab);
         }
     }
 
-    /// The header's panel button: a shown panel hides, and a hidden one shows its tabs as
-    /// they were left, or opens at `first` when it has none.
-    pub fn toggle_shown(&mut self, first: Option<PanelTab>) {
-        if self.is_open && !self.is_empty() {
-            self.is_open = false;
-            self.is_full_screen = false;
-        } else if !self.is_empty() {
-            self.is_open = true;
-        } else if let Some(tab) = first {
-            self.open(tab);
-        }
-    }
-
-    /// Closes a tab. A group left without tabs goes, and the panel closes with its last tab.
+    /// Closes a tab, but for the thread's own. A group left without tabs goes.
     pub fn close_tab(&mut self, group: u64, index: usize) {
         let Some(shown) = self.group_mut(group) else {
             return;
         };
-        if index >= shown.tabs.len() {
+        if matches!(shown.tabs.get(index), None | Some(PanelTab::Own)) {
             return;
         }
         shown.remove(index);
-        if shown.tabs.is_empty() {
-            self.close_group(group);
-        }
+        self.drop_if_empty(group);
     }
 
     /// Takes `tab` out wherever it is: its thread is gone.
     pub fn remove(&mut self, tab: &PanelTab) {
+        if *tab == PanelTab::Own {
+            return;
+        }
         while let Some((group, index)) = self.find(tab) {
             self.close_tab(group, index);
         }
     }
 
-    /// Closes a group with its tabs; the last one closes the panel and stays, empty.
+    /// Closes a group's tabs, and the group with them unless the thread's own is there.
     pub fn close_group(&mut self, id: u64) {
+        let Some(group) = self.group_mut(id) else {
+            return;
+        };
+        group.tabs.retain(|tab| *tab == PanelTab::Own);
+        group.selected = 0;
         if self.zoomed == Some(id) {
             self.zoomed = None;
         }
-        if self.groups.len() <= 1 {
-            if let Some(group) = self.group_mut(id) {
-                *group = TabGroup::default();
-            }
-            self.is_open = false;
-            self.is_full_screen = false;
+        self.drop_if_empty(id);
+    }
+
+    /// The group a tab left goes once empty; the last one stays.
+    fn drop_if_empty(&mut self, id: u64) {
+        if self.groups.len() <= 1 || self.group(id).is_none_or(|group| !group.tabs.is_empty()) {
             return;
         }
         let mut layout = self.layout();
         if layout.close_pane(PaneId(id)) {
             self.groups.retain(|(group, _)| *group != id);
             self.set_layout(layout);
+            // Its id may be another group's later.
+            if self.zoomed == Some(id) {
+                self.zoomed = None;
+            }
         }
     }
 
@@ -353,15 +503,13 @@ impl PanelTabs {
                 let at = at.min(target.tabs.len());
                 target.tabs.insert(at, tab);
                 target.selected = at;
-                if from != to {
-                    self.fix_source(from);
-                }
                 self.focus = PaneId(to);
+                self.drop_if_empty(from);
                 true
             }
             TabDrop::Edge(edge) => {
-                // Its own only tab, split off its own group, would leave it empty.
-                if from == to && self.group(from).is_some_and(|group| group.tabs.len() < 2) {
+                // The only tab of its group, split off it, would leave nothing there.
+                if from == to && self.drawn_tabs(from).len() < 2 {
                     return false;
                 }
                 let new_id = self.next_group_id();
@@ -381,30 +529,16 @@ impl PanelTabs {
                 if let Some(source) = self.group_mut(from) {
                     source.remove(index);
                 }
-                self.fix_source(from);
+                self.drop_if_empty(from);
                 self.zoomed = None;
                 true
             }
         }
     }
 
-    /// The group a tab left goes once empty.
-    fn fix_source(&mut self, id: u64) {
-        let Some(group) = self.group(id) else {
-            return;
-        };
-        if group.tabs.is_empty() && self.groups.len() > 1 {
-            let mut layout = self.layout();
-            if layout.close_pane(PaneId(id)) {
-                self.groups.retain(|(group, _)| *group != id);
-                self.set_layout(layout);
-            }
-        }
-    }
-
     /// Zoom: the group fills the panel, or the others come back.
     pub fn toggle_zoom(&mut self, id: u64) {
-        self.zoomed = if self.zoomed == Some(id) {
+        self.zoomed = if self.zoomed() == Some(id) {
             None
         } else {
             Some(id)
@@ -431,6 +565,11 @@ impl PanelTabs {
         for tab in gone {
             self.remove(&tab);
         }
+        // One whose tabs were all left out as it loaded.
+        let ids: Vec<u64> = self.groups.iter().map(|(id, _)| *id).collect();
+        for id in ids {
+            self.drop_if_empty(id);
+        }
         let ids = self.layout().pane_ids();
         let consistent =
             ids.len() == self.groups.len() && ids.iter().all(|id| self.group(id.0).is_some());
@@ -438,7 +577,7 @@ impl PanelTabs {
             let tabs: Vec<PanelTab> = self.tabs().map(|(_, tab)| tab.clone()).collect();
             *self = Self {
                 groups: vec![(1, TabGroup { tabs, selected: 0 })],
-                is_open: self.is_open,
+                shows_own: self.shows_own,
                 ..Self::default()
             };
         }
@@ -446,207 +585,4 @@ impl PanelTabs {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn thread(id: u64) -> PanelTab {
-        PanelTab::thread(ThreadKey {
-            machine: MachineId::Local,
-            thread: ThreadId(id),
-        })
-    }
-
-    fn tabs_of(panel: &PanelTabs, group: u64) -> Vec<PanelTab> {
-        panel
-            .group(group)
-            .map(|group| group.tabs.clone())
-            .unwrap_or_default()
-    }
-
-    #[test]
-    fn opening_adds_after_the_selected_tab_or_selects_it() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        panel.open(thread(2));
-        panel.select(1, 0);
-        panel.open(thread(3));
-        assert_eq!(
-            tabs_of(&panel, 1),
-            [PanelTab::Changes, thread(3), thread(2)]
-        );
-        panel.open(thread(2));
-        assert_eq!(panel.group(1).map(|group| group.selected), Some(2));
-        assert!(panel.shows(&thread(2)));
-    }
-
-    #[test]
-    fn toggling_opens_selects_then_closes() {
-        let mut panel = PanelTabs::default();
-        panel.toggle(PanelTab::Changes);
-        assert!(panel.shows(&PanelTab::Changes));
-        panel.open(thread(2));
-        panel.toggle(PanelTab::Changes);
-        assert!(panel.shows(&PanelTab::Changes));
-        panel.toggle(PanelTab::Changes);
-        assert!(!panel.is_open);
-        // The tabs stay for next time.
-        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
-    }
-
-    #[test]
-    fn the_panel_button_shows_the_tabs_as_left_or_opens_at_changes() {
-        let mut panel = PanelTabs::default();
-        // A chat has nothing to open.
-        panel.toggle_shown(None);
-        assert!(!panel.is_open);
-        panel.toggle_shown(Some(PanelTab::Changes));
-        assert!(panel.shows(&PanelTab::Changes));
-        panel.open(thread(2));
-        panel.toggle_shown(Some(PanelTab::Changes));
-        assert!(!panel.is_open);
-        panel.toggle_shown(Some(PanelTab::Changes));
-        assert!(panel.shows(&thread(2)));
-        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
-    }
-
-    #[test]
-    fn closing_the_last_tab_closes_the_panel() {
-        let mut panel = PanelTabs::default();
-        panel.open(thread(2));
-        panel.open(thread(3));
-        panel.close_tab(1, 1);
-        assert_eq!(panel.group(1).map(|group| group.selected), Some(0));
-        panel.close_tab(1, 0);
-        assert!(!panel.is_open);
-        assert!(panel.is_empty());
-    }
-
-    #[test]
-    fn splitting_moves_a_tab_to_a_new_group() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        assert!(
-            !panel.split(1, 0, Direction::Horizontal),
-            "one tab doesn't split"
-        );
-        panel.open(thread(2));
-        assert!(panel.split(1, 1, Direction::Horizontal));
-        assert_eq!(panel.group_count(), 2);
-        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes]);
-        assert_eq!(tabs_of(&panel, 2), [thread(2)]);
-        assert_eq!(panel.focused(), 2);
-        // Dragged back into the first group's bar, its emptied group goes.
-        assert!(panel.move_tab(2, 0, 1, TabDrop::Bar(0)));
-        assert_eq!(panel.group_count(), 1);
-        assert_eq!(tabs_of(&panel, 1), [thread(2), PanelTab::Changes]);
-    }
-
-    /// A link's spelling of a file's path doesn't open the file twice.
-    #[test]
-    fn one_file_is_one_tab() {
-        let file = |path: &str| PanelTab::file(MachineId::Local, std::path::Path::new(path));
-        let mut panel = PanelTabs::default();
-        panel.open(file("/tmp/demo/src/pay.ts"));
-        panel.open(file("/tmp/demo/./src//pay.ts"));
-        assert_eq!(panel.tabs().count(), 1);
-        panel.open(file("/tmp/demo/src/../pay.ts"));
-        assert_eq!(panel.tabs().count(), 2);
-    }
-
-    /// A tab taken out from before the selected one leaves the selected one showing.
-    #[test]
-    fn a_tab_leaving_a_group_keeps_the_selected_one() {
-        for drop in [TabDrop::Edge(NavDirection::Right), TabDrop::Bar(0)] {
-            let mut panel = PanelTabs::default();
-            panel.open(PanelTab::Changes);
-            for id in 2..=4 {
-                panel.open(thread(id));
-            }
-            assert!(panel.split(1, 3, Direction::Horizontal));
-            panel.select(1, 1);
-            let to = match drop {
-                TabDrop::Edge(_) => 1,
-                TabDrop::Bar(_) => 2,
-            };
-            assert!(panel.move_tab(1, 0, to, drop));
-            assert_eq!(tabs_of(&panel, 1), [thread(2), thread(3)]);
-            assert_eq!(
-                panel.group(1).and_then(TabGroup::selected_tab),
-                Some(&thread(2)),
-                "{drop:?}"
-            );
-        }
-    }
-
-    /// A tab opened in a group behind the zoomed one shows, rather than being selected out of
-    /// sight.
-    #[test]
-    fn opening_a_tab_behind_a_zoomed_group_zooms_out() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        panel.open(thread(2));
-        assert!(panel.split(1, 1, Direction::Horizontal));
-        panel.toggle_zoom(2);
-        assert!(!panel.shows(&PanelTab::Changes));
-        // ⌘D shows Changes instead of taking it for shown and closing the panel.
-        panel.toggle(PanelTab::Changes);
-        assert!(panel.is_open);
-        assert_eq!(panel.visible_groups(), [1, 2]);
-        assert!(panel.shows(&PanelTab::Changes));
-        // A tab of the zoomed group itself keeps the zoom.
-        panel.toggle_zoom(2);
-        panel.open(thread(2));
-        assert_eq!(panel.visible_groups(), [2]);
-    }
-
-    #[test]
-    fn a_tab_dragged_to_an_edge_makes_a_group_there() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        panel.open(thread(2));
-        panel.open(thread(3));
-        assert!(panel.move_tab(1, 0, 1, TabDrop::Edge(NavDirection::Down)));
-        assert_eq!(tabs_of(&panel, 2), [PanelTab::Changes]);
-        assert!(matches!(
-            panel.root(),
-            Node::Split {
-                direction: Direction::Vertical,
-                ..
-            }
-        ));
-        // Reordered within its bar.
-        assert!(panel.move_tab(1, 1, 1, TabDrop::Bar(0)));
-        assert_eq!(tabs_of(&panel, 1), [thread(3), thread(2)]);
-    }
-
-    #[test]
-    fn closing_a_group_zoomed_unzooms_and_the_last_group_stays() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        panel.open(thread(2));
-        panel.split(1, 1, Direction::Vertical);
-        panel.toggle_zoom(2);
-        assert_eq!(panel.zoomed, Some(2));
-        panel.close_group(2);
-        assert_eq!(panel.zoomed, None);
-        assert_eq!(panel.group_count(), 1);
-        panel.close_group(1);
-        assert!(!panel.is_open);
-        assert_eq!(panel.group_count(), 1);
-    }
-
-    #[test]
-    fn gone_threads_leave_and_it_round_trips() {
-        let mut panel = PanelTabs::default();
-        panel.open(PanelTab::Changes);
-        panel.open(thread(2));
-        panel.open(thread(3));
-        panel.split(1, 2, Direction::Horizontal);
-        panel.retain(|tab| *tab != thread(3));
-        assert_eq!(panel.group_count(), 1);
-        assert_eq!(tabs_of(&panel, 1), [PanelTab::Changes, thread(2)]);
-        let json = serde_json::to_string(&panel).expect("serializes");
-        let back: PanelTabs = serde_json::from_str(&json).expect("deserializes");
-        assert_eq!(back, panel);
-    }
-}
+mod tests;

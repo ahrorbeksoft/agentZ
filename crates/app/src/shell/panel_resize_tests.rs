@@ -6,7 +6,7 @@ use gpui::{Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTe
 use projects::{ProjectsSnapshot, ThreadId};
 
 use super::modal_tests::demo_project;
-use super::panel_tests::{drag, open, open_shell, width};
+use super::panel_tests::{drag, open_beside, open_shell, width};
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::PanelWidths;
@@ -48,7 +48,7 @@ fn open_tab(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn a_drag_past_the_room_there_is_keeps_the_width_set(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     // As wide as leaves the conversation 560 px beside the thread panel's 280.
@@ -81,7 +81,7 @@ fn a_drag_past_the_room_there_is_keeps_the_width_set(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     drag("tabbed-panel-resize-edge", -400., cx);
@@ -117,7 +117,7 @@ fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppCon
 #[gpui::test]
 fn dragging_a_thread_panel_leaves_the_thread_in_a_tab_alone(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     open_tab(&shell, 6, cx);
     drag("thread-panel-resize-edge", -60., cx);
     assert_eq!(width("thread-inspector", cx), Some(px(340.)));
@@ -139,7 +139,7 @@ fn dragging_a_thread_panel_leaves_the_thread_in_a_tab_alone(cx: &mut TestAppCont
 #[gpui::test]
 fn full_screen_can_be_left_in_a_small_window(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     click("thread-header-details", cx);
     cx.dispatch_action(ToggleDiff);
     resize(950., cx);
@@ -162,7 +162,7 @@ fn full_screen_can_be_left_in_a_small_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_windows_own_frame_is_no_room_for_panels(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     let window = cx.window_handle();
     cx.simulate_window_decorations_change(
@@ -241,7 +241,7 @@ fn assert_tab_is_whole(tab: &'static str, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     with_long_titles(&shell, cx);
     cx.dispatch_action(ToggleDiff);
     open_tab(&shell, 6, cx);
@@ -275,7 +275,7 @@ fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     with_long_titles(&shell, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();

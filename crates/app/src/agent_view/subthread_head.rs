@@ -19,7 +19,8 @@ impl AgentView {
     /// The breadcrumb line of a subthread in the panel's tab, which has only its mark and title:
     /// its parent, which a click goes to, and its own title.
     pub(super) fn render_crumb_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.is_panel_tab || self.in_mobile_shell || !self.is_subthread(cx) {
+        let is_tab = self.is_panel_tab || self.is_own_tab;
+        if !is_tab || self.in_mobile_shell || !self.is_subthread(cx) {
             return None;
         }
         let parent = self.parent(cx)?;

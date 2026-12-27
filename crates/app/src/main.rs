@@ -39,7 +39,6 @@ mod form_fields;
 mod go_to_picker;
 mod image_assets;
 mod image_markup;
-mod layout_mode;
 #[cfg(not(target_family = "wasm"))]
 mod loopback_callback;
 mod machine_files;
@@ -165,6 +164,8 @@ actions!(
         ToggleDiff,
         /// Shows or hides the sidebar.
         ToggleSidebar,
+        /// Shows or hides the side panel, which what's opened then goes to as a tab.
+        ToggleSidePanel,
         /// Shows the open thread's files in its panel.
         BrowseFiles,
         /// Opens or closes the terminal under the open thread.
@@ -283,7 +284,6 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
-    layout_mode::bind_keys(cx);
     #[cfg(windows)]
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
@@ -297,6 +297,9 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(secondary!("d"), ToggleDiff, context),
         // Zed's key for its left dock.
         KeyBinding::new(secondary!("b"), ToggleSidebar, context),
+        // Zed's for its right dock, and t3code's for its right panel.
+        KeyBinding::new(secondary!("alt-b"), ToggleSidePanel, context),
+        KeyBinding::new("escape", menu::Cancel, Some(shell::FULL_PLACE_KEY_CONTEXT)),
         // Zed's, for its project panel.
         KeyBinding::new(secondary!("shift-e"), BrowseFiles, context),
         KeyBinding::new(secondary!("j"), ToggleTerminalDrawer, context),
@@ -337,11 +340,9 @@ fn init_actions(cx: &mut App) {
         ]),
         Menu::new("View").items([
             MenuItem::action("Sidebar", ToggleSidebar),
+            MenuItem::action("Side Panel", ToggleSidePanel),
             MenuItem::action("Changes", ToggleDiff),
             MenuItem::action("Terminal", ToggleTerminalDrawer),
-            MenuItem::separator(),
-            MenuItem::action("Full Screen", layout_mode::FullScreen),
-            MenuItem::action("Side", layout_mode::Side),
             MenuItem::separator(),
             MenuItem::action("Reset Layout", ResetLayout),
         ]),

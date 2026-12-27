@@ -5,6 +5,7 @@ use gpui::{Modifiers, Pixels, TestAppContext, VisualTestContext, size};
 use super::mobile_tests::init_shell_with_thread;
 use super::*;
 use crate::OpenSettings;
+use crate::tabbed_panel::PanelTab;
 
 fn scope_long_project(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -55,25 +56,27 @@ fn assert_title_bar_fits(cx: &mut VisualTestContext, width: Pixels) {
     assert!(cx.debug_bounds("toggle-sidebar").is_some());
     assert!(cx.debug_bounds("mobile-home-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
-    let tabs = cx
-        .debug_bounds("layout-mode-switch")
-        .expect("the mode switch");
+    // The side panel's icon ends the title bar, whatever else is in it.
+    let icon = cx
+        .debug_bounds("toggle-side-panel")
+        .expect("the side panel's icon");
     assert!(
-        tabs.right() <= width,
-        "tabs right {} past width {width:?}",
-        tabs.right()
+        icon.right() <= width,
+        "icon right {} past width {width:?}",
+        icon.right()
     );
     if let Some(account) = cx.debug_bounds("title-bar-account-signin") {
         assert!(
-            account.right() <= width,
-            "account right {} past width {width:?}",
-            account.right()
+            account.right() <= icon.left(),
+            "account right {} past the icon's {}",
+            account.right(),
+            icon.left()
         );
     }
     if let Some(switcher) = cx.debug_bounds("project-switcher") {
         assert!(
-            switcher.right() <= tabs.left(),
-            "the project switcher overlaps the view tabs: {switcher:?} {tabs:?}"
+            switcher.right() <= icon.left(),
+            "the project switcher overlaps the icon: {switcher:?} {icon:?}"
         );
     }
 }
@@ -190,16 +193,21 @@ fn narrow_desktop_settings_sit_under_the_title_bar(cx: &mut TestAppContext) {
     assert_eq!(sheet.size.width, px(480.));
 }
 
+/// Open where there's no room for it beside the thread, the panel fills its place: the thread
+/// is a tab there, which goes back to it, and once the window is wider it's beside the panel.
 #[gpui::test]
-fn narrow_desktop_changes_take_the_threads_place(cx: &mut TestAppContext) {
+fn a_narrow_window_has_the_thread_as_a_tab_of_the_open_panel(cx: &mut TestAppContext) {
     let _desktop = crate::responsive::desktop_chrome_for_test();
     let key = init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(480.), px(800.)));
     shell.update_in(cx, |shell, window, cx| {
         shell.open_thread(key, window, cx);
-        shell.toggle_diff(&crate::ToggleDiff, window, cx);
+        // The thread's composer isn't drawn without its agent.
+        window.focus(&shell.focus_handle, cx);
     });
+    cx.run_until_parked();
+    cx.dispatch_action(crate::ToggleSidePanel);
     cx.run_until_parked();
 
     let panel = cx.debug_bounds("tabbed-panel").expect("the changes panel");
@@ -210,4 +218,21 @@ fn narrow_desktop_changes_take_the_threads_place(cx: &mut TestAppContext) {
         cx.debug_bounds("panel-full-screen-1").is_none(),
         "full screen is the only layout the window leaves, so the button is meaningless"
     );
+    let shown = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let (_, tabs) = shell.side_panel(cx).expect("the panel");
+            tabs.shown_tabs().into_iter().cloned().collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shown(cx), [PanelTab::Changes]);
+    let own = cx.debug_bounds("panel-tab-own").expect("the thread's tab");
+    cx.simulate_click(own.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [PanelTab::Own]);
+
+    cx.simulate_window_resize(cx.window_handle(), size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-tab-own").is_none());
+    assert_eq!(shown(cx), [PanelTab::Changes]);
+    assert!(cx.debug_bounds("panel-full-screen-1").is_some());
 }

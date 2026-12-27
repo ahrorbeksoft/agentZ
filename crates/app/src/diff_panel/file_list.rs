@@ -1,4 +1,5 @@
-//! The changed files, one row each, beside the changes in Full Screen (`shell/full_place.rs`;
+//! The changed files, one row each, beside the changes in the thread's place
+//! (`shell/full_place.rs`;
 //! `design/small-and-wide`, topic 13): the file's icon, name and dim folder, and its lines
 //! added and removed. A click goes to the file in the changes. The file marked is the one the
 //! review keys act on.
@@ -18,7 +19,7 @@ pub(crate) const ROW_HEIGHT: Pixels = px(30.);
 /// What a row keeps from the column's edges, and what's in it from the row's.
 pub(crate) const ROW_INSET: Pixels = px(6.);
 
-/// The small dim words over a list in Full Screen's column.
+/// The small dim words over a list in the column beside what has the thread's place.
 pub(crate) fn list_heading(text: impl Into<SharedString>) -> Div {
     div().flex_none().px_3().pt_2p5().pb_1().child(
         Label::new(text)

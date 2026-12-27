@@ -1,5 +1,5 @@
 //! Cmd-Shift-P: Zed's command palette. It lists the actions that apply where it was opened,
-//! named as Zed names them ("layout: full screen") with their keys, and runs the one
+//! named as Zed names them ("agentz: toggle sidebar") with their keys, and runs the one
 //! chosen there.
 
 use gpui::{
@@ -301,7 +301,7 @@ fn normalize_action_query(input: &str) -> String {
     result
 }
 
-/// Zed's: `layout::FullScreen` reads "layout: full screen", keeping acronyms whole.
+/// Zed's: `agentz::GoTo` reads "agentz: go to", keeping acronyms whole.
 fn humanize_action_name(name: &str) -> String {
     let chars = name.chars().collect::<Vec<_>>();
     let capacity = name.len() + chars.iter().filter(|char| char.is_uppercase()).count();
@@ -397,8 +397,8 @@ mod tests {
     #[test]
     fn action_names_read_as_zed_reads_them() {
         assert_eq!(
-            humanize_action_name("layout::FullScreen"),
-            "layout: full screen"
+            humanize_action_name("agentz::ToggleSidePanel"),
+            "agentz: toggle side panel"
         );
         assert_eq!(
             humanize_action_name("agentz::ToggleProjectSwitcher"),

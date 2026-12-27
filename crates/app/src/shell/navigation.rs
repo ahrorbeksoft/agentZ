@@ -1,7 +1,7 @@
-//! What the main area shows: opening and starting threads (`modes.rs` has the layout modes),
-//! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
-//! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab and ⌃Tab), the keys shown while ⌘ is held, and
-//! Escape clearing the selected cards.
+//! What the main area shows: opening and starting threads (`side_panel.rs` has the side panel's
+//! state), opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's
+//! places, the sidebar and terminal toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab
+//! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
 use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
@@ -92,8 +92,7 @@ impl Shell {
     }
 
     /// Cmd-J with focus outside the thread view (the Changes panel, the sidebar): the open
-    /// thread's terminal. With focus inside, the thread view handles it first. A full screen
-    /// panel makes room for it, and a drawer that was open behind it shows rather than closes.
+    /// thread's terminals. With focus inside, the thread view handles it first.
     pub(super) fn toggle_terminal_drawer(
         &mut self,
         action: &ToggleTerminalDrawer,
@@ -108,12 +107,8 @@ impl Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         if let Some(ThreadView::Agent(view)) = view {
-            let was_behind_panel =
-                view.read(cx).can_toggle_drawer(cx) && self.leave_panel_full_screen(cx);
             view.update(cx, |view, cx| {
-                if !(was_behind_panel && view.focus_open_drawer(window, cx)) {
-                    view.toggle_terminal_drawer(action, window, cx)
-                }
+                view.toggle_terminal_drawer(action, window, cx)
             });
         }
     }
@@ -148,7 +143,7 @@ impl Shell {
             return;
         }
         if let Some(view) = self.active_thread.and_then(|key| self.agent_view(key)) {
-            self.leave_panel_full_screen(cx);
+            self.show_own_thread(cx);
             view.update(cx, |view, cx| view.browse_files(window, cx));
         }
     }
@@ -292,6 +287,10 @@ impl Shell {
         self.mobile_showing_thread = true;
         self.tablet_drawer_open = false;
         self.clear_full_place();
+        if self.active_thread == Some(thread_id) {
+            // Asked for itself, it comes out from under its own tabs.
+            self.show_own_thread(cx);
+        }
         if !self.open_threads.contains_key(&thread_id) {
             let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
                 return;
@@ -313,9 +312,8 @@ impl Shell {
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_active_thread(Some(thread_id), cx)
         });
-        if let Some(open_thread) = self.open_threads.get(&thread_id) {
-            window.focus(&open_thread.view.focus_handle(cx), cx);
-        }
+        self.fill_panel(thread_id, cx);
+        self.focus_main(window, cx);
         self.mark_active_thread_viewed(window, cx);
         self.sync_panel(cx);
     }
@@ -341,7 +339,7 @@ impl Shell {
         if !window.is_window_active() || self.has_sheet() {
             return false;
         }
-        self.active_thread == Some(thread_id) && self.thing_in_place(cx).is_none()
+        self.active_thread == Some(thread_id) && !self.is_thread_covered(cx)
     }
 
     pub(super) fn mark_active_thread_viewed(&self, window: &Window, cx: &mut Context<Self>) {
@@ -426,14 +424,11 @@ impl Shell {
                 AgentViewEvent::OpenFile { path, line } => {
                     this.open_file_in_panel(key.machine, path, *line, window, cx)
                 }
-                AgentViewEvent::BackToThread => {
-                    this.leave_full_place(cx);
-                }
+                AgentViewEvent::BackToThread => this.leave_full_place(cx),
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
                 AgentViewEvent::ShowTerminalTab => {
                     this.open_in_panel(PanelTab::Terminal, window, cx)
                 }
-                AgentViewEvent::TogglePanel => this.toggle_panel(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {
                     this.close_terminal_tab_of(key, cx);
@@ -496,6 +491,7 @@ impl Shell {
                 // Where the thread opens: a task delegated to another machine opens there.
                 let thread = self.machines.read(cx).working_thread(thread, cx);
                 self.open_thread(thread, window, cx);
+                self.show_own_thread(cx);
                 if self.active_thread == Some(thread)
                     && let Some(OpenThread {
                         view: ThreadView::Agent(view),
@@ -527,7 +523,7 @@ impl Shell {
             Some(open_thread) => {
                 window.focus(&open_thread.view.focus_handle(cx), cx);
                 // What covers it takes the focus once it's drawn.
-                if let Some((_, tab)) = self.thing_in_place(cx) {
+                if let Some(tab) = self.tab_over_thread(cx) {
                     self.focus_tab(&tab, window, cx);
                     self.focus_panel_tab = Some(tab);
                 }

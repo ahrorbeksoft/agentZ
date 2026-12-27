@@ -72,7 +72,7 @@ impl AgentView {
     }
 
     /// The thread's explorer, made the first time it's asked for and listing the folder again
-    /// after that: for the panel here, or the shell's column beside a file in Full Screen.
+    /// after that: for the panel here, or the shell's column beside a file in the thread's place.
     pub(crate) fn fresh_file_explorer(
         &mut self,
         window: &mut Window,
@@ -93,7 +93,7 @@ impl AgentView {
                     path: path.clone(),
                     line: None,
                 }),
-                // Beside a file in Full Screen, the way back is to the thread.
+                // Beside a file in the thread's place, the way back is to the thread.
                 FileExplorerEvent::Back if this.file_explorer.is_beside_file => {
                     cx.emit(AgentViewEvent::BackToThread)
                 }

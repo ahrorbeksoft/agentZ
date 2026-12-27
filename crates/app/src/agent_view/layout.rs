@@ -17,8 +17,8 @@ use crate::thread_inspector::INSPECTOR_GAP;
 use super::thread_panel::PanelPlacement;
 use super::{
     AgentView, AllowAlways, AllowOnce, MAX_CONTENT_WIDTH, OpenParentThread, RejectOnce,
-    StartSubchat, THREAD_KEY_CONTEXT, ToggleCaseSensitive, ToggleRegex, ToggleThreadDetails,
-    ToggleWholeWord,
+    StartSubchat, THREAD_KEY_CONTEXT, TOOLBAR_HEIGHT, ToggleCaseSensitive, ToggleRegex,
+    ToggleThreadDetails, ToggleWholeWord,
 };
 
 /// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
@@ -286,8 +286,21 @@ impl AgentView {
         v_flex()
             .size_full()
             .relative()
-            .when(!self.is_panel_tab && !self.in_mobile_shell, |this| {
-                this.child(self.render_toolbar(cx))
+            .when(
+                !self.is_panel_tab && !self.is_own_tab && !self.in_mobile_shell,
+                |this| this.child(self.render_toolbar(cx)),
+            )
+            // Its title is on its tab, which has no room to rename in.
+            .when(self.is_own_tab && self.renaming, |this| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .h(TOOLBAR_HEIGHT)
+                        .px_2()
+                        .border_b_1()
+                        .border_color(cx.theme().colors().border)
+                        .child(self.render_rename_input(cx)),
+                )
             })
             .child(
                 h_flex()

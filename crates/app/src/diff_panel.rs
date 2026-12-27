@@ -105,7 +105,7 @@ pub struct DiffPanel {
     is_online: bool,
     rows: Rc<Vec<Row>>,
     list_state: ListState,
-    /// The changed files' list, beside the changes in Full Screen.
+    /// The changed files' list, beside the changes in the thread's place.
     file_list_scroll: UniformListScrollHandle,
     _load: Task<()>,
     /// Asks again every few seconds while a scope shows the folder as it is.

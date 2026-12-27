@@ -269,9 +269,9 @@ impl AgentView {
         }
     }
 
-    pub(crate) fn set_tabbed_panel(&mut self, tabbed_panel: Option<bool>, cx: &mut Context<Self>) {
-        if self.tabbed_panel != tabbed_panel {
-            self.tabbed_panel = tabbed_panel;
+    pub(crate) fn set_own_tab(&mut self, is_own_tab: bool, cx: &mut Context<Self>) {
+        if self.is_own_tab != is_own_tab {
+            self.is_own_tab = is_own_tab;
             cx.notify();
         }
     }
@@ -306,7 +306,7 @@ impl AgentView {
         if self.is_chat(cx) && !self.is_drawer_open {
             return;
         }
-        // In the tabbed panel, ⌘J is its tab's.
+        // In the panel or the thread's place, ⌘J is the shell's.
         if self.is_terminal_in_panel {
             cx.emit(AgentViewEvent::ToggleTerminalTab);
             return;
@@ -327,21 +327,6 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether ⌘J acts on the drawer under the thread, rather than on its tab in the panel. A
-    /// chat has none.
-    pub(crate) fn can_toggle_drawer(&self, cx: &App) -> bool {
-        !self.is_terminal_in_panel && !self.is_chat(cx)
-    }
-
-    /// Focuses the drawer when it's open. Returns whether it was.
-    pub(crate) fn focus_open_drawer(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((drawer, _)) = self.drawer.as_ref().filter(|_| self.is_drawer_open) else {
-            return false;
-        };
-        window.focus(&drawer.focus_handle(cx), cx);
-        true
-    }
-
     /// The thread's terminals, made the first time they're asked for.
     pub(super) fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
         if let Some((drawer, _)) = &self.drawer {
@@ -349,7 +334,12 @@ impl AgentView {
         }
         let client = self.client.clone();
         let thread_id = self.thread_id;
-        let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
+        let is_in_panel = self.is_terminal_in_panel;
+        let drawer = cx.new(|cx| {
+            let mut drawer = TerminalDrawer::new(client, thread_id, cx);
+            drawer.set_in_panel(is_in_panel, cx);
+            drawer
+        });
         let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
             // As a tab, its Full Screen is the panel's.
             TerminalDrawerEvent::ToggleFullScreen if this.is_terminal_in_panel => {
@@ -398,10 +388,9 @@ impl AgentView {
         }
     }
 
-    /// The thread's terminals as a tab of the tabbed panel (`design/panels`, topic 6 F): the
-    /// drawer moves into the panel, and ⌘J goes to its tab there, until the tab closes and
-    /// the drawer is under the conversation again, closed. In Full Screen it's always the
-    /// shell's, which shows it in the thread's place, `is_open` or not.
+    /// The thread's terminals are the shell's, `is_open` or not, which shows them as a tab of
+    /// the side panel (`design/panels`, topic 6 F) or in the thread's place, and ⌘J goes there.
+    /// On a phone, and for a thread in another's panel, the drawer is under the conversation.
     pub(crate) fn set_terminal_in_panel(
         &mut self,
         in_panel: bool,
@@ -427,8 +416,8 @@ impl AgentView {
     }
 
     /// How the panel draws the Terminal tab: whether it shows, and full screen, which the
-    /// drawer's own button then leaves. In the thread's place, in Full Screen, the terminals
-    /// are listed beside the one that shows, so it has no strip of tabs.
+    /// drawer's own button then leaves. In the thread's place the terminals are listed beside
+    /// the one that shows, so it has no strip of tabs.
     pub(crate) fn set_terminal_tab(
         &mut self,
         is_shown: bool,

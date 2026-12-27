@@ -20,7 +20,6 @@ use crate::agent_view::{
     ToggleRegex, ToggleWholeWord,
 };
 use crate::dialog_layout::{DialogFrame, dialog_surface};
-use crate::layout_mode;
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
     self, Clear, DismissFind, Find, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
@@ -28,8 +27,8 @@ use crate::terminal_view::{
 };
 use crate::{
     BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
-    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidebar, ToggleTerminalDrawer,
-    shell, sidebar, text_size,
+    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar,
+    ToggleTerminalDrawer, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -204,8 +203,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("Open Folder…", &OpenFolder),
             entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
-            entry("Full Screen", &layout_mode::FullScreen),
-            entry("Side", &layout_mode::Side),
+            entry("Toggle Side Panel", &ToggleSidePanel),
             entry("Reset Layout", &crate::ResetLayout),
             // The open thread's panels, and the sidebar's cards.
             entry("Toggle Changes", &ToggleDiff),

@@ -1,6 +1,6 @@
 //! Showing one of the thread's terminals, or a new one, from its panel's Terminals or
-//! `/terminal`: where ⌘J opens them in the layout mode. In Full Screen that's the thread's
-//! place, and in Side the Terminal tab if there is one and else the drawer under the
+//! `/terminal`, where ⌘J opens them: the side panel's Terminal tab, or with that closed the
+//! thread's place. On a phone, and for a thread in another's panel, it's the drawer under the
 //! conversation.
 
 use gpui::{App, Context, Window};

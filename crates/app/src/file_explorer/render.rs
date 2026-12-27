@@ -1,5 +1,5 @@
-//! The explorer as the thread panel and Full Screen's column show it, each under its own way
-//! back: the field, and the rows, Zed's project panel's (`project_panel.rs`: 24 px, `indent_size` 20, folder
+//! The explorer as the thread panel and the column beside a file in the thread's place show it,
+//! each under its own way back: the field, and the rows, Zed's project panel's (`project_panel.rs`: 24 px, `indent_size` 20, folder
 //! icons from the icon theme, no chevrons, faint indent guides, names in git's colors).
 
 use std::ops::Range;

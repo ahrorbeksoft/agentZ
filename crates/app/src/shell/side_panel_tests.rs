@@ -1,0 +1,687 @@
+//! Tests of the side panel's one state (`design/december-26`, topics 1 to 4 and 17): its icon and
+//! key, what they do with what has the thread's place, full screen with the thread as a tab,
+//! going to another thread, and dragging the thread's tab.
+
+use std::time::Duration;
+
+use agentz_protocol::Request;
+use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
+use projects::{ProjectId, Thread, ThreadId};
+
+use super::full_place::tests::{
+    bounds, click, is_shown, key, open_file, open_five, press, resize, settle, view,
+};
+use super::panel_tests::{open, set_panel};
+use super::*;
+use crate::tabbed_panel::{PanelState, PanelTab};
+use crate::{ToggleDiff, ToggleSidePanel, ToggleTerminalDrawer};
+
+const PAY: &str = "/tmp/demo/src/pay.ts";
+const PAY_TAB: &str = "panel-tab-file-/tmp/demo/src/pay.ts";
+
+fn pay() -> PanelTab {
+    PanelTab::file(MachineId::Local, std::path::Path::new(PAY))
+}
+
+fn state(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> PanelState {
+    shell.read_with(cx, |shell, cx| shell.panel_state(cx))
+}
+
+/// Each group's tabs that are drawn, while the panel shows.
+fn drawn_tabs(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<Vec<PanelTab>> {
+    shell.read_with(cx, |shell, cx| {
+        let Some((_, tabs)) = shell.side_panel(cx) else {
+            return Vec::new();
+        };
+        tabs.visible_groups()
+            .into_iter()
+            .filter_map(|id| {
+                let group = tabs.group(id)?;
+                Some(
+                    tabs.drawn_tabs(id)
+                        .into_iter()
+                        .filter_map(|index| group.tabs.get(index).cloned())
+                        .collect(),
+                )
+            })
+            .collect()
+    })
+}
+
+fn shown_tabs(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<PanelTab> {
+    shell.read_with(cx, |shell, cx| {
+        shell
+            .side_panel(cx)
+            .map(|(_, tabs)| tabs.shown_tabs().into_iter().cloned().collect())
+            .unwrap_or_default()
+    })
+}
+
+fn thread_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    let view = view(shell, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.focus_handle(cx).is_focused(window)
+    })
+}
+
+/// Adds threads to those [`open_five`] has.
+fn add_threads(threads: impl IntoIterator<Item = serde_json::Value>, cx: &mut VisualTestContext) {
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    store.update(cx, |store, cx| {
+        let mut snapshot = store.snapshot();
+        for thread in threads {
+            let thread: Thread = serde_json::from_value(thread).expect("a thread");
+            snapshot.threads.push(thread);
+        }
+        store.set_snapshot(snapshot, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Holds the element and moves it to `to`, as a drag does.
+fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
+    let none = Modifiers::none();
+    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    cx.simulate_mouse_move(from + point(px(0.), px(4.)), MouseButton::Left, none);
+    for _ in 0..2 {
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+    }
+}
+
+fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// A new install's panel is closed. The icon, at the title bar's right end in every state, and
+/// its key open it at the thread's changes and leave the thread alone again.
+#[gpui::test]
+fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    assert_eq!(state(&shell, cx), PanelState::Closed);
+    let icon = bounds("toggle-side-panel", cx);
+    let title_bar = bounds("title-bar", cx);
+    assert!(title_bar.right() - icon.right() <= px(12.), "{icon:?}");
+    assert!(icon.left() > bounds("toggle-sidebar", cx).right());
+    assert!(!is_shown("layout-mode-switch", cx));
+    assert!(!is_shown("thread-header-panel", cx));
+    shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
+
+    click("toggle-side-panel", cx);
+    assert_eq!(state(&shell, cx), PanelState::Open);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes]]);
+    assert!(is_shown("agent-conversation", cx));
+    assert!(!is_shown("panel-close-1", cx), "the icon closes it");
+    assert_eq!(bounds("toggle-side-panel", cx), icon);
+    click("toggle-side-panel", cx);
+    assert_eq!(state(&shell, cx), PanelState::Closed);
+    assert!(!is_shown("tabbed-panel", cx));
+
+    assert!(thread_has_focus(&shell, cx));
+    for expected in [PanelState::Open, PanelState::Closed] {
+        cx.simulate_keystrokes(crate::platform_keys("cmd-alt-b", "ctrl-alt-b"));
+        cx.run_until_parked();
+        assert_eq!(state(&shell, cx), expected);
+        assert!(thread_has_focus(&shell, cx), "typing goes on");
+    }
+}
+
+/// Closed, what's opened takes the thread's place and leaves the panel closed. The icon brings
+/// the thread back with it beside, selected and with the keys, and again leaves the thread
+/// alone, its tabs there for the next time.
+#[gpui::test]
+fn the_icon_moves_what_is_open_beside_the_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    type Show = fn(&Entity<Shell>, &mut VisualTestContext);
+    let things: [(PanelTab, Show); 3] = [
+        (pay(), |shell, cx| open_file(shell, PAY, cx)),
+        (PanelTab::Changes, |_, cx| press(ToggleDiff, cx)),
+        (PanelTab::Terminal, |_, cx| press(ToggleTerminalDrawer, cx)),
+    ];
+    let mut tabs = Vec::new();
+    for (tab, show) in things {
+        show(&shell, cx);
+        assert_eq!(state(&shell, cx), PanelState::Closed);
+        assert!(is_shown("full-place", cx), "{tab:?}");
+        assert!(!is_shown("tabbed-panel", cx), "{tab:?}");
+
+        click("toggle-side-panel", cx);
+        assert!(!is_shown("full-place", cx), "{tab:?}");
+        assert!(is_shown("agent-conversation", cx), "{tab:?}");
+        tabs.push(tab.clone());
+        assert_eq!(drawn_tabs(&shell, cx), [tabs.clone()]);
+        assert_eq!(shown_tabs(&shell, cx), [tab.clone()]);
+        assert!(!thread_has_focus(&shell, cx), "{tab:?} keeps the keys");
+
+        click("toggle-side-panel", cx);
+        assert!(is_shown("agent-conversation", cx), "{tab:?}");
+        assert!(!is_shown("tabbed-panel", cx), "{tab:?}");
+        assert!(!is_shown("full-place", cx), "{tab:?}");
+        assert!(thread_has_focus(&shell, cx), "{tab:?}");
+    }
+    // With nothing in the thread's place, the tabs as they were left.
+    click("toggle-side-panel", cx);
+    assert_eq!(drawn_tabs(&shell, cx), [tabs]);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Terminal]);
+}
+
+/// A subthread in its parent's place moves beside it as a file does, in the view it has, with
+/// what's typed in it.
+#[gpui::test]
+fn the_icon_moves_a_subthread_beside_its_parent(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(7)), window, cx)
+    });
+    cx.run_until_parked();
+    settle(cx);
+    let subthread = view(&shell, cx);
+    subthread.update(cx, |view, cx| view.type_for_test("Half a thought", cx));
+
+    click("toggle-side-panel", cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active_thread),
+        Some(key(5))
+    );
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::thread(key(7))]]);
+    let beside = shell.read_with(cx, |shell, _| {
+        match shell.panel_views.get(&key(7)).map(|open| &open.view) {
+            Some(ThreadView::Agent(view)) => view.clone(),
+            _ => panic!("the subthread's tab"),
+        }
+    });
+    assert_eq!(beside, subthread);
+    let draft = beside.read_with(cx, |view, cx| view.composer_text_for_test(cx));
+    assert_eq!(draft, "Half a thought");
+    // One header, the parent's: a tab has its name.
+    assert!(is_shown("thread-header-title", cx));
+    assert!(!is_shown("thread-lineage-crumbs", cx));
+
+    click("toggle-side-panel", cx);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active_thread),
+        Some(key(5))
+    );
+    assert!(!is_shown("tabbed-panel", cx));
+}
+
+/// Full screen the thread is the first tab, with no × and no header: its Details are at the end
+/// of the tabs. What was selected stays in front, and the thread is the same one, as it was
+/// left, there and back beside the panel.
+#[gpui::test]
+fn full_screen_has_the_thread_as_its_first_tab(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let thread = view(&shell, cx);
+    thread.update(cx, |view, cx| {
+        view.type_for_test("Half a thought", cx);
+        view.scroll_to_for_test(20, cx);
+    });
+    open_file(&shell, PAY, cx);
+    click("toggle-side-panel", cx);
+    let sidebar = bounds("sidebar", cx);
+    // The keys are in the message box, which pay.ts will cover.
+    shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
+
+    click("panel-full-screen-1", cx);
+    assert_eq!(state(&shell, cx), PanelState::FullScreen);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, pay()]]);
+    assert_eq!(shown_tabs(&shell, cx), [pay()]);
+    assert_eq!(bounds("sidebar", cx), sidebar);
+    let panel = bounds("tabbed-panel", cx);
+    assert_eq!((panel.left(), panel.right()), (sidebar.right(), px(1440.)));
+    assert!(!is_shown("agent-conversation", cx));
+    assert!(!is_shown("own-tab-tools", cx));
+    assert!(!thread_has_focus(&shell, cx), "it isn't drawn");
+    assert!(is_shown(&*format!("{PAY_TAB}-close").leak(), cx));
+
+    click("panel-tab-own", cx);
+    assert!(is_shown("agent-conversation", cx));
+    assert!(!is_shown("panel-tab-own-close", cx));
+    assert!(!is_shown("thread-header-title", cx), "its tab has its name");
+    let details = bounds("thread-header-details", cx);
+    assert!(details.left() > bounds(PAY_TAB, cx).right());
+    assert!(details.right() <= bounds("panel-new-tab-1", cx).left());
+    assert_eq!(details.center().y, bounds("panel-tab-own", cx).center().y);
+    assert!(is_shown("thread-inspector", cx));
+    click("thread-header-details", cx);
+    assert!(!is_shown("thread-inspector", cx));
+    assert!(thread_has_focus(&shell, cx));
+
+    // The way back is where Full Screen was.
+    click("panel-full-screen-1", cx);
+    assert_eq!(state(&shell, cx), PanelState::Open);
+    assert_eq!(drawn_tabs(&shell, cx), [[pay()]]);
+    assert!(is_shown("thread-header-title", cx));
+    assert!(is_shown("agent-conversation", cx));
+    assert!(thread_has_focus(&shell, cx));
+    assert_eq!(view(&shell, cx), thread);
+    let (item, draft) = thread.read_with(cx, |view, cx| {
+        (
+            view.scroll_top_for_test().0,
+            view.composer_text_for_test(cx),
+        )
+    });
+    assert_eq!((item, draft.as_str()), (20, "Half a thought"));
+
+    // From full screen the icon leaves the thread alone too.
+    set_panel(&shell, PanelState::FullScreen, cx);
+    click("toggle-side-panel", cx);
+    assert_eq!(state(&shell, cx), PanelState::Closed);
+    assert!(is_shown("agent-conversation", cx));
+    assert_eq!(view(&shell, cx), thread);
+}
+
+/// Going to another thread leaves the panel as it is, with that thread's own tabs: one with
+/// nothing opened yet has its changes, behind the thread itself where that's a tab. Its icon
+/// alone opens and closes it.
+#[gpui::test]
+fn another_thread_has_its_own_tabs_in_the_same_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    add_threads(
+        [serde_json::json!({"id": 8, "project_id": 1, "title": "Third", "agent_id": "mock"})],
+        cx,
+    );
+    open_file(&shell, PAY, cx);
+    click("toggle-side-panel", cx);
+
+    open(&shell, 6, cx);
+    assert_eq!(state(&shell, cx), PanelState::Open);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes]]);
+    assert!(is_shown("agent-conversation", cx));
+    open(&shell, 5, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[pay()]]);
+
+    set_panel(&shell, PanelState::FullScreen, cx);
+    open(&shell, 8, cx);
+    assert_eq!(state(&shell, cx), PanelState::FullScreen);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Own]);
+    open(&shell, 5, cx);
+    assert_eq!(shown_tabs(&shell, cx), [pay()]);
+    // Asked for by its own card, the thread comes to the front.
+    open(&shell, 5, cx);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Own]);
+
+    set_panel(&shell, PanelState::Closed, cx);
+    for thread in [6, 8, 5] {
+        open(&shell, thread, cx);
+        assert_eq!(state(&shell, cx), PanelState::Closed);
+        assert!(!is_shown("tabbed-panel", cx));
+    }
+}
+
+/// A chat has no changes: with nothing opened it's alone, in every state, which it leaves as it
+/// is, its icon doing nothing. What's opened from it is a tab as anything else.
+#[gpui::test]
+fn a_chat_with_nothing_opened_is_alone(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let chat = serde_json::json!({
+        "id": 9, "project_id": ProjectId::CHATS.0, "title": "Release notes", "agent_id": "mock",
+    });
+    add_threads([chat], cx);
+    for kept in [PanelState::Closed, PanelState::Open, PanelState::FullScreen] {
+        open(&shell, 5, cx);
+        set_panel(&shell, kept, cx);
+        open(&shell, 9, cx);
+        assert!(is_shown("thread-header-chat", cx), "{kept:?}");
+        assert!(!is_shown("tabbed-panel", cx), "{kept:?}");
+        click("toggle-side-panel", cx);
+        press(ToggleSidePanel, cx);
+        assert_eq!(state(&shell, cx), kept);
+        assert!(!is_shown("tabbed-panel", cx), "{kept:?}");
+    }
+    // Still full screen.
+    open_file(&shell, PAY, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, pay()]]);
+}
+
+/// With every other tab closed there's nothing beside the thread, which is itself again, and the
+/// panel is as it was for what's opened next.
+#[gpui::test]
+fn the_last_tab_closed_leaves_the_thread_alone(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    for kept in [PanelState::Open, PanelState::FullScreen] {
+        set_panel(&shell, kept, cx);
+        open_file(&shell, PAY, cx);
+        assert!(is_shown("tabbed-panel", cx));
+        click(&*format!("{PAY_TAB}-close").leak(), cx);
+        assert!(!is_shown("tabbed-panel", cx), "{kept:?}");
+        assert!(is_shown("agent-conversation", cx), "{kept:?}");
+        assert!(is_shown("thread-header-title", cx), "{kept:?}");
+        assert!(thread_has_focus(&shell, cx), "{kept:?}");
+        assert_eq!(state(&shell, cx), kept);
+        // The icon brings the changes, in the same state.
+        click("toggle-side-panel", cx);
+        assert_eq!(shown_tabs(&shell, cx), [PanelTab::Changes]);
+        assert_eq!(state(&shell, cx), kept);
+        press(ToggleDiff, cx);
+        assert!(!is_shown("tabbed-panel", cx), "{kept:?}");
+    }
+}
+
+/// The thread's own tab drags as any other: to an edge of its group, where it has a half of its
+/// own, back into the other group, and along the line. Beside the thread its place is kept, a
+/// group it has for itself gone meanwhile.
+#[gpui::test]
+fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let thread = view(&shell, cx);
+    set_panel(&shell, PanelState::Open, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    let line = [PanelTab::Own, pay(), PanelTab::Changes];
+    assert_eq!(drawn_tabs(&shell, cx), [line]);
+
+    // Over the group's right edge, that half lights up, and letting go there splits it.
+    let group = bounds("panel-group-1", cx);
+    let right = point(group.right() - px(20.), group.center().y);
+    let own = bounds("panel-tab-own", cx).center();
+    drag(own, right, cx);
+    let target = bounds("panel-tab-target", cx);
+    assert_eq!(target.right(), group.right());
+    assert!((target.size.width - group.size.width / 2.).abs() < px(2.));
+    let_go(right, cx);
+    let split = [vec![pay(), PanelTab::Changes], vec![PanelTab::Own]];
+    assert_eq!(drawn_tabs(&shell, cx), split);
+    assert!(is_shown("agent-conversation", cx));
+    assert_eq!(view(&shell, cx), thread);
+    assert!(is_shown("panel-close-1", cx));
+    assert!(!is_shown("panel-close-2", cx), "the thread doesn't close");
+
+    // Beside the thread there's only the other group; the next time both are back.
+    click("panel-full-screen-1", cx);
+    assert_eq!(
+        drawn_tabs(&shell, cx),
+        [vec![pay(), PanelTab::Changes]],
+        "beside the thread"
+    );
+    assert!(!is_shown("panel-group-2", cx));
+    assert_eq!(
+        bounds("panel-group-1", cx).right(),
+        bounds("tabbed-panel", cx).right(),
+        "the group has all of the panel"
+    );
+    click("panel-full-screen-1", cx);
+    assert_eq!(drawn_tabs(&shell, cx), split);
+
+    // Into the other group's line, between its tabs, where its own group goes with it.
+    let between = bounds("panel-tab-changes", cx).left() + px(4.);
+    let line = point(between, bounds("panel-tab-changes", cx).center().y);
+    let own = bounds("panel-tab-own", cx).center();
+    drag(own, line, cx);
+    let_go(line, cx);
+    let order = [pay(), PanelTab::Own, PanelTab::Changes];
+    assert_eq!(drawn_tabs(&shell, cx), [order.clone()]);
+
+    // Along the line, then back beside the thread and full screen again: it stays there.
+    let own = bounds("panel-tab-own", cx).center();
+    let end = point(bounds("panel-tab-changes", cx).right() + px(20.), own.y);
+    drag(own, end, cx);
+    let_go(end, cx);
+    let order = [pay(), PanelTab::Changes, PanelTab::Own];
+    assert_eq!(drawn_tabs(&shell, cx), [order.clone()]);
+    set_panel(&shell, PanelState::Open, cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [order]);
+    assert_eq!(view(&shell, cx), thread);
+}
+
+/// Beside the thread, where its own tab isn't drawn, the others drag among themselves as they
+/// show, and its place among them is kept.
+#[gpui::test]
+fn dragging_beside_the_thread_goes_by_the_tabs_drawn(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    set_panel(&shell, PanelState::Open, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[pay(), PanelTab::Changes]]);
+
+    let first = bounds(PAY_TAB, cx);
+    let past = point(
+        bounds("panel-tab-changes", cx).right() + px(10.),
+        first.center().y,
+    );
+    drag(first.center(), past, cx);
+    let_go(past, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes, pay()]]);
+    let first = bounds("panel-tab-changes", cx).left();
+    let from = bounds(PAY_TAB, cx).center();
+    let to = point(first + px(4.), from.y);
+    drag(from, to, cx);
+    let_go(to, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[pay(), PanelTab::Changes]]);
+
+    set_panel(&shell, PanelState::FullScreen, cx);
+    assert_eq!(
+        drawn_tabs(&shell, cx),
+        [[PanelTab::Own, pay(), PanelTab::Changes]]
+    );
+}
+
+/// The half a dropped tab takes lights up over a terminal, a file and a conversation alike, and
+/// letting go over each splits it there.
+#[gpui::test]
+fn a_drop_lights_up_over_whatever_shows(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleTerminalDrawer, cx);
+    for (over, tab, held) in [
+        (
+            PanelTab::Terminal,
+            "panel-tab-terminal",
+            "panel-tab-changes",
+        ),
+        (pay(), PAY_TAB, "panel-tab-changes"),
+        (PanelTab::Own, "panel-tab-own", "panel-tab-changes"),
+    ] {
+        press(ToggleDiff, cx);
+        click(tab, cx);
+        assert_eq!(shown_tabs(&shell, cx), [over.clone()]);
+        let group = bounds("panel-group-1", cx);
+        for (y, top, bottom) in [
+            (group.top() + px(60.), false, true),
+            (group.bottom() - px(20.), true, false),
+        ] {
+            let at = point(group.center().x, y);
+            drag(bounds(held, cx).center(), at, cx);
+            let target = bounds("panel-tab-target", cx);
+            assert_eq!(target.size.width, group.size.width, "{over:?}");
+            assert!(target.size.height < group.size.height / 2., "{over:?}");
+            assert_eq!(target.bottom() < group.bottom(), bottom, "{over:?}");
+            assert_eq!(target.top() > group.center().y, top, "{over:?}");
+            cx.simulate_keystrokes("escape");
+            let_go(at, cx);
+            assert_eq!(drawn_tabs(&shell, cx).len(), 1, "Escape puts it back");
+        }
+        let bottom = point(group.center().x, group.bottom() - px(20.));
+        drag(bounds(held, cx).center(), bottom, cx);
+        let_go(bottom, cx);
+        assert_eq!(drawn_tabs(&shell, cx).len(), 2, "over {over:?}");
+        assert_eq!(shown_tabs(&shell, cx), [over, PanelTab::Changes]);
+        press(ToggleDiff, cx);
+        assert_eq!(drawn_tabs(&shell, cx).len(), 1);
+    }
+}
+
+/// The thread's tab has its title's menu, without Close Tab: Rename opens where its header was,
+/// and Split Right gives it a half.
+#[gpui::test]
+fn the_threads_tab_has_its_titles_menu(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    press(ToggleDiff, cx);
+    click("panel-tab-own", cx);
+    let open_menu = |cx: &mut VisualTestContext| {
+        let tab = bounds("panel-tab-own", cx).center();
+        cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
+        for _ in 0..3 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+    };
+    open_menu(cx);
+    assert!(is_shown("MENU_ITEM-Archive", cx));
+    assert!(!is_shown("MENU_ITEM-Close Tab", cx));
+    click("MENU_ITEM-Rename", cx);
+    let rename = bounds("header-rename", cx);
+    assert!(rename.top() > bounds("panel-tab-own", cx).bottom());
+    // The field takes the focus after the menu gives it back.
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+    cx.simulate_input("Port the picker");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!is_shown("header-rename", cx));
+    let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
+    let renamed = sent.into_iter().rev().find_map(|request| match request {
+        Request::RenameThread { thread_id, title } => Some((thread_id, title)),
+        _ => None,
+    });
+    assert_eq!(renamed, Some((ThreadId(5), "Port the picker".into())));
+
+    open_menu(cx);
+    click("MENU_ITEM-Split Right", cx);
+    assert_eq!(
+        drawn_tabs(&shell, cx),
+        [vec![PanelTab::Changes], vec![PanelTab::Own]]
+    );
+}
+
+/// A thread finishing behind another tab counts as unread, and its tab picked is it seen.
+#[gpui::test]
+fn a_covered_thread_is_not_seen(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let is_visible = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.is_thread_visible(key(5), window, cx)
+        })
+    };
+    assert!(is_visible(cx));
+    set_panel(&shell, PanelState::Open, cx);
+    open_file(&shell, PAY, cx);
+    assert!(is_visible(cx), "beside the panel");
+    set_panel(&shell, PanelState::FullScreen, cx);
+    assert!(!is_visible(cx));
+
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    store.update(cx, |store, cx| {
+        let mut snapshot = store.snapshot();
+        for thread in &mut snapshot.threads {
+            if thread.id == ThreadId(5) {
+                thread.completed_at = Some(crate::clock::now());
+            }
+        }
+        store.set_snapshot(snapshot, cx);
+    });
+    cx.run_until_parked();
+    let status = |cx: &mut VisualTestContext| {
+        store.read_with(cx, |store, _| store.thread_status(ThreadId(5)))
+    };
+    assert!(status(cx).is_some());
+    click("panel-tab-own", cx);
+    assert!(is_visible(cx));
+    assert_eq!(status(cx), None);
+}
+
+/// The open thread deleted full screen gives way to the next one, as a tab of its own panel
+/// there, and what its panel was like is let go of.
+#[gpui::test]
+fn deleting_the_thread_full_screen_goes_to_the_next(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    open_file(&shell, PAY, cx);
+    click("toggle-side-panel", cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    click("panel-tab-own", cx);
+    let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
+    store.update(cx, |store, cx| store.delete_thread(ThreadId(5), cx));
+    cx.run_until_parked();
+    assert_eq!(state(&shell, cx), PanelState::FullScreen);
+    let active = shell.read_with(cx, |shell, _| shell.active_thread);
+    assert_eq!(active, Some(key(6)));
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
+    assert!(thread_has_focus(&shell, cx));
+    let kept = cx.update(|_, cx| PanelLayouts::tabs(key(5), cx).is_empty());
+    assert!(kept, "5's tabs are gone");
+}
+
+/// The open thread is a tab of its own panel while another thread's panel has it as one of its
+/// tabs: going between them, each is where it was.
+#[gpui::test]
+fn a_thread_can_be_a_tab_of_its_own_panel_and_anothers(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    press(ToggleDiff, cx);
+    open(&shell, 6, cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::thread(key(5)), window, cx)
+    });
+    cx.run_until_parked();
+    let of_six = [PanelTab::Own, PanelTab::thread(key(5)), PanelTab::Changes];
+    assert_eq!(drawn_tabs(&shell, cx), [of_six.clone()]);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::thread(key(5))]);
+    assert!(is_shown("agent-conversation", cx));
+
+    open(&shell, 5, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
+    open(&shell, 6, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [of_six]);
+}
+
+/// A terminal thread is a tab too: Restart is at the end of the tabs, and its × is Close
+/// Terminal in the tab's menu.
+#[gpui::test]
+fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    add_threads(
+        [serde_json::json!({"id": 9, "project_id": 1, "title": "Build", "terminal": {}})],
+        cx,
+    );
+    open(&shell, 9, cx);
+    assert!(is_shown("close-terminal", cx));
+    set_panel(&shell, PanelState::FullScreen, cx);
+    press(ToggleDiff, cx);
+    click("panel-tab-own", cx);
+    assert!(!is_shown("close-terminal", cx));
+    let tools = bounds("own-tab-tools", cx);
+    assert!(tools.size.width > px(40.), "Restart");
+    assert!(tools.right() <= bounds("panel-new-tab-1", cx).left());
+    set_panel(&shell, PanelState::Open, cx);
+    assert!(is_shown("close-terminal", cx));
+}
+
+/// A phone has no panel, whatever a wider window left it at: its key does nothing, and changes
+/// cover the thread. Wide again, the panel is as it was left.
+#[gpui::test]
+fn a_phone_has_no_panel(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    for kept in [PanelState::Closed, PanelState::Open] {
+        set_panel(&shell, kept, cx);
+        cx.simulate_resize(gpui::size(px(390.), px(844.)));
+        cx.run_until_parked();
+        assert!(!is_shown("toggle-side-panel", cx));
+        assert!(!is_shown("tabbed-panel", cx));
+        cx.dispatch_action(ToggleDiff);
+        cx.run_until_parked();
+        assert!(is_shown("diff-panel", cx));
+        assert!(!is_shown("full-place", cx));
+        cx.dispatch_action(ToggleSidePanel);
+        cx.run_until_parked();
+        assert!(is_shown("diff-panel", cx));
+        cx.dispatch_action(ToggleDiff);
+        cx.run_until_parked();
+        assert!(!is_shown("diff-panel", cx));
+
+        resize(1440., cx);
+        assert_eq!(state(&shell, cx), kept);
+        assert!(!is_shown("full-place", cx));
+    }
+}
