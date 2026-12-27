@@ -12,10 +12,6 @@ use ui::prelude::*;
 use crate::project_store::ThreadStatus;
 use crate::subthread_state::SubthreadState;
 
-const NEEDS_YOU: &str = "icons/marks/needs_you.svg";
-const DONE: &str = "icons/marks/done.svg";
-const FAILED: &str = "icons/marks/failed.svg";
-
 const DOT_SIZE: f32 = 7.;
 const SIGN_SIZE: f32 = 11.;
 /// How far a mark reaches past the icon's corner.
@@ -30,6 +26,16 @@ pub(crate) fn render_status_icon(status: ThreadStatus) -> Icon {
     Icon::new(status.icon())
         .size(IconSize::Small)
         .color(status.color())
+}
+
+/// A subthread's, whose stopped ones have a square: no thread's status is theirs.
+pub(crate) fn render_subthread_icon(state: SubthreadState) -> Icon {
+    match state.status() {
+        Some(status) => render_status_icon(status),
+        None => Icon::new(IconName::Stop)
+            .size(IconSize::Small)
+            .color(Color::Muted),
+    }
 }
 
 /// The mark of anything that failed: a turn, a login, a download. Beside small text it's
@@ -86,22 +92,18 @@ impl CornerMark {
             // It goes on by itself, so it has the dot, in its own color.
             ThreadStatus::Working | ThreadStatus::Waiting => None,
             ThreadStatus::AwaitingInput => Some("icons/marks/awaiting_input.svg"),
-            ThreadStatus::PendingApproval => Some(NEEDS_YOU),
-            ThreadStatus::Completed => Some(DONE),
-            ThreadStatus::Failed(_) => Some(FAILED),
+            ThreadStatus::PendingApproval => Some("icons/marks/needs_you.svg"),
+            ThreadStatus::Completed => Some("icons/marks/done.svg"),
+            ThreadStatus::Failed(_) => Some("icons/marks/failed.svg"),
         };
         Self::new(status.color(), sign, background)
     }
 
     pub(crate) fn of_subthread(state: SubthreadState, background: Hsla) -> Self {
-        let sign = match state {
-            SubthreadState::Working => None,
-            SubthreadState::NeedsYou => Some(NEEDS_YOU),
-            SubthreadState::Done => Some(DONE),
-            SubthreadState::Failed => Some(FAILED),
-            SubthreadState::Stopped => Some("icons/marks/stopped.svg"),
-        };
-        Self::new(state.color(), sign, background)
+        match state.status() {
+            Some(status) => Self::of_thread(status, background),
+            None => Self::new(state.color(), Some("icons/marks/stopped.svg"), background),
+        }
     }
 
     /// Its row, a `group`, is drawn over with `hover` while the pointer is on it.

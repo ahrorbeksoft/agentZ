@@ -2,12 +2,13 @@
 //! `design/december-26`, topic 13 A): one mark for the conversation, the agent panel's list and
 //! its tabs, the agent's logo with a dot at its corner while it works, and a small sign there
 //! when it needs the user or has ended (`status_marks.rs`). An agent's own subagents have the
-//! same mark (topic 40 A of the first).
+//! same mark (topic 40 A of the first). Its word and color are those of a thread that stands
+//! that way (`design/consistency`, topic 2).
 
 use std::time::Duration;
 
 use gpui::{App, Hsla};
-use projects::TaskEnd;
+use projects::{TaskEnd, TurnFailure};
 use ui::prelude::*;
 
 use crate::machines::{Machines, ThreadKey};
@@ -19,8 +20,9 @@ use crate::subthread_rows::subthread_ran;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubthreadState {
     Working,
-    NeedsYou,
-    Done,
+    AwaitingInput,
+    PendingApproval,
+    Completed,
     Failed,
     Stopped,
 }
@@ -29,11 +31,12 @@ impl SubthreadState {
     /// How the thread stands, or `None` when it isn't a subthread.
     pub(crate) fn of(store: &ProjectStore, thread: &projects::Thread) -> Option<Self> {
         let task = thread.task.as_ref()?;
-        if store.is_thread_blocked(thread.id)
-            || store.is_thread_awaiting_input(thread.id)
-            || store.is_thread_asking_for_secret(thread.id)
+        if store.is_thread_blocked(thread.id) {
+            return Some(Self::PendingApproval);
+        }
+        if store.is_thread_awaiting_input(thread.id) || store.is_thread_asking_for_secret(thread.id)
         {
-            return Some(Self::NeedsYou);
+            return Some(Self::AwaitingInput);
         }
         Some(match task.outcome.as_ref().map(|outcome| outcome.end) {
             None => Self::Working,
@@ -63,19 +66,31 @@ impl SubthreadState {
     /// How a task that ended this way stands.
     pub(crate) fn ended(end: TaskEnd) -> Self {
         match end {
-            TaskEnd::Completed => Self::Done,
+            TaskEnd::Completed => Self::Completed,
             TaskEnd::Failed => Self::Failed,
             TaskEnd::Cancelled | TaskEnd::Interrupted => Self::Stopped,
         }
     }
 
-    pub(crate) fn word(self) -> &'static str {
+    /// The status of a thread that stands this way, which says its word, color and mark. A
+    /// stopped one has none: a thread the user stopped is at rest.
+    pub(crate) fn status(self) -> Option<ThreadStatus> {
         match self {
-            Self::Working => "Working",
-            Self::NeedsYou => "Needs you",
-            Self::Done => "Done",
-            Self::Failed => "Failed",
-            Self::Stopped => "Stopped",
+            Self::Working => Some(ThreadStatus::Working),
+            Self::AwaitingInput => Some(ThreadStatus::AwaitingInput),
+            Self::PendingApproval => Some(ThreadStatus::PendingApproval),
+            Self::Completed => Some(ThreadStatus::Completed),
+            Self::Failed => Some(ThreadStatus::Failed(TurnFailure::Other)),
+            Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match (self, self.status()) {
+            // Of several, or without its thread, not what went wrong.
+            (Self::Failed, _) => "Failed",
+            (_, Some(status)) => status.label(),
+            (_, None) => "Stopped",
         }
     }
 
@@ -89,40 +104,42 @@ impl SubthreadState {
     }
 
     pub(crate) fn color(self) -> Color {
-        match self {
-            Self::Working => Color::Info,
-            Self::NeedsYou => Color::Warning,
-            Self::Done => Color::Success,
-            Self::Failed => Color::Error,
-            Self::Stopped => Color::Placeholder,
-        }
+        self.status()
+            .map_or(Color::Placeholder, ThreadStatus::color)
     }
 
     pub(crate) fn has_ended(self) -> bool {
-        matches!(self, Self::Done | Self::Failed | Self::Stopped)
+        matches!(self, Self::Completed | Self::Failed | Self::Stopped)
     }
 
     /// Whether it hasn't ended.
     pub(crate) fn is_live(self) -> bool {
-        matches!(self, Self::Working | Self::NeedsYou)
+        !self.has_ended()
+    }
+
+    /// Whether it waits for the user, for an answer or a yes.
+    pub(crate) fn needs_you(self) -> bool {
+        matches!(self, Self::AwaitingInput | Self::PendingApproval)
     }
 
     /// What a row says at its end, its `words` or its time: a time says enough while nothing
     /// is wrong.
     pub(crate) fn row_word(self, words: &'static str, time: Option<String>) -> RowWord {
+        let stands_out = self.needs_you() || self == Self::Failed;
         match (self, time) {
-            (Self::Working | Self::Done, Some(time)) => RowWord {
+            (Self::Working | Self::Completed, Some(time)) => RowWord {
                 text: time.into(),
                 color: Color::Placeholder,
-                stands_out: false,
+                stands_out,
             },
             _ => RowWord {
                 text: words.into(),
-                color: match self {
-                    Self::NeedsYou | Self::Failed => self.color(),
-                    _ => Color::Placeholder,
+                color: if stands_out {
+                    self.color()
+                } else {
+                    Color::Placeholder
                 },
-                stands_out: matches!(self, Self::NeedsYou | Self::Failed),
+                stands_out,
             },
         }
     }
@@ -218,17 +235,32 @@ impl RenderOnce for SubthreadMark {
     }
 }
 
-/// How many subthreads stand each way, beside a list's title: "1 needs you · 2 working · 1
-/// done". Those none stand in are left out, and needing the user stands out.
-pub(crate) fn render_state_counts(counts: &[(usize, SubthreadState)]) -> impl IntoElement {
+/// How many of a list's subthreads stand each way, beside its title: "1 needs you · 2 working ·
+/// 1 completed". Those none stand in are left out. An answer and a yes count together, as needing
+/// the user, which stands out.
+pub(crate) fn render_state_counts(states: &[SubthreadState]) -> impl IntoElement {
+    let needing = states.iter().filter(|state| state.needs_you()).count();
+    let needs_you = match needing {
+        1 => "needs you",
+        _ => "need you",
+    };
+    let others = [
+        SubthreadState::Working,
+        SubthreadState::Completed,
+        SubthreadState::Failed,
+        SubthreadState::Stopped,
+    ]
+    .map(|state| {
+        let count = states.iter().filter(|other| **other == state).count();
+        (count, state.word().to_lowercase(), Color::Placeholder)
+    });
+    let shown = std::iter::once((needing, needs_you.to_string(), Color::Warning))
+        .chain(others)
+        .filter(|(count, ..)| *count > 0);
     let mut line = h_flex().flex_none().gap_1();
-    let shown = counts.iter().filter(|(count, _)| *count > 0);
-    for (place, (count, state)) in shown.enumerate() {
-        let (count, state) = (*count, *state);
-        let text = match state {
-            SubthreadState::NeedsYou if count > 1 => format!("{count} need you"),
-            _ => format!("{count} {}", state.word().to_lowercase()),
-        };
+    for (place, (count, words, color)) in shown.enumerate() {
+        let text = format!("{count} {words}");
+        let selector = format!("subthread-count-{text}");
         line = line
             .when(place > 0, |line| {
                 line.child(
@@ -239,14 +271,8 @@ pub(crate) fn render_state_counts(counts: &[(usize, SubthreadState)]) -> impl In
             })
             .child(
                 div()
-                    .debug_selector(move || format!("subthread-count-{count}-{state:?}"))
-                    .child(Label::new(text).size(LabelSize::XSmall).color(
-                        if state == SubthreadState::NeedsYou {
-                            Color::Warning
-                        } else {
-                            Color::Placeholder
-                        },
-                    )),
+                    .debug_selector(move || selector)
+                    .child(Label::new(text).size(LabelSize::XSmall).color(color)),
             );
     }
     line

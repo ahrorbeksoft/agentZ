@@ -3,10 +3,11 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ToolCall;
-use projects::ThreadId;
+use projects::{ThreadId, TurnFailure};
 use serde_json::Value;
 
 use super::text_in;
+use crate::project_store::ThreadStatus;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallState {
@@ -138,40 +139,26 @@ impl Span {
 }
 
 /// A thread or a subthread as agentZ's tools describe it: its title, then its agent, model and
-/// status in words, and when it was last active or ended.
+/// how it stands in words, and when it was last active or ended.
 #[derive(Debug, PartialEq)]
 pub struct ThreadLine {
     pub title: String,
     pub details: Vec<String>,
-    pub state: ThreadState,
+    /// For the dot before its title; `None` for one at rest or stopped.
+    pub status: Option<ThreadStatus>,
     /// An RFC 3339 time.
     pub at: Option<String>,
-}
-
-/// How a thread is doing, for the dot before its title.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThreadState {
-    Working,
-    Waiting,
-    Failed,
-    Idle,
 }
 
 impl ThreadLine {
     /// A thread's summary, or a delegated task's result.
     pub(super) fn of(thread: &Value) -> Option<Self> {
         let title = text_in(thread.get("title"))?;
-        let (status, state) = match text_in(thread.get("status")) {
-            Some(status) => {
-                let (words, state) = thread_status(&status);
-                (Some(words.to_string()), state)
-            }
-            None => (None, ThreadState::Idle),
-        };
+        let (words, status) = thread_status(thread).unzip();
         let details = [
             text_in(thread.get("agentName")),
             text_in(thread.get("model")),
-            status,
+            words.map(|words| words.to_lowercase()),
         ]
         .into_iter()
         .flatten()
@@ -179,29 +166,38 @@ impl ThreadLine {
         Some(Self {
             title,
             details,
-            state,
+            status: status.flatten(),
             at: text_in(thread.get("lastActivityAt")).or_else(|| text_in(thread.get("endedAt"))),
         })
     }
 }
 
-/// A thread's or a delegated task's status, as agentZ's tools give it, in words.
-pub(super) fn thread_status(status: &str) -> (&str, ThreadState) {
-    match status {
-        "running" => ("working", ThreadState::Working),
-        "starting" => ("starting", ThreadState::Working),
-        "queued" => ("queued", ThreadState::Working),
-        "waiting" => ("waiting", ThreadState::Waiting),
-        "waiting_for_approval" => ("waiting for approval", ThreadState::Waiting),
-        "waiting_for_input" => ("waiting for input", ThreadState::Waiting),
-        "needs_login" => ("needs a login", ThreadState::Failed),
-        "failed" => ("failed", ThreadState::Failed),
-        "completed" => ("done", ThreadState::Idle),
-        "cancelled" | "cancel_requested" => ("cancelled", ThreadState::Idle),
-        "interrupted" => ("interrupted", ThreadState::Idle),
-        "idle" => ("idle", ThreadState::Idle),
-        status => (status, ThreadState::Idle),
-    }
+/// How a thread or a delegated task stands, as agentZ's tools give it: in the words its card
+/// has, and as its card's status, which one at rest or stopped has none of.
+pub(super) fn thread_status(thread: &Value) -> Option<(String, Option<ThreadStatus>)> {
+    let given = text_in(thread.get("status"))?;
+    // A task says only that it waits, and its thread for what.
+    let given = match given.as_str() {
+        "waiting" => text_in(thread.get("threadStatus")).unwrap_or(given),
+        _ => given,
+    };
+    let status = match given.as_str() {
+        "running" | "starting" | "queued" => Some(ThreadStatus::Working),
+        "waiting_for_approval" => Some(ThreadStatus::PendingApproval),
+        "waiting_for_input" => Some(ThreadStatus::AwaitingInput),
+        "needs_login" => Some(ThreadStatus::Failed(TurnFailure::LoginNeeded)),
+        "failed" => Some(ThreadStatus::Failed(TurnFailure::Other)),
+        "completed" => Some(ThreadStatus::Completed),
+        _ => None,
+    };
+    let words = match (given.as_str(), status) {
+        // They say more than the status, or as much.
+        ("starting" | "queued" | "failed", _) => capitalized(&given),
+        ("cancelled" | "cancel_requested" | "interrupted", _) => "Stopped".to_string(),
+        (_, Some(status)) => status.label().to_string(),
+        (_, None) => capitalized(&given),
+    };
+    Some((words, status))
 }
 
 /// A workspace's kind, as `agentz_workspace_status` and `agentz_workspace_list` name it.

@@ -129,7 +129,7 @@ fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subthread-count-1-NeedsYou").is_some());
+    assert!(cx.debug_bounds("subthread-count-1 needs you").is_some());
     assert_eq!(cx.debug_bounds("subthread-batch-row-12"), Some(row));
     let card = cx
         .debug_bounds("subthread-permission-0")

@@ -1,4 +1,4 @@
-//! The lineage's subthreads in Running and Previous agents groups
+//! The lineage's subthreads in Working and Previous agents groups
 //! (`design/composer-subthreads`, topic 7 A, which the user asked back on December 23, 2026),
 //! with the rows of `design/small-and-wide`, topic 41 B: one line each, an agent's own
 //! subagents among them, how each stands only in its mark and the word at its end. Within a
@@ -50,15 +50,15 @@ struct Placed {
     /// How far in it is, under its parents of the same group.
     depth: usize,
     state: SubthreadState,
-    /// When it started work, for Running's order.
+    /// When it started work, for Working's order.
     started_at: Option<SystemTime>,
     /// When it ended, for Previous agents' order.
     ended_at: Option<SystemTime>,
 }
 
-/// The lineage's subthreads: the running ones and the ended ones.
+/// The lineage's subthreads: those at work or waiting for the user, and the ended ones.
 struct SubthreadGroups {
-    running: Vec<Placed>,
+    working: Vec<Placed>,
     previous: Vec<Placed>,
 }
 
@@ -101,11 +101,11 @@ impl ThreadInspector {
         threads
     }
 
-    /// Running keeps the order they started, so its rows don't jump, and Previous agents is
+    /// Working keeps the order they started, so its rows don't jump, and Previous agents is
     /// newest first. A subthread whose parent is in the other group starts at its group's top
     /// level.
     fn subthread_groups(&self, store: &ProjectStore) -> SubthreadGroups {
-        let mut running = Vec::new();
+        let mut working = Vec::new();
         let mut previous = Vec::new();
         for id in self.tree_threads(store) {
             let Some(thread) = store.thread(id) else {
@@ -126,11 +126,11 @@ impl ThreadInspector {
             if state.has_ended() {
                 previous.push(placed);
             } else {
-                running.push(placed);
+                working.push(placed);
             }
         }
         SubthreadGroups {
-            running: arrange_forest(running, |a, b| {
+            working: arrange_forest(working, |a, b| {
                 (a.started_at, a.id).cmp(&(b.started_at, b.id))
             }),
             previous: arrange_forest(previous, |a, b| (b.ended_at, b.id).cmp(&(a.ended_at, a.id))),
@@ -175,32 +175,26 @@ impl ThreadInspector {
 
     /// The groups that have subthreads, each under its heading.
     pub(super) fn render_subthread_groups(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let SubthreadGroups { running, previous } = self.subthread_groups(self.store.read(cx));
-        if running.is_empty() && previous.is_empty() {
+        let SubthreadGroups { working, previous } = self.subthread_groups(self.store.read(cx));
+        if working.is_empty() && previous.is_empty() {
             return None;
         }
-        let count_of = |state| {
-            running
-                .iter()
-                .filter(|placed| placed.state == state)
-                .count()
-        };
-        let counts = [
-            (count_of(SubthreadState::NeedsYou), SubthreadState::NeedsYou),
-            (count_of(SubthreadState::Working), SubthreadState::Working),
-        ];
-        let has_running = !running.is_empty();
+        let states: Vec<SubthreadState> = working.iter().map(|placed| placed.state).collect();
         Some(
             v_flex()
-                .when(has_running, |groups| {
+                .when(!states.is_empty(), |groups| {
                     groups.child(
                         h_flex()
                             .pr(rows::ROW_PADDING)
-                            .child(div().flex_1().child(lineage_heading("Running")))
-                            .child(render_state_counts(&counts)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(lineage_heading(ThreadStatus::Working.label())),
+                            )
+                            .child(render_state_counts(&states)),
                     )
                 })
-                .children(self.render_tree_group(LineageGroup::Running, running, cx))
+                .children(self.render_tree_group(LineageGroup::Working, working, cx))
                 .children(self.render_previous_group(previous, cx))
                 .into_any_element(),
         )
@@ -219,7 +213,7 @@ impl ThreadInspector {
         }
         let mut shown = self.unfolded_rows(&placed);
         let limit = match group {
-            LineageGroup::Running => shown.len(),
+            LineageGroup::Working => shown.len(),
             _ => self
                 .shown_rows
                 .get(&group)
@@ -337,7 +331,7 @@ impl ThreadInspector {
         let hides_waiting = self.folded_subthreads.contains(&id)
             && placed[index + 1..=index + descendants]
                 .iter()
-                .any(|below| below.state == SubthreadState::NeedsYou);
+                .any(|below| below.state.needs_you());
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
         let ran = state_time(state, thread);

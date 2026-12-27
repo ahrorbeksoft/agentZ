@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::project_store::ThreadStatus;
 
 fn tool_call(title: &str, raw_input: Option<Value>, output: Option<&str>) -> ToolCall {
     ToolCall {
@@ -653,7 +654,7 @@ fn agentzs_tools_say_what_came_of_them() {
             OwnTool::ThreadWait,
             json!({}),
             json!({"status": "idle", "timedOut": false}),
-            words("Done in 2m 14s"),
+            words("Completed in 2m 14s"),
         ),
         (
             OwnTool::ThreadWait,
@@ -665,7 +666,7 @@ fn agentzs_tools_say_what_came_of_them() {
             OwnTool::ThreadWait,
             json!({}),
             json!({"status": "waiting_for_approval", "timedOut": false}),
-            words("Waiting for approval"),
+            words("Pending Approval"),
         ),
         (
             OwnTool::ThreadDiff,
@@ -687,7 +688,15 @@ fn agentzs_tools_say_what_came_of_them() {
             OwnTool::TaskStatus,
             json!({}),
             json!({"status": "completed", "workState": "result_available"}),
-            words("Done"),
+            words("Completed"),
+        ),
+        // A task only says that it waits, and Waiting is a thread that goes on by itself.
+        (
+            OwnTool::TaskStatus,
+            json!({}),
+            json!({"status": "waiting", "workState": "working",
+                   "threadStatus": "waiting_for_input"}),
+            words("Awaiting Input"),
         ),
         (
             OwnTool::WorkspaceStatus,
@@ -840,13 +849,13 @@ fn agentzs_tools_open_to_what_came_back_in_words() {
             OwnPart::Thread(ThreadLine {
                 title: "Fix flaky login test".into(),
                 details: vec!["Claude Agent".into(), "Opus 4.1".into(), "working".into()],
-                state: ThreadState::Working,
+                status: Some(ThreadStatus::Working),
                 at: Some("2025-10-09T18:02:11Z".into()),
             }),
             OwnPart::Thread(ThreadLine {
                 title: "Checkout flow review".into(),
                 details: vec!["Codex".into(), "idle".into()],
-                state: ThreadState::Idle,
+                status: None,
                 at: None,
             }),
         ]

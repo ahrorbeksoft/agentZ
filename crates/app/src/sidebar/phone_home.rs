@@ -203,7 +203,7 @@ impl Sidebar {
         // Drafts are the desktop list's too: typed ones first in Recent, then the cards' threads
         // bucketed by what they need.
         let mut needs_you: Vec<PhoneRow> = Vec::new();
-        let mut running: Vec<PhoneRow> = Vec::new();
+        let mut working: Vec<PhoneRow> = Vec::new();
         let mut recent: Vec<PhoneRow> = Vec::new();
         let mut drafts: Vec<PhoneRow> = Vec::new();
 
@@ -219,7 +219,7 @@ impl Sidebar {
                     Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput) => {
                         needs_you.push(row)
                     }
-                    Some(ThreadStatus::Working | ThreadStatus::Waiting) => running.push(row),
+                    Some(ThreadStatus::Working | ThreadStatus::Waiting) => working.push(row),
                     _ => recent.push(row),
                 }
             }
@@ -230,7 +230,7 @@ impl Sidebar {
         let mut recent_rows = drafts;
         recent_rows.append(&mut recent);
 
-        if needs_you.is_empty() && running.is_empty() && recent_rows.is_empty() {
+        if needs_you.is_empty() && working.is_empty() && recent_rows.is_empty() {
             return v_flex()
                 .flex_1()
                 .items_center()
@@ -282,13 +282,13 @@ impl Sidebar {
                 list = list.child(self.render_phone_row(row, window, cx));
             }
         }
-        if !running.is_empty() {
+        if !working.is_empty() {
             list = list.child(heading(
-                format!("Running · {}", running.len()).into(),
+                format!("{} · {}", ThreadStatus::Working.label(), working.len()).into(),
                 colors.text_placeholder,
-                "phone-section-running",
+                "phone-section-working",
             ));
-            for row in running {
+            for row in working {
                 list = list.child(self.render_phone_row(row, window, cx));
             }
         }
@@ -465,28 +465,25 @@ impl Sidebar {
         // The right end of the title line says what the thread needs; a thread at rest shows
         // when it last did something.
         let right = match row.status {
-            Some(ThreadStatus::PendingApproval) => Label::new("needs approval")
-                .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(Color::Warning)
-                .into_any_element(),
-            Some(ThreadStatus::AwaitingInput) => Label::new("needs input")
-                .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(ThreadStatus::AwaitingInput.color())
-                .into_any_element(),
-            Some(status @ ThreadStatus::Working) => render_status_icon(status).into_any_element(),
-            Some(ThreadStatus::Waiting) => Label::new("waiting")
-                .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(Color::Muted)
-                .into_any_element(),
-            Some(ThreadStatus::Failed(failure)) => Label::new(failure.words().to_lowercase())
-                .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(Color::Error)
-                .into_any_element(),
-            _ if row.typed_draft => Label::new("draft")
+            Some(status) => {
+                let words = status.label();
+                h_flex()
+                    .debug_selector(move || format!("phone-row-status-{}-{words}", key.thread.0))
+                    .flex_none()
+                    .gap_1()
+                    .child(render_status_icon(status))
+                    .child(
+                        Label::new(words)
+                            .size(LabelSize::Custom(rems_from_px(11_f32)))
+                            .color(status.color()),
+                    )
+                    .into_any_element()
+            }
+            None if row.typed_draft => Label::new("draft")
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(Color::Muted)
                 .into_any_element(),
-            _ => Label::new(
+            None => Label::new(
                 thread
                     .last_activity_at
                     .map(|time| format_relative_time(time, crate::clock::now()))

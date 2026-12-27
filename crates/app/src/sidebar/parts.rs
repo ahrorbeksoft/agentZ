@@ -189,35 +189,35 @@ pub(super) fn subchat_count(store: &projects::ProjectStore, thread: projects::Th
         .count()
 }
 
-/// "3 subthreads, 1 running", or nothing without any.
-pub(super) fn subthreads_label(count: usize, running: usize) -> Option<String> {
-    match (count, running) {
+/// "3 subthreads, 1 working", or nothing without any.
+pub(super) fn subthreads_label(count: usize, working: usize) -> Option<String> {
+    match (count, working) {
         (0, _) => None,
         (1, 0) => Some("1 subthread".to_string()),
         (count, 0) => Some(format!("{count} subthreads")),
-        (count, running) => Some(format!("{count} subthreads, {running} running")),
+        (count, working) => Some(format!("{count} subthreads, {working} working")),
     }
 }
 
-/// "3 subthreads, 1 running · 2 subchats", what the details popover says a card's lineage
+/// "3 subthreads, 1 working · 2 subchats", what the details popover says a card's lineage
 /// holds, now that the sidebar no longer lists it.
-pub(super) fn lineage_label(subthreads: usize, running: usize, subchats: usize) -> Option<String> {
+pub(super) fn lineage_label(subthreads: usize, working: usize, subchats: usize) -> Option<String> {
     let subchats = match subchats {
         0 => None,
         1 => Some("1 subchat".to_string()),
         count => Some(format!("{count} subchats")),
     };
-    match (subthreads_label(subthreads, running), subchats) {
+    match (subthreads_label(subthreads, working), subchats) {
         (Some(subthreads), Some(subchats)) => Some(format!("{subthreads} · {subchats}")),
         (subthreads, subchats) => subthreads.or(subchats),
     }
 }
 
-/// t3code's running-subagents badge: "2 subagents running".
-pub(super) fn running_subagents_label(running: usize) -> String {
-    match running {
-        1 => "1 subagent running".to_string(),
-        running => format!("{running} subagents running"),
+/// t3code's running-subagents badge: "2 subagents working".
+pub(super) fn working_subagents_label(working: usize) -> String {
+    match working {
+        1 => "1 subagent working".to_string(),
+        working => format!("{working} subagents working"),
     }
 }
 

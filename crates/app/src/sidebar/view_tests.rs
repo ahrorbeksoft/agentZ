@@ -1163,8 +1163,8 @@ fn a_parents_card_counts_its_running_subagents(cx: &mut TestAppContext) {
     let count = cx.update(|_, cx| super::parts::subthread_counts(store.read(cx), ThreadId(1)));
     assert_eq!(count, (3, 2));
     assert_eq!(
-        super::parts::running_subagents_label(2),
-        "2 subagents running"
+        super::parts::working_subagents_label(2),
+        "2 subagents working"
     );
 
     show(

@@ -12,7 +12,7 @@ use super::emphasis::{render_card_title, should_recede};
 use super::held_thread::{DraggedThread, SidebarLine, render_drop_badge};
 use super::parts::{
     folder_name, format_relative_time, render_chat_icon, render_folder_icon, render_status_pill,
-    running_subagents_label, subthread_counts, subthreads_label, thread_agent_icon,
+    subthread_counts, subthreads_label, thread_agent_icon, working_subagents_label,
 };
 use super::sub_rows::render_pane_mark;
 use super::switching::render_jump_hint;
@@ -569,7 +569,7 @@ impl Sidebar {
                             let (count, tooltip) = if running_subthreads > 0 {
                                 (
                                     running_subthreads,
-                                    running_subagents_label(running_subthreads),
+                                    working_subagents_label(running_subthreads),
                                 )
                             } else {
                                 (
