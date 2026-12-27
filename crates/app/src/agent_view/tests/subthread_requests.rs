@@ -11,13 +11,13 @@ const SUBTHREAD: ConnectionId = ConnectionId::Thread(ThreadId(10));
 
 /// Thread 2, whose conversation went on long after it started subthread 10, and 10's thread,
 /// which waits for a permission (`blocked`) or an answer.
-fn open_asking<'a>(
+fn open_asking(
     blocked: bool,
-    cx: &'a mut TestAppContext,
+    cx: &mut TestAppContext,
 ) -> (
     Entity<AgentView>,
     Entity<AgentThread>,
-    &'a mut VisualTestContext,
+    &mut VisualTestContext,
 ) {
     let mut snapshot = subthreads_snapshot(&[10]);
     if blocked {
