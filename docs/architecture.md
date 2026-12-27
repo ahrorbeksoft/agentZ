@@ -1384,7 +1384,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
   window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
   bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
-  `UsageTone::hsla`, shared with the panel: the rows' text color while there's room, amber
+  `UsageTone::hsla`, shared with the panel: green while there's room, amber
   at 15% or less or ahead of pace, red at 10% or less; `Used up` a red pill), percentages
   and pace words in the same tier's color,
   and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
@@ -1687,17 +1687,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   drawn in the text color on a neutral tile.
 - **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
   usage round topic 1): one window of an account in the Account tab and (as a cell) the
-  account lines (the usage popover draws the panel's calm bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
+  account lines (the usage popover draws the panel's bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
   of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
   "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
   "resetting" until the next read, with no percentage or fill, since the last read's is out of
   date). The fill is colored by pace (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and
   `meterState`): what's used so far, projected to the reset at the same rate. Landing with 10%
-  or more to spare is the rows' text color; in the last 10% it's yellow, with "~4% spare"
+  or more to spare is green, as is the percentage; in the last 10% it's yellow, with "~4% spare"
   under the reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or
   "runs out at the reset" when it lands right there). There's no pace in the first 1% of the window (at least a
   minute), with nothing used, or for a warning under 5% used (OpenUsage's guards); then the
-  fill is the rows' text color, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
+  fill is green, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
   tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
   the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
   "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
@@ -2669,9 +2669,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and B): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more, up to 360 px (text size
   18, `MAX_INSPECTOR_WIDTH`), where it stays (`thread_inspector::inspector_width`;
-  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 the foot's values
-  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB";
-  `shortens_values`, `storage::format_bytes_of`), its label and value
+  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 Context's value
+  shortens, without its spaces ("170k/1M"; `shortens_values`), the foot's label and value
   columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
   already cut them, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). Its left edge drags it wider (Panels below). As
@@ -2800,12 +2799,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   px row per window that limits the composer's model (the session's, or the one the account would
   start on: a model's own window, Claude's "Weekly · Fable", shows only while that model is in
   use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
-  calm bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
+  bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
   `rows::bar_track`, which shows on every theme where `element.background` can be the panel's own
-  color; the fill in the rows' text color while there's room, amber or red only when it warns; a 1
+  color; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
+  of the rows' text color since December 12), amber or red once it warns; a 1
   px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
-  just wide enough for "100%" (`USAGE_VALUE_WIDTH`, so the bar runs on where the load's wider
-  values begin). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
+  just wide enough for "100%" (`USAGE_VALUE_WIDTH`, the load's rows' too). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
   less or ahead of pace. A used-up window fades to half with no tick, its reset ("15h 48m") in red
   where the value goes; Use Reset and Switch Account are the popover's and the model picker's, not
   the panel's (the user's word on that round). Past its reset a row says "Resetting" across its
@@ -2822,29 +2821,36 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   as two grey placeholder rows, OpenUsage's skeleton without its shimmer. Under them, the Machine
   load block, shown by default (the user asked for it), t3code's Machine load rows
   (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`,
-  `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk "839 GB /
-  1.50 TB" for the thread's machine, as high as the other meters, muted labels at their label
-  width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track (`rows::BAR_HEIGHT`,
-  `rows::bar_track`) that turn amber or red only under pressure, values in the rows' text color
-  (`thread_inspector/rows.rs`, as its hover fill) in one column sized by the widest and at least
-  `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so the load's bars end at one
-  place; the usage's start with them and run on to their narrower values. The foot's rows are
-  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut, and
-  the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips
-  as t3code's: the CPU count, the memory available, and the disk's free space with its warning
+  `AgentView::render_machine_load_block`; `design/december-26`, topics 9 C and 10 A): CPU "36%",
+  Memory "72%" and Disk "54%" for the thread's machine, as high as the other meters, muted labels
+  at their label width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track
+  (`rows::BAR_HEIGHT`, `rows::bar_track`), values in the rows' text color
+  (`thread_inspector/rows.rs`, as its hover fill) at least as wide as the usage's
+  (`USAGE_VALUE_WIDTH`), so the bars start and end with its. With swap in use Memory reads
+  "94% + 3.1 GB" and its bar goes on into the swap, after a 2 px gap and at half its tone
+  (`machine_load/memory.rs`): the whole memory is 70% of the bar then, and the swap is to the same
+  scale, up to the bar's end; swap that would read 0.0 GB isn't said. That longer value takes its
+  room from Memory's bar alone. A bar and its number turn amber or red together: the CPU's from 80%
+  and 90% of how busy it was over the last 15 seconds, Context's marks (`METER_WARNING`,
+  `METER_ERROR`), the row's number being that same average; Memory's, its swap with it, while the
+  system says memory is short; and the disk's with little room left. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each value fits its text, never cut, and
+  the bars take what's left. The amounts are in the tooltips (bytes as t3code's `formatBytes`,
+  `machine_load/storage.rs`): the CPU count; the memory used and available and the swap used, under
+  a line that agents wait for memory while it's short; and the disk's free space with its warning
   and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
   machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
   every 5 s only while a client subscribes (`Request::SubscribeMachineLoad`, `Event::MachineLoad`;
-  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`
-  (macOS's memory aside, below), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
+  `server/machine_load_requests.rs`), so it works over SSH too: CPU, memory and swap through `sysinfo`
+  (macOS's memory and Windows' swap aside, below), the CPU averaged over the last 15 seconds of
+  samples by how long each covers (`machine_load/cpu.rs`), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
   pastures are), the other local disks from `/proc/self/mountinfo` or `getfsstat` filtered and
   deduplicated as t3code's `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's
   `nextPressureLevels` (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or
-  macOS's `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), CPU from Linux PSI
-  while the CPUs are nearly all busy (the CPU row carries storage stalls too), the disk elevated
+  macOS's `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), and the disk elevated
   under min(20 GiB, 15%) free and severe under min(5 GiB, 5%), left with 1.25 times that; a kind
-  unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg` fallback
-  wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one per machine,
+  unread for 6 samples is calm again. t3code's levels for work that waits for a CPU or for storage
+  aren't used: a busy CPU stayed plain while work got through. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one per machine,
   subscribes while held; the rows hold it in their element state while drawn and the window can be
   seen (t3code stops while the document is hidden), and the last sample stays for the next time
   they're drawn (`ServerClient::last_machine_load`) until the connection drops, when the rows hide
@@ -2852,7 +2858,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   sum: the apps' (internal pages less purgeable ones), wired and compressed memory, read with
   `host_statistics64` (`machine_load/memory.rs`), with the files' cache counted as available.
   `sysinfo` takes compressed pages off the free ones, so a Mac with much compressed read as full.
-  Linux's is `MemAvailable`. A chat has no folder, Open in or git rows. On the
+  Linux's is `MemAvailable`. Swap in use is Linux's `SwapTotal` less `SwapFree` and macOS's
+  `vm.swapusage`; on Windows it's what the page files hold (`EnumPageFiles`), as `sysinfo` gives
+  what programs reserved past the physical memory there. A chat has no folder, Open in or git rows. On the
   new thread screen the panel has the pickers the strip under the composer had
   (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
   chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture; a
@@ -4037,7 +4045,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   read, and not while it's found logged out. A click opens that account's windows, as
   OpenUsage's card (`design/usage-panel-2` topic 6 C, `usage_limits/popover.rs`, 320 px): the
   avatar, name, plan and ↗ for the agent's usage page; pool tabs for an account with several
-  (`design/model-picker-4`); a 24 px row a window (its label, the panel's calm bar, "63%" and
+  (`design/model-picker-4`); a 24 px row a window (its label, the panel's bar, "63%" and
   its reset lane, "3d 4h"; a used-up one faded with its reset in red, one past its reset
   "Resetting"), the pace note on a line under a row off pace only; the card's limit resets
   line, whose Use Reset closes it for the thread's question (`usage_limits::LimitResetAction`),

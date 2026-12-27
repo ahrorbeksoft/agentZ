@@ -54,7 +54,7 @@ pub(crate) fn inspector_width(rem_size: Pixels) -> Pixels {
 }
 
 /// Whether the text is larger than the panel grows with, so the foot's values shorten
-/// ("6.9/8 GB" for "6.92 GB / 8.00 GB").
+/// ("170k/1M" for "170k / 1M").
 pub(crate) fn shortens_values(rem_size: Pixels) -> bool {
     // Text size 18's rem doesn't come out whole, so "past" means by more than rounding.
     INSPECTOR_WIDTH_REMS.to_pixels(rem_size) > MAX_INSPECTOR_WIDTH + px(0.5)
@@ -72,13 +72,9 @@ const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
 /// label widens its column rather than being cut.
 pub(crate) const METER_LABEL_WIDTH: Rems = rems(3.5);
-/// The machine load's values' width (100 px at the default text size), its widest ("178 GB /
-/// 228 GB"), so its bars end at one place; a longer value widens its column, and its bar
-/// gives way.
-pub(crate) const METER_VALUE_WIDTH: Rems = rems(6.25);
-/// The usage meters' values' width (36 px at the default text size), just "100%": sized for
-/// the load's values, their short ones left the bars short before a wide gap (the user's word
-/// of December 12, 2026). "Used up" or "Reading…" widens it, and the bars give way.
+/// The foot's values' width (36 px at the default text size), just "100%", so its bars end at
+/// one place without a wide gap before a short value (the user's word of December 12, 2026).
+/// "Used up", "Reading…" or Memory's "94% + 3.1 GB" is wider, and its bar gives way.
 pub(crate) const USAGE_VALUE_WIDTH: Rems = rems(2.25);
 /// A foot row's height (28 px at the default text size), so the rows grow with their text.
 pub(crate) const METER_ROW_HEIGHT: Rems = rems(1.75);
@@ -86,9 +82,9 @@ pub(crate) const METER_ROW_HEIGHT: Rems = rems(1.75);
 const LINEAGE_INITIAL_ROWS: usize = 6;
 const LINEAGE_PAGE_ROWS: usize = 12;
 
-/// t3code's context bar turns amber at 80% and red at 90%.
-const CONTEXT_WARNING: f32 = 0.8;
-const CONTEXT_ERROR: f32 = 0.9;
+/// t3code's context bar turns amber at 80% and red at 90%, and the machine's CPU with it.
+pub(crate) const METER_WARNING: f32 = 0.8;
+pub(crate) const METER_ERROR: f32 = 0.9;
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -338,9 +334,9 @@ impl ThreadInspector {
 /// The color of the panel's context bar: the accent, amber from 80% and red from 90%.
 pub(crate) fn context_color(ratio: f32, cx: &App) -> Hsla {
     let status = cx.theme().status();
-    if ratio >= CONTEXT_ERROR {
+    if ratio >= METER_ERROR {
         status.error
-    } else if ratio >= CONTEXT_WARNING {
+    } else if ratio >= METER_WARNING {
         status.warning
     } else {
         cx.theme().colors().text_accent

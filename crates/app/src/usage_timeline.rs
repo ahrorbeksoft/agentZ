@@ -644,7 +644,7 @@ impl UsageTimeline<'_> {
                 let label_color = if is_resetting(window, now) {
                     Color::Default
                 } else {
-                    tone.text_color(Color::Default)
+                    tone.text_color()
                 };
                 let tooltip = window_tooltip(window, now);
                 let selector = format!("{key}-current");

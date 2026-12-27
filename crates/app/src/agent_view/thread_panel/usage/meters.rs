@@ -1,6 +1,6 @@
 //! The Usage section's window rows (`design/usage-panel-2`, topics 2 A, 3 A, 5 D, 6 C and
 //! 7 A), in the columns Machine load's rows use, so their bars start together: the label, the
-//! calm bar (`usage_limits::meter`) and what's left, amber or red only when it warns. A
+//! bar (`usage_limits::meter`) and what's left, green until it warns in amber or red. A
 //! used-up window fades, its reset in red where the value goes; one past its reset says
 //! "Resetting" across its bar. Hovering a row draws its projection on the bar, with a short
 //! tooltip beside the panel; a click opens the account's windows there too.
@@ -17,9 +17,7 @@ use util::ResultExt as _;
 use crate::thread_inspector::{
     METER_LABEL_WIDTH, METER_ROW_HEIGHT, USAGE_VALUE_WIDTH, foot_column_width,
 };
-use crate::usage_limits::meter::{
-    MeterState, meter_state, render_meter_bar, reset_lane, tone_text,
-};
+use crate::usage_limits::meter::{MeterState, meter_state, render_meter_bar, reset_lane};
 use crate::usage_limits::model_limits::usage_tone;
 use crate::usage_limits::{
     UsagePopover, capitalize, format_resets_in, pace, pace_note, pace_projection, reset_time,
@@ -124,7 +122,7 @@ impl AgentView {
                         let value = match state {
                             MeterState::Left(left) => Some(
                                 Label::new(format!("{left}%"))
-                                    .color(tone_text(usage_tone(window, now), cx)),
+                                    .color(usage_tone(window, now).text_color()),
                             ),
                             // When it frees up, in red, as OpenUsage's reset lane.
                             MeterState::UsedUp => Some(

@@ -616,6 +616,7 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
                 cpu_count: 8,
                 available_memory_bytes: 38 << 30,
                 total_memory_bytes: 62 << 30,
+                used_swap_bytes: 3 << 30,
                 disk_free_bytes: Some(700 << 30),
                 disk_total_bytes: Some(1_536 << 30),
                 ..Default::default()
@@ -627,8 +628,8 @@ fn sample_machine_load(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// The foot's Context, usage and machine load bars start at one place. The usage's values are
-/// only a percentage, so their bars run on where the load's wider values begin.
+/// The foot's Context, usage and machine load bars start at one place, and those with a
+/// percentage end at one too.
 #[gpui::test]
 fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
@@ -666,9 +667,10 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
     assert!(cpu.top() < disk.top());
-    // No wide gap before a percentage: the usage's bar runs past the load's, ending a
-    // column's gap and a "100%"'s room from its value (a 100 px column left ~90 px).
-    assert!(usage.right() > cpu.right(), "{usage:?} and {cpu:?}");
+    assert_eq!(usage.right(), cpu.right(), "{usage:?} and {cpu:?}");
+    assert_eq!(usage.right(), disk.right(), "{usage:?} and {disk:?}");
+    // No wide gap before a percentage: its bar ends a column's gap and a "100%"'s room from
+    // it (a 100 px column left ~90 px).
     let value = cx
         .debug_bounds("panel-usage-0-value")
         .expect("the usage's value");
@@ -679,8 +681,8 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
 }
 
 /// Up to text size 18 the panel grows with the text to 360 px, its foot's labels and values
-/// growing whole; past it the panel stays 360 px, the values shorten ("24.7/62 GB") and every
-/// row still fits, its bar taking what's left (`design/next-ideas`, topic 13 C).
+/// growing whole; past it the panel stays 360 px, Context's value shortens ("229k/1M") and
+/// every row still fits, its bar taking what's left (`design/next-ideas`, topic 13 C).
 #[gpui::test]
 fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
     let (view, cx) = open_with_meters(cx);
@@ -737,6 +739,12 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
             );
         }
     };
+    let context_width = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("inspector-context-value")
+            .expect("the context's value")
+            .size
+            .width
+    };
     let default_widths = widths(cx);
     assert_eq!(panel_width(cx), px(280.));
 
@@ -758,17 +766,17 @@ fn the_panel_grows_to_360_px_then_its_values_shorten(cx: &mut TestAppContext) {
         );
     }
     assert_fits(cx);
-    let memory_at_18 = widths(cx)[2].1;
+    let context_at_18 = context_width(cx);
 
-    // At 24, the largest, it stays 360 px, and the memory's value shortens though its text
-    // grew.
+    // At 24, the largest, it stays 360 px, and Context's value grew less than its text, as it
+    // shortened.
     set_text_size(24., cx);
     assert_eq!(panel_width(cx), px(360.));
     assert_fits(cx);
-    let memory_at_24 = widths(cx)[2].1;
+    let context_at_24 = context_width(cx);
     assert!(
-        memory_at_24 < memory_at_18,
-        "{memory_at_24:?} at 24, {memory_at_18:?} at 18"
+        context_at_24 < context_at_18 * (24. / 18.) - px(1.),
+        "{context_at_24:?} at 24, {context_at_18:?} at 18"
     );
 }
 

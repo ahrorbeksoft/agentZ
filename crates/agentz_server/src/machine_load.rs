@@ -1,19 +1,21 @@
-//! Reads how loaded the machine is (t3code's `HostResources`): CPU and memory through
-//! `sysinfo` (on macOS the memory in use from the kernel, [`memory`]), the room on agentZ's
-//! disk and the machine's other local disks, and the pressure on each from Linux PSI and
-//! macOS's memory pressure level. The server samples it every 5 seconds while a client
-//! subscribes (`server::machine_load_requests`).
+//! Reads how loaded the machine is (t3code's `HostResources`): how busy the CPUs were over the
+//! last 15 seconds ([`cpu`]), memory and swap through `sysinfo` (or the system itself where
+//! that's wrong, [`memory`]), the room on agentZ's disk and the machine's other local disks,
+//! and whether memory or the disk runs short ([`pressure`]). The server samples it every 5
+//! seconds while a client subscribes (`server::machine_load_requests`).
 
+mod cpu;
 mod disks;
 mod memory;
 mod pressure;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agentz_protocol::machine_load::{MachineDisk, MachineLoad};
 use sysinfo::{MemoryRefreshKind, System};
 
+use cpu::BusyCpus;
 use disks::{DiscoveredMount, MAX_REPORTED_DISKS, sort_disks};
 use pressure::{PressureGrader, PressureSample};
 
@@ -25,8 +27,9 @@ pub(crate) struct Sampler {
     /// agentZ's data folder, where its worktrees and pastures are, with links resolved.
     storage_dir: PathBuf,
     grader: PressureGrader,
-    /// Whether the CPUs were read before: their use is measured between two reads.
-    read_cpus: bool,
+    busy_cpus: BusyCpus,
+    /// When the CPUs were last read: their use is measured between two reads.
+    cpus_read_at: Option<Instant>,
 }
 
 impl Sampler {
@@ -35,23 +38,30 @@ impl Sampler {
             system: System::new(),
             storage_dir: dunce::canonicalize(data_dir).unwrap_or_else(|_| data_dir.into()),
             grader: PressureGrader::default(),
-            read_cpus: false,
+            busy_cpus: BusyCpus::default(),
+            cpus_read_at: None,
         }
     }
 
     /// Blocks for a moment the first time, to measure the CPUs' use.
     pub(crate) fn sample(&mut self) -> MachineLoad {
-        self.system.refresh_cpu_usage();
-        if !self.read_cpus {
-            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        let last_read = self.cpus_read_at.unwrap_or_else(|| {
+            let read_at = Instant::now();
             self.system.refresh_cpu_usage();
-            self.read_cpus = true;
-        }
+            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+            read_at
+        });
+        self.system.refresh_cpu_usage();
+        let read_at = Instant::now();
+        self.cpus_read_at = Some(read_at);
         let cpu_count = self.system.cpus().len() as u32;
-        let cpu_utilization =
-            (cpu_count > 0).then(|| (self.system.global_cpu_usage() / 100.).clamp(0., 1.));
+        let cpu_utilization = (cpu_count > 0).then(|| {
+            let busy = (self.system.global_cpu_usage() / 100.).clamp(0., 1.);
+            self.busy_cpus
+                .add(busy, read_at.saturating_duration_since(last_read))
+        });
         self.system
-            .refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
+            .refresh_memory_specifics(MemoryRefreshKind::new().with_ram().with_swap());
         let total_memory_bytes = self.system.total_memory();
         let available_memory_bytes = memory::used_bytes()
             .map_or_else(
@@ -59,6 +69,7 @@ impl Sampler {
                 |used| total_memory_bytes.saturating_sub(used),
             )
             .min(total_memory_bytes);
+        let used_swap_bytes = memory::used_swap_bytes(&self.system);
 
         let gauge = disk_space(&self.storage_dir);
         let mut disks: Vec<MachineDisk> = local_disks(&self.storage_dir)
@@ -76,7 +87,6 @@ impl Sampler {
         disks.truncate(MAX_REPORTED_DISKS);
 
         let pressure = self.grader.grade(&PressureSample {
-            cpu_idle: cpu_utilization.map(|used| 1. - f64::from(used)),
             disk_free_bytes: gauge.map(|(free, _)| free),
             disk_total_bytes: gauge.map(|(_, total)| total),
             ..pressure_readings()
@@ -86,6 +96,7 @@ impl Sampler {
             cpu_count,
             available_memory_bytes,
             total_memory_bytes,
+            used_swap_bytes,
             disk_free_bytes: gauge.map(|(free, _)| free),
             disk_total_bytes: gauge.map(|(_, total)| total),
             disks,
@@ -207,18 +218,13 @@ fn local_disks(_: &Path) -> Vec<(DiscoveredMount, (u64, u64))> {
     Vec::new()
 }
 
-/// Linux's pressure stall information for memory, CPU and storage.
+/// Linux's pressure stall information for memory.
 #[cfg(target_os = "linux")]
 fn pressure_readings() -> PressureSample {
-    let read = |kind: &str| std::fs::read_to_string(format!("/proc/pressure/{kind}")).ok();
-    let memory = read("memory").unwrap_or_default();
-    let cpu = read("cpu").unwrap_or_default();
-    let io = read("io").unwrap_or_default();
+    let memory = std::fs::read_to_string("/proc/pressure/memory").unwrap_or_default();
     PressureSample {
         memory_some: pressure::psi_average(&memory, "some", "avg10"),
         memory_full: pressure::psi_average(&memory, "full", "avg10"),
-        cpu_some: pressure::psi_average(&cpu, "some", "avg60"),
-        io_full: pressure::psi_average(&io, "full", "avg60"),
         ..PressureSample::default()
     }
 }

@@ -1,15 +1,13 @@
-//! Whether work on the machine stalls, graded as t3code's `HostResources.nextPressureLevels`
-//! grades it: Linux PSI for memory, CPU and storage, macOS's memory pressure level, and how
-//! little room is left on agentZ's disk, each with hysteresis so a level doesn't flicker.
-//! Only what agentZ reads is ported: it has no agents slice nor cgroup quotas, and a CPU
-//! without PSI (macOS) gets no level.
+//! Whether the machine is short of memory or disk, graded as t3code's
+//! `HostResources.nextPressureLevels` grades it: Linux PSI or macOS's memory pressure level,
+//! and how little room is left on agentZ's disk, each with hysteresis so a level doesn't
+//! flicker. t3code's levels for work waiting on a CPU or on storage aren't ported: the CPU row
+//! is colored by how busy it is (`design/december-26`, topic 10 A).
 
 use agentz_protocol::machine_load::{MachinePressure, PressureLevel};
 
 /// A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO: f64 = 0.4;
-/// The CPUs count as nearly all busy under a tenth idle.
-const SATURATED_CPU_IDLE: f64 = 0.1;
 /// A disk's level is left only with a quarter more room than it was entered at.
 const DISK_EXIT_MARGIN: f64 = 1.25;
 const GIB: f64 = (1u64 << 30) as f64;
@@ -25,11 +23,6 @@ pub(crate) struct PressureSample {
     pub(crate) memory_full: Option<f64>,
     /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
     pub(crate) darwin_memory_level: Option<i32>,
-    /// Linux PSI avg60 percentages: a minute, so a build's burst is not an overload.
-    pub(crate) cpu_some: Option<f64>,
-    pub(crate) io_full: Option<f64>,
-    /// The share of CPU time idle since the last sample.
-    pub(crate) cpu_idle: Option<f64>,
     pub(crate) disk_free_bytes: Option<u64>,
     pub(crate) disk_total_bytes: Option<u64>,
 }
@@ -50,29 +43,6 @@ fn grade(previous: PressureLevel, value: Option<f64>, elevated: f64, severe: f64
     if holds(previous, PressureLevel::Severe, value, severe) {
         PressureLevel::Severe
     } else if holds(previous, PressureLevel::Elevated, value, elevated) {
-        PressureLevel::Elevated
-    } else {
-        PressureLevel::None
-    }
-}
-
-fn cpu_psi_level(previous: PressureLevel, cpu_some: f64) -> PressureLevel {
-    grade(previous, Some(cpu_some), 25., 60.)
-}
-
-/// Waiting work counts as CPU overload only while the CPUs are nearly all busy, with the same
-/// hysteresis: host PSI also counts a cgroup outside agentZ held at its own `cpu.max`.
-fn while_cpus_busy(previous: PressureLevel, level: PressureLevel, idle: f64) -> PressureLevel {
-    let busy = |at: PressureLevel| {
-        idle < if previous >= at {
-            SATURATED_CPU_IDLE / EXIT_RATIO
-        } else {
-            SATURATED_CPU_IDLE
-        }
-    };
-    if level == PressureLevel::Severe && busy(PressureLevel::Severe) {
-        PressureLevel::Severe
-    } else if level != PressureLevel::None && busy(PressureLevel::Elevated) {
         PressureLevel::Elevated
     } else {
         PressureLevel::None
@@ -125,35 +95,19 @@ pub(crate) fn next_pressure_levels(
     } else {
         previous.memory
     };
-    let cpu = match (sample.cpu_some, sample.cpu_idle) {
-        (Some(cpu_some), None) => cpu_psi_level(previous.cpu, cpu_some),
-        (Some(cpu_some), Some(idle)) => {
-            while_cpus_busy(previous.cpu, cpu_psi_level(previous.cpu, cpu_some), idle)
-        }
-        (None, _) => previous.cpu,
-    };
-    let io = match sample.io_full {
-        Some(io_full) => grade(previous.io, Some(io_full), 10., 30.),
-        None => previous.io,
-    };
     let disk = match (sample.disk_free_bytes, sample.disk_total_bytes) {
         (Some(free), Some(total)) => disk_level(previous.disk, free, total),
         _ => previous.disk,
     };
-    MachinePressure {
-        memory,
-        cpu,
-        io,
-        disk,
-    }
+    MachinePressure { memory, disk }
 }
 
 /// The levels across samples, and how many samples in a row each kind went unread.
 #[derive(Default)]
 pub(crate) struct PressureGrader {
     levels: MachinePressure,
-    /// Memory, CPU, storage and disk.
-    unread: [u32; 4],
+    /// Memory and disk.
+    unread: [u32; 2],
 }
 
 impl PressureGrader {
@@ -162,8 +116,6 @@ impl PressureGrader {
             sample.memory_some.is_some()
                 || sample.memory_full.is_some()
                 || sample.darwin_memory_level.is_some(),
-            sample.cpu_some.is_some(),
-            sample.io_full.is_some(),
             sample.disk_free_bytes.is_some() && sample.disk_total_bytes.is_some(),
         ];
         for (unread, read) in self.unread.iter_mut().zip(read) {
@@ -179,9 +131,7 @@ impl PressureGrader {
         };
         self.levels = MachinePressure {
             memory: stale(0, graded.memory),
-            cpu: stale(1, graded.cpu),
-            io: stale(2, graded.io),
-            disk: stale(3, graded.disk),
+            disk: stale(1, graded.disk),
         };
         self.levels
     }
@@ -212,26 +162,13 @@ mod tests {
             memory_some: Some(0.),
             memory_full: Some(0.),
             darwin_memory_level: None,
-            cpu_some: Some(0.),
-            io_full: Some(0.),
-            cpu_idle: None,
             disk_free_bytes: Some(500 * GIB),
             disk_total_bytes: Some(1000 * GIB),
         }
     }
 
-    fn levels(
-        memory: PressureLevel,
-        cpu: PressureLevel,
-        io: PressureLevel,
-        disk: PressureLevel,
-    ) -> MachinePressure {
-        MachinePressure {
-            memory,
-            cpu,
-            io,
-            disk,
-        }
+    fn levels(memory: PressureLevel, disk: PressureLevel) -> MachinePressure {
+        MachinePressure { memory, disk }
     }
 
     fn calm() -> MachinePressure {
@@ -249,7 +186,7 @@ mod tests {
                     memory_some: Some(12.),
                     ..quiet()
                 },
-                levels(Elevated, Calm, Calm, Calm),
+                levels(Elevated, Calm),
             ),
             (
                 "macOS critical memory pressure",
@@ -258,7 +195,7 @@ mod tests {
                     darwin_memory_level: Some(4),
                     ..PressureSample::default()
                 },
-                levels(Severe, Calm, Calm, Calm),
+                levels(Severe, Calm),
             ),
             (
                 "macOS memory pressure warning",
@@ -267,34 +204,16 @@ mod tests {
                     darwin_memory_level: Some(2),
                     ..PressureSample::default()
                 },
-                levels(Elevated, Calm, Calm, Calm),
+                levels(Elevated, Calm),
             ),
             (
                 "macOS normal memory pressure",
-                levels(Severe, Calm, Calm, Calm),
+                levels(Severe, Calm),
                 PressureSample {
                     darwin_memory_level: Some(1),
                     ..PressureSample::default()
                 },
                 calm(),
-            ),
-            (
-                "work waiting for a CPU most of the last minute",
-                calm(),
-                PressureSample {
-                    cpu_some: Some(70.),
-                    ..quiet()
-                },
-                levels(Calm, Severe, Calm, Calm),
-            ),
-            (
-                "storage stalling every task",
-                calm(),
-                PressureSample {
-                    io_full: Some(12.),
-                    ..quiet()
-                },
-                levels(Calm, Calm, Elevated, Calm),
             ),
             (
                 "a disk under 5 GiB free",
@@ -303,32 +222,18 @@ mod tests {
                     disk_free_bytes: Some(4 * GIB),
                     ..quiet()
                 },
-                levels(Calm, Calm, Calm, Severe),
+                levels(Calm, Severe),
             ),
             (
                 "a sample where nothing could be read",
-                levels(Severe, Elevated, Elevated, Severe),
+                levels(Severe, Elevated),
                 PressureSample::default(),
-                levels(Severe, Elevated, Elevated, Severe),
+                levels(Severe, Elevated),
             ),
         ];
         for (name, previous, sample, expected) in cases {
             assert_eq!(next_pressure_levels(previous, &sample), expected, "{name}");
         }
-    }
-
-    #[test]
-    fn a_cpu_waiting_on_its_own_quota_while_cores_idle_is_not_overloaded() {
-        let capped = PressureSample {
-            cpu_some: Some(59.5),
-            cpu_idle: Some(0.78),
-            ..quiet()
-        };
-        assert_eq!(next_pressure_levels(calm(), &capped).cpu, Calm);
-        assert_eq!(
-            next_pressure_levels(levels(Calm, Severe, Calm, Calm), &capped).cpu,
-            Calm
-        );
     }
 
     #[test]

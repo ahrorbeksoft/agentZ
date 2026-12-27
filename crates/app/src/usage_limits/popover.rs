@@ -21,7 +21,7 @@ use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
 use crate::sidebar::format_relative_time;
 
-use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane, tone_text};
+use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane};
 use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
 use super::{pace, render_extra_usage, render_limit_resets, render_pace_note};
 
@@ -447,7 +447,7 @@ fn render_popover_windows(windows: &[LimitWindow], now: SystemTime, cx: &App) ->
         let value_selector = format!("limit-gauge-value-{index}");
         let value = match state {
             MeterState::Left(left) => {
-                Some(Label::new(format!("{left}%")).color(tone_text(usage_tone(window, now), cx)))
+                Some(Label::new(format!("{left}%")).color(usage_tone(window, now).text_color()))
             }
             MeterState::UsedUp => Some(Label::new("0%").color(Color::Muted).alpha(0.5)),
             MeterState::Resetting => None,

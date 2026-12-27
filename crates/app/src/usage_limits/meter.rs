@@ -1,7 +1,7 @@
-//! The calm bar a window is drawn with in the thread panel's usage rows and the usage popover
+//! The bar a window is drawn with in the thread panel's usage rows and the usage popover
 //! (`design/usage-panel-2`, topic 2 A, as t3code's `UsageRow`): a 3 px track, the fill in the
-//! rows' text color while there's room and amber or red only when it warns, and a 1 px tick
-//! 9 px tall where even spending would be. While its row is hovered, it draws where spending
+//! window's tone (`model_limits::UsageTone`: green, or amber or red once it warns), and a 1 px
+//! tick 9 px tall where even spending would be. While its row is hovered, it draws where spending
 //! at this rate lands at the reset (topic 5 D): a hatched span over what will be spent.
 
 use std::time::SystemTime;
@@ -12,7 +12,7 @@ use ui::prelude::*;
 
 use super::format_countdown;
 use super::is_resetting;
-use super::model_limits::{UsageTone, usage_tone};
+use super::model_limits::usage_tone;
 use crate::thread_inspector::rows;
 
 /// t3code's least fill, `max(fill%, 6px)`, so a little left still shows.
@@ -44,16 +44,6 @@ pub(crate) fn meter_state(window: &LimitWindow, now: SystemTime) -> MeterState {
     }
 }
 
-/// A fill's color: the rows' text while there's room, amber or red when it warns.
-pub(crate) fn tone_fill(tone: UsageTone, cx: &App) -> Hsla {
-    tone.hsla(cx)
-}
-
-/// A value's color, as its fill's.
-pub(crate) fn tone_text(tone: UsageTone, cx: &App) -> Color {
-    tone.text_color(Color::Custom(rows::row_text(cx)))
-}
-
 /// OpenUsage's reset lane: `3d 4h`, `under 1m`. `None` without a reset, or past it.
 pub(crate) fn reset_lane(window: &LimitWindow, now: SystemTime) -> Option<String> {
     let remaining = window
@@ -69,7 +59,8 @@ pub(crate) fn reset_lane(window: &LimitWindow, now: SystemTime) -> Option<String
 fn projection(window: &LimitWindow, now: SystemTime, cx: &App) -> Option<(f32, f32, Hsla)> {
     let pace = pace(window, now)?;
     let (projected_used, color) = match pace {
-        Pace::OnCourse { projected_used } => (projected_used, rows::row_text(cx)),
+        // The bar's own color, as nothing is wrong with the pace.
+        Pace::OnCourse { projected_used } => (projected_used, usage_tone(window, now).hsla(cx)),
         Pace::Close { projected_used, .. } => (projected_used, cx.theme().status().warning),
         Pace::RunsOut { projected_used, .. } => (projected_used, cx.theme().status().error),
     };
@@ -92,7 +83,7 @@ pub(crate) fn render_meter_bar(
         MeterState::Left(left) => left,
         MeterState::UsedUp | MeterState::Resetting => 0,
     };
-    let fill = tone_fill(usage_tone(window, now), cx);
+    let fill = usage_tone(window, now).hsla(cx);
     let tick = window.time_left(now).filter(|_| left > 0);
     let projection = projecting.then(|| projection(window, now, cx)).flatten();
     // Spent by the reset at this rate, the fill stops where the hatching starts.

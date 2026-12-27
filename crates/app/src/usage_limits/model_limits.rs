@@ -202,21 +202,22 @@ pub(crate) fn tone_of(left: u8, ahead_of_pace: bool) -> UsageTone {
 }
 
 impl UsageTone {
-    /// The fill's color everywhere: the rows' text while there's room, the theme's amber or
-    /// red only when it warns, so the thread panel and the Usage sheet never disagree.
+    /// The fill's color everywhere: the theme's green while there's room (`design/december-26`,
+    /// topic 11 C), amber or red once it warns, so the thread panel and the Usage sheet never
+    /// disagree.
     pub(crate) fn hsla(self, cx: &App) -> Hsla {
         let status = cx.theme().status();
         match self {
-            UsageTone::Healthy => crate::thread_inspector::rows::row_text(cx),
+            UsageTone::Healthy => status.success,
             UsageTone::Low => status.warning,
             UsageTone::Critical => status.error,
         }
     }
 
-    /// The tier as text: `healthy` while there's room, so only a warning stands out.
-    pub(crate) fn text_color(self, healthy: Color) -> Color {
+    /// The figure's color, as its bar's.
+    pub(crate) fn text_color(self) -> Color {
         match self {
-            UsageTone::Healthy => healthy,
+            UsageTone::Healthy => Color::Success,
             UsageTone::Low => Color::Warning,
             UsageTone::Critical => Color::Error,
         }
@@ -329,10 +330,5 @@ mod tests {
         assert_eq!(tone_of(15, false), UsageTone::Low);
         assert_eq!(tone_of(60, true), UsageTone::Low);
         assert_eq!(tone_of(60, false), UsageTone::Healthy);
-        assert_eq!(
-            UsageTone::Healthy.text_color(Color::Default),
-            Color::Default
-        );
-        assert_eq!(UsageTone::Low.text_color(Color::Muted), Color::Warning);
     }
 }
