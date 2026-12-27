@@ -386,7 +386,7 @@ impl Render for CustomSnoozeModal {
                                     .gap_2()
                                     .child(field_label("Snooze for"))
                                     .child(
-                                        dialog_input(&self.amount_input, window, cx)
+                                        dialog_input(&self.amount_input, false, window, cx)
                                             .debug_selector(|| "custom-snooze-amount".into())
                                             .w(px(60.)),
                                     )

@@ -40,6 +40,9 @@ pub struct ConfirmRequest {
     pub confirm_label: SharedString,
     pub cancel_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Whether it deletes, stops or uses something up, which its icon and its main button say
+    /// in red. The accent's else, as any dialog's main button.
+    pub is_destructive: bool,
     /// A box under the message, which `on_confirm` reads.
     pub check: Option<ConfirmCheck>,
 }
@@ -65,6 +68,7 @@ impl ConfirmRequest {
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -95,6 +99,7 @@ impl ConfirmRequest {
             confirm_label: "Log Out".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -148,6 +153,7 @@ impl ConfirmRequest {
             confirm_label: "Use Reset".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -177,6 +183,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             check: Some(ConfirmCheck {
                 label: label.into(),
                 detail: None,
@@ -201,6 +208,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             check: Some(ConfirmCheck {
                 label: "Delete local data".into(),
                 detail: Some("(machines, tokens and settings in this browser)".into()),
@@ -223,6 +231,7 @@ impl ConfirmRequest {
             confirm_label: "Remove Account".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -246,6 +255,7 @@ impl ConfirmRequest {
             confirm_label: "Turn On".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -270,6 +280,7 @@ impl ConfirmRequest {
             confirm_label: "Remove".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -293,6 +304,7 @@ impl ConfirmRequest {
             confirm_label: "Delete".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -315,6 +327,7 @@ impl ConfirmRequest {
             confirm_label: "Delete".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -334,6 +347,7 @@ impl ConfirmRequest {
             confirm_label: "Delete".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -353,6 +367,7 @@ impl ConfirmRequest {
             detail: Some(error.into()),
             confirm_label: "Restart Server".into(),
             cancel_label: "Keep Running".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -372,6 +387,7 @@ impl ConfirmRequest {
             detail: None,
             confirm_label: "Restart and Update".into(),
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -390,6 +406,7 @@ impl ConfirmRequest {
             confirm_label: "Clear".into(),
             detail: None,
             cancel_label: "Cancel".into(),
+            is_destructive: true,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -482,7 +499,11 @@ impl Render for ConfirmDialog {
             .check
             .clone()
             .map(|check| Self::render_check(&check, cx));
-        let status = cx.theme().status();
+        let (role, color) = if self.request.is_destructive {
+            (FooterRole::Danger, Color::Error)
+        } else {
+            (FooterRole::Primary, Color::Accent)
+        };
         dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "confirm-dialog".into())
@@ -502,11 +523,11 @@ impl Render for ConfirmDialog {
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(8.))
-                                    .bg(status.error.opacity(0.12))
+                                    .bg(color.color(cx).opacity(0.12))
                                     .child(
                                         Icon::new(self.request.icon)
                                             .size(IconSize::Medium)
-                                            .color(Color::Error),
+                                            .color(color),
                                     ),
                             )
                             .child(dialog_title(self.request.title.clone(), window, cx)),
@@ -546,7 +567,7 @@ impl Render for ConfirmDialog {
                     footer_button(
                         "confirm-dialog-confirm",
                         self.request.confirm_label.clone(),
-                        FooterRole::Danger,
+                        role,
                         false,
                         cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                         window,

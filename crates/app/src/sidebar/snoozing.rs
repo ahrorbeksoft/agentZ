@@ -1,5 +1,5 @@
-//! Snoozing from the sidebar: the snooze menu a card's alarm clock opens and Wake Now. The snoozing
-//! itself is `crate::snooze`'s, and its undo `undo`'s.
+//! Snoozing from the sidebar: the snooze menu a card's alarm clock opens and Wake Now. The
+//! snoozing itself is `crate::snooze`'s, and its undo `undo`'s.
 
 use std::rc::Rc;
 use std::time::SystemTime;

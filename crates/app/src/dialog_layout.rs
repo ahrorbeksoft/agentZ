@@ -16,7 +16,8 @@ use text_input::TextInput;
 use ui::prelude::*;
 
 use crate::controls::{
-    ActionButton, ActionSize, ActionStyle, card_frame_style, field_label, text_field,
+    ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, card_frame_style, field_label,
+    text_field,
 };
 use crate::responsive::SafeAreaInsets;
 use crate::theme_colors::dialog_footer_fill;
@@ -360,6 +361,8 @@ pub(crate) fn dialog_footer(
             .border_t_1()
             .border_color(cx.theme().colors().border)
             .bg(dialog_footer_fill(cx))
+            // The frame clips to a square: unrounded, the fill showed past its corners.
+            .rounded_b(CARD_CORNER_RADIUS - px(1.))
             .child(div().flex_1().min_w_0().children(note))
             .children(buttons)
     };
@@ -426,17 +429,26 @@ pub(crate) fn dialog_field(
     v_flex()
         .gap_1()
         .child(field_label(title).when(in_sheet(window), |label| label.size(LabelSize::Default)))
-        .child(dialog_input(&input, window, cx))
+        .child(dialog_input(&input, false, window, cx))
         .children(description.map(dialog_line))
 }
 
-/// A dialog's text field, ringed while it's typed in. In a sheet the frame is a 44 px touch
-/// target with 16 px text (iOS zooms on focus under 16).
-pub(crate) fn dialog_input(input: &Entity<TextInput>, window: &Window, cx: &App) -> gpui::Div {
+/// A dialog's text field, ringed while it's typed in, or red while what's in it won't do. In a
+/// sheet the frame is a 44 px touch target with 16 px text (iOS zooms on focus under 16).
+pub(crate) fn dialog_input(
+    input: &Entity<TextInput>,
+    is_invalid: bool,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
     if in_sheet(window) {
-        sheet_input_frame(cx).child(input.clone())
+        sheet_input_frame(cx)
+            .when(is_invalid, |frame| {
+                frame.border_color(cx.theme().status().error)
+            })
+            .child(div().flex_1().min_w_0().child(input.clone()))
     } else {
-        text_field(input, false, window, cx)
+        text_field(input, is_invalid, window, cx)
     }
 }
 

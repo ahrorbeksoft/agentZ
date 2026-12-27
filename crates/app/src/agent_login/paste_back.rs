@@ -18,7 +18,6 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{AgentLogin, KEY_CONTEXT, loopback_ports};
-use crate::controls::text_field;
 #[cfg(not(target_family = "wasm"))]
 use crate::server_client::Transport;
 
@@ -196,16 +195,9 @@ impl AgentLogin {
                     .size(LabelSize::Small)
                     .color(Color::Muted),
                 )
-                .child(
-                    div()
-                        .debug_selector(|| "login-paste-address".into())
-                        .child(text_field(
-                            &self.address,
-                            self.address_error.is_some(),
-                            window,
-                            cx,
-                        )),
-                )
+                .child(div().debug_selector(|| "login-paste-address".into()).child(
+                    self.login_field(&self.address, self.address_error.is_some(), window, cx),
+                ))
                 .children(error)
                 .into_any_element(),
         )

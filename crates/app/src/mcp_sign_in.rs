@@ -25,10 +25,10 @@ use util::ResultExt as _;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::HeldForward;
 
-use crate::controls::{ActionButton, text_field};
+use crate::controls::ActionButton;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
-    footer_button,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
+    dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -432,7 +432,12 @@ impl McpSignInDialog {
             .child(
                 div()
                     .debug_selector(|| "mcp-sign-in-callback".into())
-                    .child(text_field(&self.callback, self.error.is_some(), window, cx)),
+                    .child(dialog_input(
+                        &self.callback,
+                        self.error.is_some(),
+                        window,
+                        cx,
+                    )),
             )
             .children(error)
             .into_any_element()

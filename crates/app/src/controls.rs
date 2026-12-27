@@ -517,12 +517,15 @@ pub(crate) fn key_hint(key: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// How round the corners of [`card_frame_style`]'s card are, its 1 px outline included.
+pub(crate) const CARD_CORNER_RADIUS: Pixels = px(12.);
+
 /// The card frame's style, shared by [`dialog_frame`] and dialog_layout's card surface so
 /// both draw the same raised card.
 pub(crate) fn card_frame_style(frame: gpui::Div, cx: &App) -> gpui::Div {
     let colors = cx.theme().colors();
     frame
-        .rounded(px(12.))
+        .rounded(CARD_CORNER_RADIUS)
         .border_1()
         .border_color(colors.border)
         .bg(colors.elevated_surface_background)

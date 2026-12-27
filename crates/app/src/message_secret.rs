@@ -22,10 +22,10 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::controls::{field_label, text_field};
+use crate::controls::field_label;
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
-    footer_button,
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
+    dialog_title, footer_button,
 };
 use key_shapes::{NameProblem, detect_key, name_problem};
 
@@ -189,7 +189,7 @@ impl AddSecretDialog {
         let input = self.value.clone();
         let is_masked = input.read(cx).is_masked();
         v_flex().gap_1p5().child(field_label("Value")).child(
-            text_field(&input, self.error.is_some(), window, cx)
+            dialog_input(&input, self.error.is_some(), window, cx)
                 .debug_selector(|| "add-secret-value".into())
                 .pr_1()
                 .child(
@@ -218,7 +218,7 @@ impl AddSecretDialog {
             .gap_1p5()
             .child(field_label("Name"))
             .child(
-                text_field(&self.name, problem.is_some(), window, cx)
+                dialog_input(&self.name, problem.is_some(), window, cx)
                     .debug_selector(|| "add-secret-name".into())
                     .font_buffer(cx),
             )

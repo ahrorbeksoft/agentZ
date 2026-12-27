@@ -847,11 +847,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **One look for every dialog** (`dialog_layout.rs`; `design/consistency`, topic 12): Add
   Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
   15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
-  ring (`dialog_field`), and the confirms' foot (`dialog_footer`): a line over a faint fill, a
-  note at the left if there is one and the buttons at the right, 28 px tall. Cancel and Back are
-  plain, the main button is tinted with the accent, or red where it deletes or stops something
-  (`FooterRole`). In a sheet the same parts draw at touch size. The pickers (Go To, New Thread,
-  Add Project, worktrees, the command palette, shortcuts) keep Zed's frame.
+  ring (`dialog_input`, `dialog_field` with its label), and the confirms' foot
+  (`dialog_footer`): a line over a faint fill, a note at the left if there is one and the
+  buttons at the right, 28 px tall. Cancel and Back are plain, the main button is tinted with
+  the accent, or red where it deletes or stops something (`FooterRole`; a confirm says which
+  with `ConfirmRequest::is_destructive`, in its icon too). In a sheet the same parts draw at
+  touch size. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
+  shortcuts) keep Zed's frame.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
@@ -877,15 +879,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a thread (`Thread`), the robot a subthread (`Bot`), the bare ± the changes (`Diff`), the
   globe a web page or a local server (`ToolWeb`), the outlined prompt a terminal (`Terminal`,
   whose drawing here isn't Zed's solid one), two folders a pasture and the forked arrows a
-  worktree (`project_info::workspace_icon`), and the alarm clock a snooze, crossed out for Wake
-  Now (`AlarmClock`, `AlarmClockOff`), as the plain clock is the status Waiting. The two sheets
-  only copy and + only adds: a list shows its next rows with a chevron and gray words, "Show
-  12 more" (`show_more.rs`).
+  worktree (`project_info::workspace_icon`; in a menu before the words, with a check at the end
+  of the picked one), and the alarm clock a snooze, crossed out for Wake Now (`AlarmClock`,
+  `AlarmClockOff`), as the plain clock is the status Waiting. The two sheets only copy and +
+  only adds: a list shows its next rows with a chevron and gray words, "Show 12 more"
+  (`show_more.rs`).
 - **Buttons that are only an icon** (`design/consistency`, topic 7) are all in the muted gray,
   14 px, or 12 px where they're small (a tab's ×, the buttons under a message): the defaults of
   `ui`'s `IconButton` here, where Zed's are 16 px in the text's color. Switched on, one is the
   accent, and one that can't be used the disabled gray. One that says something with its color
-  sets it (a subthread's red Stop, a favorite's star).
+  sets it (a subthread's red Stop, a favorite's star), and the image viewer's × has a gray of
+  its own, as its backdrop is dark in every theme.
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
   search), then the app's, filtered by command or key as you type.

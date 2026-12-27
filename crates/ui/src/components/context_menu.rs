@@ -2025,11 +2025,15 @@ impl ContextMenu {
             Color::Default
         };
 
+        // Marked at its end, an entry keeps its icon at the start and the mark is a check;
+        // marked at its start, its icon is the mark.
+        let icon_is_mark = matches!(toggle, Some((IconPosition::Start, _)));
+
         let label_element = if let Some(custom_path) = custom_icon_path {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start && !icon_is_mark,
                     |flex| {
                         flex.child(
                             Icon::from_path(custom_path.clone())
@@ -2051,7 +2055,7 @@ impl ContextMenu {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start && !icon_is_mark,
                     |flex| {
                         flex.child(
                             Icon::from_external_svg(custom_icon_svg.clone())
@@ -2073,7 +2077,7 @@ impl ContextMenu {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start && !icon_is_mark,
                     |flex| flex.child(Icon::new(*icon_name).size(*icon_size).color(icon_color)),
                 )
                 .child(Label::new(label.clone()).color(label_color).truncate())
@@ -2208,13 +2212,14 @@ impl ContextMenu {
                         ))
                     })
                     .when_some(*toggle, |list_item, (position, toggled)| {
+                        let (mark, mark_color) = match icon {
+                            Some(icon) if icon_is_mark => (*icon, icon_color),
+                            Some(_) if !*disabled => (IconName::Check, Color::Accent),
+                            _ => (IconName::Check, icon_color),
+                        };
                         let contents = div()
                             .flex_none()
-                            .child(
-                                Icon::new(icon.unwrap_or(IconName::Check))
-                                    .color(icon_color)
-                                    .size(*icon_size),
-                            )
+                            .child(Icon::new(mark).color(mark_color).size(*icon_size))
                             .when(!toggled, |contents| contents.invisible());
 
                         match position {

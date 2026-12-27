@@ -713,6 +713,11 @@ impl ImageViewer {
             .child(
                 IconButton::new("close-image-viewer", IconName::Close)
                     .icon_size(IconSize::Small)
+                    // A light theme's gray didn't show on the backdrop, dark in every theme:
+                    // this one is a dark theme's.
+                    .icon_color(Color::Custom(gpui::white().opacity(0.65)))
+                    .hover_background(gpui::white().opacity(0.12))
+                    .active_background(gpui::white().opacity(0.2))
                     .tooltip(Tooltip::text("Close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             )

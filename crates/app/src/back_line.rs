@@ -27,7 +27,7 @@ pub(crate) fn render_back_line(key: ThreadKey, cx: &App) -> Stateful<Div> {
     let icon = match thread {
         Some(thread) if thread.terminal.is_none() => thread_agent_icon(thread, cx),
         Some(_) => Icon::new(IconName::Terminal).color(Color::Muted),
-        None => Icon::new(IconName::Bot).color(Color::Muted),
+        None => Icon::new(IconName::Thread).color(Color::Muted),
     };
     let status = store.and_then(|store| store.thread_status(key.thread));
     let under = cx.theme().colors().panel_background;
