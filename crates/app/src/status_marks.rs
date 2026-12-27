@@ -1,9 +1,10 @@
 //! How a thread stands, drawn the same everywhere (`design/december-26`, topics 13 A, 14 B and
 //! 16), as `project_store/status.rs` says each status looks. A status that shows by itself, on a
 //! card, beside a name or on what in the thread waits or failed, has an icon of its own, an
-//! outline in the status's color. At the corner of an agent's icon, a tab's or a row's, there's
-//! room only for a mark: a dot while it works, and a small sign once it needs the user or has
-//! ended. Threads and subthreads have the same ones, and none of them moves.
+//! outline in the status's color; so do the steps of a list. At the corner of an agent's icon,
+//! a tab's or a row's, there's room only for a mark: a dot while it works, and a small sign once
+//! it needs the user or has ended. Threads and subthreads have the same ones, and none of them
+//! moves.
 
 use gpui::{App, Hsla, px, svg};
 use projects::TurnFailure;
@@ -42,6 +43,28 @@ pub(crate) fn render_subthread_icon(state: SubthreadState) -> Icon {
 /// `IconSize::XSmall`. The triangle only warns, in amber.
 pub(crate) fn render_failed_icon() -> Icon {
     render_status_icon(ThreadStatus::Failed(TurnFailure::Other))
+}
+
+/// How a step of a list stands: a plan's, or one of making a worktree or pasture.
+#[derive(Clone, Copy)]
+pub(crate) enum StepState {
+    NotStarted,
+    Working,
+    Done,
+    Failed,
+}
+
+/// A step's icon, which says what a thread's does: one at work has the dashed circle of
+/// Working, so one not started has a whole one (`design/consistency`, topic 3).
+pub(crate) fn render_step_icon(step: StepState) -> Icon {
+    match step {
+        StepState::NotStarted => Icon::new(IconName::StatusNotStarted)
+            .size(IconSize::Small)
+            .color(Color::Muted),
+        StepState::Working => render_status_icon(ThreadStatus::Working),
+        StepState::Done => render_status_icon(ThreadStatus::Completed),
+        StepState::Failed => render_failed_icon(),
+    }
 }
 
 /// The dot of something at work.

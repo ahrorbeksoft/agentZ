@@ -1067,6 +1067,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
   message not sent, a download) has Failed's (`render_failed_icon`); the triangle only warns, in
   amber.
+  The steps of a list (the agent's plan over the composer, making a worktree or pasture) have
+  Working's, Completed's and Failed's icons, and one not started a plain gray circle
+  (`render_step_icon`).
 - **Generated titles** (`agentz_server/src/title_generation.rs`, `server/title_requests.rs`,
   Settings › Thread titles; t3code's text generation): off by default, and kept per
   machine in `title-generation.json`. Once on, after a thread's first turn, the server asks
@@ -3633,8 +3636,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and it asks for attention only once it's done; one the user stopped brings no result. A
   turn's Stop leaves listed tool calls running, as Zed does. They're t3code's line at the end of
   the conversation (`backgroundWorkNowItem`, `render_background_work_line`), during the turn
-  and after it: a terminal icon, "Waiting · ./watch.sh" while anything holds or "Running · npm
-  run dev" (several: "Waiting on 2 commands", their names after it, dimmed), then one task's
+  and after it: "Waiting · ./watch.sh" with Waiting's icon while anything holds or "Running · npm
+  run dev" with Working's (several: "Waiting on 2 commands", their names after it, dimmed),
+  then one task's
   time, Details, and Stop for all of them (`tool_call/cancel` or `terminal/cancel`), off while
   the turn runs, whose Stop is the composer's. Details (t3code 3f787bcd1's
   `BackgroundWorkDetailsPanel`, without its output; `design/upstream-features`, topic 7 A)
@@ -3642,7 +3646,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   several lines, or wider than the line, which a canvas measures as it's laid out, as t3code
   measures its line); it unfolds the rows under the line, in the conversation, and becomes
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
-  commands), each a spinner, the name, "Shell · Waiting · 1m 12s" under it ("Waiting" for
+  commands), each with its icon as the line has, the name, "Shell · Waiting · 1m 12s" under it
+  ("Waiting" for
   those that hold) and its own Stop (`render_background_task_rows`). The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed

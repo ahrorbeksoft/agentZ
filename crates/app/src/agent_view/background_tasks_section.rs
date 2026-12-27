@@ -18,6 +18,8 @@ use super::work_groups::format_work_duration;
 use crate::background_tasks::{
     background_tasks_label, listed_background_tasks, one_line, render_background_task_rows,
 };
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 
 /// Whether Details has unfolded the rows, and whether the line fits.
 #[derive(Default)]
@@ -30,6 +32,8 @@ pub(super) struct BackgroundWorkDetails {
 /// The line's words, as t3code's `presentPendingBackgroundWork` puts them.
 #[derive(Debug, PartialEq)]
 pub(super) struct BackgroundWorkLine {
+    /// Waiting while the thread goes on once some of it ends, as on the thread's card.
+    pub status: ThreadStatus,
     pub title: String,
     /// The tasks' names, once there's more than one.
     pub description: Option<String>,
@@ -82,7 +86,16 @@ impl BackgroundWorkLine {
                 (title, Some(names).filter(|names| !names.is_empty()))
             }
         };
-        Some(Self { title, description })
+        let status = if waiting {
+            ThreadStatus::Waiting
+        } else {
+            ThreadStatus::Working
+        };
+        Some(Self {
+            status,
+            title,
+            description,
+        })
     }
 }
 
@@ -129,15 +142,6 @@ impl AgentView {
             _ => true,
         };
         let shows_details = is_open || name_cut_off;
-        let icon = if tasks
-            .iter()
-            .all(|task| task.kind == BackgroundTaskKind::Shell)
-        {
-            IconName::Terminal
-        } else {
-            IconName::LoadCircle
-        };
-
         let title = SharedString::from(line.title);
         let measured_title = title.clone();
         let view = cx.entity_id();
@@ -239,7 +243,7 @@ impl AgentView {
             .px_1()
             .gap_1p5()
             .min_h(px(24.))
-            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+            .child(render_status_icon(line.status))
             .child(text)
             .child(
                 h_flex()

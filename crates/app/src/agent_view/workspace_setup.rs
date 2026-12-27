@@ -4,9 +4,10 @@
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
 use gpui::{AnyElement, ClickEvent, Context, FontWeight};
 use projects::WorkspaceKind;
-use ui::{CommonAnimationExt as _, SpinnerLabel, prelude::*};
+use ui::{SpinnerLabel, prelude::*};
 
 use crate::project_info::workspace_icon;
+use crate::status_marks::{StepState, render_step_icon};
 
 use super::AgentView;
 use super::format::format_duration;
@@ -36,41 +37,16 @@ impl AgentView {
             ];
         }
         let steps = setup.steps.iter().map(|step| {
-            let (icon, color) = match step.state {
-                SetupStepState::Done => (
-                    Icon::new(IconName::Check)
-                        .size(IconSize::XSmall)
-                        .color(Color::Success)
-                        .into_any_element(),
-                    Color::Muted,
-                ),
-                SetupStepState::Running => (
-                    Icon::new(IconName::LoadCircle)
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted)
-                        .with_rotate_animation(2)
-                        .into_any_element(),
-                    Color::Default,
-                ),
-                SetupStepState::Waiting => (
-                    Icon::new(IconName::Circle)
-                        .size(IconSize::XSmall)
-                        .color(Color::Placeholder)
-                        .into_any_element(),
-                    Color::Placeholder,
-                ),
-                SetupStepState::Failed => (
-                    Icon::new(IconName::XCircle)
-                        .size(IconSize::XSmall)
-                        .color(Color::Error)
-                        .into_any_element(),
-                    Color::Error,
-                ),
+            let (state, color) = match step.state {
+                SetupStepState::Done => (StepState::Done, Color::Muted),
+                SetupStepState::Running => (StepState::Working, Color::Default),
+                SetupStepState::Waiting => (StepState::NotStarted, Color::Placeholder),
+                SetupStepState::Failed => (StepState::Failed, Color::Error),
             };
             h_flex()
                 .h(px(22.))
                 .gap_2()
-                .child(icon)
+                .child(render_step_icon(state))
                 .child(
                     Label::new(setup_step_label(&setup, step.kind, step.state))
                         .size(LabelSize::Small)
@@ -179,11 +155,7 @@ impl AgentView {
                 .children(failed.map(|failed| {
                     h_flex()
                         .gap_2()
-                        .child(
-                            Icon::new(IconName::XCircle)
-                                .size(IconSize::XSmall)
-                                .color(Color::Error),
-                        )
+                        .child(render_step_icon(StepState::Failed))
                         .child(
                             Label::new(failed)
                                 .size(LabelSize::Small)
