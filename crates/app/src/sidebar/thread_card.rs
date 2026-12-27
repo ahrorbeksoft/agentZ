@@ -271,7 +271,8 @@ impl Sidebar {
         // Terminals aren't archived: a shell or an agent CLI is deleted when done with.
         let is_archivable = thread.terminal.is_none();
         let has_hover_buttons = !is_renaming && !is_dragging && (is_archivable || has_unsent_text);
-        // Before Archive, as t3code's clock: an alarm clock, as the plain one is Waiting's. A thread waiting for the user isn't snoozed.
+        // Before Archive, as t3code's clock: an alarm clock, as the plain one is Waiting's. A
+        // thread waiting for the user isn't snoozed.
         let snooze_button = (can_snooze && has_hover_buttons).then(|| {
             let button_group =
                 SharedString::from(format!("snooze-button-{}-{}", machine.slug(), thread.id.0));
