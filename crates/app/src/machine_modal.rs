@@ -15,7 +15,8 @@ use ui::{Switch, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
 use crate::dialog_layout::{
-    DialogFrame, dialog_field, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
+    dialog_surface, footer_button, footer_note, in_sheet, sheet_header, sheet_header_action,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
@@ -345,6 +346,7 @@ impl Render for MachineModal {
             ),
         };
 
+        let sheet = in_sheet(window);
         let modal_weak = cx.entity().downgrade();
         let mode_tabs = (!is_editing).then(|| {
             let tab = |label: &'static str, mode: AddMode| {
@@ -355,24 +357,20 @@ impl Render for MachineModal {
                         .ok();
                 })
             };
-            div().px_4().pb_1().child(
-                div().rounded_md().border_1().border_color(divider).child(
-                    ToggleButtonGroup::single_row(
-                        "machine-add-mode",
-                        [
-                            tab("SSH", AddMode::Ssh),
-                            tab("Pair (Tailscale / LAN)", AddMode::Pair),
-                        ],
-                    )
-                    .style(ToggleButtonGroupStyle::Filled)
-                    .when(crate::dialog_layout::in_sheet(window), |group| {
-                        group.full_width()
-                    })
-                    .selected_index(match self.mode {
-                        AddMode::Ssh => 0,
-                        AddMode::Pair => 1,
-                    }),
-                ),
+            div().rounded_md().border_1().border_color(divider).child(
+                ToggleButtonGroup::single_row(
+                    "machine-add-mode",
+                    [
+                        tab("SSH", AddMode::Ssh),
+                        tab("Pair (Tailscale / LAN)", AddMode::Pair),
+                    ],
+                )
+                .style(ToggleButtonGroupStyle::Filled)
+                .when(sheet, |group| group.full_width())
+                .selected_index(match self.mode {
+                    AddMode::Ssh => 0,
+                    AddMode::Pair => 1,
+                }),
             )
         });
 
@@ -381,7 +379,6 @@ impl Render for MachineModal {
         } else {
             None
         };
-        let sheet = in_sheet(window);
         let title = if is_editing {
             "Edit Machine"
         } else {
@@ -404,8 +401,6 @@ impl Render for MachineModal {
 
         let fields = if is_pair {
             v_flex()
-                .px_4()
-                .py_2()
                 .gap_3()
                 .children(found_list)
                 .child(dialog_field(
@@ -427,8 +422,6 @@ impl Render for MachineModal {
                 ))
         } else {
             v_flex()
-                .px_4()
-                .py_2()
                 .gap_3()
                 .child(dialog_field(
                     "SSH target",
@@ -451,7 +444,7 @@ impl Render for MachineModal {
                 .children(keep_running)
         };
 
-        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
+        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(move || {
                 if is_pair {
@@ -489,70 +482,50 @@ impl Render for MachineModal {
                             .debug_selector(|| "machine-modal-subtitle".into())
                             .px_4()
                             .pb_2()
-                            .child(
-                                Label::new(subtitle)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                            .child(dialog_line(subtitle)),
                     )
-                    .children(mode_tabs)
+                    .children(mode_tabs.map(|tabs| div().px_4().pb_1().child(tabs)))
                     .child(
                         div()
                             .id("machine-modal-body")
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(fields)
-                            .child(
-                                div().px_4().pb_4().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            ),
+                            .child(fields.px_4().py_2())
+                            .child(div().px_4().pb_4().child(footer_note(note, note_color))),
                     )
                 } else {
                     root.child(
-                        v_flex()
-                            .px_4()
-                            .pt_3()
-                            .pb_2()
-                            .gap_0p5()
-                            .child(Label::new(title))
-                            .child(
-                                Label::new(subtitle)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                        dialog_body(window)
+                            .child(dialog_heading(title, subtitle, window, cx))
+                            .children(mode_tabs)
+                            .child(fields),
                     )
-                    .children(mode_tabs)
-                    .child(fields)
-                    .child(
-                        h_flex()
-                            .debug_selector(|| "machine-modal-footer".into())
-                            .mt_2()
-                            .px_4()
-                            .py_2()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(divider)
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            )
-                            .child(
-                                Button::new("machine-modal-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                            )
-                            .child(
-                                Button::new("machine-modal-save", submit_label)
-                                    .style(ButtonStyle::Filled)
-                                    .disabled(!can_submit)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm(&menu::Confirm, window, cx)
-                                    })),
+                    .child(dialog_footer(
+                        Some(footer_note(note, note_color)),
+                        vec![
+                            footer_button(
+                                "machine-modal-cancel",
+                                "Cancel",
+                                FooterRole::Cancel,
+                                false,
+                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                window,
                             ),
-                    )
+                            footer_button(
+                                "machine-modal-save",
+                                submit_label,
+                                FooterRole::Primary,
+                                !can_submit,
+                                cx.listener(|this, _, window, cx| {
+                                    this.confirm(&menu::Confirm, window, cx)
+                                }),
+                                window,
+                            ),
+                        ],
+                        window,
+                        cx,
+                    ))
                 }
             })
             .into_any_element()

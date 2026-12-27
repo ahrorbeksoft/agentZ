@@ -17,7 +17,8 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, prelude::*};
 
 use crate::dialog_layout::{
-    DialogFrame, dialog_field, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
+    dialog_surface, footer_button, footer_note, in_sheet, sheet_header, sheet_header_action,
 };
 use crate::discovery::FoundMachine;
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
@@ -297,11 +298,12 @@ fn add_paired_machine(address: String, paired: crate::server_client::web::Paired
 
 impl Render for PairModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let divider = cx.theme().colors().border;
         let (address, code) = self.fields(cx);
         let is_pairing = self.pairing.is_some();
         let sheet = in_sheet(window);
         let can_submit = !address.is_empty() && !code.is_empty() && !is_pairing;
+        let title = "Add Machine";
+        let subtitle = "Pair this browser with a machine running agentZ.";
         let submit_label = "Pair";
         let (note, note_color): (SharedString, Color) = match &self.error {
             Some(error) => (error.clone(), Color::Error),
@@ -312,8 +314,6 @@ impl Render for PairModal {
             ),
         };
         let fields = v_flex()
-            .px_4()
-            .py_2()
             .gap_3()
             .children(self.render_found(cx))
             .child(dialog_field(
@@ -335,7 +335,7 @@ impl Render for PairModal {
                 cx,
             ));
 
-        dialog_surface(DialogFrame::Picker, rems(32.), window, cx)
+        dialog_surface(DialogFrame::Card, rems(32.), window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "pair-modal".into())
             .when(sheet, |el| el.flex_1().min_h_0())
@@ -350,7 +350,7 @@ impl Render for PairModal {
             .map(|root| {
                 if sheet {
                     root.child(sheet_header(
-                        "Add Machine",
+                        title,
                         cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                         Some(sheet_header_action(
                             submit_label,
@@ -361,68 +361,47 @@ impl Render for PairModal {
                         )),
                         cx,
                     ))
-                    .child(
-                        div().px_4().pb_2().child(
-                            Label::new("Pair this browser with a machine running agentZ.")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
-                    )
+                    .child(div().px_4().pb_2().child(dialog_line(subtitle)))
                     .child(
                         div()
                             .id("pair-modal-body")
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(fields)
-                            .child(
-                                div().px_4().pb_4().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            ),
+                            .child(fields.px_4().py_2())
+                            .child(div().px_4().pb_4().child(footer_note(note, note_color))),
                     )
                 } else {
                     root.child(
-                        v_flex()
-                            .px_4()
-                            .pt_3()
-                            .pb_2()
-                            .gap_0p5()
-                            .child(Label::new("Add Machine"))
-                            .child(
-                                Label::new("Pair this browser with a machine running agentZ.")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
+                        dialog_body(window)
+                            .child(dialog_heading(title, subtitle, window, cx))
+                            .child(fields),
                     )
-                    .child(fields)
-                    .child(
-                        h_flex()
-                            .mt_2()
-                            .px_4()
-                            .py_2()
-                            .gap_2()
-                            .border_t_1()
-                            .border_color(divider)
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Label::new(note).size(LabelSize::Small).color(note_color),
-                                ),
-                            )
-                            .child(
-                                Button::new("pair-modal-cancel", "Cancel")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-                            )
-                            .child(
-                                Button::new("pair-modal-pair", submit_label)
-                                    .style(ButtonStyle::Filled)
-                                    .disabled(!can_submit)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm(&menu::Confirm, window, cx)
-                                    })),
+                    .child(dialog_footer(
+                        Some(footer_note(note, note_color)),
+                        vec![
+                            footer_button(
+                                "pair-modal-cancel",
+                                "Cancel",
+                                FooterRole::Cancel,
+                                false,
+                                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                                window,
                             ),
-                    )
+                            footer_button(
+                                "pair-modal-pair",
+                                submit_label,
+                                FooterRole::Primary,
+                                !can_submit,
+                                cx.listener(|this, _, window, cx| {
+                                    this.confirm(&menu::Confirm, window, cx)
+                                }),
+                                window,
+                            ),
+                        ],
+                        window,
+                        cx,
+                    ))
                 }
             })
     }

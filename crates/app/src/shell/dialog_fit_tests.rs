@@ -180,11 +180,8 @@ fn assert_narrow(shell_window: &mut ShellWindow, width: Pixels) {
         "sheet-header-action",
     );
     assert!(
-        shell_window
-            .cx
-            .debug_bounds("machine-modal-footer")
-            .is_none(),
-        "the desktop footer does not draw in a sheet"
+        shell_window.cx.debug_bounds("dialog-foot").is_none(),
+        "the sheet has its action in its header, not in a foot"
     );
     let subtitle = shell_window.bounds("machine-modal-subtitle");
     fits(subtitle, width, "machine-modal-subtitle");

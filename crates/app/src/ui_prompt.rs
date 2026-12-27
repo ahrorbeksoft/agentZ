@@ -1,36 +1,36 @@
 //! The prompt `window.prompt` shows, as Zed's `ui_prompt` crate ports it: where GPUI's own
 //! fallback is a white card that fits nothing and answers no key, this one is themed, wraps
-//! its text, answers Escape and Enter, and on a phone docks as the same bottom sheet the
-//! shell's modals use (`design/mobile-view`, topic 13 A). Linux and the web build use it;
-//! macOS keeps the system alert, so the module is built there only for its tests.
+//! its text, answers Escape and Enter, and is drawn as the confirms are (`confirm_dialog.rs`),
+//! in the same bottom sheet on a phone (`design/mobile-view`, topic 13 A). Linux, Windows and
+//! the web build use it; macOS keeps the system alert, so the module is built there only for
+//! its tests.
 
 use gpui::{
-    App, Context, Decorations, EventEmitter, FocusHandle, Focusable, KeyBinding, PromptButton,
-    PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, SharedString, Window, div,
-    px, rems,
+    AnyElement, App, Context, Decorations, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    PromptButton, PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, SharedString,
+    Window, div, px,
 };
-use ui::TintColor;
 use ui::prelude::*;
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle};
+use crate::confirm_dialog::CONFIRM_WIDTH;
+use crate::controls::card_frame_style;
 use crate::dialog_layout::{
-    SHEET_TOP_GAP, dialog_width, in_sheet, sheet_frame, sheet_grabber, sheet_title,
+    FooterRole, SHEET_TOP_GAP, dialog_body, dialog_footer, dialog_line, dialog_title, dialog_width,
+    footer_button, in_sheet, sheet_frame, sheet_grabber,
 };
 use crate::responsive::SafeAreaInsets;
 use crate::window_decorations::{self, RoundedTopCorners as _};
-
-/// The prompt's width on desktop: Zed's `w_80`.
-const PROMPT_WIDTH: gpui::Rems = rems(20.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some("Prompt")),
         KeyBinding::new("escape", menu::Cancel, Some("Prompt")),
         KeyBinding::new("up", menu::SelectPrevious, Some("Prompt")),
-        KeyBinding::new("left", menu::SelectPrevious, Some("Prompt")),
+        // The answers go from right to left, the first at the right end.
+        KeyBinding::new("left", menu::SelectNext, Some("Prompt")),
         KeyBinding::new("shift-tab", menu::SelectPrevious, Some("Prompt")),
         KeyBinding::new("down", menu::SelectNext, Some("Prompt")),
-        KeyBinding::new("right", menu::SelectNext, Some("Prompt")),
+        KeyBinding::new("right", menu::SelectPrevious, Some("Prompt")),
         KeyBinding::new("tab", menu::SelectNext, Some("Prompt")),
     ]);
     cx.set_prompt_builder(prompt_renderer);
@@ -46,7 +46,7 @@ fn prompt_renderer(
     cx: &mut App,
 ) -> RenderablePromptHandle {
     let renderer = cx.new(|cx| PromptRenderer {
-        _level: level,
+        level,
         message: SharedString::from(message.to_string()),
         detail: detail
             .filter(|text| !text.is_empty())
@@ -59,7 +59,7 @@ fn prompt_renderer(
 }
 
 struct PromptRenderer {
-    _level: PromptLevel,
+    level: PromptLevel,
     message: SharedString,
     detail: Option<SharedString>,
     actions: Vec<PromptButton>,
@@ -111,11 +111,33 @@ impl PromptRenderer {
 
 impl Render for PromptRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors();
         let sheet = in_sheet(window);
-
-        // The interactive part is the same in the sheet and the card; the frame and the
-        // buttons' look are what differ.
+        // The first answer is what the prompt is for, so it's at the right end, as a dialog's
+        // main button. The one Enter answers is tinted, in red where it does what the prompt
+        // warns about.
+        let buttons: Vec<AnyElement> = self
+            .actions
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(ix, action)| {
+                let role = if ix != self.active_action_id {
+                    FooterRole::Cancel
+                } else if ix == 0 && self.level == PromptLevel::Warning {
+                    FooterRole::Danger
+                } else {
+                    FooterRole::Primary
+                };
+                footer_button(
+                    format!("prompt-action-{ix}"),
+                    action.label().clone(),
+                    role,
+                    false,
+                    cx.listener(move |_, _, _window, cx| cx.emit(PromptResponse(ix))),
+                    window,
+                )
+            })
+            .collect();
         let content = v_flex()
             .key_context("Prompt")
             .cursor_default()
@@ -125,71 +147,21 @@ impl Render for PromptRenderer {
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .debug_selector(|| "prompt".into())
-            .child(div().w_full().map(|title| {
-                if sheet {
-                    title.child(sheet_title(self.message.clone(), cx))
-                } else {
-                    title.text_color(colors.text).child(self.message.clone())
-                }
-            }))
-            .children(self.detail.clone().map(|detail| {
-                div().w_full().child(
-                    Label::new(detail)
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-            }))
             .child(
-                v_flex()
-                    .map(|buttons| {
-                        if sheet {
-                            buttons.gap_2()
-                        } else {
-                            buttons.gap_1()
-                        }
-                    })
-                    .children(self.actions.iter().enumerate().map(|(ix, action)| {
-                        div()
-                            .debug_selector(move || format!("prompt-action-{ix}"))
-                            .child(if sheet {
-                                ActionButton::new(ix, action.label().clone())
-                                    .size(ActionSize::Sheet)
-                                    .style(if ix == self.active_action_id {
-                                        ActionStyle::Primary
-                                    } else {
-                                        ActionStyle::Outline
-                                    })
-                                    .on_click(cx.listener(move |_, _, _window, cx| {
-                                        cx.emit(PromptResponse(ix));
-                                    }))
-                                    .into_any_element()
-                            } else {
-                                Button::new(ix, action.label().clone())
-                                    .full_width()
-                                    .style(ButtonStyle::Outlined)
-                                    .when(ix == self.active_action_id, |button| {
-                                        button.style(ButtonStyle::Tinted(TintColor::Accent))
-                                    })
-                                    .tab_index(ix as isize)
-                                    .on_click(cx.listener(move |_, _, _window, cx| {
-                                        cx.emit(PromptResponse(ix));
-                                    }))
-                                    .into_any_element()
-                            })
-                    })),
-            );
+                dialog_body(window)
+                    .child(dialog_title(self.message.clone(), window, cx))
+                    .children(self.detail.clone().map(dialog_line)),
+            )
+            .child(dialog_footer(None, buttons, window, cx));
 
         let dialog = if sheet {
             sheet_frame(false, cx)
                 .child(sheet_grabber(cx))
-                .child(content.w_full().px_4().pt_3().pb_4().gap_3())
+                .child(content.w_full())
                 .into_any_element()
         } else {
-            content
-                .w(dialog_width(PROMPT_WIDTH, window))
-                .p_4()
-                .gap_4()
-                .elevation_3(cx)
+            card_frame_style(content, cx)
+                .w(dialog_width(CONFIRM_WIDTH, window))
                 .overflow_hidden()
                 .into_any_element()
         };
@@ -290,7 +262,7 @@ mod tests {
         }
     }
 
-    /// At 1200 the prompt is Zed's 20-rem card, centered.
+    /// At 1200 the prompt is a card as wide as a confirm's, centered.
     #[gpui::test]
     fn desktop_width_centers_the_card(cx: &mut TestAppContext) {
         init(cx);
@@ -300,7 +272,7 @@ mod tests {
         cx.run_until_parked();
 
         let prompt = cx.debug_bounds("prompt").expect("the prompt shows");
-        assert_eq!(prompt.size.width, px(320.));
+        assert_eq!(prompt.size.width, CONFIRM_WIDTH);
         let centered = (px(1200.) - prompt.size.width) / 2.;
         assert!(
             (prompt.origin.x - centered).abs() <= px(1.),
@@ -328,5 +300,30 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(answer.now_or_never().expect("answered"), Ok(0));
+    }
+
+    /// The answers sit from right to left, and the arrows go the way they sit.
+    #[gpui::test]
+    fn the_arrows_go_the_way_the_answers_sit(cx: &mut TestAppContext) {
+        init(cx);
+        let (_view, cx) = cx.add_window_view(|_, _| EmptyView);
+        cx.simulate_window_resize(cx.window_handle(), size(px(1200.), px(800.)));
+        let answer = cx.update(|window, cx| {
+            window.prompt(
+                PromptLevel::Warning,
+                "Save “demo”?",
+                None,
+                &["Save", "Don't Save", "Cancel"],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let mut left_edge = |selector| cx.debug_bounds(selector).expect("the button").left();
+        assert!(left_edge("prompt-action-1") < left_edge("prompt-action-0"));
+        assert!(left_edge("prompt-action-2") < left_edge("prompt-action-1"));
+
+        cx.simulate_keystrokes("left enter");
+        cx.run_until_parked();
+        assert_eq!(answer.now_or_never().expect("answered"), Ok(1));
     }
 }

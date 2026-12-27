@@ -8,16 +8,19 @@ use std::rc::Rc;
 
 use agentz_protocol::accounts::AccountStatus;
 use gpui::{
-    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyBinding, SharedString, Window,
+    AnyElement, App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    SharedString, Window,
 };
 use ui::{Checkbox, ToggleState, prelude::*};
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
-use crate::theme_colors::dialog_footer_fill;
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
+    footer_button,
+};
 
 const KEY_CONTEXT: &str = "ConfirmDialog";
+/// Also the width of the prompts `ui_prompt` draws, which confirm things too.
+pub(crate) const CONFIRM_WIDTH: Pixels = px(380.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -479,25 +482,15 @@ impl Render for ConfirmDialog {
             .check
             .clone()
             .map(|check| Self::render_check(&check, cx));
-        let colors = cx.theme().colors();
         let status = cx.theme().status();
-        let sheet = in_sheet(window);
-        dialog_surface(DialogFrame::Card, px(380.), window, cx)
+        dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "confirm-dialog".into())
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .child(
-                v_flex()
-                    .map(|content| {
-                        if sheet {
-                            content.px_4().pt_3().pb_2()
-                        } else {
-                            content.p_5()
-                        }
-                    })
-                    .gap_3()
+                dialog_body(window)
                     .child(
                         h_flex()
                             .gap_3()
@@ -516,15 +509,7 @@ impl Render for ConfirmDialog {
                                             .color(Color::Error),
                                     ),
                             )
-                            .child(div().min_w_0().map(|title| {
-                                if sheet {
-                                    title.child(sheet_title(self.request.title.clone(), cx))
-                                } else {
-                                    title
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(self.request.title.clone())
-                                }
-                            })),
+                            .child(dialog_title(self.request.title.clone(), window, cx)),
                     )
                     .child(crate::privacy::blur_emails_in_text(
                         "confirm-dialog-message",
@@ -547,60 +532,29 @@ impl Render for ConfirmDialog {
                     }))
                     .children(check),
             )
-            .map(|dialog| {
-                let cancel =
-                    ActionButton::new("confirm-dialog-cancel", self.request.cancel_label.clone())
-                        .style(ActionStyle::Ghost)
-                        .when(sheet, |button| {
-                            button.style(ActionStyle::Outline).size(ActionSize::Sheet)
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel(&menu::Cancel, window, cx)
-                        }));
-                let confirm =
-                    ActionButton::new("confirm-dialog-confirm", self.request.confirm_label.clone())
-                        .style(ActionStyle::Danger)
-                        .when(sheet, |button| button.size(ActionSize::Sheet))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm(&menu::Confirm, window, cx)
-                        }));
-                if sheet {
-                    dialog.child(
-                        h_flex()
-                            .gap_2()
-                            .px_4()
-                            .pt_2()
-                            .pb_4()
-                            .child(
-                                div()
-                                    .debug_selector(|| "confirm-dialog-cancel".into())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(cancel),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| "confirm-dialog-confirm".into())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(confirm),
-                            ),
-                    )
-                } else {
-                    dialog.child(
-                        h_flex()
-                            .justify_end()
-                            .gap_2()
-                            .px_5()
-                            .py_3()
-                            .border_t_1()
-                            .border_color(colors.border)
-                            .bg(dialog_footer_fill(cx))
-                            .child(cancel)
-                            .child(confirm),
-                    )
-                }
-            })
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "confirm-dialog-cancel",
+                        self.request.cancel_label.clone(),
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|this, _, window, cx| this.cancel(&menu::Cancel, window, cx)),
+                        window,
+                    ),
+                    footer_button(
+                        "confirm-dialog-confirm",
+                        self.request.confirm_label.clone(),
+                        FooterRole::Danger,
+                        false,
+                        cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

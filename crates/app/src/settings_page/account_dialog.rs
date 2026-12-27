@@ -18,8 +18,11 @@ use super::{
     SettingsPageEvent,
 };
 use crate::agent_login::{AgentLogin, LoginLayout, LoginStep};
-use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, spinner};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
+use crate::controls::{ActionButton, ActionSize, spinner};
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
+    footer_button, in_sheet,
+};
 use crate::usage_limits::render_limit_windows;
 
 /// An agent's account dialog: an account's whole card, opened from its line, or Add Account
@@ -252,7 +255,6 @@ impl SettingsPage {
             .accounts
             .clone()?;
         let accounts = panel.client(cx).read(cx).accounts(&panel.agent_id);
-        let sheet = in_sheet(window);
         let elicitation_cards = |account: Option<AccountId>| -> Vec<AnyElement> {
             panel
                 .session(account)
@@ -304,17 +306,14 @@ impl SettingsPage {
                 Some(
                     dialog_surface(DialogFrame::Card, ADD_ACCOUNT_DIALOG_WIDTH, window, cx)
                         .debug_selector(|| "add-account-dialog".into())
-                        .px_4()
-                        .pt_4()
-                        .pb_3p5()
-                        .child(if sheet {
-                            sheet_title(title, cx).mb_1().into_any_element()
-                        } else {
-                            dialog_title(title).into_any_element()
-                        })
-                        .child(body)
-                        .children(elicitations)
-                        .child(h_flex().mt_3p5().gap_2().justify_end().children(buttons))
+                        .child(
+                            dialog_body(window)
+                                .gap_1()
+                                .child(dialog_title(title, window, cx))
+                                .child(body)
+                                .children(elicitations),
+                        )
+                        .child(dialog_footer(None, buttons, window, cx))
                         .into_any_element(),
                 )
             }
@@ -338,10 +337,9 @@ impl SettingsPage {
         let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let adding_title: SharedString = format!("Add a {agent_name} account").into();
         let sheet = in_sheet(window);
-        let button = move |id: &'static str, label: &'static str, style: ActionStyle| {
-            ActionButton::new(id, label)
-                .style(style)
-                .when(sheet, |button| button.size(ActionSize::Sheet))
+        // Retry, in the dialog's middle under what failed.
+        let retry = move |id: &'static str| {
+            ActionButton::new(id, "Retry").when(sheet, |button| button.size(ActionSize::Sheet))
         };
         let wrap = move |id: &'static str, button: ActionButton| {
             div()
@@ -350,18 +348,24 @@ impl SettingsPage {
                 .child(button)
                 .into_any_element()
         };
-        let done = |cx: &Context<Self>| {
-            wrap(
+        let done = |window: &Window, cx: &Context<Self>| {
+            footer_button(
                 "add-account-done",
-                button("add-account-done", "Done", ActionStyle::Primary)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_account_dialog(cx))),
+                "Done",
+                FooterRole::Primary,
+                false,
+                cx.listener(|this, _, _, cx| this.close_account_dialog(cx)),
+                window,
             )
         };
-        let cancel = |style: ActionStyle, cx: &Context<Self>| {
-            wrap(
+        let cancel = |window: &Window, cx: &Context<Self>| {
+            footer_button(
                 "add-account-cancel",
-                button("add-account-cancel", "Cancel", style)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_account_dialog(cx))),
+                "Cancel",
+                FooterRole::Cancel,
+                false,
+                cx.listener(|this, _, _, cx| this.close_account_dialog(cx)),
+                window,
             )
         };
         let centered = |children: Vec<AnyElement>| {
@@ -381,7 +385,7 @@ impl SettingsPage {
                     .color(Color::Muted)
                     .into_any_element(),
             ]);
-            return (adding_title, body, vec![cancel(ActionStyle::Ghost, cx)]);
+            return (adding_title, body, vec![cancel(window, cx)]);
         };
         if let Some(duplicate) = accounts
             .duplicate
@@ -400,7 +404,7 @@ impl SettingsPage {
                     cx,
                 ))
                 .into_any_element();
-            return ("Account already added".into(), body, vec![done(cx)]);
+            return ("Account already added".into(), body, vec![done(window, cx)]);
         }
         let session = panel.session(Some(id));
         let state = session.map(|session| AccountState::of(session.connection.read(cx)));
@@ -431,10 +435,9 @@ impl SettingsPage {
                                 .into_any_element(),
                             wrap(
                                 "add-account-read-retry",
-                                button("add-account-read-retry", "Retry", ActionStyle::Outline)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.refresh_usage(Some(id), cx)
-                                    })),
+                                retry("add-account-read-retry").on_click(cx.listener(
+                                    move |this, _, _, cx| this.refresh_usage(Some(id), cx),
+                                )),
                             ),
                         ]))
                         .into_any_element(),
@@ -448,11 +451,11 @@ impl SettingsPage {
                         ]))
                         .into_any_element(),
                 };
-                return (adding_title, body, vec![done(cx)]);
+                return (adding_title, body, vec![done(window, cx)]);
             }
             Some(AccountState::LoggedIn) => {
                 let body = self.render_account_added(id, accounts, cx);
-                return ("Account added".into(), body, vec![done(cx)]);
+                return ("Account added".into(), body, vec![done(window, cx)]);
             }
             Some(AccountState::Failed) => {
                 let error = session
@@ -473,12 +476,12 @@ impl SettingsPage {
                         .into_any_element(),
                     wrap(
                         "add-account-retry",
-                        button("add-account-retry", "Retry", ActionStyle::Outline).on_click(
+                        retry("add-account-retry").on_click(
                             cx.listener(move |this, _, _, cx| this.restart_account_session(id, cx)),
                         ),
                     ),
                 ]);
-                return (adding_title, body, vec![cancel(ActionStyle::Ghost, cx)]);
+                return (adding_title, body, vec![cancel(window, cx)]);
             }
             _ => {}
         }
@@ -493,7 +496,7 @@ impl SettingsPage {
                     .color(Color::Muted)
                     .into_any_element(),
             ]);
-            return (adding_title, body, vec![cancel(ActionStyle::Ghost, cx)]);
+            return (adding_title, body, vec![cancel(window, cx)]);
         };
         let step = login.read(cx).step(cx);
         let mut body = v_flex();
@@ -521,31 +524,34 @@ impl SettingsPage {
                 cx,
             ));
         }
-        let back = || {
+        let back = |window: &Window| {
             let login = login.clone();
-            wrap(
+            footer_button(
                 "add-account-back",
-                button("add-account-back", "Back", ActionStyle::Ghost)
-                    .on_click(move |_, _, cx| login.update(cx, |login, cx| login.back(cx))),
+                "Back",
+                FooterRole::Cancel,
+                false,
+                move |_, _, cx| login.update(cx, |login, cx| login.back(cx)),
+                window,
             )
         };
         let buttons = match step {
-            LoginStep::Choosing => vec![cancel(ActionStyle::Ghost, cx)],
+            LoginStep::Choosing => vec![cancel(window, cx)],
             LoginStep::InProgress | LoginStep::Failed => {
-                vec![back(), cancel(ActionStyle::Outline, cx)]
+                vec![back(window), cancel(window, cx)]
             }
             LoginStep::Entering { can_submit } => {
                 let login = login.clone();
                 vec![
-                    back(),
-                    cancel(ActionStyle::Outline, cx),
-                    wrap(
+                    back(window),
+                    cancel(window, cx),
+                    footer_button(
                         "add-account-log-in",
-                        button("add-account-log-in", "Log In", ActionStyle::Primary)
-                            .disabled(!can_submit)
-                            .on_click(move |_, _, cx| {
-                                login.update(cx, |login, cx| login.submit(cx))
-                            }),
+                        "Log In",
+                        FooterRole::Primary,
+                        !can_submit,
+                        move |_, _, cx| login.update(cx, |login, cx| login.submit(cx)),
+                        window,
                     ),
                 ]
             }

@@ -22,9 +22,11 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle, field_label, text_field};
-use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
-use crate::theme_colors::dialog_footer_fill;
+use crate::controls::{field_label, text_field};
+use crate::dialog_layout::{
+    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_surface, dialog_title,
+    footer_button,
+};
 use key_shapes::{NameProblem, detect_key, name_problem};
 
 const KEY_CONTEXT: &str = "AddSecretDialog";
@@ -263,20 +265,6 @@ impl Focusable for AddSecretDialog {
 
 impl Render for AddSecretDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border = cx.theme().colors().border;
-        let sheet = in_sheet(window);
-        let can_add = self.can_add(cx);
-        let cancel = ActionButton::new("add-secret-cancel", "Cancel")
-            .style(ActionStyle::Ghost)
-            .when(sheet, |button| {
-                button.style(ActionStyle::Outline).size(ActionSize::Sheet)
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
-        let add = ActionButton::new("add-secret-add", "Add to Message")
-            .style(ActionStyle::Primary)
-            .disabled(!can_add)
-            .when(sheet, |button| button.size(ActionSize::Sheet))
-            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -285,32 +273,8 @@ impl Render for AddSecretDialog {
             .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| this.add(window, cx)))
             .text_ui(cx)
             .child(
-                h_flex()
-                    .h(px(42.))
-                    .px(px(14.))
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(div().flex_1().min_w_0().map(|title| {
-                        if sheet {
-                            title.child(sheet_title("Add a secret", cx))
-                        } else {
-                            title
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Add a secret")
-                        }
-                    }))
-                    .child(
-                        IconButton::new("add-secret-close", IconName::Close)
-                            .tooltip(Tooltip::text("Close"))
-                            .icon_size(IconSize::Small)
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .p(px(14.))
-                    .gap_3()
+                dialog_body(window)
+                    .child(dialog_title("Add a secret", window, cx))
                     .child(self.render_value(window, cx))
                     .child(self.render_name(window, cx))
                     .child(match &self.error {
@@ -329,28 +293,29 @@ impl Render for AddSecretDialog {
                         ),
                     }),
             )
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap_2()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .border_t_1()
-                    .border_color(border)
-                    .bg(dialog_footer_fill(cx))
-                    .child(
-                        div()
-                            .debug_selector(|| "add-secret-cancel".into())
-                            .when(sheet, |cell| cell.flex_1().min_w_0())
-                            .child(cancel),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "add-secret-add".into())
-                            .when(sheet, |cell| cell.flex_1().min_w_0())
-                            .child(add),
+            .child(dialog_footer(
+                None,
+                vec![
+                    footer_button(
+                        "add-secret-cancel",
+                        "Cancel",
+                        FooterRole::Cancel,
+                        false,
+                        cx.listener(|this, _, _, cx| this.cancel(cx)),
+                        window,
                     ),
-            )
+                    footer_button(
+                        "add-secret-add",
+                        "Add to Message",
+                        FooterRole::Primary,
+                        !self.can_add(cx),
+                        cx.listener(|this, _, window, cx| this.add(window, cx)),
+                        window,
+                    ),
+                ],
+                window,
+                cx,
+            ))
     }
 }
 

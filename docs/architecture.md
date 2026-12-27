@@ -857,7 +857,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and no keyboard hints.
   The prompts `window.prompt` shows (`ui_prompt.rs`, a lean port of Zed's `ui_prompt` crate,
   used everywhere but macOS, which keeps the system alert) follow the same rule: a themed,
-  keyboard-driven card on desktop, the same bottom sheet on a phone.
+  keyboard-driven card on desktop, drawn as the confirms are with its first answer as the main
+  button, and the same bottom sheet on a phone.
+- **One look for every dialog** (`dialog_layout.rs`; `design/consistency`, topic 12): Add
+  Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
+  15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
+  ring (`dialog_field`), and the confirms' foot (`dialog_footer`): a line over a faint fill, a
+  note at the left if there is one and the buttons at the right, 28 px tall. Cancel and Back are
+  plain, the main button is tinted with the accent, or red where it deletes or stops something
+  (`FooterRole`). In a sheet the same parts draw at touch size. The pickers (Go To, New Thread,
+  Add Project, worktrees, the command palette, shortcuts) keep Zed's frame.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
