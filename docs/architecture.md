@@ -597,6 +597,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
+| `approve-in-bypass.json` | server | Whether what agents still ask for in a mode that approves everything is allowed without the user (Settings › General › Server › Approve everything in Bypass permissions), true or false; Claude Code's proxy reads it too |
 | `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
@@ -1151,6 +1152,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   broadcast via `Event::ContinueAfterRestarts`, and edited via `Request::SetContinueAfterRestarts`
   (shared via `SharedSection::General`), for the restarts the app isn't there for. See Continuing
   after restarts under Machines.
+- **Approve everything in Bypass permissions** (Settings › General › Server, a switch, off by
+  default; `agentz_server::server::approve_in_bypass`): owned by each machine's server in
+  `approve-in-bypass.json`, reported in `Session::approve_in_bypass`, broadcast via
+  `Event::ApproveInBypass`, and edited via `Request::SetApproveInBypass` (shared via
+  `SharedSection::General`). Running threads follow a change at once. Agents can't change it
+  with `agentz_settings_set`: it's the user's word on what runs unasked. See Requests in Bypass
+  permissions under Threads for what it does.
 - **Undo** (`sidebar/undo.rs`, `ProjectStore::restore_placement`; t3code's
   `SidebarThreadUndoNotice.tsx` and `showThreadUndoNotice.ts`): a thread snoozed, archived or
   unpinned from this app (`ProjectStoreEvent::Undoable`, with the `ThreadPlacement` it had)
@@ -2506,6 +2514,33 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   sends `/compact` (a click alone compacted too easily by accident); otherwise they only have
   their tooltip. `agentz_thread_read` reports compactions with the
   activity.
+- **Requests in Bypass permissions** (`AgentThread::{set_approves_in_bypass,
+  approval_without_asking}` in `agent_thread/src/permissions.rs`, `modes::is_bypassing`,
+  `claude_steering/permissions.rs`; t3code's `ClaudeAdapter.ts`): Claude Code allows by itself
+  what it can in that mode, so what still reaches agentZ is, read in Claude Agent's adapter
+  0.120.1, the Agent SDK 0.3.355's types and t3code:
+  - what one of the user's own "ask" rules names (`permissions.ask` in Claude's settings), which
+    the CLI's `can_use_tool` request says in `matched_ask_rule`;
+  - what one of its safety checks stops (`decision_reason_type` `safetyCheck`, or
+    `subcommandResults` for one part of a compound command): deletes it finds dangerous, and
+    others such as writes to sensitive files or, on Windows, PowerShell it can't check;
+  - its questions and plans (AskUserQuestion, ExitPlanMode) and MCP servers' forms, which are for
+    the user in every mode.
+
+  With Approve everything in Bypass permissions on, the server allows the first two once
+  ("always" would leave a rule that outlasts the mode), while the thread is in the mode, and says
+  nothing of it: the call shows as the call it is, with no card, answer or notification. An
+  agent's own subagents run in their parent's mode and ask in its session; a delegated subthread
+  goes by its own mode. A change of mode, a plan or a question asked as a permission request (one
+  with no way to refuse it) and forms still go to the user. Codex's Full access and Devin's
+  Bypass Permissions count as the mode (`BYPASS_MODES`); Droid's highest autonomy, which asks
+  before destructive commands by design, and the modes of agents not known to have one don't.
+  Dangerous deletes (`rm -rf $DIR/build`, where an empty `$DIR` removes `/build`) are never
+  allowed so. The adapter refuses most itself in Bypass permissions, with the setting on or off,
+  and tells Claude it was the check, but passes on one that a rule of the user's names too, and
+  ACP brings the server no reason. So Claude Code's proxy (see Steer), which sees the reason and
+  the mode the CLI reports, refuses them all while the setting is on, in t3code's words, and the
+  turn goes on.
 - **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
   `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
   `usePromptSuggestion.ts`; design round `design/prompt-suggestions/`): with the experimental

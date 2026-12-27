@@ -313,7 +313,7 @@ pub(crate) fn stderr_reporter(sender: MessageSender) -> Arc<dyn Fn(String) + Sen
 
 /// Agents color their stderr for a terminal even through a pipe (OpenCode's errors start with
 /// a red bold "Error:"), and the codes would show as text in an error.
-pub(crate) fn without_terminal_escapes(line: &str) -> String {
+pub fn without_terminal_escapes(line: &str) -> String {
     let mut plain = String::with_capacity(line.len());
     let mut characters = line.chars().peekable();
     while let Some(character) = characters.next() {

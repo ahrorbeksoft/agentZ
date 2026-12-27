@@ -65,6 +65,7 @@ impl Server {
             acp_v2: self.acp_v2,
             prompt_suggestions: self.prompt_suggestions,
             continue_after_restarts: self.restarts.enabled,
+            approve_in_bypass: self.approve_in_bypass,
             native_subagents: self.native_subagents,
             subthread_limit: self.subthread_limit,
             auto_archive_days: self.auto_archive_days,

@@ -3,11 +3,90 @@
 
 use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{Elicitation, ToolAnswer, form_answer};
+use agentz_protocol::thread::{Elicitation, Entry, ToolAnswer, form_answer};
 
+use crate::modes::{ANTIGRAVITY_QUESTION_PREFIX, is_bypassing, yolo_approval};
+use crate::tool_calls::tool_name;
 use crate::{AgentThread, ElicitationResponder};
 
 impl AgentThread {
+    /// Whether to allow by itself what the agent still asks for in a mode that approves
+    /// everything (`Request::SetApproveInBypass`), as Claude Code does in Bypass permissions
+    /// for the user's own "ask" rules and its safety checks.
+    pub fn set_approves_in_bypass(&mut self, approves: bool) {
+        self.approves_in_bypass = approves;
+    }
+
+    /// The option that answers a permission request without the user: agentZ's YOLO allows
+    /// what `agy acp` asks, and [`Self::set_approves_in_bypass`] what an agent asks while the
+    /// thread is in a mode that approves everything. A subagent's request comes in its
+    /// parent's thread and runs in its mode. Questions and plans are the user's to answer.
+    pub(crate) fn approval_without_asking(
+        &self,
+        request: &acp::RequestPermissionRequest,
+    ) -> Option<acp::PermissionOptionId> {
+        if self.synthetic_yolo {
+            let id = &request.tool_call.tool_call_id.0;
+            return (!id.starts_with(ANTIGRAVITY_QUESTION_PREFIX))
+                .then(|| yolo_approval(&request.options))
+                .flatten();
+        }
+        let state = &self.view.state;
+        if !self.approves_in_bypass
+            || !is_bypassing(state.modes.as_ref(), &state.config_options)
+            || self.is_question_or_plan(request)
+        {
+            return None;
+        }
+        // Never "always", which leaves the agent a rule that outlasts the mode and the setting.
+        request
+            .options
+            .iter()
+            .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+            .map(|option| option.option_id.clone())
+    }
+
+    /// Whether a permission request is the agent's way to ask the user something: a plan to
+    /// approve or another change of mode, Claude Code's AskUserQuestion, or a choice with no
+    /// way to refuse it, whose options are answers.
+    fn is_question_or_plan(&self, request: &acp::RequestPermissionRequest) -> bool {
+        // The request may leave out what the tool call said before it.
+        let known = self
+            .view
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) if tool_call.id == request.tool_call.tool_call_id => {
+                    Some(tool_call)
+                }
+                _ => None,
+            });
+        let kind = request
+            .tool_call
+            .fields
+            .kind
+            .or(known.map(|tool_call| tool_call.kind));
+        let name = request
+            .tool_call
+            .meta
+            .as_ref()
+            .and_then(tool_name)
+            .or(known.and_then(|tool_call| tool_call.tool_name.as_deref()));
+        let refusable = request.options.iter().any(|option| {
+            matches!(
+                option.kind,
+                acp::PermissionOptionKind::RejectOnce | acp::PermissionOptionKind::RejectAlways
+            )
+        });
+        kind == Some(acp::ToolKind::SwitchMode)
+            || matches!(
+                name,
+                Some("AskUserQuestion" | "ExitPlanMode" | "EnterPlanMode")
+            )
+            || !refusable
+    }
+
     pub fn respond_to_permission(
         &mut self,
         tool_call_id: &acp::ToolCallId,

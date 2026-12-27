@@ -1021,6 +1021,11 @@ pub enum Request {
     /// (Settings › General › Continue threads after restarts). The app's setting, given to each
     /// server as it connects and as it changes.
     SetContinueAfterRestarts(bool),
+    /// Whether what an agent still asks for in a mode that approves everything (Claude's
+    /// Bypass permissions) is allowed without the user (Settings › General › Approve everything
+    /// in Bypass permissions). The app's setting, given to each server as it connects and as it
+    /// changes. It holds for running threads at once.
+    SetApproveInBypass(bool),
     /// The answer to an [`Event::RelayToolCall`].
     RelayToolResult {
         relay_id: u64,

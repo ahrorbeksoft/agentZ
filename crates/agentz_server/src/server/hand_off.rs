@@ -372,6 +372,7 @@ impl Server {
                     continue;
                 }
             };
+            thread.set_approves_in_bypass(self.approve_in_bypass);
             if let Some(cwd) = self.projects.thread_folder(thread_id) {
                 thread.set_turn_hook(self.turn_hook(cwd, thread_id));
             }

@@ -15,6 +15,8 @@ use crate::{AgentThread, error_message};
 
 mod sent;
 
+pub(crate) use sent::tool_name;
+
 /// Maximum tail of `rawOutput` text kept on a tool call so huge outputs stay bounded
 /// (mirrors t3code's `boundToolCallRawOutput`).
 const RAW_OUTPUT_TEXT_LIMIT: usize = 256 * 1024;

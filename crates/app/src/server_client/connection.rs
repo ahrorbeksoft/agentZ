@@ -185,6 +185,7 @@ impl ServerClient {
         self.set_acp_v2_state(session.acp_v2, cx);
         self.set_prompt_suggestions_state(session.prompt_suggestions, cx);
         self.set_continue_after_restarts_state(session.continue_after_restarts, cx);
+        self.set_approve_in_bypass_state(session.approve_in_bypass, cx);
         self.set_native_subagents_state(session.native_subagents, cx);
         self.set_subthread_limit_state(session.subthread_limit, cx);
         self.set_auto_archive_state(session.auto_archive_days, cx);
@@ -221,6 +222,7 @@ impl ServerClient {
                     | Event::AcpV2(_)
                     | Event::PromptSuggestions(_)
                     | Event::ContinueAfterRestarts(_)
+                    | Event::ApproveInBypass(_)
                     | Event::NativeSubagents(_)
                     | Event::SubthreadLimit(_)
                     | Event::AutoArchive(_)
@@ -266,6 +268,7 @@ impl ServerClient {
             Event::ContinueAfterRestarts(enabled) => {
                 self.set_continue_after_restarts_state(enabled, cx)
             }
+            Event::ApproveInBypass(enabled) => self.set_approve_in_bypass_state(enabled, cx),
             Event::NativeSubagents(enabled) => self.set_native_subagents_state(enabled, cx),
             Event::SubthreadLimit(limit) => self.set_subthread_limit_state(limit, cx),
             Event::AutoArchive(days) => self.set_auto_archive_state(days, cx),

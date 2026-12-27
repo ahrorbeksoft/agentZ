@@ -27,6 +27,10 @@ use agentz_protocol::agents::AgentCommand;
 use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 
+pub(crate) mod permissions;
+
+use permissions::RemovalCheck;
+
 /// Set on Claude Agent's process to the Claude Code it would run: `agentz-server` started with
 /// it runs as the steering proxy in front of that CLI.
 pub const REAL_CLI_VARIABLE: &str = "AGENTZ_CLAUDE_CLI";
@@ -97,6 +101,7 @@ pub fn proxy(
         // Nothing the CLI runs should take itself for the proxy.
         .env_remove(REAL_CLI_VARIABLE)
         .env_remove(EXECUTABLE_VARIABLE)
+        .env_remove(permissions::SETTING_VARIABLE)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -300,6 +305,7 @@ fn pass_output(
     to_cli: &ToCli,
 ) {
     let mut child_output = BufReader::new(child_output);
+    let mut removals = RemovalCheck::from_environment();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -313,6 +319,12 @@ fn pass_output(
         }
         if let Ok(message) = serde_json::from_slice::<Value>(&line) {
             if is_own_answer(&message) {
+                continue;
+            }
+            if let Some(refusal) = removals.refusal(&message) {
+                if let Err(error) = write_to_cli(to_cli, b"", Some(&refusal)) {
+                    log::error!("writing to the CLI: {error}");
+                }
                 continue;
             }
             let background = state

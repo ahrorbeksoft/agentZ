@@ -13,9 +13,7 @@ use futures::channel::oneshot;
 use serde_json::Value;
 
 use crate::hand_off::lock_slot;
-use crate::modes::{
-    ANTIGRAVITY_QUESTION_PREFIX, antigravity_steers_with_prompt, chosen_mode, yolo_approval,
-};
+use crate::modes::{antigravity_steers_with_prompt, chosen_mode};
 use crate::permissions::{cancel_elicitation, cancel_permission, validate_elicitation};
 use crate::prompt_answers::ADOPTED_PROMPT;
 use crate::subagents::subagent_card_id;
@@ -471,13 +469,14 @@ impl AgentThread {
                     None
                 };
                 let title = request.tool_call.fields.title.clone().unwrap_or_default();
-                // agentZ's YOLO allows what `agy acp` asks, but its questions are the user's.
                 // Answer directly without recording a user answer, so the tool call doesn't
                 // show "You allowed it once" or split the turn like an interactive prompt.
-                if self.synthetic_yolo
-                    && !tool_call_id.0.starts_with(ANTIGRAVITY_QUESTION_PREFIX)
-                    && let Some(option_id) = yolo_approval(&request.options)
-                {
+                if let Some(option_id) = self.approval_without_asking(&request) {
+                    log::info!(
+                        "allowed {}'s request for {} without asking",
+                        self.view.state.agent_name,
+                        tool_call_id.0
+                    );
                     if let Err(error) = responder.respond(acp::RequestPermissionResponse::new(
                         acp::RequestPermissionOutcome::Selected(
                             acp::SelectedPermissionOutcome::new(option_id),

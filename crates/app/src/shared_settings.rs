@@ -34,8 +34,8 @@ pub enum SharedSection {
     /// Settings › Instructions: the machine's instructions text and the "each agent's own"
     /// switch (design/skills-sharing topic 5 C).
     Instructions,
-    /// Settings › General's server & experimental switches: continue after restarts, ACP v2
-    /// and prompt suggestions.
+    /// Settings › General's server & experimental switches: continue after restarts, approve
+    /// in Bypass permissions, ACP v2 and prompt suggestions.
     General,
     /// Settings › Threads' auto-archive period.
     AutoArchive,
@@ -69,6 +69,7 @@ impl SharedSection {
 #[serde(default)]
 pub struct SharedGeneralSettings {
     pub continue_after_restarts: bool,
+    pub approve_in_bypass: bool,
     pub acp_v2: bool,
     pub prompt_suggestions: bool,
 }
@@ -77,6 +78,7 @@ impl Default for SharedGeneralSettings {
     fn default() -> Self {
         Self {
             continue_after_restarts: true,
+            approve_in_bypass: false,
             acp_v2: false,
             prompt_suggestions: false,
         }

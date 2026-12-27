@@ -10,6 +10,7 @@ mod hand_off;
 mod instructions;
 mod logins;
 mod modes;
+mod permissions;
 mod prompt_suggestions;
 mod sessions;
 mod steering;

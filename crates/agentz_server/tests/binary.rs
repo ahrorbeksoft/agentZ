@@ -777,3 +777,56 @@ exit 0
     });
     assert!(pair.wait().expect("pair exits").success());
 }
+
+/// Run as Claude Agent's Claude Code, with Approve everything in Bypass permissions on, the
+/// binary refuses a delete Claude Code finds dangerous itself, and passes on the rest.
+#[cfg(unix)]
+#[test]
+fn refuses_claudes_dangerous_deletes_in_bypass() {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let setting = folder.path().join("approve-in-bypass.json");
+    std::fs::write(&setting, "true").expect("the setting");
+    let cli = folder.path().join("claude.py");
+    std::fs::write(
+        &cli,
+        r#"
+import json, sys
+def say(message):
+    print(json.dumps(message), flush=True)
+def ask(request_id, reason):
+    say({"type": "control_request", "request_id": request_id, "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": request_id,
+        "input": {}, "decision_reason_type": "safetyCheck", "decision_reason": reason}})
+say({"type": "system", "subtype": "init", "permissionMode": "bypassPermissions"})
+ask("delete", "Dangerous rm operation on critical path: $DIR/build")
+say({"type": "got", "message": json.loads(sys.stdin.readline())})
+ask("write", "Writes a file outside the project")
+"#,
+    )
+    .expect("the script");
+    let output = Command::new(env!("CARGO_BIN_EXE_agentz-server"))
+        .arg(&cli)
+        .env("AGENTZ_CLAUDE_CLI", "python3")
+        .env("AGENTZ_APPROVE_IN_BYPASS", &setting)
+        // Held open, as the adapter does, until the CLI has ended.
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let mut stdout = child.stdout.take().expect("stdout");
+            let mut output = String::new();
+            stdout.read_to_string(&mut output)?;
+            child.wait()?;
+            Ok(output)
+        })
+        .expect("the proxy runs");
+    let messages: Vec<serde_json::Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    assert_eq!(messages.len(), 3, "{output}");
+    let answer = &messages[1]["message"]["response"];
+    assert_eq!(answer["request_id"], "delete");
+    assert_eq!(answer["response"]["behavior"], "deny");
+    assert_eq!(messages[2]["request_id"], "write");
+}

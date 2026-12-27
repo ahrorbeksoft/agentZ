@@ -379,6 +379,26 @@ pub(crate) fn is_showing_yolo(
         || chosen_mode(config_options).as_deref() == Some(YOLO_MODE)
 }
 
+/// The modes that approve everything, by the ids of the agents known to have one: Claude
+/// Agent's, Devin's, and Codex's (its adapter's now, and in earlier releases). An agent's
+/// highest autonomy that still asks before some commands, as Droid's does, isn't one.
+const BYPASS_MODES: [&str; 4] = [
+    "bypassPermissions",
+    "bypass",
+    "agent-full-access",
+    "full-access",
+];
+
+/// Whether the session is in a mode that approves everything.
+pub(crate) fn is_bypassing(
+    modes: Option<&acp::SessionModeState>,
+    config_options: &[acp::SessionConfigOption],
+) -> bool {
+    chosen_mode(config_options)
+        .or_else(|| modes.map(|modes| modes.current_mode_id.0.to_string()))
+        .is_some_and(|mode| BYPASS_MODES.contains(&mode.as_str()))
+}
+
 /// The mode the agent's mode selector has chosen.
 pub(crate) fn chosen_mode(config_options: &[acp::SessionConfigOption]) -> Option<String> {
     config_options.iter().find_map(|option| match &option.kind {

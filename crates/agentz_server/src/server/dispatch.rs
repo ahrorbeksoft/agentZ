@@ -1134,6 +1134,10 @@ impl Server {
                 self.set_continue_after_restarts(enabled)?;
                 Ok(Response::Ok)
             }
+            Request::SetApproveInBypass(approve) => {
+                self.set_approve_in_bypass(approve)?;
+                Ok(Response::Ok)
+            }
             Request::SetDesignDefaults(settings) => {
                 self.set_design_defaults(settings)?;
                 Ok(Response::Ok)

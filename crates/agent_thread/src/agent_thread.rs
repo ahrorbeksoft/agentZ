@@ -42,6 +42,7 @@ mod wire;
 
 pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
+pub use client_handlers::without_terminal_escapes;
 pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
@@ -673,6 +674,9 @@ pub struct AgentThread {
     synthesizes_yolo: bool,
     /// The user chose agentZ's YOLO ([`Self::synthesizes_yolo`]).
     synthetic_yolo: bool,
+    /// What the agent still asks for in a mode that approves everything is allowed without the
+    /// user ([`Self::set_approves_in_bypass`]).
+    approves_in_bypass: bool,
     /// Changes to the agent's settings sent so far. The agent's answer to an earlier change
     /// can arrive after a later one was made, and must not undo it.
     config_changes: u64,
@@ -983,6 +987,7 @@ impl AgentThread {
             steers_with_prompts: false,
             synthesizes_yolo: false,
             synthetic_yolo: false,
+            approves_in_bypass: false,
             config_changes: 0,
         };
         (this, inbox)
