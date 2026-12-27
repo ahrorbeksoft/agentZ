@@ -205,12 +205,16 @@ impl AgentThread {
     }
 
     /// The agent took in a message sent into its turn: it shows in the thread now, in the
-    /// turn it joined, or as a turn of its own once the one before it ended.
-    pub(crate) fn steered_prompt_taken(&mut self, session: String) {
+    /// turn it joined, or as a turn of its own once the one before it ended. `position` is its
+    /// place among those not taken in yet.
+    pub(crate) fn steered_prompt_taken(&mut self, session: String, position: usize) {
         if !self.is_own_session(&session) {
             return;
         }
-        let Some(index) = self.steered_prompts.iter().position(|prompt| !prompt.taken) else {
+        let mut waiting =
+            (0..self.steered_prompts.len()).filter(|&index| !self.steered_prompts[index].taken);
+        let oldest = waiting.clone().next();
+        let Some(index) = waiting.nth(position).or(oldest) else {
             return;
         };
         self.show_steered_prompt(index);

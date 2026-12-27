@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use super::tool_calls::v1_tool_call_fields;
 use super::{
     CANCEL_TOOL_CALL, Prompt, STEERED_PROMPT_META, Translator, error_line, string, take_meta_flag,
+    text_of,
 };
 
 impl Translator {
@@ -57,6 +58,7 @@ impl Translator {
                         taken: false,
                         steered,
                         echoed: false,
+                        text: text_of(params.get("prompt")),
                     });
                 }
                 method

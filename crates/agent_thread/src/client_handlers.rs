@@ -131,6 +131,12 @@ pub(crate) fn client_connection(
                         state_sender
                             .send(MessageKind::SteeredTaken {
                                 session: session.to_string(),
+                                position: notification
+                                    .params
+                                    .get("position")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|position| usize::try_from(position).ok())
+                                    .unwrap_or(0),
                             })
                             .ok();
                     }

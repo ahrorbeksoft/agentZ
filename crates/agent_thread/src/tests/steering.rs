@@ -160,6 +160,50 @@ async fn a_steered_message_reaches_a_running_v2_turn_at_once() {
     assert_eq!(tasks[0].tool_call_id.as_ref(), Some(&running));
 }
 
+/// Of two messages waiting, the one the agent took in shows in the thread, and the other goes on
+/// showing as steering: with a slash command first, the message sent after it stayed there
+/// though the agent had read it.
+#[tokio::test(flavor = "multi_thread")]
+async fn shows_the_steered_message_the_agent_took() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("slow".into()));
+    thread
+        .wait_until(|thread| last_agent_message(thread).is_some())
+        .await;
+    let session = thread
+        .thread
+        .session
+        .as_ref()
+        .map(|session| session.session_id.0.to_string())
+        .expect("a session");
+    thread.update(|thread| {
+        for (id, text) in [(1, "/compact"), (2, "use tabs")] {
+            thread.show_steering(QueuedMessage {
+                id,
+                prompt: agentz_protocol::PromptPart::text(text),
+                message_id: None,
+            });
+            thread.steer(id, text.into());
+        }
+        thread.steered_prompt_taken(session, 1);
+    });
+    assert_eq!(user_messages(&thread.thread), ["slow", "use tabs"]);
+    let steering: Vec<u64> = thread
+        .thread
+        .state
+        .steering_messages
+        .iter()
+        .map(|message| message.id)
+        .collect();
+    assert_eq!(steering, [1]);
+}
+
 /// A command the agent waited on until a steered message moved it to the background is one it
 /// still waits for, so the thread isn't done while it runs; one it started there itself is not,
 /// a message sent meanwhile or not.

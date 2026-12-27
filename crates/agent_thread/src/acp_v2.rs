@@ -25,7 +25,8 @@ use initialize::{ask_for_v2, v1_commands, v1_config_options};
 pub(crate) const STEERED_PROMPT_META: &str = "agentz/steered";
 
 /// A notification no agent sends: the agent took in a prompt marked [`STEERED_PROMPT_META`]
-/// (v2's `user_message` for it), in the session given.
+/// (v2's `user_message` for it), in the session given, by its `position` among those it hasn't
+/// taken yet: it can keep one, such as a slash command, for the turn's end and take the next.
 pub(crate) const PROMPT_TAKEN_NOTIFICATION: &str = "_agentz/prompt_taken";
 
 /// A notification no agent sends: the agent assigned `messageId` to a prompt the thread
@@ -122,6 +123,9 @@ struct Prompt {
     /// Its `user_message` came, which the thread doesn't show again.
     #[serde(default)]
     echoed: bool,
+    /// Its text as sent, by which its `user_message` is told from another prompt's.
+    #[serde(default)]
+    text: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -301,6 +305,16 @@ impl Translator {
         }
         lines
     }
+}
+
+/// The text blocks of a prompt or a message.
+fn text_of(content: Option<&Value>) -> String {
+    content
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect()
 }
 
 fn string(value: Option<&Value>) -> Option<String> {
