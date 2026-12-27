@@ -3,7 +3,6 @@
 #![allow(unsafe_code)]
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{c_char, CStr};
@@ -60,6 +59,48 @@ fn put(out: &mut Vec<u8>, s: &str) -> *const c_char {
     out.as_ptr() as *const c_char
 }
 
+fn push_u64(o: &mut String, mut n: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = 20;
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for &b in &buf[i..] {
+        o.push(b as char);
+    }
+}
+
+fn push_fixed(o: &mut String, v: f32, dp: u32) {
+    if !v.is_finite() {
+        o.push_str(if dp == 3 { "0.000" } else { "0.00" });
+        return;
+    }
+    let scale = if dp == 3 { 1000.0f64 } else { 100.0f64 };
+    let mut n = v as f64 * scale;
+    if n < 0.0 {
+        o.push('-');
+        n = -n;
+    }
+    let scaled = (n + 0.5) as u64;
+    let div = if dp == 3 { 1000 } else { 100 };
+    push_u64(o, scaled / div);
+    o.push('.');
+    let frac = scaled % div;
+    if dp == 3 {
+        o.push((b'0' + (frac / 100) as u8) as char);
+        o.push((b'0' + ((frac / 10) % 10) as u8) as char);
+        o.push((b'0' + (frac % 10) as u8) as char);
+    } else {
+        o.push((b'0' + (frac / 10) as u8) as char);
+        o.push((b'0' + (frac % 10) as u8) as char);
+    }
+}
+
 fn esc(s: &str, o: &mut String) {
     o.push('"');
     for c in s.chars() {
@@ -67,7 +108,13 @@ fn esc(s: &str, o: &mut String) {
             '"' => o.push_str("\\\""),
             '\\' => o.push_str("\\\\"),
             '\n' => o.push_str("\\n"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x20 => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let v = c as usize;
+                o.push_str("\\u00");
+                o.push(HEX[(v >> 4) & 15] as char);
+                o.push(HEX[v & 15] as char);
+            }
             c => o.push(c),
         }
     }
@@ -82,7 +129,10 @@ fn words(ws: &[Word], o: &mut String) {
         }
         o.push_str("{\"text\":");
         esc(&w.text, o);
-        o.push_str(&format!(",\"start\":{:.2},\"end\":{:.2}", w.start, w.end));
+        o.push_str(",\"start\":");
+        push_fixed(o, w.start, 2);
+        o.push_str(",\"end\":");
+        push_fixed(o, w.end, 2);
         o.push_str(if w.join { ",\"join\":true}" } else { "}" });
     }
     o.push(']');
@@ -120,7 +170,13 @@ pub fn events_json(ev: &[Event]) -> String {
                 esc(l, &mut o);
                 o.push('}');
             }
-            Event::Eou { at, p } => o.push_str(&format!("{{\"type\":\"eou\",\"at\":{at:.2},\"p\":{p:.3}}}")),
+            Event::Eou { at, p } => {
+                o.push_str("{\"type\":\"eou\",\"at\":");
+                push_fixed(&mut o, *at, 2);
+                o.push_str(",\"p\":");
+                push_fixed(&mut o, *p, 3);
+                o.push('}');
+            }
         }
     }
     o.push(']');
@@ -166,6 +222,77 @@ pub unsafe extern "C" fn tinyasr_load(
                 }
             }
             core::ptr::null_mut()
+        }
+    }
+}
+
+/// Load the models directly from disk paths (std builds). The `.tzf` recognizer is streamed one tensor at a time so
+/// the full raw file is never held in RAM alongside the packed model. On failure returns null and writes the reason
+/// to `err` if not null.
+#[cfg(feature = "std")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_load_file(
+    asr_path: *const c_char,
+    vad_path: *const c_char,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut Models {
+    let r = (|| {
+        // SAFETY: caller passes null or NUL-terminated UTF-8 path strings.
+        let asr = unsafe { text(asr_path) };
+        let vad = unsafe { text(vad_path) };
+        if asr.is_empty() {
+            return Err("no recognizer model");
+        }
+        if vad.is_empty() {
+            return Err("no VAD model");
+        }
+        Models::load_file(asr, vad)
+    })();
+    match r {
+        Ok(m) => Box::into_raw(Box::new(m)),
+        Err(e) => {
+            if !err.is_null() && err_len > 0 {
+                let n = e.len().min(err_len - 1);
+                // SAFETY: err has err_len bytes.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(e.as_ptr(), err as *mut u8, n);
+                    *err.add(n) = 0;
+                }
+            }
+            core::ptr::null_mut()
+        }
+    }
+}
+
+/// Bind an optional `tinypar` model from a file path (std builds). Pass null or empty string to disable.
+#[cfg(feature = "std")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_set_para_file(
+    m: *mut Models,
+    para_path: *const c_char,
+    err: *mut c_char,
+    err_len: usize,
+) -> i32 {
+    // SAFETY: m is null or came from tinyasr_load / tinyasr_load_file.
+    let Some(m) = (unsafe { m.as_mut() }) else {
+        return 0;
+    };
+    // SAFETY: caller passes null or a NUL-terminated path string.
+    let p = unsafe { text(para_path) };
+    let path = if p.is_empty() { None } else { Some(std::path::Path::new(p)) };
+    match m.set_para_file(path) {
+        Ok(()) => 1,
+        Err(e) => {
+            if !err.is_null() && err_len > 0 {
+                let n = e.len().min(err_len - 1);
+                // SAFETY: err has err_len bytes.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(e.as_ptr(), err as *mut u8, n);
+                    *err.add(n) = 0;
+                }
+            }
+            0
         }
     }
 }
@@ -352,6 +479,27 @@ pub unsafe extern "C" fn tinyasr_session_lang(s: *const CSession) -> *const c_ch
     unsafe { s.as_ref() }.map_or(core::ptr::null(), |s| lang_str(s.m, s.s.lang()))
 }
 
+/// Set context biasing for a live session's full-context re-decodes from raw text (any may be NULL/empty):
+/// `title` (highest priority: chat/contact/channel name), `description` (chat description / user bio),
+/// `caption` (media caption). Common 1-piece words are automatically filtered out using the model's BPE vocabulary.
+/// `score <= 0` uses the default (`1.5`). Passing all NULL/empty clears biasing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_session_set_context(
+    s: *mut CSession,
+    title: *const c_char,
+    description: *const c_char,
+    caption: *const c_char,
+    score: f32,
+) {
+    // SAFETY: s is null or came from tinyasr_session_new; strings are null or NUL-terminated UTF-8.
+    let Some(s) = (unsafe { s.as_mut() }) else {
+        return;
+    };
+    let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
+    let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
+    s.s.set_context(&sources, score);
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
     if !s.is_null() {
@@ -360,18 +508,56 @@ pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
     }
 }
 
-/// A recorded file (n samples, 16 kHz, copied): VAD runs here. `langs` and `beam` as for sessions.
+/// A recorded file, fed in chunks (16 kHz mono float) via `tinyasr_file_push` and ended with `tinyasr_file_finish`.
+/// `langs` and `beam` as for sessions.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tinyasr_file_new(m: *const Models, pcm: *const f32, n: usize, lang_list: *const c_char, beam: u32) -> *mut CFile {
-    // SAFETY: m is null or came from tinyasr_load and outlives the file; pcm is null or points to n floats; lang is
-    // null or a C string.
+pub unsafe extern "C" fn tinyasr_file_new(m: *const Models, lang_list: *const c_char, beam: u32) -> *mut CFile {
+    // SAFETY: m is null or came from tinyasr_load and outlives the file; lang_list is null or a C string.
     let Some(m): Option<&'static Models> = (unsafe { m.as_ref() }) else {
         return core::ptr::null_mut();
     };
-    let x = unsafe { samples(pcm, n) };
     let beam = if beam > 0 { beam as usize } else { crate::DEFAULT_BEAM };
-    let f = Transcription::new(m, x, &unsafe { langs(lang_list) }, beam);
+    let f = Transcription::new(m, &unsafe { langs(lang_list) }, beam);
     Box::into_raw(Box::new(CFile { m, f, out: Vec::new() }))
+}
+
+/// Set context biasing for a file transcription from raw text (any may be NULL/empty):
+/// `title` (highest priority: chat/contact/channel name), `description` (chat description / user bio),
+/// `caption` (video caption). Common 1-piece words are automatically filtered out using the model's BPE vocabulary.
+/// `score <= 0` uses the default (`1.5`). Passing all NULL/empty clears biasing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_set_context(
+    f: *mut CFile,
+    title: *const c_char,
+    description: *const c_char,
+    caption: *const c_char,
+    score: f32,
+) {
+    // SAFETY: f is null or came from tinyasr_file_new; strings are null or NUL-terminated UTF-8.
+    let Some(f) = (unsafe { f.as_mut() }) else {
+        return;
+    };
+    let (t, d, c) = unsafe { (text(title), text(description), text(caption)) };
+    let sources = [(t, 2.0f32), (c, 1.3f32), (d, 1.0f32)];
+    f.f.set_context(&sources, score);
+}
+
+/// Append `n` samples (16 kHz mono float) to the file transcription.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_push(f: *mut CFile, pcm: *const f32, n: usize) {
+    // SAFETY: f is null or came from tinyasr_file_new; pcm is null or points to n floats.
+    if let Some(f) = unsafe { f.as_mut() } {
+        f.f.push(unsafe { samples(pcm, n) });
+    }
+}
+
+/// Signal end-of-audio so `tinyasr_file_next` flushes the remaining pieces.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_finish(f: *mut CFile) {
+    // SAFETY: f is null or came from tinyasr_file_new.
+    if let Some(f) = unsafe { f.as_mut() } {
+        f.f.finish();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -380,7 +566,8 @@ pub unsafe extern "C" fn tinyasr_file_lang(f: *const CFile) -> *const c_char {
     unsafe { f.as_ref() }.map_or(core::ptr::null(), |f| lang_str(f.m, f.f.lang()))
 }
 
-/// The next piece's final words (JSON array of {"text", "start", "end"}), or null when the file is done.
+/// The next piece's final words (JSON array of {"text", "start", "end"}), or null when more audio is needed
+/// (before `tinyasr_file_finish`) or when all pieces have been emitted (after `tinyasr_file_finish`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_next(f: *mut CFile) -> *const c_char {
     // SAFETY: f is null or came from tinyasr_file_new.
@@ -397,7 +584,7 @@ pub unsafe extern "C" fn tinyasr_file_next(f: *mut CFile) -> *const c_char {
     }
 }
 
-/// How far the file is recognized (0..1); -1 for null.
+/// How far the file is recognized (0..1 of audio pushed so far); -1 for null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_progress(f: *const CFile) -> f32 {
     // SAFETY: f is null or came from tinyasr_file_new.
@@ -408,10 +595,35 @@ pub unsafe extern "C" fn tinyasr_file_progress(f: *const CFile) -> f32 {
     if f.duration() > 0.0 { (f.position() / f.duration()).min(1.0) } else { 1.0 }
 }
 
+/// Current decoded position in seconds; -1 for null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_position(f: *const CFile) -> f32 {
+    // SAFETY: f is null or came from tinyasr_file_new.
+    unsafe { f.as_ref() }.map_or(-1.0, |f| f.f.position())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_free(f: *mut CFile) {
     if !f.is_null() {
         // SAFETY: f came from tinyasr_file_new.
         drop(unsafe { Box::from_raw(f) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_json_formats_floats_and_escapes() {
+        let ev = [
+            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true }]),
+            Event::Eou { at: 12.344, p: 0.9876 },
+        ];
+        let got = events_json(&ev);
+        assert_eq!(
+            got,
+            r#"[{"type":"commit","words":[{"text":"hi\u0009\"\\\n","start":0.00,"end":1.24,"join":true}]},{"type":"eou","at":12.34,"p":0.988}]"#
+        );
     }
 }

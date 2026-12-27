@@ -37,7 +37,7 @@ pub struct Engine {
     store: ModelStore,
     threads: usize,
     models: Mutex<HashMap<&'static str, Arc<tinyasr::Models>>>,
-    lid: Mutex<Option<Arc<tinylid::Model>>>,
+    lid: Mutex<Option<Arc<tinyasr::lid::Model>>>,
     /// One model loads at a time, so two dictations don't read the same one twice.
     loading: Mutex<()>,
 }
@@ -94,15 +94,17 @@ impl Engine {
         }
         let started = std::time::Instant::now();
         let path = self.store.path(&pack.file);
-        let asr = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let vad = std::fs::read(self.store.path(&VAD)).context("reading the voice detector")?;
+        let vad = self.store.path(&VAD);
+        // tinyasr reads the pack itself, a tensor at a time, so the file never sits in memory
+        // beside the model made of it. One that can't be opened isn't one it rejects, which is
+        // deleted below.
+        for file in [&path, &vad] {
+            std::fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
+        }
         let paragraphs = std::fs::read(self.store.path(&PARAGRAPHS)).ok();
         let threads = self.threads;
         let loaded = catch_unwind(AssertUnwindSafe(|| {
-            let mut models = tinyasr::Models::load(tinyasr::Files {
-                asr: &asr,
-                vad: &vad,
-            })?;
+            let mut models = tinyasr::Models::load_file(&path, &vad)?;
             if let Some(paragraphs) = paragraphs.as_deref()
                 && let Err(error) = models.set_para(Some(paragraphs))
             {
@@ -137,13 +139,13 @@ impl Engine {
     }
 
     /// tinylid's model, loaded once; `None` when it isn't installed or doesn't load.
-    fn lid(&self) -> Option<Arc<tinylid::Model>> {
+    fn lid(&self) -> Option<Arc<tinyasr::lid::Model>> {
         if let Some(model) = self.lid.lock().clone() {
             return Some(model);
         }
         let path = self.store.path(&LID);
         let bytes = std::fs::read(&path).ok()?;
-        match tinylid::Model::from_bytes(&bytes) {
+        match tinyasr::lid::Model::from_bytes(&bytes) {
             Ok(model) => {
                 let model = Arc::new(model);
                 *self.lid.lock() = Some(model.clone());
@@ -430,13 +432,13 @@ fn run_lid(shared: &Arc<Shared>) {
 /// tinylid's probabilities for `speech`, among the languages a pack can take from `route`.
 fn predict(
     shared: &Shared,
-    model: &tinylid::Model,
+    model: &tinyasr::lid::Model,
     languages: &[String],
     speech: &[f32],
     route: &Route,
 ) -> Vec<f32> {
     let speech = &speech[..speech.len().min(MAX_SPEECH_SAMPLES)];
-    let probabilities = model.predict(speech, tinylid::Mode::Fast);
+    let probabilities = model.predict(speech, tinyasr::lid::Mode::Fast);
     let allowed = shared.router.lid_languages(languages, route);
     if allowed.is_empty() {
         return probabilities;
@@ -446,7 +448,7 @@ fn predict(
 }
 
 /// One look at the capture: a verdict at each step of speech and after each pause.
-fn tick(shared: &Arc<Shared>, model: &tinylid::Model, languages: &[String]) {
+fn tick(shared: &Arc<Shared>, model: &tinyasr::lid::Model, languages: &[String]) {
     let samples = {
         let audio = shared.audio.lock();
         let mut state = shared.state.lock();
@@ -513,7 +515,7 @@ fn tick(shared: &Arc<Shared>, model: &tinylid::Model, languages: &[String]) {
 
 /// The stop, with a language tinylid wasn't sure of: one verdict on all the speech, and the
 /// capture heard again if it routes elsewhere.
-fn stop_verdict(shared: &Arc<Shared>, model: &tinylid::Model, languages: &[String]) {
+fn stop_verdict(shared: &Arc<Shared>, model: &tinyasr::lid::Model, languages: &[String]) {
     let samples = shared.audio.lock().samples.clone();
     let (route, confirmed, answered_ms, last) = {
         let state = shared.state.lock();

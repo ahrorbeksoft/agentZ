@@ -8,7 +8,6 @@
 //! started; `finish` freezes everything (the last sentence's end: see `close_last`). Language: one fixed, or with
 //! several allowed each re-decode runs in each of them and keeps the one the model is surest of (the stream follows).
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -84,6 +83,7 @@ pub struct Session<'m> {
     prev_ends: Vec<(f64, String)>, // and the one before it
     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
+    ctx_graphs: Vec<Option<crate::context::ContextGraph>>, // per-language context biasing graphs for full-context re-decodes
 }
 
 impl<'m> Session<'m> {
@@ -135,7 +135,33 @@ impl<'m> Session<'m> {
             prev_ends: Vec::new(),
             last_frozen: Vec::new(),
             committed: Vec::new(),
+            ctx_graphs: Vec::new(),
         }
+    }
+
+    /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
+    /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
+    pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
+        if sources.is_empty() || sources.iter().all(|(s, w)| s.trim().is_empty() || *w <= 0.0) {
+            self.ctx_graphs.clear();
+            return;
+        }
+        let n = self.m.asr.langs.len();
+        self.ctx_graphs = (0..n)
+            .map(|l| if self.langs.contains(&l) { self.m.asr.build_context(l, sources, score) } else { None })
+            .collect();
+    }
+
+    /// Bias full-context re-decodes toward explicit hotword phrases. Pass empty `phrases` to clear.
+    pub fn set_context_phrases(&mut self, phrases: &[&str], score: f32) {
+        if phrases.is_empty() {
+            self.ctx_graphs.clear();
+            return;
+        }
+        let n = self.m.asr.langs.len();
+        self.ctx_graphs = (0..n)
+            .map(|l| if self.langs.contains(&l) { self.m.asr.build_context_phrases(l, phrases, score) } else { None })
+            .collect();
     }
 
     /// The current language's code (after `finish`: the one the session ended with).
@@ -163,6 +189,7 @@ impl<'m> Session<'m> {
     }
 
     /// End of audio: everything is frozen (the last `Commit`), then nothing more happens.
+    #[cold]
     pub fn finish(&mut self) -> Vec<Event> {
         let m = self.m;
         m.with_threads(|| self.finish_here())
@@ -275,6 +302,7 @@ impl<'m> Session<'m> {
     }
 
     /// Frozen words go out once (commit); the open region and the live tail on every change.
+    #[cold]
     fn display(&mut self) {
         // stream words after the last word the re-decode wrote (not after the audio it saw: if it wrote nothing for
         // the end, the stream's words stay)
@@ -352,7 +380,7 @@ impl<'m> Session<'m> {
         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
-        let (tk, picked) = self.m.full(&x, &self.langs, beam, true);
+        let (tk, picked) = self.m.full(&x, &self.langs, beam, true, &self.ctx_graphs);
         if let Some(l) = picked.filter(|&l| l != self.lang) {
             // the model picked another language: the stream follows
             self.lang = l;
@@ -469,7 +497,7 @@ impl<'m> Session<'m> {
         self.turn0 = self.pos;
         let Some(last) = self.open.last_mut() else { return };
         if !is_end(&last.w, &self.m.asr.langs[self.lang]) {
-            last.w = format!("{}{}", trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
+            last.w = crate::compat::cat_char(trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
         }
         self.freeze(self.open.len(), self.pos - FR, 0);
     }
@@ -656,7 +684,7 @@ pub(crate) fn open_end(w: &str, lang: &crate::model::LangInfo) -> bool {
 /// The last word of the audio closed: a full stop if the speaker had finished, else "..." (a full stop taken off).
 pub(crate) fn close(w: &str, finished: bool, lang: &crate::model::LangInfo) -> String {
     let base = trim_trail(w.trim_end_matches(end_mark(lang)), lang);
-    if finished { format!("{base}{}", end_mark(lang)) } else { format!("{base}...") }
+    if finished { crate::compat::cat_char(base, end_mark(lang)) } else { crate::compat::cat2(base, "...") }
 }
 
 

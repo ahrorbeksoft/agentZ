@@ -6,12 +6,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tinyasr::{Models, Options, Session, Transcription};
+use tinyasr::Models;
 
 use super::{Shared, Update, platform};
 use crate::route::Route;
 use crate::text::append_words;
-use crate::words::{BEAM, MAX_PUSH, Words, codes};
+use crate::words::{MAX_PUSH, Words, codes, live, whole};
 
 /// How long the session waits for more audio before looking again.
 const WAIT: Duration = Duration::from_millis(40);
@@ -82,18 +82,11 @@ fn run_live(
     codes: &[&str],
 ) -> Option<Words> {
     let started = Instant::now();
-    let mut session = Session::new(
+    let mut session = live(
         models,
         codes,
-        Options {
-            start_lang: codes
-                .first()
-                .map_or_else(String::new, |code| code.to_string()),
-            clock: Some(Box::new(move || started.elapsed().as_secs_f64())),
-            beam: BEAM,
-            low_cpu: false,
-            ..Options::default()
-        },
+        &shared.options.phrases,
+        Some(Box::new(move || started.elapsed().as_secs_f64())),
     );
     let mut words = Words::default();
     let mut position = 0;
@@ -147,10 +140,16 @@ fn run_file(
     models: &Models,
     codes: &[&str],
 ) -> Option<Words> {
-    let samples = shared.audio.lock().samples.clone();
     let started = Instant::now();
+    let (transcription, audio_ms) = {
+        let audio = shared.audio.lock();
+        (
+            whole(models, &audio.samples, codes, &shared.options.phrases),
+            audio.samples.len() / 16,
+        )
+    };
     let mut words = Words::default();
-    for piece in Transcription::new(models, &samples, codes, BEAM) {
+    for piece in transcription {
         {
             let state = shared.state.lock();
             if state.cancelled || state.running != epoch {
@@ -161,9 +160,8 @@ fn run_file(
         publish(shared, epoch, route, &words);
     }
     log::info!(
-        "dictation file pass in {}: {} ms of audio in {} ms",
+        "dictation file pass in {}: {audio_ms} ms of audio in {} ms",
         codes.join(","),
-        samples.len() / 16,
         started.elapsed().as_millis()
     );
     Some(words)

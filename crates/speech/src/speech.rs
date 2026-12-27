@@ -1,12 +1,11 @@
-//! Dictation's speech recognition, in the app and in the browser: tinyasr (`crates/tinyasr`, vendored from
-//! github.com/dkaraush/tinyasr, GPL-3.0-or-later) hears the microphone, and tinylid
-//! (`crates/tinylid`, github.com/dkaraush/tinylid, GPL-3.0-or-later) tells which language it is
-//! hearing. It runs them as Telegram's Android app does for its dictation (13.4.6,
-//! `org.telegram.ui.Dictation`): [`packs`] are tinyasr's model files, [`store`] downloads the ones
-//! the user picks, [`route`] chooses the pack and languages a dictation runs in, [`lid`] is
-//! tinylid's verdicts, [`variants`] the writing systems a language can be written in, and
-//! [`dictation`] runs a live dictation on threads of its own; [`step`] runs one on the calling
-//! thread alone, for the browser's worker, which has no threads.
+//! Dictation's speech recognition, in the app and in the browser: tinyasr (`crates/tinyasr`,
+//! vendored from github.com/dkaraush/tinyasr, GPL-3.0-or-later) hears the microphone, and its
+//! tinylid (`tinyasr::lid`) tells which language it is hearing. It runs them as Telegram's Android
+//! app does for its dictation (13.4.6, `org.telegram.ui.Dictation`): [`packs`] are tinyasr's model
+//! files, [`store`] downloads the ones the user picks, [`route`] chooses the pack and languages a
+//! dictation runs in, [`lid`] is tinylid's verdicts, [`variants`] the writing systems a language
+//! can be written in, and [`dictation`] runs a live dictation on threads of its own; [`step`] runs
+//! one on the calling thread alone, for the browser's worker, which has no threads.
 
 #[cfg(feature = "native")]
 pub mod dictation;
@@ -55,6 +54,9 @@ pub struct Options {
     /// Telegram's Auto-Detect: tinylid hears which language it is and moves the dictation to
     /// it. Off, the dictation stays in the candidates, as tinyasr picks among them.
     pub detect: bool,
+    /// Words the user expects to say, as they're written, for the full-context passes to lean
+    /// to (tinyasr's context biasing); none leaves recognition as it is without them.
+    pub phrases: Vec<String>,
 }
 
 impl Default for Options {
@@ -62,6 +64,7 @@ impl Default for Options {
         Self {
             writing_systems: Default::default(),
             detect: true,
+            phrases: Vec::new(),
         }
     }
 }

@@ -14,7 +14,7 @@ source there first and keep agentZ's behavior and wording the same.
 | OpenUsage (`references/openusage`, github.com/robinebers/openusage) | MIT | The vendors' usage APIs that account readers call with an agent's stored login (Devin's `GetUserStatus`) |
 | Dictator (`references/dictator`, github.com/TelegramMessenger/Dictator) | MIT | Dictation's microphone handling, its vocabulary |
 | Telegram Android (github.com/DrKLO/Telegram 13.4.6, not cloned) | GPL-2.0 | How dictation uses tinyasr and tinylid (`DictationRecognizer`, `DictationModels`) |
-| tinyasr, tinylid (github.com/dkaraush, vendored in `crates/tinyasr`, `crates/tinylid`) | GPL-3.0-or-later | Speech recognition, language identification, and their models |
+| tinyasr, with tinylid in it (github.com/dkaraush/tinyasr, vendored in `crates/tinyasr`) | GPL-3.0-or-later | Speech recognition, language identification, and their models |
 
 Code or data ported from herdr keeps its Apache-2.0 notice (`crates/agentz_server/src/detect/`).
 The sounds in `assets/sounds/` (picked in `design/sounds-2/`) are t3code's
@@ -2072,7 +2072,12 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   and 10 s of speech and after pauses, and a sure verdict for another language replays the
   capture in that language's pack. At the stop, an unconfirmed language gets one verdict on all
   the speech, and a changed route is heard again as a file. Beam 4, tinypar's paragraphs, and
-  words joined as Telegram's `appendWords` does (`text.rs`).
+  words joined as Telegram's `appendWords` does (`text.rs`). The vocabulary's words
+  (`Options::phrases`) are given to tinyasr as phrases to lean to (`words.rs`; its
+  `set_context_phrases`, at its default score): they count only in the full-context passes,
+  which hear the open sentence again as it's spoken and the whole capture as a file, so the
+  dimmed guess after them, from the streaming pass, comes without them. With no vocabulary
+  nothing is given, and recognition is as it was.
 - **Session** (`dictation/session.rs`): owns the one app-wide dictation, which keeps its
   target thread's view open after the user leaves the thread (the pill at the window's top,
   `shell/dictation.rs`). The words go into the composer at the cursor with the guess dimmed
@@ -2084,9 +2089,11 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   each language's writing systems in `variants.rs`). Only the packs of your languages are
   downloaded, from tinyasr's repository at the pinned commit, into `dictation-models` in the
   data directory (or the cache), each checked against its pinned SHA-256. The first brings the
-  voice detector, tinylid and tinypar (6.5 MB). The loaded models are let go five minutes after
-  the last dictation. Until one is ready, the mic is a struck mic: "Pick a language in
-  Settings › Dictation".
+  voice detector, tinylid and tinypar (6.5 MB). A file is known by its name, so one downloaded
+  at an earlier pin stays in use, as tinyasr still reads it (only tinylid's and Kazakh,
+  Kyrgyz's changed at the last move), until the languages that need it are removed and added
+  again. The loaded models are let go five minutes after the last dictation. Until one is
+  ready, the mic is a struck mic: "Pick a language in Settings › Dictation".
 - **Shortcut** (`agent_view/dictation.rs`): ⌘⇧D by default, recorded anew in Settings and
   bound in the composer's key context (the old keystroke gets `NoAction`). Its mode is t3code's:
   Auto (a tap toggles, a hold of 300 ms or more finishes on release), Hold or Toggle.
@@ -2123,26 +2130,36 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   a6608ef and 4a22102): words dictation should spell the user's way, kept as
   `DictationSettings::vocabulary`. Settings › Dictation › Vocabulary, between Dictation and
   Clean-up, has a row per term, Written and Sounds like (optional, several separated by
-  commas), with Add Term and × on each, saved as typed. tinyasr takes no word hints, so the
-  vocabulary works after recognition: the session builds it as a dictation starts and writes
-  each spelling heard as its term, as whole words with case ignored (a lower-case term that
-  starts a sentence gets a capital), in the words as they come (the words that could begin a
-  longer spelling move to the dimmed guess, Dictator's `holdBack`) and in the final ones.
-  Clean-up's instructions end with Dictator's "Spell these terms exactly like this when the
-  transcript has a word that sounds like one of them: …" (the written words, first 100, up to
-  2,000 characters), its answer is written the same way, and `accept_with_terms` lets a
-  one-word term stand in for a word heard that's gone, and end the answer. Dictator's checks
-  turn away a spelling that's repeated, written as another is heard, inside or overlapping
-  another term, or past its limits (300 spellings, 100 characters, 5 words), listed under the
-  rows ("Not applied: agent z – repeated"). Left out: Dictator's Import from Handy, its NFC
-  normalization of keys (no Unicode normalization crate here), and the Latin transliteration
-  in its check of an answer's last word (ICU's `Any-Latin`); that check compares the words as
-  they are.
+  commas), with Add Term and × on each, saved as typed. It works twice. The written words are
+  phrases recognition leans to (`DictationSettings::speech_options`; the first 64, tinyasr's
+  limit), so it can hear "Lanivor" where it heard "Telaneever". That says nothing of how the
+  user pronounces a word, and a word heard wrong still comes, so the vocabulary also works
+  after recognition: the session builds it as a dictation starts and writes each spelling heard
+  as its term, as whole words with case ignored (a lower-case term that starts a sentence gets
+  a capital), in the words as they come (the words that could begin a longer spelling move to
+  the dimmed guess, Dictator's `holdBack`) and in the final ones. Clean-up's instructions end
+  with Dictator's "Spell these terms exactly like this when the transcript has a word that
+  sounds like one of them: …" (the written words, first 100, up to 2,000 characters), its
+  answer is written the same way, and `accept_with_terms` lets a one-word term stand in for a
+  word heard that's gone, and end the answer. Dictator's checks turn away a spelling that's
+  repeated, written as another is heard, inside or overlapping another term, or past its limits
+  (300 spellings, 100 characters, 5 words), listed under the rows ("Not applied: agent z –
+  repeated"). Left out: Dictator's Import from Handy, its NFC normalization of keys (no Unicode
+  normalization crate here), and the Latin transliteration in its check of an answer's last
+  word (ICU's `Any-Latin`); that check compares the words as they are.
 
-tinyasr is pinned to upstream main of December 11, 2026 (`f50c63d4`), not Telegram's
-`70dc7786`, which predates the library version that loads the Zapformer packs. Its 1.4 GB
-repository (the models are in its history) is why it's vendored rather than a git dependency.
-`crates/speech/examples/measure.rs` measures loading and recognition with downloaded models.
+tinyasr is pinned to upstream main of December 23, 2026 (`b73ffea`), the last commit before
+`39021c5`, which has every recognition take exactly one language. A route can hold several (the
+candidates its pack has, an unsure verdict's likely ones, the wider one tried when no words
+were heard), and tinyasr picks among them, as Telegram's dictation does; moving past that
+commit means picking one with tinylid first. Telegram's own pin, `70dc7786`, predates the
+library version that loads the Zapformer packs. tinylid is a module of it now (`tinyasr::lid`),
+its own repository archived. tinyasr's repository is 1.4 GB, with the models in its history,
+which is why it's vendored rather than a git dependency. `crates/speech/examples/measure.rs`
+measures loading and recognition with downloaded models, with phrases to lean to if given. On a
+Linux x86_64 machine this pin heard the same words as the last (`f50c63d4`) in the same time,
+loaded a pack in 58 MB at its peak instead of 94, as it's streamed from its file, and ran
+tinylid in 4 MB instead of 34, over four times faster.
 
 ### Panels
 

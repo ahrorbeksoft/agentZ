@@ -1,13 +1,15 @@
-//! tinyasr's model packs, as its repository lists them at [`TINYASR_COMMIT`], and the files
+//! The model packs dictation offers, from tinyasr's repository at [`TINYASR_COMMIT`], and the files
 //! every pack uses beside its own: Silero's voice activity detector, tinylid (which language
 //! is spoken) and tinypar (paragraphs). Each file's size and SHA-256 are those of its gzip at
 //! that commit, measured when it was pinned. Telegram offers the same packs, named by their
 //! languages, and downloads one only once its language is picked.
 
 /// The tinyasr commit the models (and `crates/tinyasr`) come from: upstream main of December
-/// 11, 2026, whose library loads every pack (Telegram's pin, 70dc7786, predates the Zapformer
-/// packs).
-pub const TINYASR_COMMIT: &str = "f50c63d42b985eac40ea987f2988372c4d6d2383";
+/// 23, 2026, just before 39021c5, which has a recognition take one language only, where
+/// Telegram's routes start a dictation in several and let tinyasr pick among them. The model
+/// files that changed since an earlier pin (tinylid's and Kazakh, Kyrgyz's since f50c63d4) kept
+/// their names and format, so those already downloaded stay in use.
+pub const TINYASR_COMMIT: &str = "b73ffea21edba35461d3d651cb6f12960325fe7a";
 
 /// One gzipped model file in tinyasr's `models/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +63,8 @@ pub const VAD: ModelFile = ModelFile {
 };
 pub const LID: ModelFile = ModelFile {
     name: "tinylid.bin.gz",
-    size: 3873157,
-    sha256: "bdbe2aa4284e50a3e925e9d691288dfc1a5e30ae17a4239683029a191ba773c5",
+    size: 3878012,
+    sha256: "3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79",
 };
 pub const PARAGRAPHS: ModelFile = ModelFile {
     name: "tinypar.tpar.gz",
@@ -257,8 +259,8 @@ pub static PACKS: [Pack; 25] = [
         languages: &["kk", "ky"],
         file: ModelFile {
             name: "kk-ky.tzf.gz",
-            size: 37758501,
-            sha256: "9c24610d0ca9d413e818aadb44b9b0c478e5b8ed8dda276ebc942b4b1b5d02fe",
+            size: 37766871,
+            sha256: "8cebf29c2f128fbbeed46a93681f47303dc80d0418a723671ba56fe2c2da1f06",
         },
     },
     Pack {

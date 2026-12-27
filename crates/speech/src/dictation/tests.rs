@@ -143,6 +143,7 @@ fn uzbek_comes_in_the_picked_writing_system() -> anyhow::Result<()> {
         let options = crate::Options {
             writing_systems: [("uz".to_string(), script.to_string())].into(),
             detect: false,
+            ..crate::Options::default()
         };
         let dictation = engine.start(vec![pack], &["uz".to_string()], options, move |update| {
             sender.send(update).ok();
@@ -212,7 +213,7 @@ fn speech_tinylid_misses_is_heard_again_in_every_language() -> anyhow::Result<()
     let (sender, updates) = mpsc::channel();
     let options = crate::Options {
         writing_systems: [("uz".to_string(), "uz-Cyrl".to_string())].into(),
-        detect: true,
+        ..crate::Options::default()
     };
     let candidates = ["en".to_string(), "uz".to_string()];
     let dictation = engine.start(vec![pack], &candidates, options, move |update| {
@@ -301,7 +302,7 @@ fn a_long_dictation_keeps_its_words() -> anyhow::Result<()> {
     let (sender, updates) = mpsc::channel();
     let options = crate::Options {
         writing_systems: [("uz".to_string(), "uz-Cyrl".to_string())].into(),
-        detect: true,
+        ..crate::Options::default()
     };
     // Starting in Uzbek, so tinylid moves it to English on the way or at the stop.
     let candidates = ["uz".to_string(), "en".to_string()];

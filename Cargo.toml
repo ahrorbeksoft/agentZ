@@ -65,7 +65,7 @@ members = [
 default-members = ["crates/app", "crates/agentz_server"]
 # Vendored unmodified (`speech`'s dependencies): not members, so clippy and the workspace's
 # lints leave upstream's code as it is.
-exclude = ["crates/tinyasr", "crates/tinylid"]
+exclude = ["crates/tinyasr"]
 
 [workspace.package]
 # agentZ's version, the app's and agentz-server's alike. The release's tag must match it.
@@ -125,9 +125,8 @@ releases = { path = "crates/releases" }
 reqwest_client = { path = "crates/reqwest_client" }
 rope = { path = "crates/rope" }
 speech = { path = "crates/speech", default-features = false }
-# tinyasr and tinylid, vendored unmodified at the commits `speech::packs` names.
+# tinyasr (tinylid in it), vendored unmodified at the commit `speech::packs` names.
 tinyasr = { path = "crates/tinyasr" }
-tinylid = { path = "crates/tinylid" }
 settings_macros = { path = "crates/settings_macros" }
 text_input = { path = "crates/text_input" }
 theme = { path = "crates/theme" }
@@ -717,7 +716,6 @@ serde_json = { opt-level = 3 }
 # Dictation's recognizer and language identification: unoptimized, a dev build couldn't keep up
 # with the microphone.
 tinyasr = { opt-level = 3 }
-tinylid = { opt-level = 3 }
 # The update tests gzip and hash whole server binaries, most of a minute's work unoptimized.
 adler2 = { opt-level = 3 }
 crc32fast = { opt-level = 3 }
