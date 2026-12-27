@@ -26,7 +26,7 @@ pub(super) fn processes() -> HashMap<u32, Process> {
 /// isn't an agent's.
 pub(super) fn read(pid: u32) -> Option<Process> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    let (parent, started) = parse_stat(&String::from_utf8_lossy(&stat))?;
+    let (parent, group, started) = parse_stat(&String::from_utf8_lossy(&stat))?;
     let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
     let mark = variable(&environment, LAUNCH_VARIABLE);
     let is_app = mark.is_some()
@@ -35,6 +35,7 @@ pub(super) fn read(pid: u32) -> Option<Process> {
             || holds_an_app(pid));
     Some(Process {
         parent,
+        group,
         started,
         launch: mark.map_or(Launch::Unmarked, Launch::Marked),
         is_app,
@@ -55,19 +56,20 @@ pub(super) fn now() -> u64 {
     seconds * ticks + nanoseconds * ticks / 1_000_000_000
 }
 
-/// The parent and start time in `/proc/<pid>/stat`, whose fields follow the command in
+/// The parent, group and start time in `/proc/<pid>/stat`, whose fields follow the command in
 /// parentheses, which can hold spaces and parentheses itself. `None` for one that ended and
 /// whose parent hasn't waited for it, which stays listed.
-pub(super) fn parse_stat(stat: &str) -> Option<(u32, u64)> {
+pub(super) fn parse_stat(stat: &str) -> Option<(u32, u32, u64)> {
     let (_, fields) = stat.rsplit_once(')')?;
     let mut fields = fields.split_whitespace();
     if matches!(fields.next()?, "Z" | "X") {
         return None;
     }
     let parent = fields.next()?.parse().ok()?;
+    let group = fields.next()?.parse().ok()?;
     // Field 22, and the state just after the command is field 3.
-    let started = fields.nth(17)?.parse().ok()?;
-    Some((parent, started))
+    let started = fields.nth(16)?.parse().ok()?;
+    Some((parent, group, started))
 }
 
 fn variable(environment: &[u8], name: &str) -> Option<String> {
