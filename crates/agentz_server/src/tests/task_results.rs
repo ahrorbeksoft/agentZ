@@ -113,8 +113,6 @@ async fn tasks_running_when_the_server_stops_end_as_interrupted_with_continuing_
             .tool(parent, "delegate_task", json!({"task": "slow"}))
             .await,
     );
-    // Before its agent has a session, the task would end as cancelled: it never started.
-    client.wait_until_ready(child).await;
     client.ok(Request::Shutdown).await;
     tokio::time::timeout(TIMEOUT, server.handle.stopped())
         .await

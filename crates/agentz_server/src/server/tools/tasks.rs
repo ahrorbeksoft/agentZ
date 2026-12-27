@@ -492,15 +492,14 @@ impl Server {
 }
 
 /// Ends the tasks that were running when the server last stopped, but those that `go_on` (their
-/// agents handed over, or continued after the restart): as interrupted, or as cancelled when
-/// their agent never had a session for them. Their parents are told once it's running again.
-/// The agent's own subagents go on if their agent was handed over, and end with it otherwise;
-/// tasks on other machines went on there.
+/// agents handed over, or continued after the restart). Their parents are told once it's
+/// running again. The agent's own subagents go on if their agent was handed over, and end
+/// with it otherwise; tasks on other machines went on there.
 pub(in crate::server) fn interrupt_unfinished_tasks(
     projects: &mut ProjectStore,
     go_on: impl Fn(ThreadId) -> bool,
 ) {
-    let unfinished: Vec<(ThreadId, bool)> = projects
+    let unfinished: Vec<ThreadId> = projects
         .threads()
         .iter()
         .filter(|thread| {
@@ -508,28 +507,14 @@ pub(in crate::server) fn interrupt_unfinished_tasks(
                 task.outcome.is_none() && !task.is_agents_own() && task.runs_on.is_none()
             }) && !go_on(thread.id)
         })
-        .map(|thread| {
-            let had_session = thread.session_id.is_some() || !thread.other_sessions.is_empty();
-            (thread.id, had_session)
-        })
+        .map(|thread| thread.id)
         .collect();
-    for (task, had_session) in unfinished {
-        let (end, summary) = if had_session {
-            (
-                TaskEnd::Interrupted,
-                "agentZ's server stopped while the task was running.",
-            )
-        } else {
-            (
-                TaskEnd::Cancelled,
-                "agentZ's server stopped before the task started.",
-            )
-        };
+    for task in unfinished {
         projects.update_task(task, |task| {
             task.outcome = Some(TaskOutcome {
                 summary_cut: false,
-                end,
-                summary: Some(summary.to_string()),
+                end: TaskEnd::Interrupted,
+                summary: Some("agentZ's server stopped while the task was running.".to_string()),
                 ended_at: SystemTime::now(),
             });
         });

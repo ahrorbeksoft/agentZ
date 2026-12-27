@@ -21,7 +21,7 @@ pub(crate) use index::ThreadIndex;
 
 use crate::{
     PersistedState, Project, ProjectIcon, ProjectId, ProjectScope, ProjectStore, ProjectsSnapshot,
-    RepositoryIdentity, Saver, Thread, ThreadOrder, read_state,
+    RepositoryIdentity, Saver, TaskEnd, TaskOutcome, Thread, ThreadOrder, clock, read_state, task,
 };
 
 impl ProjectStore {
@@ -29,11 +29,29 @@ impl ProjectStore {
     /// nothing is read or saved. A file that's there but can't be read is an error, never an
     /// empty store that would be saved over it.
     pub fn load(state_path: Option<PathBuf>) -> Result<Self> {
-        let state = match &state_path {
-            Some(path) => read_state::<PersistedState>(path)?.unwrap_or_default(),
-            None => PersistedState::default(),
+        let (state, never_started) = match &state_path {
+            Some(path) => (
+                read_state::<PersistedState>(path)?.unwrap_or_default(),
+                task::never_started(path)?,
+            ),
+            None => Default::default(),
         };
-        Ok(Self::from_state(state, state_path))
+        let mut this = Self::from_state(state, state_path);
+        for thread_id in never_started {
+            this.update_task(thread_id, |task| {
+                task.outcome.get_or_insert_with(|| TaskOutcome {
+                    summary_cut: false,
+                    end: TaskEnd::Cancelled,
+                    summary: Some(
+                        "agentZ was updated before the task started. Delegate it again if it's \
+                         still needed."
+                            .to_string(),
+                    ),
+                    ended_at: clock::now(),
+                });
+            });
+        }
+        Ok(this)
     }
 
     fn from_state(state: PersistedState, state_path: Option<PathBuf>) -> Self {

@@ -175,7 +175,9 @@ async fn a_delegated_task_is_continued_and_reports_to_its_parent() {
 }
 
 /// A task an older server had waiting its turn, which nothing starts anymore, ends as
-/// cancelled, and its parent is told it never started.
+/// cancelled, and its parent is told it never started, though the user had opened it, which
+/// gave its agent a session. Work its parent sent it meanwhile, to go after its own prompt,
+/// doesn't start it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_saved_waiting_its_turn_is_cancelled_and_its_parent_told() {
     let history = tempfile::tempdir().expect("temp dir");
@@ -208,7 +210,6 @@ async fn a_task_saved_waiting_its_turn_is_cancelled_and_its_parent_told() {
     let task = ThreadId(done.0 + 1);
     waiting["id"] = json!(task.0);
     waiting["title"] = json!("Later");
-    waiting["session_id"] = Value::Null;
     waiting["task"] = json!({
         "parent": parent.0,
         "prompt": "hello",
@@ -216,6 +217,13 @@ async fn a_task_saved_waiting_its_turn_is_cancelled_and_its_parent_told() {
     });
     threads.push(waiting);
     std::fs::write(&state_path, serde_json::to_vec(&state).expect("JSON")).expect("the state");
+    let sent = json!({"text": "next", "from": {"Thread": parent.0}});
+    let work = json!({"threads": [], "follow_ups": [[task.0, [sent]]]});
+    std::fs::write(
+        server.data_dir.path().join("unfinished-work.json"),
+        serde_json::to_vec(&work).expect("JSON"),
+    )
+    .expect("the unfinished work");
 
     let server = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
         .expect("the server starts again");
@@ -225,6 +233,9 @@ async fn a_task_saved_waiting_its_turn_is_cancelled_and_its_parent_told() {
     let told = format!("Delegated task {} (Later) [cancelled", task.0);
     assert!(notice.contains(&told), "{notice}");
     assert!(notice.contains("before the task started"), "{notice}");
+    client.wait_until_ready(task).await;
+    let messages = client.user_messages(task);
+    assert!(!messages.contains(&"next".to_string()), "{messages:?}");
 }
 
 /// A turn waiting on the user's answer when the server stopped waits for the user after the

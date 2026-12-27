@@ -5293,6 +5293,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   `StartingTask`) before its worktree is made or another machine is asked, so calls made
   together don't pass the limit between them, and nothing is made for one that isn't started.
   An ended task that `task_send` runs again isn't held to the limit, but counts toward it.
+  A task that an older server's `state.json` still has waiting ends as Cancelled when it's
+  loaded (`task::never_started`), and its parent is told.
 - **More work** (`task_send`, picked in `design/subthreads-machines/`): the parent sends a
   task more work as a message from it, steered directly into a running turn when its agent
   supports steering (`AgentThread::steer_from`, `delivery: "steered"`, as `agentz_thread_send`
@@ -5316,8 +5318,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   while they fit in 16,000 bytes; the rest point to `task_status`, which also returns
   `canDelegate` and `changes`. Tasks unfinished at shutdown stay open when their child is
   continued after the restart (Continuing after restarts, under Machines) or was handed
-  over live, and report to their parent as usual; the rest end as Interrupted, or as Cancelled
-  when their agent never had a session for them (`interrupt_unfinished_tasks`).
+  over live, and report to their parent as usual; the rest end as Interrupted
+  (`interrupt_unfinished_tasks`).
 - **Work past the turn** (`tools/task_holds.rs`, `agent_thread/src/unprompted_work.rs`): a
   task doesn't end while its agent still goes on by itself. On ACP v2 its thread waiting on
   background work it goes on with (`AgentThread::is_waiting`: an awaited command, a timer,

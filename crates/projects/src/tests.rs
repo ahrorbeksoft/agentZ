@@ -325,18 +325,16 @@ fn subthreads_belong_to_their_parent() {
     assert!(store.snapshot().secret_threads.is_empty());
 }
 
-/// A task saved while tasks had roles, and waited in a queue for their turn, still loads.
+/// A task saved while tasks had roles still loads.
 #[test]
-fn tasks_saved_with_roles_or_queued_still_load() {
+fn tasks_saved_with_roles_still_load() {
     let task: Task = serde_json::from_value(serde_json::json!({
         "parent": 1,
         "prompt": "Look into it",
         "role": "research",
-        "queued": {"model": ["model", "haiku"], "effort": ["effort", "high"]},
     }))
     .expect("an old task loads");
     assert_eq!(task.parent, ThreadId(1));
-    assert_eq!(task.outcome, None);
 }
 
 /// An update carries only the threads that changed, and brings an older snapshot to the
