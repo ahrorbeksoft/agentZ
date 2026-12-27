@@ -135,3 +135,36 @@ Picked on the design board (`design/december-26/`, served by `design-board`). Ea
 **Today:** A microphone on a fill so faint that it reads as a bare icon. While you talk it becomes a wider red pill, with five bars that jump to your voice and a stop square. While the last words are written down it’s a spinner. The context ring before it goes, as you asked, so it isn’t drawn here.
 
 **B. An outline, and today’s bars** (from agentZ today): The same outline, and today’s red pill while you talk, with its bars. The microphone fades while the last words are written down. Removes the spinner.
+
+---
+
+*Written by hand from here on: what the user asked for in words on December 27, 2026, after the picks. `design-board decisions` would drop it, so don't run it on this round.*
+
+## 16. One icon for each status
+
+**The user's words:** "make the status of threads consistent, I chose a dashed circle for working, other shit like completed should be something like same sized done icon or something, for awaiting input there should be something you know, so it feels and looks consistent".
+
+Every status of a thread has an icon of its own, 14 px, an outline in the status's color, in place of the 6 px dots (`img/statuses.png`; lucide's, which t3code draws its own notifications with):
+
+| Status | Icon | Color, as today |
+|---|---|---|
+| Working | dashed circle, still (topic 14 B) | blue |
+| Awaiting Input | ? in a circle | purple |
+| Pending Approval | ! in a circle | amber |
+| Completed | check in a circle | green |
+| Failed, in whatever words it says why | × in a circle | red |
+| Waiting | clock | muted |
+
+It's the same icon wherever a thread's status shows by itself: the sidebar's cards, the phone's list and thread header, and the project switcher. Where the status is a mark at the corner of an agent's icon (tabs, the line back), threads and subthreads have the same small marks, those of topic 13 A: a dot while it works, !, ✓ and ×; with ? for Awaiting Input.
+
+## 17. Dragging the panel's tabs
+
+**The user's words:** "I wanna be able to drag any tab inside that panel to organize things or maybe split etc you know".
+
+*Any* tab: a file, the changes, each terminal, a subthread, a chat, another thread, and in full screen the thread's own tab too. This is what the panel's tabs do already (`design/panels`, topics 8 A and 11 A), for all of them, beside the thread and in full screen alike:
+
+- Along its line of tabs, to put them in another order.
+- Onto another group's line of tabs, or the middle of another group, to go in with its tabs.
+- To an edge of a group, its own included, to split it there. The half it would take lights up.
+
+The thread's own tab is first and has no ×, as picked in topic 3, until it's dragged; then it stays where it was put, for that thread. Leaving full screen puts the thread back beside the panel, and the next full screen has its tab where it was. Letting go anywhere else, or Escape, changes nothing.
