@@ -1934,9 +1934,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   50 at most, then "N more results.". A removed workspace stays its project's with the commit
   it was at, and the thread's next message makes it again (`Server::remake_workspace`,
   `WorkspaceSetup::remake`, `workspaces::recreate`): a worktree on its branch, a pasture as a
-  new copy put on it, at that commit if the project has it or can fetch it from origin, or else
-  at its base. It's noted as removed before its folder goes, so a server that stops meanwhile
-  still makes it again. Meanwhile the
+  new copy put on it, at that commit if the project has it or can fetch it from a remote, or else
+  at its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
+  before its folder goes, so a server that stops meanwhile still makes it again. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
   and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
   an agent is forgotten instead, so there's nothing to make again: a thread that worked there
@@ -5605,14 +5605,19 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 - **What removing loses** (`workspaces/losses.rs`, t3code's `storageCleanup.ts` and its
   `PAUSED_OPERATION_STATES`): a git operation paused halfway (a rebase, merge, cherry-pick,
   revert or bisect), which can leave the status clean and nothing at `HEAD` to push; changed and
-  new files, whatever the user's git settings hide; a worktree's commits on no branch; and, since
-  a pasture is a repository of its own, the commits on any of its branches and tags or a detached
-  `HEAD`, and the stashes, that neither the project nor a remote has. The same is looked for in
-  submodules' repositories, which are inside the workspace. The cleanup rules keep a workspace
-  with any ("A rebase is paused", "Has commits on spike the project doesn't have"), and removing
-  one by hand names them all before Remove Anyway or Delete Anyway. A worktree with submodules
-  checked out always asks, and no rule removes it, as git itself refuses. A pasture copied while
-  the project has an operation paused doesn't keep the copy's.
+  new files, whatever the user's git settings hide, submodules' own included; a worktree's
+  commits on no branch; and, since a pasture is a repository of its own, the commits on any of
+  its branches and tags or a detached `HEAD`, and the stashes, that neither the project nor one
+  of its remotes has (a fork's remote added in the pasture alone isn't the project's, which
+  couldn't get them back from there). The linked worktrees made in it count too: those inside
+  it, as Claude Code's subagents' are, in a folder git ignores, and wherever they are for a
+  pasture, whose repository they need. The same is looked for in submodules' repositories, which
+  are inside the workspace, and in one committed without a `.gitmodules`. The cleanup rules keep
+  a workspace with any ("A rebase is paused", "Has commits on spike the project doesn't have"),
+  and removing one by hand names them all before Remove Anyway or Delete Anyway, or that git
+  couldn't read it. A worktree with submodules checked out always asks, and no rule removes it,
+  as git itself refuses. A pasture copied while the project has an operation paused doesn't keep
+  the copy's.
 - **Removing** (`workspaces/removal.rs`): the folder is renamed to `.removed-<id>` beside it in
   one step and deleted under that name, so a server that stops halfway, or a file that can't be
   deleted, never leaves half a checkout where a thread would go on, and nothing is moved back over

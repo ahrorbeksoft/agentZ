@@ -289,6 +289,125 @@ async fn a_submodules_commits_and_paused_operation_are_told() {
     assert!(!worktree.path.exists());
 }
 
+/// What the workspace's own status leaves out of its submodules: new files in one that hides
+/// them, and any in the folder of one that isn't checked out.
+#[tokio::test]
+async fn files_the_status_leaves_out_of_submodules_are_told() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let library = root.path().join("library");
+    std::fs::create_dir(&library).expect("create");
+    run(&library, &["init", "-q", "-b", "main"]).await;
+    commit(&library, "lib.txt", "one\n").await;
+    let repo = project(root.path()).await;
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    let library = library.to_string_lossy();
+    run(&repo, &[&add[..], &[&library, "libs/parser"]].concat()).await;
+    run(&repo, &["commit", "-q", "-m", "Add the parser"]).await;
+
+    let pasture = workspace(root.path(), &repo, WorkspaceKind::Pasture, "copy").await;
+    let submodule = pasture.path.join("libs/parser");
+    run(&submodule, &["config", "status.showUntrackedFiles", "no"]).await;
+    assert_eq!(losses(&repo, &pasture).await.expect("reads"), []);
+    std::fs::write(submodule.join("new.txt"), "new\n").expect("write");
+    assert_eq!(run(&pasture.path, &["status", "--porcelain"]).await, "");
+    assert_eq!(
+        losses(&repo, &pasture).await.expect("reads"),
+        [Loss::Changes(1)]
+    );
+
+    let worktree = workspace(root.path(), &repo, WorkspaceKind::Worktree, "work").await;
+    assert_eq!(losses(&repo, &worktree).await.expect("reads"), []);
+    std::fs::write(worktree.path.join("libs/parser/new.txt"), "new\n").expect("write");
+    assert_eq!(run(&worktree.path, &["status", "--porcelain"]).await, "");
+    assert_eq!(
+        losses(&repo, &worktree).await.expect("reads"),
+        [Loss::Changes(1)]
+    );
+}
+
+/// A repository added to the project's as a file would be, with no `.gitmodules` to name it: git
+/// has its commit's name only, and doesn't remove a worktree with one.
+#[tokio::test]
+async fn a_repository_committed_inside_is_told() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = project(root.path()).await;
+    for kind in [WorkspaceKind::Worktree, WorkspaceKind::Pasture] {
+        let branch = kind.label().to_lowercase();
+        let workspace = workspace(root.path(), &repo, kind, &branch).await;
+        let nested = workspace.path.join("nested");
+        std::fs::create_dir(&nested).expect("create");
+        run(&nested, &["init", "-q", "-b", "main"]).await;
+        commit(&nested, "only.txt", "the only copy\n").await;
+        run(&workspace.path, &["add", "nested"]).await;
+        run(&workspace.path, &["commit", "-q", "-m", "Add it"]).await;
+        run(&workspace.path, &["push", "-q", "origin", &branch]).await;
+        assert_eq!(run(&workspace.path, &["status", "--porcelain"]).await, "");
+        let found = losses(&repo, &workspace).await.expect("reads");
+        assert!(
+            found.contains(&Loss::SubmoduleCommits("nested".into())),
+            "{found:?}"
+        );
+        asks(&repo, &workspace).await;
+        assert!(nested.join("only.txt").exists());
+    }
+}
+
+/// Claude Code's subagents work in worktrees of their own inside the checkout, in a folder git
+/// ignores. A pasture's break without its repository wherever they are.
+#[tokio::test]
+async fn worktrees_made_in_a_workspace_are_told() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = project(root.path()).await;
+    commit(&repo, ".gitignore", ".claude/\n").await;
+    for kind in [WorkspaceKind::Worktree, WorkspaceKind::Pasture] {
+        let label = kind.label().to_lowercase();
+        let workspace = workspace(root.path(), &repo, kind, &label).await;
+        let path = &workspace.path;
+        // Another of the repository's is no part of a worktree, but a pasture is all it has.
+        let outside = root.path().join(format!("{label}-outside"));
+        let outside_arg = outside.to_string_lossy();
+        run(path, &["worktree", "add", "-q", "--detach", &outside_arg]).await;
+        let found = losses(&repo, &workspace).await.expect("reads");
+        match kind {
+            WorkspaceKind::Worktree => assert_eq!(found, []),
+            WorkspaceKind::Pasture => assert_eq!(found, [Loss::Worktrees(1)]),
+        }
+        run(path, &["worktree", "remove", &outside_arg]).await;
+
+        let inside = ".claude/worktrees/subagent";
+        run(path, &["worktree", "add", "-q", "--detach", inside]).await;
+        std::fs::write(path.join(inside).join("new.txt"), "new\n").expect("write");
+        assert_eq!(run(path, &["status", "--porcelain"]).await, "");
+        assert_eq!(
+            asks(&repo, &workspace).await,
+            format!("This {label} has 1 worktree made from it. Removing it loses that.")
+        );
+        run(path, &["worktree", "remove", "--force", inside]).await;
+        assert_eq!(losses(&repo, &workspace).await.expect("reads"), []);
+    }
+}
+
+/// A folder git can't read may have anything, so it's asked about, and can still be removed.
+#[tokio::test]
+async fn a_workspace_git_cant_read_is_asked_about() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = project(root.path()).await;
+    for kind in [WorkspaceKind::Worktree, WorkspaceKind::Pasture] {
+        let label = kind.label().to_lowercase();
+        let workspace = workspace(root.path(), &repo, kind, &label).await;
+        let index = run(&workspace.path, &["rev-parse", "--absolute-git-dir"]).await;
+        std::fs::write(Path::new(index.trim()).join("index"), "broken").expect("write");
+        let reason = asks(&repo, &workspace).await;
+        assert!(
+            reason.starts_with(&format!("Couldn't read what this {label} has: ")),
+            "{reason}"
+        );
+        let removal = remove(&repo, &workspace, true).await.expect("removes");
+        assert_eq!(removal, WorkspaceRemoval::Removed);
+        assert!(!workspace.path.exists());
+    }
+}
+
 /// Where refs are kept in a reftable, a stopped pick is one of them and has no file.
 #[tokio::test]
 async fn a_paused_pick_is_told_with_refs_in_a_reftable() {
