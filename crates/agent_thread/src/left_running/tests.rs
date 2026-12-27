@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::launch_arguments::{is_app, parse};
-use super::{Launch, Process, left_by, runs_since};
+use super::{Launch, Process, left_by, started_since};
 
 const MARK: &str = "the-agents";
 const VARIABLE: &str = "AGENTZ_AGENT_LAUNCH";
@@ -12,6 +12,7 @@ const VARIABLE: &str = "AGENTZ_AGENT_LAUNCH";
 fn process(parent: u32, launch: Launch) -> Process {
     Process {
         parent,
+        group: parent,
         started: 100,
         launch,
         is_app: false,
@@ -99,7 +100,9 @@ fn a_command_of_a_turn_still_runs() {
         (12, app(10, marked())),
         (20, process(1, Launch::Marked("another-agents".into()))),
     ]);
-    let runs = |processes: &HashMap<u32, Process>| runs_since(processes, 10, MARK, since);
+    let runs = |processes: &HashMap<u32, Process>| {
+        started_since(processes, 10, MARK, since).next().is_some()
+    };
     assert!(!runs(&idle));
     for command in [
         process(1, marked()),
@@ -178,8 +181,8 @@ fn a_process_is_read_from_proc() {
     use super::platform::{now, parse_stat, read, shows_windows};
 
     // The command can hold spaces and parentheses.
-    let stat = "4242 (a) job (x) S 17 4242 4242 0 -1 4194560 1 0 0 0 1 2 0 0 20 0 1 0 987654 1 1";
-    assert_eq!(parse_stat(stat), Some((17, 987654)));
+    let stat = "4242 (a) job (x) S 17 4240 4239 0 -1 4194560 1 0 0 0 1 2 0 0 20 0 1 0 987654 1 1";
+    assert_eq!(parse_stat(stat), Some((17, 4240, 987654)));
     let ended = stat.replacen(") S ", ") Z ", 1);
     assert_eq!(parse_stat(&ended), None, "nobody waited for it yet");
     let own = read(std::process::id()).expect("this process");
@@ -201,6 +204,10 @@ fn a_process_is_read_from_proc() {
 /// The file system an AppImage runs from is served by a process of its own, away from the app:
 /// ending it would end the app.
 #[cfg(target_os = "linux")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a plain test, with no executor to block"
+)]
 #[test]
 fn what_serves_an_apps_files_stays() {
     let start = |input: std::process::Stdio| {

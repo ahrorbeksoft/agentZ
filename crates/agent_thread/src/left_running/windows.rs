@@ -14,4 +14,10 @@ impl AgentThread {
     pub fn left_commands_running(&self) -> bool {
         true
     }
+
+    /// Whether a turn left a command running that starting the agent again would end. Unknown
+    /// here, so it's taken not to: an agent would never start again on a new version.
+    pub fn restart_ends_commands(&self) -> bool {
+        false
+    }
 }

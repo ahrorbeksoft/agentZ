@@ -21,6 +21,7 @@ pub(super) fn read(pid: u32) -> Option<Process> {
     let Some(info) = bsd_info(pid) else {
         return is_another_users(pid).then_some(Process {
             parent: 0,
+            group: 0,
             started: 0,
             launch: Launch::Unreadable,
             is_app: false,
@@ -34,6 +35,7 @@ pub(super) fn read(pid: u32) -> Option<Process> {
         .unwrap_or((String::new(), Launch::Unreadable));
     Some(Process {
         parent: info.pbi_ppid,
+        group: info.pbi_pgid,
         started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
         launch,
         is_app: is_app(&executable),

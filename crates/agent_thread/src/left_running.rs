@@ -48,6 +48,8 @@ const GRACE_POLL: Duration = Duration::from_millis(50);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Process {
     parent: u32,
+    /// The process group.
+    group: u32,
     /// When it started, by the system's own clock ([`platform::now`]): with its id, it names
     /// the process.
     started: u64,
@@ -257,9 +259,14 @@ fn ancestry(
     })
 }
 
-/// Whether anything the agent `agent`, launched with `mark`, started since `since` still runs.
-fn runs_since(processes: &HashMap<u32, Process>, agent: u32, mark: &str, since: u64) -> bool {
-    processes.iter().any(|(pid, process)| {
+/// What the agent `agent`, launched with `mark`, started since `since` and still runs.
+fn started_since<'a>(
+    processes: &'a HashMap<u32, Process>,
+    agent: u32,
+    mark: &'a str,
+    since: u64,
+) -> impl Iterator<Item = &'a Process> {
+    processes.iter().filter_map(move |(pid, process)| {
         let is_the_agents = || {
             matches!(&process.launch, Launch::Marked(carried) if carried == mark)
                 || ancestry(processes, *pid).any(|(ancestor, _)| ancestor == agent)
@@ -267,10 +274,11 @@ fn runs_since(processes: &HashMap<u32, Process>, agent: u32, mark: &str, since: 
         // The agent's own program may come in an app's bundle.
         let under_the_agent =
             || ancestry(processes, *pid).take_while(|(ancestor, _)| *ancestor != agent);
-        *pid != agent
+        let is_left = *pid != agent
             && process.started >= since
             && is_the_agents()
-            && !is_in_an_app(under_the_agent())
+            && !is_in_an_app(under_the_agent());
+        is_left.then_some(process)
     })
 }
 
@@ -302,14 +310,29 @@ impl AgentThread {
     /// dev server. What it started before is its own, such as its MCP servers. An agent that
     /// an older server started, with no mark, is taken to have left something.
     pub fn left_commands_running(&self) -> bool {
-        let Some(process) = self.running_process() else {
+        self.running_process()
+            .is_some_and(|agent| agent.mark.is_none())
+            || self.runs_a_command(|_, _| true)
+    }
+
+    /// Whether a turn left a command running that starting the agent again would end: one of
+    /// [`Self::left_commands_running`] in a group of its own, as agents run commands. The
+    /// agent's own group doesn't count: its MCP servers are there, which can still be starting
+    /// as the first message goes, and start again with it.
+    pub fn restart_ends_commands(&self) -> bool {
+        self.runs_a_command(|agent, command| command.group != agent.pid)
+    }
+
+    /// Whether anything the agent started since its first message still runs that `counts`.
+    fn runs_a_command(&self, counts: impl Fn(&AgentProcess, &Process) -> bool) -> bool {
+        let (Some(agent), Some(since)) = (self.running_process(), self.first_prompt_at) else {
             return false;
         };
-        let Some(mark) = &process.mark else {
-            return true;
+        let Some(mark) = &agent.mark else {
+            return false;
         };
-        self.first_prompt_at
-            .is_some_and(|since| runs_since(&platform::processes(), process.pid, mark, since))
+        started_since(&platform::processes(), agent.pid, mark, since)
+            .any(|command| counts(agent, command))
     }
 
     /// Notes when the agent got its first message, for [`Self::left_commands_running`].

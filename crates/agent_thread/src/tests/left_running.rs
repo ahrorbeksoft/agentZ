@@ -121,7 +121,8 @@ async fn what_a_handed_off_agent_left_running_goes_on() {
 }
 
 /// An agent's own helpers, started before its first message, aren't work it left; a command of
-/// a turn is, for as long as it runs.
+/// a turn is, for as long as it runs. A restart ended what's in the agent's own group already
+/// before agentZ ended what agents leave, such as an MCP server that was late to start.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_with_a_command_running_is_told_from_an_idle_one() {
     let Some(mut command) = mock_agent(&[]) else {
@@ -150,8 +151,14 @@ async fn an_agent_with_a_command_running_is_told_from_an_idle_one() {
 
     let left = leave_running(&mut thread, "exec sleep 600").await;
     assert!(thread.thread.left_commands_running());
+    assert!(thread.thread.restart_ends_commands());
     // SAFETY: ends the process this test had the agent start.
     unsafe { libc::kill(left as libc::pid_t, libc::SIGKILL) };
     until_ended(&[left]).await;
     assert!(!thread.thread.left_commands_running());
+
+    // As if the helper had started after the first message.
+    thread.thread.first_prompt_at = Some(0);
+    assert!(thread.thread.left_commands_running());
+    assert!(!thread.thread.restart_ends_commands());
 }
