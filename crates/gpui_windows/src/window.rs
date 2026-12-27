@@ -937,9 +937,10 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
-        self.state.background_appearance.set(background_appearance);
         let hwnd = self.inner.hwnd;
         let build_number = self.inner.windows_build_number;
+        let background_appearance = drawn_background(background_appearance, build_number);
+        self.state.background_appearance.set(background_appearance);
 
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
@@ -1633,6 +1634,22 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
+/// The background a window gets on this build of Windows. Below 22621 nothing draws Mica, and the
+/// renderer clears a window that isn't opaque to alpha 0: a black window.
+fn drawn_background(
+    requested: WindowBackgroundAppearance,
+    windows_build_number: u32,
+) -> WindowBackgroundAppearance {
+    match requested {
+        WindowBackgroundAppearance::MicaBackdrop | WindowBackgroundAppearance::MicaAltBackdrop
+            if windows_build_number < 22621 =>
+        {
+            WindowBackgroundAppearance::Opaque
+        }
+        requested => requested,
+    }
+}
+
 fn dwm_set_window_composition_attribute(hwnd: HWND, windows_build_number: u32, backdrop_type: u32) {
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
@@ -1964,6 +1981,20 @@ mod tests {
         assert_eq!(captured, Some(load_cursor(CursorStyle::PointingHand)?));
         assert_eq!(released, Some(load_cursor(CursorStyle::Arrow)?));
         Ok(())
+    }
+
+    #[test]
+    fn mica_is_opaque_where_windows_cannot_draw_it() {
+        use gpui::WindowBackgroundAppearance::{
+            MicaAltBackdrop, MicaBackdrop, Opaque, Transparent,
+        };
+
+        let drawn = |build| {
+            [MicaBackdrop, MicaAltBackdrop, Transparent]
+                .map(|requested| super::drawn_background(requested, build))
+        };
+        assert_eq!(drawn(19045), [Opaque, Opaque, Transparent]);
+        assert_eq!(drawn(22621), [MicaBackdrop, MicaAltBackdrop, Transparent]);
     }
 
     #[test]
