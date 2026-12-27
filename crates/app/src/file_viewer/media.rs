@@ -30,6 +30,7 @@ use crate::attachment_image::{
     PreviousImage, ViewerLayout, decode_image, load_image, web_image, wheel_growth,
 };
 use crate::quick_loading::{loading_ring, shown_once_slow};
+use crate::status_marks::render_failed_icon;
 
 pub(super) const MEDIA_KEY_CONTEXT: &str = "FileViewerMedia";
 const STRIP_HEIGHT: Pixels = px(84.);
@@ -701,10 +702,7 @@ impl FileViewer {
                     .rounded(px(5.))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
-                Some(Err(_)) => Icon::new(IconName::Warning)
-                    .size(IconSize::Small)
-                    .color(Color::Muted)
-                    .into_any_element(),
+                Some(Err(_)) => render_failed_icon().into_any_element(),
                 None if item.is_video => item_icon(item, cx)
                     .size(IconSize::Medium)
                     .color(Color::Muted)

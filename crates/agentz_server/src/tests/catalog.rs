@@ -348,6 +348,17 @@ async fn the_cards_allow_runs_the_change() {
         })
     };
     user.wait_until(is_pending_approval).await;
+    // Agents read the same of it.
+    let read = user
+        .call_tool(
+            caller.clone(),
+            "agentz_thread_read",
+            json!({"threadId": thread_id.0}),
+        )
+        .await;
+    let read = &read.value["thread"];
+    assert_eq!(read["status"], json!("waiting_for_approval"), "{read}");
+    assert_eq!(read["pendingApprovalCount"], json!(1), "{read}");
     user.ok(Request::AnswerSetupCard {
         thread_id,
         id: card_id,

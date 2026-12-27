@@ -25,6 +25,7 @@ use crate::image_markup::{
     Mark, MarkedImage, MarkupEvent, draw_marks, marked_image, remember_marked_image,
 };
 use crate::mention_menu::Mention;
+use crate::status_marks::render_failed_icon;
 use crate::tool_calls;
 
 use super::attachments::encode_base64;
@@ -73,11 +74,7 @@ pub(super) fn render_unavailable_image(label: String, cx: &App) -> Div {
         .border_1()
         .border_color(colors.border)
         .bg(colors.element_background)
-        .child(
-            Icon::new(IconName::Warning)
-                .size(IconSize::XSmall)
-                .color(Color::Muted),
-        )
+        .child(render_failed_icon().size(IconSize::XSmall))
         .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
 }
 
@@ -162,19 +159,22 @@ impl AgentView {
                 .border_1()
                 .border_color(border)
                 .overflow_hidden();
-            let placeholder = |frame: gpui::Stateful<Div>, icon: IconName| {
+            let placeholder = |frame: gpui::Stateful<Div>, icon: Icon| {
                 frame
                     .size(px(64.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(background)
-                    .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+                    .child(icon)
                     .into_any_element()
             };
             if image.pending {
                 // A running tool is still opening it, so its file may not be there yet.
-                thumbnails.push(placeholder(frame, IconName::Image));
+                let icon = Icon::new(IconName::Image)
+                    .size(IconSize::Small)
+                    .color(Color::Muted);
+                thumbnails.push(placeholder(frame, icon));
                 continue;
             }
             let thumbnail = source(image, true);
@@ -199,7 +199,7 @@ impl AgentView {
                     );
                 }
                 Some(Err(_)) => {
-                    thumbnails.push(placeholder(frame, IconName::Warning));
+                    thumbnails.push(placeholder(frame, render_failed_icon()));
                 }
                 Some(Ok(loaded)) => {
                     let viewed = viewed.clone();

@@ -1056,8 +1056,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and `design/consistency`, topics 1 to 3) is said and drawn the same everywhere, and nothing
   in it moves. `project_store/status.rs` has each status's name, icon and color
   (`ThreadStatus::label`, `icon`, `color`), and no view has its own. Where a status shows by
-  itself (the sidebar's cards, the phone's list, thread header and attention banner, the project
-  picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
+  itself (the sidebar's cards and the shells that run something, the phone's list, thread header
+  and attention banner, the project picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
   color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
   Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
@@ -1070,8 +1070,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   own card, a pairing, the phone's approval) with Pending Approval's, which the row of a tool
   call that waits for a choice ends in. The pill "Claude Agent is waiting for you" and the
   phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
-  message not sent, a download) has Failed's (`render_failed_icon`); the triangle only warns, in
-  amber.
+  message not sent, a download, an image that can't load) has Failed's (`render_failed_icon`);
+  the triangle only warns, in amber, but for the dim one of grep's code 1 among a tool row's
+  marks.
   The steps of a list (the agent's plan over the composer, making a worktree or pasture) have
   Working's, Completed's and Failed's icons, and one not started a plain gray circle
   (`render_step_icon`).
@@ -1325,7 +1326,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`Request::SetUnsentText` with none), and the server then removes a draft no one has open.
 - **Shells shelf** (`sidebar/shelves.rs`): terminal threads, named after their current folder, under the
   project that folder is in, or with all projects when it's in none; one becomes a thread card
-  while an agent CLI runs in it. Under a
+  while an agent CLI runs in it. While something runs in one, it says Running, with Working's
+  icon and color. Under a
   title that isn't the repository's name (renamed, in a subfolder, an agent CLI), the branch
   reads `repository/branch` (`sidebar::repository_branch`). The
   repository is its main checkout's folder, so worktrees keep its name.

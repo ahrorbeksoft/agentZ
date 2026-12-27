@@ -17,8 +17,9 @@ use super::{
 };
 use crate::controls::fold_arrow;
 use crate::machines::{ThreadKey, project_at};
-use crate::project_store::ProjectStore;
+use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::show_more::show_more_parts;
+use crate::status_marks::render_status_icon;
 use crate::times::format_time_left;
 
 impl Sidebar {
@@ -257,17 +258,18 @@ impl Sidebar {
                     .child(title.clone())
                     .into_any_element()
             })
+            // The icon and color of a thread at work; only the word is a shell's own.
             .when(running.is_some() && !is_renaming, |row| {
                 row.child(
                     h_flex()
                         .flex_none()
                         .gap_1()
-                        .child(div().size_1p5().rounded_full().bg(Color::Accent.color(cx)))
+                        .child(render_status_icon(ThreadStatus::Working))
                         .child(
                             Label::new("Running")
                                 .size(LabelSize::Small)
                                 .weight(FontWeight::MEDIUM)
-                                .color(Color::Accent),
+                                .color(ThreadStatus::Working.color()),
                         ),
                 )
             })

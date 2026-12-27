@@ -370,7 +370,7 @@ impl Server {
         }
         let next_position = items.last().and_then(|item| item["position"].as_u64());
         detail["itemCount"] = json!(agent_thread.entries().len());
-        detail["pendingApprovalCount"] = json!(agent_thread.state.permission_requests.len());
+        detail["pendingApprovalCount"] = json!(agent_thread.pending_approvals());
         detail["turnError"] = json!(agent_thread.turn_error().map(|error| error.to_string()));
         if let ConnectionStatus::Failed(error) = agent_thread.status() {
             detail["error"] = json!(error.to_string());

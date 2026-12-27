@@ -1,5 +1,5 @@
 //! The phone home's sections, rows and search, headless (`design/mobile-view` topic 4 C,
-//! the `thread-list-C` mock): Needs you, Running and Recent in order, rows flat at phone
+//! the `thread-list-C` mock): Needs you, Working and Recent in order, rows flat at phone
 //! width, and none of it on the desktop.
 
 use gpui::{Modifiers, TestAppContext, VisualContext as _, size};

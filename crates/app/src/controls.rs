@@ -13,6 +13,8 @@ use text_input::TextInput;
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use crate::status_marks::render_failed_icon;
+
 /// What a field's text, and a button's label, are set in.
 pub(crate) const CONTROL_TEXT_SIZE: f32 = 13.;
 pub(crate) const FIELD_HEIGHT: Pixels = px(28.);
@@ -563,6 +565,19 @@ pub(crate) fn status_dot(color: Hsla) -> gpui::Div {
 
 /// A status in a tinted badge with a dot, as beside an agent's name.
 pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla) -> AnyElement {
+    marked_badge(div().size(px(6.)).rounded_full().bg(color), label, color)
+}
+
+/// The badge of what failed, with the mark that has everywhere in place of the dot.
+pub(crate) fn failed_badge(label: impl Into<SharedString>, cx: &App) -> AnyElement {
+    marked_badge(
+        render_failed_icon().size(IconSize::XSmall),
+        label,
+        cx.theme().status().error,
+    )
+}
+
+fn marked_badge(mark: impl IntoElement, label: impl Into<SharedString>, color: Hsla) -> AnyElement {
     h_flex()
         .h(px(18.))
         .px(px(6.))
@@ -573,7 +588,7 @@ pub(crate) fn status_badge(label: impl Into<SharedString>, color: Hsla) -> AnyEl
         .text_size(rems_from_px(11_f32))
         .text_color(color)
         .whitespace_nowrap()
-        .child(div().size(px(6.)).rounded_full().bg(color))
+        .child(mark)
         .child(label.into())
         .into_any_element()
 }

@@ -1,7 +1,7 @@
 //! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint beside the question, what will happen, an optional box, and
-//! Cancel beside a red button. It sits in the shell's modal layer, centered, as t3code's
-//! dialogs do.
+//! an icon in the danger tint, or a warning's in amber, beside the question, what will happen,
+//! an optional box, and Cancel beside a red button. It sits in the shell's modal layer,
+//! centered, as t3code's dialogs do.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -361,7 +361,7 @@ impl ConfirmRequest {
         on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            icon: IconName::Warning,
+            icon: IconName::StatusFailed,
             title: "Couldn't hand over to the new server".into(),
             message: message.into(),
             detail: Some(error.into()),
@@ -504,6 +504,11 @@ impl Render for ConfirmDialog {
         } else {
             (FooterRole::Primary, Color::Accent)
         };
+        // The triangle only warns, and is amber wherever it shows.
+        let icon_color = match self.request.icon {
+            IconName::Warning => Color::Warning,
+            _ => color,
+        };
         dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "confirm-dialog".into())
@@ -523,11 +528,11 @@ impl Render for ConfirmDialog {
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(8.))
-                                    .bg(color.color(cx).opacity(0.12))
+                                    .bg(icon_color.color(cx).opacity(0.12))
                                     .child(
                                         Icon::new(self.request.icon)
                                             .size(IconSize::Medium)
-                                            .color(color),
+                                            .color(icon_color),
                                     ),
                             )
                             .child(dialog_title(self.request.title.clone(), window, cx)),

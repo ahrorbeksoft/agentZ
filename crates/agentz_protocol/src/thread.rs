@@ -597,14 +597,24 @@ impl ThreadView {
     /// Whether something waits for the user's yes: an agent's permission request, or one of
     /// agentZ's own cards that asks to allow a change or a pairing.
     pub fn is_pending_approval(&self) -> bool {
-        !self.state.permission_requests.is_empty() || self.has_open_approval_card()
+        self.pending_approvals() > 0
+    }
+
+    /// How many yeses it waits for.
+    pub fn pending_approvals(&self) -> usize {
+        self.state.permission_requests.len() + self.open_approval_cards()
     }
 
     /// Whether one of agentZ's own cards waits for a yes. Its call answers `waiting_for_user`
     /// within a minute, so it may stay open past the turn, as a sign-in's does.
     pub fn has_open_approval_card(&self) -> bool {
+        self.open_approval_cards() > 0
+    }
+
+    fn open_approval_cards(&self) -> usize {
         self.open_setup_cards()
-            .any(|card| card.kind.asks_approval())
+            .filter(|card| card.kind.asks_approval())
+            .count()
     }
 
     /// Whether the agent is waiting on the user to answer a request for input — a
