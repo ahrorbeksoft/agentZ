@@ -198,9 +198,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     The web harness's 40-turn thread sent 11 KB of them in an 18 KB state.
   - *The session's snapshot*: each subthread's task comes without its prompt (its thread's
     first message) and with only the first line of its result (`Task::make_lean`,
-    `ProjectsSnapshot::for_clients`, `summary_cut`); a parent's cards ask for the whole
-    results they show (`Request::TaskDetails`, which gives the prompt too;
-    `project_store/task_summaries.rs`). Threads and tasks leave out empty, `None` and
+    `ProjectsSnapshot::for_clients`, `summary_cut`), which is all its rows show: the whole
+    of it is its thread's last message. Threads and tasks leave out empty, `None` and
     false fields and write times as integer milliseconds (`projects::millis`, which reads
     serde's own form of before too, so older files load). A client that has the registry
     from before asks with its hash (`Request::ResubscribeSession`), and the snapshot leaves
@@ -5437,8 +5436,9 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   topic 39 B with the user's comment): the notice that tells the parent its subthreads ended
   shows in its place as a small quoted card for each (`ThreadView::announced_tasks`), the state's
   color down its side, one under another: the subthread's mark, its title and how long it took,
-  then one line of its result and Open, never taller however long the result. A click unfolds
-  the whole result under it. The first 6 show, then "Show 12 more". The end is the one the
+  then one line of its result and Open, never taller however long the result. A click opens the
+  subthread, as a click on its line in the card does, and the whole result is read there, its
+  last message (the user's word of December 26, 2026). The first 6 show, then "Show 12 more". The end is the one the
   notice told (`projects::announced_end`, from its "[failed, …]"), so a task sent more work
   since, which runs again or ended otherwise, still shows how it ended then.
 - **Working while they work** (`subthreads_at_work`, `render_thinking_row`;

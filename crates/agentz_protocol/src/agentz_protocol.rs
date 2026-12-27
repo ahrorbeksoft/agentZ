@@ -57,7 +57,7 @@ pub use framing::{
 pub use machine::{MachineIcon, MachineInfo, MachineKind};
 pub use messages::{
     ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse, Event, ProjectsRevision,
-    Response, ServerMessage, ServerWelcome, SessionSnapshot, TaskDetails,
+    Response, ServerMessage, ServerWelcome, SessionSnapshot,
 };
 pub use prompts::{
     DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus,

@@ -1,6 +1,6 @@
-//! The thread's place among its subthreads and subagents: keeping their cards, summaries
-//! and blocked states in step with the store, the lineage crumbs, and stopping them. Apart from the
-//! conversation's rows, which only draw what this keeps.
+//! The thread's place among its subthreads and subagents: keeping their cards in step with
+//! the store, the lineage crumbs, and stopping them. Apart from the conversation's rows, which
+//! only draw what this keeps.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -26,7 +26,7 @@ use crate::thread_entity::AgentThread;
 
 use super::header::render_crumb_slash;
 use super::thread_panel::load_change_stat;
-use super::{AgentView, AgentViewEvent, MarkdownKey, summary_part};
+use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
     /// Follows the subthreads at work with a line in a card, the agent's own subagents among
@@ -65,10 +65,8 @@ impl AgentView {
     }
 
     /// Follows the subthreads this thread started as they run and end: their cards and result
-    /// rows show their state, and their summary once they're done, and the end of the
-    /// conversation how many it waits for.
+    /// rows show their state, and the end of the conversation how many it waits for.
     pub(super) fn sync_delegated_cards(&mut self, cx: &mut Context<Self>) {
-        self.sync_delegated_summaries(cx);
         let thread = self.thread.read(cx);
         let rows: Vec<usize> = self
             .delegated_subthreads
@@ -87,39 +85,6 @@ impl AgentView {
         }
         self.remeasure_tail();
         self.sync_subagent_threads(cx);
-    }
-
-    /// The summary of each subthread whose end this thread heard of, as markdown, for its
-    /// result, by the notice's entry.
-    pub(super) fn sync_delegated_summaries(&mut self, cx: &mut Context<Self>) {
-        let store = self.store.read(cx);
-        let thread = self.thread.read(cx);
-        let subthreads: Vec<(MarkdownKey, ThreadId)> = thread
-            .state
-            .announced_tasks
-            .iter()
-            .flat_map(|(notice, subthreads)| {
-                subthreads
-                    .iter()
-                    .enumerate()
-                    .map(move |(position, thread_id)| {
-                        ((*notice, summary_part(position)), *thread_id)
-                    })
-            })
-            .collect();
-        let summaries: Vec<(MarkdownKey, String)> = subthreads
-            .iter()
-            .filter_map(|(key, thread_id)| {
-                Some((*key, store.task_summary(*thread_id)?.to_string()))
-            })
-            .collect();
-        // The server sends the start of each; the rest is asked for once shown here.
-        self.store.update(cx, |store, cx| {
-            store.fetch_task_summaries(subthreads.iter().map(|(_, thread_id)| *thread_id), cx)
-        });
-        for (key, summary) in summaries {
-            self.sync_markdown(key, &summary, cx);
-        }
     }
 
     /// The calls starting subthreads made one after another, the agent's own subagents' among

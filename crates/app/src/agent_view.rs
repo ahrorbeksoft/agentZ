@@ -241,18 +241,9 @@ enum ImagePlace {
 }
 /// The [`MarkdownKey`] part holding a tool call's raw input.
 const RAW_INPUT_PART: usize = usize::MAX;
-/// The [`MarkdownKey`] part holding the summary of the first subthread a task notice announced
-/// ([`summary_part`]).
-const SUMMARY_PART: usize = usize::MAX - 1;
 /// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
 /// to see it.
-const SENT_PART: usize = usize::MAX - 2;
-
-/// The [`MarkdownKey`] part holding the summary of a notice's subthread, by its place among
-/// them.
-fn summary_part(position: usize) -> usize {
-    SUMMARY_PART - position
-}
+const SENT_PART: usize = usize::MAX - 1;
 
 pub enum AgentViewEvent {
     Unarchive,
@@ -529,9 +520,6 @@ pub struct AgentView {
     /// The subthreads each `delegate_task` or `delegate_tasks` call started, and each card of
     /// the agent's own subagents, by the call's entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
-    /// The subthreads' results unfolded to the whole of them, by their notice's entry and
-    /// subthread.
-    opened_results: HashSet<(usize, ThreadId)>,
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
@@ -916,7 +904,6 @@ impl AgentView {
             _subthread_change_loads: HashMap::default(),
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
-            opened_results: HashSet::default(),
             shown_subthreads: HashMap::default(),
             drawer: None,
             is_drawer_open: false,

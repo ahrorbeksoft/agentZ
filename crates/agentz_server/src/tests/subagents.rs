@@ -84,11 +84,9 @@ async fn agents_own_subagents_work_in_subthreads() {
         assert_eq!(subagent.created_by, Some(ThreadCreator::Thread(parent)));
         let task = subagent.task.as_ref().expect("a task");
         assert!(task.is_agents_own());
-        let details = client.task_details(subagent.id).await;
-        assert_eq!(details.prompt, *prompt);
         let outcome = task.outcome.as_ref().expect("ended");
         assert_eq!(outcome.end, projects::TaskEnd::Completed);
-        assert_eq!(details.summary.as_deref(), Some(*report));
+        assert_eq!(outcome.summary.as_deref(), Some(*report));
 
         // Its subthread shows its prompt, its steps and its report.
         let subthread = ConnectionId::Thread(subagent.id);
@@ -299,7 +297,6 @@ async fn acps_subagent_sessions_work_in_subthreads() {
     let expected = [
         (
             "Find where the login view is drawn",
-            "Find the code that draws the login view in a thread.",
             vec![
                 "Find the code that draws the login view in a thread.",
                 "Find where it's styled too.",
@@ -308,25 +305,22 @@ async fn acps_subagent_sessions_work_in_subthreads() {
         ),
         (
             "Find how Add Account logs in",
-            "Find how the Add Account dialog logs an account in.",
             vec!["Find how the Add Account dialog logs an account in."],
             "Add Account shows the same login in `LoginLayout::Dialog`.",
         ),
     ];
-    for (subagent, (name, prompt, messages, report)) in subagents.iter().zip(&expected) {
+    for (subagent, (name, messages, report)) in subagents.iter().zip(&expected) {
         assert_eq!(subagent.title.to_string(), *name);
         let task = subagent.task.as_ref().expect("a task");
         assert!(task.is_agents_own());
         assert!(task.stoppable);
-        // The second's prompt was streamed in parts.
-        let details = client.task_details(subagent.id).await;
-        assert_eq!(details.prompt, *prompt);
         let outcome = task.outcome.as_ref().expect("ended");
         assert_eq!(outcome.end, projects::TaskEnd::Completed);
-        assert_eq!(details.summary.as_deref(), Some(*report));
+        assert_eq!(outcome.summary.as_deref(), Some(*report));
         client
             .subscribe_thread(ConnectionId::Thread(subagent.id))
             .await;
+        // The second's prompt was streamed in parts.
         assert_eq!(client.user_messages(subagent.id), *messages);
     }
     // The one sent more work has a card for each run, and none runs any more.

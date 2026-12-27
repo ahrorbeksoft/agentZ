@@ -5,18 +5,16 @@
 use std::time::SystemTime;
 
 use agentz_protocol::thread::Entry;
-use gpui::{AnyElement, App, ClickEvent, Context, SharedString, Window};
-use markdown::{MarkdownFont, MarkdownStyle};
+use gpui::{AnyElement, App, ClickEvent, Context, SharedString};
 use projects::{TaskEnd, ThreadId};
 use ui::prelude::*;
 
-use crate::animated_height::animated_height;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
-use crate::subthread_rows::{result_line, subthread_ran, thread_agent_icon};
+use crate::subthread_rows::{result_line, subthread_ran, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{SubthreadMark, SubthreadState};
 
+use super::AgentView;
 use super::format::format_duration;
-use super::{AgentView, summary_part};
 
 /// The strip in the state's color down a result's side.
 const RESULT_STRIP_WIDTH: Pixels = px(3.);
@@ -36,14 +34,8 @@ impl AgentView {
     /// Where this thread heard its subthreads ended, in place of the notice its agent got: a
     /// card for each result, one under another when several came together, the first 6 and
     /// then 12 more a click. A notice that names none shows nothing.
-    pub(super) fn render_task_results(
-        &self,
-        notice: usize,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_task_results(&self, notice: usize, cx: &mut Context<Self>) -> AnyElement {
         let tasks = self.thread.read(cx).announced_tasks(notice).to_vec();
-        let style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
         let shown = self
             .shown_subthreads
             .get(&notice)
@@ -53,10 +45,7 @@ impl AgentView {
         let cards: Vec<AnyElement> = tasks
             .iter()
             .take(shown)
-            .enumerate()
-            .filter_map(|(position, task)| {
-                self.render_task_result(notice, position, *task, &style, cx)
-            })
+            .filter_map(|task| self.render_task_result(notice, *task, cx))
             .collect();
         let hover = cx.theme().colors().ghost_element_hover;
         let show_more = (hidden > 0).then(|| {
@@ -97,13 +86,12 @@ impl AgentView {
     }
 
     /// A result, never taller however long it is: its subthread's mark, title and how long it
-    /// took, then one line of the result and Open. A click unfolds the whole result under it.
+    /// took, then one line of the result and Open. A click opens the subthread, whose last
+    /// message is the whole of it, as a click on its line in the card does.
     fn render_task_result(
         &self,
         notice: usize,
-        position: usize,
         thread_id: ThreadId,
-        style: &MarkdownStyle,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let end = self
@@ -125,13 +113,6 @@ impl AgentView {
             Some(line) => (line, true),
             None => (no_result_line(state), false),
         };
-        let key = (notice, thread_id);
-        let is_open = is_told && self.opened_results.contains(&key);
-        let motion_key = result_motion_key(notice, thread_id);
-        let shows_body = is_open || (is_told && self.is_closing(&motion_key));
-        let summary = shows_body
-            .then(|| self.markdown((notice, summary_part(position)), style.clone(), cx))
-            .flatten();
         let colors = cx.theme().colors();
         let (background, border, hover) = (
             colors.panel_background,
@@ -183,8 +164,6 @@ impl AgentView {
                     .debug_selector(selector_of("line"))
                     .flex_1()
                     .min_w_0()
-                    // Open, the whole result says it.
-                    .when(is_open, |line| line.invisible())
                     .child(
                         Label::new(line)
                             .size(LabelSize::Custom(rems_from_px(13_f32)))
@@ -192,34 +171,7 @@ impl AgentView {
                             .truncate(),
                     ),
             )
-            .when(is_told, |second| {
-                second.child(
-                    div().flex_none().visible_on_hover(group.clone()).child(
-                        Icon::new(if is_open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .size(IconSize::XSmall)
-                        .color(Color::Muted),
-                    ),
-                )
-            })
             .child(open);
-        let body = animated_height(
-            gpui::ElementId::Name(format!("{selector}-motion").into()),
-            self.content_motion(&motion_key, is_open),
-            div().children(summary.map(|summary| {
-                div()
-                    .debug_selector(selector_of("summary"))
-                    .border_t_1()
-                    .border_color(border)
-                    .px_3()
-                    .py_2()
-                    .text_ui(cx)
-                    .child(summary)
-            })),
-        );
         Some(
             div()
                 .debug_selector(selector_of("card"))
@@ -258,19 +210,22 @@ impl AgentView {
                                 .px_3()
                                 .py_2()
                                 .rounded(RESULT_RADIUS - RESULT_STRIP_WIDTH)
-                                .when(is_told, |card| {
-                                    card.cursor_pointer()
-                                        .hover(move |style| style.bg(hover))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                this.toggle_result(notice, thread_id, cx);
-                                            },
-                                        ))
-                                })
+                                .cursor_pointer()
+                                .hover(move |style| style.bg(hover))
+                                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                    let other_place = wants_other_place(event, cx);
+                                    this.open_subthread(thread_id, other_place, cx);
+                                }))
+                                .on_aux_click(cx.listener(
+                                    move |this, event: &ClickEvent, _, cx| {
+                                        if event.is_middle_click() {
+                                            this.open_subthread(thread_id, true, cx);
+                                        }
+                                    },
+                                ))
                                 .child(first)
                                 .child(second),
-                        )
-                        .child(body),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -295,17 +250,6 @@ impl AgentView {
                 .as_ref()?;
             Some(outcome.end)
         })
-    }
-
-    fn toggle_result(&mut self, notice: usize, task: ThreadId, cx: &mut Context<Self>) {
-        self.hold_scroll_for_toggle();
-        let closing = self.opened_results.remove(&(notice, task));
-        if !closing {
-            self.opened_results.insert((notice, task));
-        }
-        self.note_toggle(result_motion_key(notice, task), closing, Some(notice), cx);
-        self.remeasure_entry(notice);
-        cx.notify();
     }
 
     /// The parent's work that its subthreads keep going (`design/subthreads-3/decisions.md`,
@@ -345,9 +289,4 @@ impl AgentView {
         let in_turn = self.thread.read(cx).is_working();
         (!running.is_empty() || (started_any && in_turn)).then_some((since, running.len()))
     }
-}
-
-/// Names a result's opening and closing ([`AgentView::note_toggle`]).
-fn result_motion_key(notice: usize, task: ThreadId) -> SharedString {
-    format!("task-result-{notice}-{}", task.0).into()
 }

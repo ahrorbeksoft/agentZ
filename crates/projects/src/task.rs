@@ -124,7 +124,7 @@ impl Task {
     /// Makes it the task clients get with the projects: without its prompt, which its thread
     /// shows as its first message, and with only the first line of its result, for the rows
     /// that show that. Each thread's task went whole with every snapshot: most of a long-used
-    /// machine's projects, megabytes. Clients ask for a result whole where they show it.
+    /// machine's projects, megabytes.
     pub fn make_lean(&mut self) {
         self.prompt = String::new();
         let Some(outcome) = &mut self.outcome else {

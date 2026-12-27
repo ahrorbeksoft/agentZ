@@ -291,12 +291,9 @@ async fn agents_delegate_tasks_to_subthreads() {
         helper_thread.created_by,
         Some(ThreadCreator::Thread(parent))
     );
-    assert_eq!(
-        Some(client.task_details(helper).await.prompt.as_str()),
-        Some("hello")
-    );
     // The child keeps the parent's mode.
     client.subscribe_thread(ConnectionId::Thread(helper)).await;
+    assert_eq!(client.user_messages(helper), ["hello"]);
     assert_eq!(
         config_value(client.thread(ConnectionId::Thread(helper)), "mode").as_deref(),
         Some("plan")
@@ -451,10 +448,11 @@ async fn agents_delegate_tasks_to_subthreads() {
     assert_eq!(batch_tasks.len(), 2, "{started}");
     assert_eq!(started["tasks"][0]["title"], json!("First"));
     assert_eq!(started["tasks"][1]["title"], json!("Second"));
-    assert_eq!(
-        Some(client.task_details(batch_tasks[0]).await.prompt.as_str()),
-        Some("hello\n\nBe brief.")
-    );
+    let first = batch_tasks[0];
+    client.subscribe_thread(ConnectionId::Thread(first)).await;
+    client
+        .wait_until(move |client| client.user_messages(first) == ["hello\n\nBe brief."])
+        .await;
     let retried = client.tool(parent, "delegate_tasks", batch).await;
     assert_eq!(retried["tasks"][0]["taskId"], started["tasks"][0]["taskId"]);
     assert_eq!(retried["tasks"][1]["taskId"], started["tasks"][1]["taskId"]);

@@ -125,15 +125,6 @@ pub struct ErrorResponse {
     pub message: String,
 }
 
-/// What the session's projects leave out of a subthread's task ([`Response::TaskDetails`]).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TaskDetails {
-    pub prompt: String,
-    /// Its whole result, once it ended with one.
-    #[serde(default)]
-    pub summary: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Response {
     Ok,
@@ -153,8 +144,6 @@ pub enum Response {
         calls: Vec<(usize, ToolCall)>,
         revision: u64,
     },
-    /// Each task's prompt and whole result, for the threads that have tasks.
-    TaskDetails(Vec<(projects::ThreadId, TaskDetails)>),
     ThreadCreated(ThreadId),
     ProjectAdded(ProjectId),
     LoginSessionOpened(u64),

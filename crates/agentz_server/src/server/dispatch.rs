@@ -472,22 +472,6 @@ impl Server {
                 self.sweep_drafts();
                 Ok(Response::Ok)
             }
-            Request::TaskDetails(thread_ids) => Ok(Response::TaskDetails(
-                thread_ids
-                    .into_iter()
-                    .filter_map(|thread_id| {
-                        let task = self.projects.thread(thread_id)?.task.as_ref()?;
-                        let details = agentz_protocol::TaskDetails {
-                            prompt: task.prompt.clone(),
-                            summary: task
-                                .outcome
-                                .as_ref()
-                                .and_then(|outcome| outcome.summary.clone()),
-                        };
-                        Some((thread_id, details))
-                    })
-                    .collect(),
-            )),
             Request::UnwatchThread(connection) => self.unwatch_thread(client, connection),
             Request::WatchThread(connection) => self.watch_thread(client, connection),
 

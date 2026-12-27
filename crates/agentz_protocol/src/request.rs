@@ -90,10 +90,6 @@ pub enum Request {
         entries: Vec<usize>,
     },
     UnsubscribeThread(ConnectionId),
-    /// These subthreads' tasks' prompts and whole results, which the session's projects leave
-    /// out and carry the first line of ([`projects::Task::make_lean`]):
-    /// [`Response::TaskDetails`].
-    TaskDetails(Vec<projects::ThreadId>),
     /// The client keeps its subscription to the connection, and its copy of the conversation,
     /// but no longer shows it: the thread no longer counts as open there, so its agent stops
     /// once idle and an empty draft is removed, as after [`Request::UnsubscribeThread`].

@@ -502,17 +502,6 @@ impl TestClient {
         }
     }
 
-    /// What the session's projects leave out of a subthread's task: its prompt and whole
-    /// result.
-    async fn task_details(&mut self, thread_id: ThreadId) -> agentz_protocol::TaskDetails {
-        match self.ok(Request::TaskDetails(vec![thread_id])).await {
-            Response::TaskDetails(mut details) => {
-                details.pop().map(|(_, details)| details).expect("a task")
-            }
-            response => panic!("unexpected response: {response:?}"),
-        }
-    }
-
     fn thread(&self, connection: ConnectionId) -> &ThreadView {
         &self.threads[&connection]
     }

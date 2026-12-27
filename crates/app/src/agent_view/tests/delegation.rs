@@ -275,7 +275,8 @@ fn calls_one_after_another_share_a_card(cx: &mut TestAppContext) {
 
 /// Where a thread heard its subthreads ended, their results show
 /// (`design/small-and-wide`, topic 39 B), a small card each, one under another: never taller,
-/// however long the result, until a click unfolds it.
+/// however long the result. A click opens the subthread, where the whole of it is, as a click
+/// on its line in the card does.
 #[gpui::test]
 fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[]);
@@ -321,16 +322,24 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("task-result-1-11-summary").is_none());
+    let height = cx
+        .debug_bounds("task-result-1-11-card")
+        .map(|card| card.size.height);
     click("task-result-1-11", cx);
-    assert!(cx.debug_bounds("task-result-1-11-summary").is_some());
-    // Its Open opens it where a click opens subthreads: as a tab beside the parent.
-    click("task-result-1-11-open", cx);
     assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
-    click_for_other_place("task-result-1-11-open", cx);
+    click_for_other_place("task-result-1-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
+    assert_eq!(
+        cx.debug_bounds("task-result-1-11-card")
+            .map(|card| card.size.height),
+        height,
+        "nothing opened in the parent"
+    );
+    // One that left no message opens too.
+    click("task-result-3-10", cx);
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11), ThreadId(10)]);
 
-    // One without a message is as tall as one with a long one.
+    // It's as tall as one with a long message.
     let failed = cx.debug_bounds("task-result-3-10").expect("the failed one");
     let done = cx.debug_bounds("task-result-3-11").expect("the done one");
     assert!(failed.top() < done.top());

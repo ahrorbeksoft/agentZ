@@ -82,7 +82,6 @@ impl AgentView {
         if !changed.is_empty() {
             self.forget_described_call(None);
             self.sync_live_lines(cx);
-            self.sync_delegated_summaries(cx);
         }
         self.lay_out_rows(&changed, cx);
     }
