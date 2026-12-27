@@ -1,4 +1,4 @@
-//! The lineage's subthreads in Running, Queued and Previous agents groups
+//! The lineage's subthreads in Running and Previous agents groups
 //! (`design/composer-subthreads`, topic 7 A, which the user asked back on December 23, 2026),
 //! with the rows of `design/small-and-wide`, topic 41 B: one line each, an agent's own
 //! subagents among them, how each stands only in its mark and the word at its end. Within a
@@ -56,11 +56,9 @@ struct Placed {
     ended_at: Option<SystemTime>,
 }
 
-/// The lineage's subthreads: the running ones, the queued ones in the order they'll start,
-/// and the ended ones.
+/// The lineage's subthreads: the running ones and the ended ones.
 struct SubthreadGroups {
     running: Vec<Placed>,
-    queued: Vec<Placed>,
     previous: Vec<Placed>,
 }
 
@@ -103,12 +101,11 @@ impl ThreadInspector {
         threads
     }
 
-    /// Running keeps the order they started, so its rows don't jump; Queued has the order the
-    /// server starts them; and Previous agents is newest first. A subthread whose parent is in
-    /// another group starts at its group's top level.
+    /// Running keeps the order they started, so its rows don't jump, and Previous agents is
+    /// newest first. A subthread whose parent is in the other group starts at its group's top
+    /// level.
     fn subthread_groups(&self, store: &ProjectStore) -> SubthreadGroups {
         let mut running = Vec::new();
-        let mut queued = Vec::new();
         let mut previous = Vec::new();
         for id in self.tree_threads(store) {
             let Some(thread) = store.thread(id) else {
@@ -123,20 +120,19 @@ impl ThreadInspector {
                 parent: task.parent,
                 depth: 0,
                 state,
-                started_at: task.started_at(thread.created_at),
+                started_at: thread.created_at,
                 ended_at: task.outcome.as_ref().map(|outcome| outcome.ended_at),
             };
-            match state {
-                SubthreadState::Queued => queued.push(placed),
-                state if state.has_ended() => previous.push(placed),
-                _ => running.push(placed),
+            if state.has_ended() {
+                previous.push(placed);
+            } else {
+                running.push(placed);
             }
         }
         SubthreadGroups {
             running: arrange_forest(running, |a, b| {
                 (a.started_at, a.id).cmp(&(b.started_at, b.id))
             }),
-            queued: arrange_forest(queued, |a, b| a.id.cmp(&b.id)),
             previous: arrange_forest(previous, |a, b| (b.ended_at, b.id).cmp(&(a.ended_at, a.id))),
         }
     }
@@ -157,7 +153,7 @@ impl ThreadInspector {
                 let task = thread.task.as_ref()?;
                 // An ended task the user messaged works again, and its row shows what it does
                 // now, as one that never ended does.
-                let at_work = (task.outcome.is_none() && !task.is_queued())
+                let at_work = task.outcome.is_none()
                     || store.thread_status(id) == Some(ThreadStatus::Working);
                 at_work.then(|| {
                     let (client, working) = working_thread(&self.client, thread, cx);
@@ -179,12 +175,8 @@ impl ThreadInspector {
 
     /// The groups that have subthreads, each under its heading.
     pub(super) fn render_subthread_groups(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let SubthreadGroups {
-            running,
-            queued,
-            previous,
-        } = self.subthread_groups(self.store.read(cx));
-        if running.is_empty() && queued.is_empty() && previous.is_empty() {
+        let SubthreadGroups { running, previous } = self.subthread_groups(self.store.read(cx));
+        if running.is_empty() && previous.is_empty() {
             return None;
         }
         let count_of = |state| {
@@ -197,7 +189,7 @@ impl ThreadInspector {
             (count_of(SubthreadState::NeedsYou), SubthreadState::NeedsYou),
             (count_of(SubthreadState::Working), SubthreadState::Working),
         ];
-        let (has_running, has_queued) = (!running.is_empty(), !queued.is_empty());
+        let has_running = !running.is_empty();
         Some(
             v_flex()
                 .when(has_running, |groups| {
@@ -209,8 +201,6 @@ impl ThreadInspector {
                     )
                 })
                 .children(self.render_tree_group(LineageGroup::Running, running, cx))
-                .when(has_queued, |groups| groups.child(lineage_heading("Queued")))
-                .children(self.render_tree_group(LineageGroup::Queued, queued, cx))
                 .children(self.render_previous_group(previous, cx))
                 .into_any_element(),
         )
@@ -241,8 +231,7 @@ impl ThreadInspector {
         let guides = tree_guides(&placed, &shown);
         let mut elements = Vec::with_capacity(shown.len());
         for (index, guides) in shown.into_iter().zip(guides) {
-            let queue_place = (group == LineageGroup::Queued).then_some(index);
-            if let Some(row) = self.tree_row(&placed, index, queue_place, cx) {
+            if let Some(row) = self.tree_row(&placed, index, cx) {
                 elements.push(self.render_tree_row(row, &guides, cx));
             }
         }
@@ -339,15 +328,8 @@ impl ThreadInspector {
             .collect()
     }
 
-    /// The row of the subthread at `index` in its group; `queue_place` is its place among those
-    /// that wait their turn.
-    fn tree_row(
-        &self,
-        placed: &[Placed],
-        index: usize,
-        queue_place: Option<usize>,
-        cx: &App,
-    ) -> Option<TreeRow> {
+    /// The row of the subthread at `index` in its group.
+    fn tree_row(&self, placed: &[Placed], index: usize, cx: &App) -> Option<TreeRow> {
         let Placed {
             id, depth, state, ..
         } = placed[index];
@@ -389,20 +371,13 @@ impl ThreadInspector {
                 latest
             },
         };
-        let mut word = state.row_word(state.words(thread), time);
-        if let Some(place) = queue_place {
-            word.text = match place {
-                0 => "Next".into(),
-                place => format!("#{}", place + 1).into(),
-            };
-        }
         Some(TreeRow {
             id,
             depth,
             title: thread.title.clone().into(),
             logo: thread_agent_icon(thread, cx),
             state,
-            word,
+            word: state.row_word(state.words(thread), time),
             is_agents_own: task.is_agents_own(),
             can_stop: task.can_stop() && task.outcome.is_none(),
             descendants,

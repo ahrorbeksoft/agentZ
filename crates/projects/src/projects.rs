@@ -21,7 +21,7 @@ pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
 pub use task::{
-    QueuedStart, RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
+    RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
 };
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,

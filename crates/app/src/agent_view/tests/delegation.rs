@@ -123,7 +123,7 @@ fn many_subthreads_snapshot(more: std::ops::RangeInclusive<u64>) -> ProjectsSnap
 
 /// A card of 9 keeps the agent's start order for good (`design/planned-ui/decisions.md`,
 /// topic 4 A): its first 6, then "Show 3 more", each row's state changing in place, and the
-/// header counts "7 working · 1 queued · 1 done".
+/// header counts "8 working · 1 done".
 #[gpui::test]
 fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     let with_states = |running_10: bool| {
@@ -132,17 +132,13 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
             let Some(task) = thread.task.as_mut() else {
                 continue;
             };
-            match thread.id.0 {
-                10 if !running_10 => {
-                    task.outcome = Some(projects::TaskOutcome {
-                        summary_cut: false,
-                        end: TaskEnd::Failed,
-                        summary: None,
-                        ended_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_095),
-                    })
-                }
-                13 => task.queued = Some(projects::QueuedStart::default()),
-                _ => {}
+            if thread.id == ThreadId(10) && !running_10 {
+                task.outcome = Some(projects::TaskOutcome {
+                    summary_cut: false,
+                    end: TaskEnd::Failed,
+                    summary: None,
+                    ended_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_095),
+                });
             }
         }
         snapshot
@@ -184,11 +180,8 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     for row in ["subthread-batch-row-16", "subthread-batch-row-18"] {
         assert!(cx.debug_bounds(row).is_none(), "{row} is hidden");
     }
-    assert!(cx.debug_bounds("subthread-count-7-Working").is_some());
-    assert!(cx.debug_bounds("subthread-count-1-Queued").is_some());
+    assert!(cx.debug_bounds("subthread-count-8-Working").is_some());
     assert!(cx.debug_bounds("subthread-batch-ran-11").is_some());
-    hover("subthread-batch-row-13", cx);
-    assert!(cx.debug_bounds("subthread-batch-stop-13").is_none());
     hover("subthread-batch-row-10", cx);
     assert!(cx.debug_bounds("subthread-batch-stop-10").is_some());
 
@@ -198,7 +191,7 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(tops(cx, &first_six), before);
     assert!(cx.debug_bounds("subthread-batch-stop-10").is_none());
-    assert!(cx.debug_bounds("subthread-count-6-Working").is_some());
+    assert!(cx.debug_bounds("subthread-count-7-Working").is_some());
     assert!(cx.debug_bounds("subthread-count-1-Failed").is_some());
 
     click("subthread-batch-show-more-1", cx);
@@ -593,29 +586,14 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     assert!(painted_hovers(cx, "subthread-permission-10") > before);
 }
 
-/// Stop on a thread with subthreads running or queued asks first (`design/planned-ui`,
-/// topic 6 A), with the box ticked: ticked, its subthreads stop too; unticked, only its turn.
+/// Stop on a thread with subthreads running asks first (`design/planned-ui`, topic 6 A), with
+/// the box ticked: ticked, its subthreads stop too; unticked, only its turn.
 /// Without subthreads at work, Stop doesn't ask.
 #[gpui::test]
 fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
     use std::cell::RefCell;
 
-    let with_queued = |running: &[u64]| {
-        let mut snapshot = subthreads_snapshot(running);
-        let mut queued = snapshot
-            .threads
-            .iter()
-            .find(|thread| thread.id == ThreadId(10))
-            .cloned()
-            .expect("subthread 10");
-        queued.id = ThreadId(12);
-        if let Some(task) = queued.task.as_mut() {
-            task.queued = (!running.is_empty()).then(projects::QueuedStart::default);
-        }
-        snapshot.threads.push(queued);
-        snapshot
-    };
-    let (view, cx) = open_parent(with_queued(&[10]), cx);
+    let (view, cx) = open_parent(subthreads_snapshot(&[10, 11]), cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
@@ -667,10 +645,7 @@ fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
     assert_eq!(confirm.confirm_label.as_ref(), "Stop");
     let check = confirm.check.clone().expect("the box");
     assert_eq!(check.label.as_ref(), "Also stop its 2 subthreads");
-    assert_eq!(
-        check.detail.as_ref().map(|detail| detail.as_ref()),
-        Some("(1 running, 1 queued)")
-    );
+    assert_eq!(check.detail, None);
     assert!(check.ticked.get());
     cx.update(|window, cx| (confirm.on_confirm)(window, cx));
     cx.run_until_parked();
@@ -689,7 +664,9 @@ fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
     // With every subthread ended, Stop stops at once.
     requests.borrow_mut().clear();
     let store = view.read_with(cx, |view, _| view.store.clone());
-    store.update(cx, |store, cx| store.set_snapshot(with_queued(&[]), cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(subthreads_snapshot(&[]), cx)
+    });
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();

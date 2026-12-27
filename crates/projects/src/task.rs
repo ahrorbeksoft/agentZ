@@ -39,10 +39,6 @@ pub struct Task {
     /// `cancel` capability).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stoppable: bool,
-    /// Set while the task waits for its turn: its parent already runs as many subthreads as
-    /// the server's limit allows. It starts, in order, as others end.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queued: Option<QueuedStart>,
     /// The parent let it delegate tasks of its own (`canDelegate`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_delegate: bool,
@@ -50,32 +46,6 @@ pub struct Task {
     /// and when it couldn't be read: outside git, or before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<TaskChanges>,
-    /// When it started after waiting its turn ([`Task::queued`]). One that never waited
-    /// started as it was delegated, its thread's `created_at`.
-    #[serde(
-        default,
-        with = "crate::millis::option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub started_at: Option<SystemTime>,
-}
-
-/// How a queued task starts once its turn comes: the settings it was delegated with, which
-/// its agent only takes as it starts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QueuedStart {
-    /// The model's setting and value.
-    #[serde(default)]
-    pub model: Option<(String, String)>,
-    /// The effort's setting and value.
-    #[serde(default)]
-    pub effort: Option<(String, String)>,
-    /// The parent's mode, which it may not go beyond.
-    #[serde(default)]
-    pub mode: Option<String>,
-    /// The parent's mode, for agents that keep it in a setting: the setting and value.
-    #[serde(default)]
-    pub mode_option: Option<(String, String)>,
 }
 
 /// The files a task's thread changed over its turns, as its changes panel counts them.
@@ -108,17 +78,6 @@ impl Task {
     /// agentZ stop it.
     pub fn can_stop(&self) -> bool {
         self.outcome.is_none() && (!self.is_agents_own() || self.stoppable)
-    }
-
-    /// When it started working: after its wait, or as it was delegated (`delegated_at`, its
-    /// thread's `created_at`).
-    pub fn started_at(&self, delegated_at: Option<SystemTime>) -> Option<SystemTime> {
-        self.started_at.or(delegated_at)
-    }
-
-    /// Waiting for its turn to start ([`Task::queued`]).
-    pub fn is_queued(&self) -> bool {
-        self.outcome.is_none() && self.queued.is_some()
     }
 
     /// Makes it the task clients get with the projects: without its prompt, which its thread

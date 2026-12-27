@@ -1,12 +1,12 @@
 //! Delegating tasks (`delegate_task`, `delegate_tasks`): each runs in a subthread of the
-//! caller's thread, on this machine or another, and waits its turn when the parent already
-//! runs as many as it may.
+//! caller's thread, on this machine or another. One over the limit (`subthread_limit.rs`)
+//! isn't started: its error names the limit and what runs.
 
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
 use futures::FutureExt as _;
-use projects::{QueuedStart, RemoteThread, Task, ThreadCreator, ThreadId};
+use projects::{RemoteThread, Task, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{
@@ -14,6 +14,10 @@ use super::{
     MAX_BATCH_TASKS, MAX_PROMPT_CHARS, MAX_TASK_WAIT, Outcome, RemoteDelegation,
     STILL_RUNNING_NOTE, Server, Step, TASK_WAIT, asked_workspace, failure, invalid,
 };
+use crate::server::subthread_limit::StartingTask;
+
+/// The code of the error a delegation over the subthread limit gets.
+const SUBTHREAD_LIMIT_CODE: &str = "subthread_limit_reached";
 
 impl Server {
     pub(super) fn delegate_task(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -92,8 +96,8 @@ impl Server {
     }
 
     /// Several tasks started together, each with the shared `instructions` after its own
-    /// task. The result lists them in order; one that couldn't start on another machine has
-    /// its error in its place.
+    /// task, as many as the limit has room for. The result lists them in order; one that
+    /// wasn't started, over the limit or by another machine, has its error in its place.
     pub(super) fn delegate_tasks(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let parent = self.delegating_parent(caller)?;
         let requests = arguments
@@ -190,9 +194,9 @@ impl Server {
         })
     }
 
-    /// Starts the tasks together: those for other machines first, as their servers answer,
-    /// then those here once their new workspaces are made. `answer` gets each one's thread,
-    /// in order.
+    /// Starts the tasks together, the first of them that the limit has room for: those for
+    /// other machines first, as their servers answer, then those here once their new
+    /// workspaces are made. `answer` gets each one's thread, in order.
     fn delegate(
         &mut self,
         caller: Caller,
@@ -209,15 +213,22 @@ impl Server {
                     spec,
                     delegation,
                     prompt,
-                } => Slot::Here {
-                    spec,
-                    delegation,
-                    prompt,
+                } => match self.place_under_limit(parent) {
+                    Ok(place) => Slot::Here {
+                        place,
+                        spec,
+                        delegation,
+                        prompt,
+                    },
+                    Err(limit) => Slot::OverLimit(limit),
                 },
-                Delegated::Elsewhere(remote) => {
-                    elsewhere.push((index, self.start_elsewhere(remote)));
-                    Slot::Elsewhere
-                }
+                Delegated::Elsewhere(remote) => match self.place_under_limit(parent) {
+                    Ok(place) => {
+                        elsewhere.push((index, place, self.start_elsewhere(remote)));
+                        Slot::Elsewhere
+                    }
+                    Err(limit) => Slot::OverLimit(limit),
+                },
             });
         }
         if elsewhere.is_empty() {
@@ -225,17 +236,18 @@ impl Server {
         }
         Ok(Step::Then(
             async move {
-                let started = futures::future::join_all(
-                    elsewhere
-                        .into_iter()
-                        .map(|(index, started)| async move { (index, started.await) }),
-                )
-                .await;
+                let started =
+                    futures::future::join_all(elsewhere.into_iter().map(
+                        |(index, place, started)| async move { (index, place, started.await) },
+                    ))
+                    .await;
                 Box::new(move |server: &mut Server| {
-                    for (index, started) in started {
+                    for (index, place, started) in started {
                         if let Some(slot) = slots.get_mut(index) {
                             *slot = Slot::Started(started(server, parent));
                         }
+                        // From here its subthread counts.
+                        drop(place);
                     }
                     server.delegate_here(caller, parent, slots, answer)
                 }) as Continuation
@@ -255,11 +267,12 @@ impl Server {
             .iter_mut()
             .filter_map(|slot| match slot {
                 Slot::Here { spec, .. } => Some(std::mem::take(&mut spec.placement)),
-                Slot::Started(_) | Slot::Elsewhere => None,
+                Slot::Started(_) | Slot::Elsewhere | Slot::OverLimit(_) => None,
             })
             .collect();
         self.with_folders(caller, placements, move |server, folders| {
             let mut folders = folders.into_iter();
+            let mut told_what_runs = false;
             let tasks = slots
                 .into_iter()
                 .map(|slot| match slot {
@@ -268,19 +281,73 @@ impl Server {
                         "orchestration_error",
                         "The other machine didn't answer.",
                     )),
+                    // The first says what runs, those that just started too, for all of them.
+                    Slot::OverLimit(limit) => {
+                        let refused = if told_what_runs {
+                            failure(
+                                SUBTHREAD_LIMIT_CODE,
+                                format!("Not started either: over the same limit ({limit})."),
+                            )
+                        } else {
+                            server.over_subthread_limit(parent, limit)
+                        };
+                        told_what_runs = true;
+                        Err(refused)
+                    }
                     Slot::Here {
+                        place,
                         spec,
                         delegation,
                         prompt,
-                    } => server.start_task_here(parent, spec, delegation, prompt, folders.next()),
+                    } => {
+                        let started = server.start_task_here(
+                            parent,
+                            spec,
+                            delegation,
+                            prompt,
+                            folders.next(),
+                        );
+                        // From here its subthread counts.
+                        drop(place);
+                        started
+                    }
                 })
                 .collect();
             answer(server, tasks)
         })
     }
 
-    /// Adds the task's subthread, and starts it, or queues it while its parent runs as many
-    /// tasks as the limit allows.
+    /// Why a task over the limit wasn't started, and what the thread runs, so its agent can
+    /// wait for one of those to end, stop one, or go on without the task.
+    fn over_subthread_limit(&self, parent: ThreadId, limit: u32) -> Failure {
+        let mut running: Vec<String> = self
+            .running_tasks(parent)
+            .iter()
+            // The oldest first.
+            .rev()
+            .map(|task| format!("task {} ({})", task.id.0, task.title))
+            .collect();
+        let starting = self.starting_tasks(parent);
+        if starting > 0 {
+            running.push(format!("{starting} still starting"));
+        }
+        // Another machine may have failed to start the one that took the last place.
+        if running.is_empty() {
+            running.push("none any more".to_string());
+        }
+        failure(
+            SUBTHREAD_LIMIT_CODE,
+            format!(
+                "Not started: this thread already runs as many subthreads at once as the user \
+                 allows ({limit}). Running: {}. Wait for one to end (end the turn; its end wakes \
+                 this thread) or stop one with task_cancel, then delegate this again, or go on \
+                 without it.",
+                running.join(", "),
+            ),
+        )
+    }
+
+    /// Adds the task's subthread, and starts it.
     fn start_task_here(
         &mut self,
         parent: ThreadId,
@@ -289,41 +356,16 @@ impl Server {
         prompt: String,
         folder: Option<Folder>,
     ) -> Result<ThreadId, Failure> {
-        let queue = self.at_subthread_limit(parent);
         let agent_id = spec.agent_id.0.to_string();
         let task = self
             .projects
-            .add_subthread(delegation.task(parent, prompt.clone()), Some(agent_id))
+            .add_subthread(delegation.task(parent, prompt), Some(agent_id))
             .ok_or_else(|| failure("thread_not_found", "This thread was deleted."))?;
         // Otherwise the task works where its parent does.
         if let Some(Folder::Chosen(folder)) = folder {
             self.projects.set_thread_workspace(task, folder);
         }
-        if !queue {
-            self.start_launched(task, ThreadCreator::Thread(parent), spec);
-            return Ok(task);
-        }
-        match spec.title {
-            Some(title) => self.projects.set_custom_title(task, title),
-            None => self
-                .projects
-                .rename_thread(task, crate::server::thread_title_from_prompt(&prompt)),
-        }
-        self.projects.set_thread_account(task, spec.account);
-        let queued = QueuedStart {
-            model: spec
-                .model
-                .map(|(config_id, value)| (config_id.0.to_string(), value)),
-            effort: spec
-                .effort
-                .map(|(config_id, value)| (config_id.0.to_string(), value)),
-            mode: spec.mode.map(|mode| mode.0.to_string()),
-            mode_option: spec
-                .mode_option
-                .map(|(config_id, value)| (config_id.0.to_string(), value)),
-        };
-        self.projects
-            .update_task(task, |task| task.queued = Some(queued));
+        self.start_launched(task, ThreadCreator::Thread(parent), spec);
         Ok(task)
     }
 
@@ -470,7 +512,10 @@ enum Slot {
     Started(Result<ThreadId, Failure>),
     /// Being started on another machine.
     Elsewhere,
+    /// Not started: the thread runs as many as this limit allows.
+    OverLimit(u32),
     Here {
+        place: StartingTask,
         spec: LaunchSpec,
         delegation: Delegation,
         prompt: String,
@@ -496,10 +541,8 @@ impl Delegation {
             runs_on: None,
             parent_machine: None,
             stoppable: false,
-            queued: None,
             can_delegate: self.can_delegate,
             changes: None,
-            started_at: None,
         }
     }
 }

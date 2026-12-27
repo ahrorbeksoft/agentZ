@@ -1,22 +1,20 @@
 //! What a thread hears of its tasks: the messages queued for it, the results of tasks that
 //! ended, and the questions they wait on. Results go into a running turn their agent takes
-//! messages into; the rest wait for the turn to end. A task waiting its turn starts here once
-//! its parent has room for it.
+//! messages into; the rest wait for the turn to end.
 
 use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus};
 use agentz_protocol::thread::ConnectionStatus;
 use futures::future::BoxFuture;
-use projects::{Task, TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
+use projects::{TaskChanges, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
 use serde_json::Value;
 
 use super::{
-    ClientId, Failure, FollowUp, Input, LaunchSpec, MAX_LAST_MESSAGE_CHARS,
-    MAX_NOTICE_RESULT_BYTES, Placement, Server, last_agent_message, tool_result, truncate,
+    ClientId, Failure, FollowUp, Input, MAX_LAST_MESSAGE_CHARS, MAX_NOTICE_RESULT_BYTES, Server,
+    last_agent_message, tool_result, truncate,
 };
 
 impl Server {
@@ -48,15 +46,7 @@ impl Server {
                 continue;
             }
             let Some(thread) = self.threads.get(&thread_id) else {
-                // A queued task's messages wait for it to start.
-                let queued = self
-                    .projects
-                    .thread(thread_id)
-                    .and_then(|thread| thread.task.as_ref())
-                    .is_some_and(Task::is_queued);
-                if !queued {
-                    self.follow_ups.remove(&thread_id);
-                }
+                self.follow_ups.remove(&thread_id);
                 continue;
             };
             // Handed to the next server with the thread.
@@ -236,12 +226,11 @@ impl Server {
             .projects
             .threads()
             .iter()
-            // The agent's own end with its word of them, those on other machines as they end
-            // there, and queued ones haven't started.
+            // The agent's own end with its word of them, and those on other machines as they
+            // end there.
             .filter(|thread| {
                 thread.task.as_ref().is_some_and(|task| {
                     task.outcome.is_none()
-                        && task.queued.is_none()
                         && !task.is_agents_own()
                         && task.runs_on.is_none()
                 })
@@ -338,90 +327,6 @@ impl Server {
                     .update_task(task, |task| task.changes = changes);
             },
         );
-    }
-
-    /// Starts queued tasks, oldest first, while their parent runs fewer than the limit. Those
-    /// whose parent has ended are cancelled with it.
-    pub(in crate::server) fn start_queued_tasks(&mut self) {
-        let mut queued: Vec<(ThreadId, ThreadId)> = self
-            .projects
-            .threads()
-            .iter()
-            .filter_map(|thread| {
-                let task = thread.task.as_ref()?;
-                task.is_queued().then_some((thread.id, task.parent))
-            })
-            .collect();
-        queued.sort();
-        for (task, parent) in queued {
-            let parent_ended = self.projects.thread(parent).is_none_or(|thread| {
-                thread
-                    .task
-                    .as_ref()
-                    .is_some_and(|task| task.outcome.is_some())
-            });
-            if parent_ended {
-                self.cancel_task(
-                    task,
-                    Some("Cancelled with the task that delegated it.".to_string()),
-                );
-                continue;
-            }
-            if self.at_subthread_limit(parent) {
-                continue;
-            }
-            self.start_queued(task);
-        }
-    }
-
-    /// The parent's tasks that count toward the limit: those agentZ started, here or on
-    /// another machine, that haven't ended.
-    pub(in crate::server) fn running_tasks(&self, parent: ThreadId) -> usize {
-        self.projects
-            .subthreads(parent)
-            .iter()
-            .filter(|thread| {
-                thread.task.as_ref().is_some_and(|task| {
-                    task.outcome.is_none() && task.queued.is_none() && !task.is_agents_own()
-                })
-            })
-            .count()
-    }
-
-    fn start_queued(&mut self, task: ThreadId) {
-        let Some(thread) = self.projects.thread(task) else {
-            return;
-        };
-        let (Some(delegated), Some(agent_id)) = (thread.task.as_ref(), thread.agent_id.clone())
-        else {
-            return;
-        };
-        let Some(queued) = delegated.queued.clone() else {
-            return;
-        };
-        let spec = LaunchSpec {
-            prompt: Some(delegated.prompt.clone()),
-            title: None,
-            agent_id: AgentId::new(agent_id),
-            account: thread.account,
-            model: queued
-                .model
-                .map(|(config_id, value)| (acp::SessionConfigId::new(config_id), value)),
-            effort: queued
-                .effort
-                .map(|(config_id, value)| (acp::SessionConfigId::new(config_id), value)),
-            mode: queued.mode.map(acp::SessionModeId::new),
-            mode_option: queued
-                .mode_option
-                .map(|(config_id, value)| (acp::SessionConfigId::new(config_id), value)),
-            placement: Placement::default(),
-        };
-        let parent = delegated.parent;
-        self.projects.update_task(task, |task| {
-            task.queued = None;
-            task.started_at = Some(std::time::SystemTime::now());
-        });
-        self.start_launched(task, ThreadCreator::Thread(parent), spec);
     }
 
     /// Queues word of each ended task the parent doesn't have yet, starting the parent's agent

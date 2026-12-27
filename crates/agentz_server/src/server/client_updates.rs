@@ -1,5 +1,5 @@
 //! What follows each burst of input: the work a change sets off (deleted threads' agents
-//! stopped, tasks finished and started, queued messages sent), then each client sent what
+//! stopped, tasks finished, queued messages sent), then each client sent what
 //! changed in what it watches. Events and answers go out to one client or all from here too.
 
 use collections::HashSet;
@@ -33,7 +33,6 @@ impl Server {
         self.move_threads();
         self.end_orphaned_subagents();
         self.finish_tasks();
-        self.start_queued_tasks();
         let answers = self.answer_waiting_tool_calls();
         // The setup cards' waits and expiries, before what's changed is sent.
         self.check_setup_cards();

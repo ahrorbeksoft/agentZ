@@ -27,8 +27,8 @@ use super::{AgentView, AgentViewEvent};
 impl AgentView {
     /// Whether the composer offers another agent or account for a sent thread: any time
     /// (`design/composer-subthreads`, topic 4 A), for a thread or a subthread agentZ delegated
-    /// here (topic 9 A). The agent's own subagents, and a task that runs elsewhere or hasn't
-    /// started, have no composer.
+    /// here (topic 9 A). The agent's own subagents, and a task that runs elsewhere, have
+    /// no composer.
     pub(super) fn offers_agent_switch(&self, cx: &App) -> bool {
         let Some(thread) = self.store.read(cx).thread(self.thread_id) else {
             return false;
@@ -36,9 +36,10 @@ impl AgentView {
         thread.terminal.is_none()
             && self.agent_id.is_some()
             && self.switching_agent.is_none()
-            && thread.task.as_ref().is_none_or(|task| {
-                !task.is_agents_own() && task.runs_on.is_none() && !task.is_queued()
-            })
+            && thread
+                .task
+                .as_ref()
+                .is_none_or(|task| !task.is_agents_own() && task.runs_on.is_none())
     }
 
     /// The agent the composer shows, picked while a turn runs, whose session hasn't started:

@@ -170,7 +170,6 @@ impl AgentView {
         let counts = [
             count_of(SubthreadState::NeedsYou),
             count_of(SubthreadState::Working),
-            count_of(SubthreadState::Queued),
             count_of(SubthreadState::Done),
             count_of(SubthreadState::Failed),
             count_of(SubthreadState::Stopped),
@@ -337,9 +336,6 @@ impl AgentView {
                 )]
             }
             (None, SubthreadState::Working) => self.working_line(thread_id, cx),
-            (None, SubthreadState::Queued) => {
-                vec![LinePart::plain("Starts when another ends")]
-            }
             (None, _) => result_line(task)
                 .map(LinePart::plain)
                 .or_else(|| first_line(&call?.text))
@@ -367,8 +363,7 @@ impl AgentView {
                 .copied()
                 .or_else(|| task.changes.map(ChangeStat::of_task))
                 .filter(|changes| changes.files > 0 && !is_agents_own),
-            // A queued one has nothing to stop yet.
-            can_stop: task.can_stop() && !task.is_queued(),
+            can_stop: task.can_stop(),
             about: (!about.is_empty()).then(|| about.join(" · ").into()),
             line,
             ask,

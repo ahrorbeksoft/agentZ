@@ -192,14 +192,14 @@ impl AgentView {
     }
 
     /// Whether the user can message the thread. A subthread delegated here can, as t3code's
-    /// subagents can (`sideThreadComposer`); the agent's own subagents, a task waiting for its
-    /// turn and one running on another machine are read-only.
+    /// subagents can (`sideThreadComposer`); the agent's own subagents and a task running on
+    /// another machine are read-only.
     pub(super) fn takes_messages(&self, cx: &App) -> bool {
         self.store
             .read(cx)
             .thread(self.thread_id)
             .and_then(|thread| thread.task.as_ref())
-            .is_none_or(|task| !task.is_agents_own() && !task.is_queued() && task.runs_on.is_none())
+            .is_none_or(|task| !task.is_agents_own() && task.runs_on.is_none())
     }
 
     /// The thread that delegated this one, also from another machine.
@@ -282,12 +282,12 @@ impl AgentView {
         }
     }
 
-    /// Stop, from the composer, its key or the command palette: with subthreads running or
-    /// queued it asks first, whether they stop too, ticked to start with
-    /// (`design/planned-ui`, topic 6 A); otherwise the turn stops at once.
+    /// Stop, from the composer, its key or the command palette: with subthreads running it asks
+    /// first, whether they stop too, ticked to start with (`design/planned-ui`, topic 6 A);
+    /// otherwise the turn stops at once.
     pub(super) fn stop_turn(&mut self, cx: &mut Context<Self>) {
-        let (running, queued) = self.unfinished_subthreads(cx);
-        if running + queued == 0 || !self.thread.read(cx).is_working() {
+        let running = self.running_subthreads(cx);
+        if running == 0 || !self.thread.read(cx).is_working() {
             self.thread.update(cx, |thread, cx| thread.cancel(cx));
             return;
         }
@@ -299,7 +299,7 @@ impl AgentView {
             .unwrap_or_default();
         let thread = self.thread.downgrade();
         let request =
-            ConfirmRequest::stop_thread(&title, running, queued, move |with_subthreads, _, cx| {
+            ConfirmRequest::stop_thread(&title, running, move |with_subthreads, _, cx| {
                 thread
                     .update(cx, |thread, cx| {
                         if with_subthreads {
@@ -313,18 +313,16 @@ impl AgentView {
         cx.emit(AgentViewEvent::Confirm(request));
     }
 
-    /// How many of the subthreads this thread delegated run, and how many wait their turn.
-    /// The agent's own subagents stop with its turn.
-    fn unfinished_subthreads(&self, cx: &App) -> (usize, usize) {
-        let store = self.store.read(cx);
-        let tasks: Vec<&projects::Task> = store
+    /// How many of the subthreads this thread delegated run. The agent's own subagents stop
+    /// with its turn.
+    fn running_subthreads(&self, cx: &App) -> usize {
+        self.store
+            .read(cx)
             .subthreads(self.thread_id)
             .into_iter()
             .filter_map(|thread| thread.task.as_ref())
             .filter(|task| task.outcome.is_none() && !task.is_agents_own())
-            .collect();
-        let queued = tasks.iter().filter(|task| task.is_queued()).count();
-        (tasks.len() - queued, queued)
+            .count()
     }
 
     /// Stops a subthread's turn from its row, as its own Stop does.

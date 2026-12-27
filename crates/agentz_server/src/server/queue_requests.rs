@@ -269,7 +269,7 @@ impl Server {
     /// Whether the user can message the thread. A subthread delegated here takes their
     /// messages as t3code's subagents do (`sideThreadComposer`); its parent isn't told of
     /// them, and an ended task keeps its result. The agent's own subagents, which only their
-    /// agent runs, a task waiting for its turn, and one running on another machine don't.
+    /// agent runs, and a task running on another machine don't.
     pub(super) fn ensure_takes_messages(&self, thread_id: ThreadId) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         if let Some(agent_id) = &thread.agent_id
@@ -292,10 +292,6 @@ impl Server {
         anyhow::ensure!(
             !task.is_agents_own(),
             "the agent's own subagent only takes its agent's messages"
-        );
-        anyhow::ensure!(
-            !task.is_queued(),
-            "the task hasn't started yet; message it once it has"
         );
         anyhow::ensure!(
             task.runs_on.is_none(),

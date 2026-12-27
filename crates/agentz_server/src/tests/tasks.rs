@@ -49,10 +49,7 @@ async fn delegate_task_waits_for_its_task_in_wait_mode() {
         )
         .await;
     assert_eq!(running["waitTimedOut"], json!(true), "{running}");
-    assert!(
-        matches!(running["status"].as_str(), Some("queued" | "running")),
-        "{running}"
-    );
+    assert_eq!(running["status"], json!("running"), "{running}");
     assert!(running["note"].is_string());
     let slow = task_id(&running);
     task_notice(&mut client, parent, slow).await;
@@ -256,10 +253,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         )
         .await;
     let helper = task_id(&delegated);
-    assert!(
-        matches!(delegated["status"].as_str(), Some("queued" | "running")),
-        "{delegated}"
-    );
+    assert_eq!(delegated["status"], json!("running"), "{delegated}");
     assert_eq!(delegated["title"], json!("Helper"));
     assert_eq!(delegated["canDelegate"], json!(false));
     assert!(delegated["note"].is_string(), "{delegated}");
@@ -372,10 +366,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         .tool(parent, "delegate_task", json!({"task": "slow"}))
         .await;
     let slow = task_id(&started);
-    assert!(
-        matches!(started["status"].as_str(), Some("queued" | "running")),
-        "{started}"
-    );
+    assert_eq!(started["status"], json!("running"), "{started}");
     let retried = client
         .tool(
             parent,

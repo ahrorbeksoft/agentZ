@@ -38,8 +38,8 @@ impl Server {
             .clone();
         anyhow::ensure!(thread.terminal.is_none(), "a terminal thread has no agent");
         // A subthread agentZ delegated takes another agent as any thread does
-        // (`design/composer-subthreads`, topic 9 A); one that runs elsewhere or hasn't started
-        // has no agent here to switch.
+        // (`design/composer-subthreads`, topic 9 A); one that runs elsewhere has no agent here
+        // to switch.
         if let Some(task) = &thread.task {
             anyhow::ensure!(
                 !task.is_agents_own(),
@@ -48,10 +48,6 @@ impl Server {
             anyhow::ensure!(
                 task.runs_on.is_none(),
                 "the task runs on another machine; switch it there"
-            );
-            anyhow::ensure!(
-                !task.is_queued(),
-                "the task hasn't started yet; switch it once it has"
             );
         }
         anyhow::ensure!(

@@ -122,7 +122,6 @@ fn thread_json(id: u64, title: &str, parent: Option<u64>) -> projects::Thread {
         "task": parent.map(|parent| serde_json::json!({
             "parent": parent,
             "prompt": "Look into it",
-            "started_at": null,
         })),
     }))
     .expect("a thread")

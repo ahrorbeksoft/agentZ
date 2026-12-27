@@ -472,6 +472,38 @@ fn agentzs_tools_say_what_they_did() {
         "Start a subthread: Research"
     );
 
+    // Tasks the subthread limit had no room for weren't started, though the call was made.
+    let refused = json!({"error": {"code": "subthread_limit_reached", "message": "Not started"}});
+    let batch = |tasks: Value, results: Value| {
+        sentence_text(&say(
+            OwnTool::DelegateTasks,
+            json!({"tasks": tasks}),
+            Some(json!({"tasks": results})),
+            CallState::Done,
+        ))
+    };
+    assert_eq!(
+        batch(
+            json!([{"task": "x"}, {"task": "y"}]),
+            json!([{"taskId": 12}, refused])
+        ),
+        "Started 1 of 2 subthreads"
+    );
+    assert_eq!(
+        batch(
+            json!([{"task": "x"}, {"task": "y"}]),
+            json!([refused, refused])
+        ),
+        "Couldn't start 2 subthreads"
+    );
+    assert_eq!(
+        batch(
+            json!([{"task": "x", "title": "Research"}]),
+            json!([refused])
+        ),
+        "Couldn't start a subthread: Research"
+    );
+
     let terminal = say(
         OwnTool::TerminalStart,
         json!({"command": "npm run dev"}),

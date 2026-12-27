@@ -653,7 +653,7 @@ impl SettingsPage {
         );
         render_row_with_reset(
             "Subthreads at once",
-            "How many subthreads a thread runs at once; more wait their turn.",
+            "How many subthreads a thread runs at once; its agent can't start more until one ends.",
             stepper,
             reset,
             cx,

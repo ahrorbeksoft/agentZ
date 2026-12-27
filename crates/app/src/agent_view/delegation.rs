@@ -310,8 +310,8 @@ impl AgentView {
 
     /// The parent's work that its subthreads keep going (`design/subthreads-3/decisions.md`,
     /// topic 1 B): since when it's been at it, from the start of the turn that started them
-    /// until the turn that takes the last result ends, and how many are still at work, queued
-    /// ones too. `None` when it has started none since it was last idle.
+    /// until the turn that takes the last result ends, and how many are still at work. `None`
+    /// when it has started none since it was last idle.
     pub(super) fn subthreads_at_work(&self, cx: &App) -> Option<(SystemTime, usize)> {
         let store = self.store.read(cx);
         let subthreads: Vec<&projects::Thread> = store
