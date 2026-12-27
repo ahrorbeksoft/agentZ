@@ -4,7 +4,7 @@
 //! `HEAD` and its stashes go too. Submodules' repositories are inside either, and are looked at
 //! as t3code's storage cleanup does (`submoduleRemoval`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -55,6 +55,9 @@ pub(crate) enum Loss {
     /// A worktree's, made with no branch checked out. Its branches are the project's.
     CommitsOnNoBranch,
     Stashes(usize),
+    /// Linked worktrees made from it: inside it, or anywhere for a pasture, whose repository they
+    /// can't do without.
+    Worktrees(usize),
     SubmoduleCommits(String),
     /// A worktree's submodules, which git doesn't remove without being told to.
     Submodules,
@@ -80,6 +83,7 @@ impl Loss {
             Self::Commits { .. }
             | Self::CommitsOnNoBranch
             | Self::Stashes(_)
+            | Self::Worktrees(_)
             | Self::Submodules => format!("Has {}", self.noun()),
         }
     }
@@ -108,6 +112,7 @@ impl Loss {
             Self::CommitsOnNoBranch => "commits on no branch".into(),
             Self::Stashes(1) => "1 stash".into(),
             Self::Stashes(count) => format!("{count} stashes"),
+            Self::Worktrees(count) => format!("{} made from it", plural(*count, "worktree")),
             Self::SubmoduleCommits(submodule) => {
                 format!("commits not pushed in the submodule {submodule}")
             }
@@ -198,7 +203,11 @@ pub(crate) async fn losses(repo: &Path, workspace: &Workspace) -> Result<Vec<Los
             submodule: None,
         });
     }
-    let changed = changed_files(path).await?;
+    let checked_out = checked_out_submodules(path).await?;
+    let mut changed = changed_files(path).await? + checked_out.files_in_empty;
+    for submodule in &checked_out.folders {
+        changed += changed_files(submodule).await?;
+    }
     if changed > 0 {
         losses.push(Loss::Changes(changed));
     }
@@ -221,7 +230,11 @@ pub(crate) async fn losses(repo: &Path, workspace: &Workspace) -> Result<Vec<Los
             }
         }
     }
-    let submodules = submodules(&own, &git_dir, project.as_ref()).await?;
+    let worktrees = worktrees_from(&own, workspace.kind).await?;
+    if worktrees > 0 {
+        losses.push(Loss::Worktrees(worktrees));
+    }
+    let submodules = submodules(&own, &git_dir, checked_out.folders, project.as_ref()).await?;
     let has_submodules = !submodules.is_empty();
     for submodule in submodules {
         if let Some(operation) = paused_operation(&submodule.repository, &submodule.git_dir).await {
@@ -242,8 +255,9 @@ pub(crate) async fn losses(repo: &Path, workspace: &Workspace) -> Result<Vec<Los
     Ok(losses)
 }
 
-/// Files with uncommitted changes, whatever the user's git settings leave out of the status:
-/// new files, and submodules'.
+/// Files with uncommitted changes, new files included whatever the user's git settings leave out
+/// of the status. A submodule counts if it's at another commit: its own files are its own to ask
+/// for, where its settings could hide them from this status.
 async fn changed_files(folder: &Path) -> Result<usize> {
     let status = git(
         folder,
@@ -251,12 +265,81 @@ async fn changed_files(folder: &Path) -> Result<usize> {
             "status",
             "--porcelain",
             "--untracked-files=normal",
-            "--ignore-submodules=none",
+            "--ignore-submodules=dirty",
         ],
         &NO_LOCKS,
     )
     .await?;
     Ok(status.lines().count())
+}
+
+#[derive(Default)]
+struct CheckedOutSubmodules {
+    /// Those with their repository there, and their own submodules'.
+    folders: Vec<PathBuf>,
+    /// The folders of others that aren't empty, whose files no status tells of (t3code).
+    files_in_empty: usize,
+}
+
+/// The submodules in the folder by the index, so a repository added without a `.gitmodules` to
+/// name it, where `git submodule` refuses to run, is one too.
+async fn checked_out_submodules(folder: &Path) -> Result<CheckedOutSubmodules> {
+    let mut found = CheckedOutSubmodules::default();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(repository) = pending.pop() {
+        let index = git(&repository, &["ls-files", "--stage", "-z"], &NO_LOCKS)
+            .await
+            .context("reading its submodules")?;
+        for entry in index.split('\0') {
+            let Some((details, file)) = entry.split_once('\t') else {
+                continue;
+            };
+            if !details.starts_with("160000 ") {
+                continue;
+            }
+            anyhow::ensure!(
+                !file.contains(char::REPLACEMENT_CHARACTER),
+                "the submodule {file} has a name that can't be read"
+            );
+            let submodule = repository.join(file);
+            // One in a conflict is listed once for each side.
+            if found.folders.contains(&submodule) {
+                continue;
+            }
+            if submodule.join(".git").symlink_metadata().is_ok() {
+                pending.push(submodule.clone());
+                found.folders.push(submodule);
+            } else if std::fs::read_dir(&submodule)
+                .is_ok_and(|mut entries| entries.next().is_some())
+            {
+                found.files_in_empty += 1;
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The linked worktrees that would go with the workspace or break without it: those inside it,
+/// which its status leaves out where git ignores their folder, and all of a pasture's, whose
+/// repository is in it. One whose folder is gone was deleted.
+async fn worktrees_from(own: &Repository, kind: WorkspaceKind) -> Result<usize> {
+    let folder = dunce::canonicalize(&own.folder)
+        .with_context(|| format!("resolving {}", own.folder.display()))?;
+    let listed = own.git(&["worktree", "list", "--porcelain"]).await?;
+    Ok(listed
+        .split("\n\n")
+        // The first is the main checkout.
+        .skip(1)
+        .filter_map(|entry| {
+            entry
+                .lines()
+                .find_map(|line| line.strip_prefix("worktree "))
+        })
+        .filter_map(|worktree| dunce::canonicalize(worktree).ok())
+        .filter(|worktree| {
+            *worktree != folder && (kind == WorkspaceKind::Pasture || worktree.starts_with(&folder))
+        })
+        .count())
 }
 
 /// The operation paused in the repository, a rebase before the pick it stopped at.
@@ -333,7 +416,8 @@ struct OwnCommits {
 }
 
 /// The commits only `repository` has: neither the project's (`other`) nor, as last fetched or
-/// pushed there, a remote.
+/// pushed there, a remote. With a project, one of the project's: a pasture made again gets them
+/// from there, and couldn't from a fork's that was added in the pasture alone.
 async fn own_commits(repository: &Repository, other: Option<&Repository>) -> Result<OwnCommits> {
     let mut tips: Vec<(String, String)> = Vec::new();
     // A tag of its own has its commit after the tag's.
@@ -389,14 +473,26 @@ async fn own_commits(repository: &Repository, other: Option<&Repository>) -> Res
         .chain(stashes.iter().map(String::as_str))
         .collect();
     let missing = missing_commits(other, commits).await;
+    let remotes = match other {
+        Some(other) if !missing.is_empty() => {
+            let theirs: HashSet<String> = remote_urls(other).await?.into_values().collect();
+            remote_urls(repository)
+                .await?
+                .into_iter()
+                .filter(|(_, url)| theirs.contains(url))
+                .map(|(remote, _)| format!("--remotes={remote}"))
+                .collect()
+        }
+        _ => vec!["--remotes".to_string()],
+    };
     let mut unpushed = HashSet::new();
     for commit in &missing {
         if stashes.contains(*commit) {
             continue;
         }
-        let beyond_remotes = repository
-            .git(&["rev-list", "--max-count=1", commit, "--not", "--remotes"])
-            .await?;
+        let mut args = vec!["rev-list", "--max-count=1", commit, "--not"];
+        args.extend(remotes.iter().map(String::as_str));
+        let beyond_remotes = repository.git(&args).await?;
         if !beyond_remotes.trim().is_empty() {
             unpushed.insert(commit.to_string());
         }
@@ -413,6 +509,24 @@ async fn own_commits(repository: &Repository, other: Option<&Repository>) -> Res
             .collect(),
         stashes,
     })
+}
+
+/// The repository's remotes, by name.
+async fn remote_urls(repository: &Repository) -> Result<BTreeMap<String, String>> {
+    if repository.git(&["remote"]).await?.trim().is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let urls = repository
+        .git(&["config", "--null", "--get-regexp", r"^remote\..*\.url$"])
+        .await?;
+    Ok(urls
+        .split('\0')
+        .filter_map(|entry| {
+            let (key, url) = entry.split_once('\n')?;
+            let remote = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((remote.to_string(), url.to_string()))
+        })
+        .collect())
 }
 
 /// Which of `commits` the repository doesn't have. A commit it has comes with all before it.
@@ -452,24 +566,17 @@ struct Submodule {
 async fn submodules(
     own: &Repository,
     git_dir: &Path,
+    checked_out: Vec<PathBuf>,
     project: Option<&Repository>,
 ) -> Result<Vec<Submodule>> {
     let modules = git_dir.join("modules");
-    if !modules.exists() && !super::has_submodules(&own.folder) {
+    if !modules.exists() && checked_out.is_empty() {
         return Ok(Vec::new());
     }
     let mut pending = vec![modules.clone()];
-    let checked_out = own
-        .git(&[
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "git rev-parse --absolute-git-dir",
-        ])
-        .await
-        .context("reading its submodules")?;
-    pending.extend(checked_out.lines().map(PathBuf::from));
+    for submodule in checked_out {
+        pending.push(Repository::at(&submodule).git_dir().await?);
+    }
     let found = tokio::task::spawn_blocking(move || repositories_in(pending))
         .await
         .context("reading its submodules")??;

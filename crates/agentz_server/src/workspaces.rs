@@ -225,7 +225,7 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
         .await
         .with_context(|| format!("creating {}", parent.display()))?;
     let start = match head {
-        Some(head) if has_or_fetches(repo, head).await => head.to_string(),
+        Some(head) if has_or_fetches(repo, head).await? => head.to_string(),
         _ => workspace.base.clone().unwrap_or_else(|| "HEAD".into()),
     };
     match workspace.kind {
@@ -256,15 +256,28 @@ pub(crate) async fn recreate(repo: &Path, workspace: &Workspace, head: Option<&s
 }
 
 /// Whether the project has the commit, fetching it if need be: a pasture's work pushed from there
-/// is on origin before the project has it.
-async fn has_or_fetches(repo: &Path, commit: &str) -> bool {
+/// is on a remote before the project has it. One no remote has now, as once its branch was merged
+/// and deleted, is gone, but where a remote can't be asked it may only be out of reach: the
+/// workspace made without it would go on as if its work had never been.
+async fn has_or_fetches(repo: &Path, commit: &str) -> Result<bool> {
     if has_commit(repo, commit).await {
-        return true;
+        return Ok(true);
     }
-    if let Err(error) = fetch_quietly(repo).await {
-        log::info!("couldn't fetch {commit} to make its workspace again: {error:#}");
+    let mut failed = None;
+    for remote in git(repo, &["remote"], &[]).await?.lines() {
+        match fetch_quietly(repo, remote).await {
+            Ok(()) if has_commit(repo, commit).await => return Ok(true),
+            Ok(()) => {}
+            Err(error) => failed = Some((remote.to_string(), error)),
+        }
     }
-    has_commit(repo, commit).await
+    match failed {
+        Some((remote, error)) => Err(error.context(format!(
+            "its work is at the commit {}, which {remote} may have",
+            commit.get(..10).unwrap_or(commit)
+        ))),
+        None => Ok(false),
+    }
 }
 
 /// The data folder's folder for the kind, which keeps one folder per repository.

@@ -53,10 +53,19 @@ pub(crate) async fn why_ask(repo: &Path, workspace: &Workspace) -> Result<Option
     {
         return Ok(Some(locked));
     }
-    let losses = losses(repo, workspace).await?;
+    let kind = workspace.kind.label().to_lowercase();
+    let losses = match losses(repo, workspace).await {
+        Ok(losses) => losses,
+        // It may have anything, but it can be removed: a broken repository would stay for good.
+        Err(error) => {
+            return Ok(Some(format!(
+                "Couldn't read what this {kind} has: {error:#}. Removing it loses whatever it has."
+            )));
+        }
+    };
     let nouns: Vec<String> = losses.iter().map(Loss::noun).collect();
     let them = match losses.as_slice() {
-        [Loss::Paused { .. } | Loss::Changes(1) | Loss::Stashes(1)] => "that",
+        [Loss::Paused { .. } | Loss::Changes(1) | Loss::Stashes(1) | Loss::Worktrees(1)] => "that",
         _ => "them",
     };
     let listed = match nouns.as_slice() {
@@ -78,8 +87,7 @@ pub(crate) async fn why_ask(repo: &Path, workspace: &Workspace) -> Result<Option
         ""
     };
     Ok(Some(format!(
-        "This {} has {listed}. Removing it loses {them}{to_keep}.",
-        workspace.kind.label().to_lowercase()
+        "This {kind} has {listed}. Removing it loses {them}{to_keep}."
     )))
 }
 

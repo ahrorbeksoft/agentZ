@@ -19,6 +19,19 @@ async fn worktree(root: &Path, repo: &Path, branch: &str) -> Workspace {
     .expect("creates")
 }
 
+async fn pasture(root: &Path, repo: &Path) -> Workspace {
+    create(NewWorkspace {
+        kind: WorkspaceKind::Pasture,
+        repo: repo.to_path_buf(),
+        data_dir: root.join("data"),
+        base: None,
+        branch: Some("work".into()),
+        submodules: false,
+    })
+    .await
+    .expect("creates")
+}
+
 /// t3code's 45ec281e7: a worktree on a drive that isn't connected looks deleted to git, and
 /// `git worktree prune` for another one would forget it, breaking it for when it's back.
 #[tokio::test]
@@ -127,16 +140,7 @@ async fn a_pasture_is_made_again_with_what_it_pushed() {
         &["remote", "add", "origin", &origin.to_string_lossy()],
     )
     .await;
-    let pasture = create(NewWorkspace {
-        kind: WorkspaceKind::Pasture,
-        repo: repo.clone(),
-        data_dir: root.path().join("data"),
-        base: None,
-        branch: Some("work".into()),
-        submodules: false,
-    })
-    .await
-    .expect("creates");
+    let pasture = pasture(root.path(), &repo).await;
     std::fs::write(pasture.path.join("work.txt"), "work\n").expect("write");
     run(&pasture.path, &["add", "-A"]).await;
     run(&pasture.path, &["commit", "-q", "-m", "work"]).await;
@@ -154,6 +158,55 @@ async fn a_pasture_is_made_again_with_what_it_pushed() {
         current_branch(&pasture.path).await.expect("branch"),
         Some("work".into())
     );
+}
+
+/// What the pasture alone knows how to fetch, as from a fork's remote added there, couldn't come
+/// back with it, so it stays. A remote the project has too will do, whichever it is.
+#[tokio::test]
+async fn a_pasture_comes_back_only_from_a_remote_the_project_has() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let repo = repository(root.path()).await;
+    let fork = root.path().join("fork.git");
+    let fork_arg = fork.to_string_lossy();
+    run(root.path(), &["clone", "-q", "--bare", "demo", "fork.git"]).await;
+    let pasture = pasture(root.path(), &repo).await;
+    run(&pasture.path, &["remote", "add", "fork", &fork_arg]).await;
+    std::fs::write(pasture.path.join("work.txt"), "work\n").expect("write");
+    run(&pasture.path, &["add", "-A"]).await;
+    run(&pasture.path, &["commit", "-q", "-m", "work"]).await;
+    run(&pasture.path, &["push", "-q", "fork", "work"]).await;
+    let head = head_commit(&pasture.path).await.expect("a commit");
+    assert_eq!(
+        losses(&repo, &pasture).await.expect("reads"),
+        [Loss::Commits {
+            on: vec!["work".into()],
+            of_project: true,
+        }]
+    );
+
+    run(&repo, &["remote", "add", "theirs", &fork_arg]).await;
+    let removal = remove(&repo, &pasture, false).await.expect("removes");
+    assert_eq!(removal, WorkspaceRemoval::Removed);
+
+    // Offline, it waits rather than go on without the work.
+    let offline = root.path().join("offline.git");
+    std::fs::rename(&fork, &offline).expect("rename");
+    recreate(&repo, &pasture, Some(&head))
+        .await
+        .expect_err("its commit can't be fetched");
+    assert!(!pasture.path.exists());
+    std::fs::rename(&offline, &fork).expect("rename");
+    recreate(&repo, &pasture, Some(&head))
+        .await
+        .expect("made again");
+    assert!(pasture.path.join("work.txt").exists());
+
+    // A branch deleted there since, as once it's merged, starts again from its base.
+    remove(&repo, &pasture, true).await.expect("removes");
+    recreate(&repo, &pasture, Some(&"1".repeat(40)))
+        .await
+        .expect("made again");
+    assert!(!pasture.path.join("work.txt").exists());
 }
 
 #[test]

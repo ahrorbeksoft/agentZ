@@ -25,20 +25,20 @@ pub(crate) async fn fetch_origin(folder: &Path) -> Result<()> {
 /// it.
 pub(crate) async fn fetch_base(folder: &Path, branch: &str) -> Result<()> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    fetch_for_itself(folder, &[&refspec]).await
+    fetch_for_itself(folder, &["origin", &refspec]).await
 }
 
-/// Fetches origin's branches without the user having asked.
-pub(super) async fn fetch_quietly(folder: &Path) -> Result<()> {
-    fetch_for_itself(folder, &[]).await
+/// Fetches a remote's branches without the user having asked.
+pub(super) async fn fetch_quietly(folder: &Path, remote: &str) -> Result<()> {
+    fetch_for_itself(folder, &[remote]).await
 }
 
 /// A fetch of agentZ's own, which runs none of the user's hooks. Without them it leaves git's
 /// housekeeping to the user's commands, since `pre-auto-gc` may be there to hold that off.
-async fn fetch_for_itself(folder: &Path, refspecs: &[&str]) -> Result<()> {
+async fn fetch_for_itself(folder: &Path, what: &[&str]) -> Result<()> {
     let mut args = Vec::from(NO_HOOKS);
-    args.extend(["fetch", "--no-auto-gc", "--no-tags", "origin"]);
-    args.extend(refspecs);
+    args.extend(["fetch", "--no-auto-gc", "--no-tags"]);
+    args.extend(what);
     fetch(folder, &args).await
 }
 
@@ -47,7 +47,7 @@ async fn fetch(folder: &Path, args: &[&str]) -> Result<()> {
     let fetching = git(folder, args, &[("GIT_TERMINAL_PROMPT", "0")]);
     tokio::time::timeout(FETCH_TIMEOUT, fetching)
         .await
-        .map_err(|_| anyhow!("fetching from origin took too long"))??;
+        .map_err(|_| anyhow!("the fetch took too long"))??;
     Ok(())
 }
 
