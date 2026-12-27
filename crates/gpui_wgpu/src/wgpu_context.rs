@@ -617,11 +617,7 @@ impl WgpuContext {
         bool,
         TextureFormat,
     )> {
-        let mut adapters: Vec<_> = instance.enumerate_adapters(wgpu::Backends::all()).await;
-
-        if adapters.is_empty() {
-            anyhow::bail!("No GPU adapters found");
-        }
+        let mut adapters = Self::enumerate_adapters(instance).await?;
 
         if let Some(device_id) = device_id_filter {
             log::info!("ZED_DEVICE_ID filter: {:#06x}", device_id);
@@ -643,6 +639,10 @@ impl WgpuContext {
             );
         }
 
+        // Applications often run without a logger, so the error has to say why each adapter
+        // was rejected.
+        let mut rejections = String::new();
+
         // Test each adapter by creating a device and configuring the surface
         for adapter in adapters {
             let info = adapter.get_info();
@@ -653,6 +653,10 @@ impl WgpuContext {
                     info.name,
                     info.backend
                 );
+                rejections.push_str(&format!(
+                    "\n- {} ({:?}): skipped because it is a software renderer",
+                    info.name, info.backend
+                ));
                 continue;
             }
 
@@ -680,11 +684,34 @@ impl WgpuContext {
                         info.backend,
                         e
                     );
+                    // wgpu's validation errors span several lines and end with a newline.
+                    let reason = format!("{e:#}");
+                    rejections.push_str(&format!(
+                        "\n- {} ({:?}): {}",
+                        info.name,
+                        info.backend,
+                        reason.trim_end()
+                    ));
                 }
             }
         }
 
-        anyhow::bail!("No GPU adapter found that can configure the display surface")
+        anyhow::bail!("No GPU adapter found that can configure the display surface:{rejections}")
+    }
+
+    /// Lists the instance's adapters. If there are none, the error says why for each backend.
+    #[cfg(not(target_family = "wasm"))]
+    async fn enumerate_adapters(instance: &wgpu::Instance) -> anyhow::Result<Vec<wgpu::Adapter>> {
+        let mut adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
+        if adapters.is_empty() {
+            // Enumeration doesn't say why it found nothing, but a failed request does.
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .map_err(|error| anyhow::anyhow!("No GPU adapters found: {error}"))?;
+            adapters.push(adapter);
+        }
+        Ok(adapters)
     }
 
     /// Sort adapters into a single priority order. Tiers (from highest to lowest):
@@ -901,9 +928,12 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompositorGpuHint, DeviceErrorState, gl_supports_instance_buffers, parse_pci_id,
-        vulkan_choice_is_final,
+        CompositorGpuHint, DeviceErrorState, WgpuContext, gl_supports_instance_buffers,
+        parse_pci_id, vulkan_choice_is_final,
     };
+    use crate::WgpuSurfaceConfig;
+    use gpui::{DevicePixels, size};
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle};
 
     fn adapter_info(device_type: wgpu::DeviceType, vendor: u32, device: u32) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo {
@@ -992,6 +1022,80 @@ mod tests {
             Some("replacement")
         );
         assert_eq!(replacement.observe_error(&mut generation), None);
+    }
+
+    /// An instance with only wgpu's no-op backend. When enabled, the backend lists one software
+    /// adapter, which can't present to any surface.
+    fn noop_instance(enable: bool) -> wgpu::Instance {
+        wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::NOOP,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: wgpu::BackendOptions {
+                noop: wgpu::NoopBackendOptions {
+                    enable,
+                    device_type: Some(wgpu::DeviceType::Cpu),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            display: None,
+        })
+    }
+
+    fn noop_surface(instance: &wgpu::Instance) -> wgpu::Surface<'static> {
+        // SAFETY: The instance only has the no-op backend, which never reads the handles.
+        unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Web(WebDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::Web(WebWindowHandle::new(0)),
+            })
+        }
+        .unwrap()
+    }
+
+    const SURFACE_CONFIG: WgpuSurfaceConfig = WgpuSurfaceConfig {
+        size: size(DevicePixels(1), DevicePixels(1)),
+        transparent: false,
+        preferred_present_mode: None,
+    };
+
+    #[test]
+    fn selection_error_says_why_each_adapter_failed() {
+        let instance = noop_instance(true);
+        let surface = noop_surface(&instance);
+        let error = WgpuContext::new(instance, &surface, &SURFACE_CONFIG, None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "No GPU adapter found that can configure the display surface:\n\
+             - noop wgpu backend (Noop): no compatible surface formats"
+        );
+    }
+
+    #[test]
+    fn selection_error_lists_skipped_software_adapters() {
+        let instance = noop_instance(true);
+        let surface = noop_surface(&instance);
+        let error = WgpuContext::new_rejecting_software(instance, &surface, &SURFACE_CONFIG, None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "No GPU adapter found that can configure the display surface:\n\
+             - noop wgpu backend (Noop): skipped because it is a software renderer"
+        );
+    }
+
+    #[test]
+    fn selection_error_says_why_backends_have_no_adapters() {
+        let error = gpui::block_on(WgpuContext::enumerate_adapters(&noop_instance(false)))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.starts_with("No GPU adapters found: "), "{error}");
+        assert!(error.contains("noop not explicitly enabled"), "{error}");
     }
 
     #[test]
