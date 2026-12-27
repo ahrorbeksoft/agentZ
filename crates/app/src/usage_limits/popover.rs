@@ -17,12 +17,14 @@ use gpui::{
 };
 use ui::{Tooltip, prelude::*};
 
+use crate::quick_loading::ask_again_icon;
 use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
 use crate::times::format_ago;
 
 use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane, tone_text};
 use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
+use super::refresh::UsageRefresh;
 use super::{pace, render_extra_usage, render_limit_resets, render_pace_note};
 
 /// OpenUsage's card, about half as tall as the two-line rows were.
@@ -56,6 +58,8 @@ pub(crate) struct UsagePopover {
     /// What Refresh does in place of asking the server itself: the thread panel's, which
     /// turns the section's spinner till the read is in.
     on_refresh: Option<Rc<dyn Fn(&mut App)>>,
+    /// The read Refresh asked for, until it's in, while its ↻ turns.
+    refresh: Option<UsageRefresh>,
     focus_handle: FocusHandle,
     _subscription: Subscription,
     _tick: Task<()>,
@@ -109,6 +113,7 @@ impl UsagePopover {
             limit_reset,
             active_pool: initial_pool,
             on_refresh: None,
+            refresh: None,
             focus_handle,
             _subscription: subscription,
             _tick: tick,
@@ -195,6 +200,29 @@ impl UsagePopover {
             .into_any_element()
     }
 
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh = Some(UsageRefresh::new(
+            &self.client,
+            self.agent_id.clone(),
+            self.account,
+            |this, cx| {
+                this.refresh = None;
+                cx.notify();
+            },
+            cx,
+        ));
+        if let Some(on_refresh) = self.on_refresh.clone() {
+            on_refresh(cx);
+        } else {
+            let request = Request::RefreshUsage {
+                agent_id: self.agent_id.clone(),
+                account: self.account,
+            };
+            self.client.read(cx).send(request, cx);
+        }
+        cx.notify();
+    }
+
     /// OpenUsage's `PopoverFooter`: when the account was read, and Refresh.
     fn render_footer(
         &self,
@@ -202,6 +230,7 @@ impl UsagePopover {
         now: SystemTime,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let is_refreshing = self.refresh.is_some();
         let read = read_at.map(|read_at| format!("Updated {}", format_ago(read_at, now)));
         h_flex()
             .debug_selector(|| "usage-gauge-footer".into())
@@ -218,28 +247,23 @@ impl UsagePopover {
             }))
             .child(div().flex_1())
             .child(
-                div().debug_selector(|| "usage-gauge-refresh".into()).child(
-                    Button::new("usage-gauge-refresh", "Refresh")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .start_icon(
-                            Icon::new(IconName::RotateCw)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(on_refresh) = &this.on_refresh {
-                                on_refresh(cx);
-                                return;
-                            }
-                            let request = Request::RefreshUsage {
-                                agent_id: this.agent_id.clone(),
-                                account: this.account,
-                            };
-                            this.client.read(cx).send(request, cx);
-                        })),
-                ),
+                div()
+                    .debug_selector(move || {
+                        if is_refreshing {
+                            "usage-gauge-refreshing".into()
+                        } else {
+                            "usage-gauge-refresh".into()
+                        }
+                    })
+                    .child(
+                        Button::new("usage-gauge-refresh", "Refresh")
+                            .style(ButtonStyle::Subtle)
+                            .label_size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .start_icon(ask_again_icon(IconSize::XSmall, is_refreshing))
+                            .disabled(is_refreshing)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    ),
             )
             .into_any_element()
     }

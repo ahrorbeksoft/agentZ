@@ -63,6 +63,7 @@ impl ServerClient {
         self.is_outdated = is_outdated;
         self.newer_server = None;
         self.status = MachineStatus::Online;
+        self.routes.checking = false;
         #[cfg(not(target_family = "wasm"))]
         {
             self.upload_progress = None;
@@ -100,7 +101,7 @@ impl ServerClient {
         cx.notify();
     }
 
-    fn disconnected(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
+    pub(super) fn disconnected(&mut self, status: MachineStatus, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
         let uploading = self.upload_progress.take().is_some();
         #[cfg(target_family = "wasm")]

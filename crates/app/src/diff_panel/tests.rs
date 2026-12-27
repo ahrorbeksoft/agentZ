@@ -290,6 +290,42 @@ fn the_first_load_shows_file_header_skeletons(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// Refresh's ↻ turns until what it asked for is in, and holds still through the reload every
+/// few seconds of a scope that shows the folder as it is.
+#[gpui::test]
+fn refresh_turns_only_for_what_it_asked(cx: &mut gpui::TestAppContext) {
+    let answers = Rc::new(std::cell::Cell::new(true));
+    let client = test_client(cx);
+    client.update(cx, |client, _| {
+        let diff = ready_diff(&patch_for(&["a.txt"]), false);
+        let answers = answers.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { .. } if answers.get() => Some(Response::ThreadDiff(diff.clone())),
+            _ => None,
+        });
+        client.hold_unanswered_for_test();
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::WorkingTree, cx));
+    cx.run_until_parked();
+    assert!(!panel.read_with(cx, |panel, _| panel.loading));
+
+    answers.set(false);
+    cx.executor().advance_clock(LIVE_REFRESH_INTERVAL);
+    cx.run_until_parked();
+    let loads = |panel: &DiffPanel, _: &App| (panel.loading, panel.refreshing);
+    assert_eq!(panel.read_with(cx, loads), (true, false));
+
+    let refresh = cx.debug_bounds("diff-refresh").expect("Refresh");
+    cx.simulate_click(refresh.center(), gpui::Modifiers::none());
+    assert_eq!(panel.read_with(cx, loads), (true, true));
+
+    answers.set(true);
+    panel.update(cx, |panel, cx| panel.reload(cx));
+    cx.run_until_parked();
+    assert_eq!(panel.read_with(cx, loads), (false, false));
+}
+
 /// Another scope's changes mostly come at once too, so "Loading…" waits as well.
 #[gpui::test]
 fn a_quick_change_of_scope_doesnt_blink_loading(cx: &mut gpui::TestAppContext) {

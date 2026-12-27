@@ -97,7 +97,7 @@ pub(super) struct RouteState {
     pub(super) in_use: Option<Route>,
     /// Has the connection try the higher routes now; `true` checks every route (Check Now).
     pub(super) probe_now: Option<mpsc::UnboundedSender<bool>>,
-    /// Check Now's tries are under way, on this connection.
+    /// Check Now's tries are under way, on this connection or to connect.
     pub(super) checking: bool,
     /// The kinds in the order they're tried: the machine's own, or every machine's.
     order: Vec<RouteKind>,

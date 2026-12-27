@@ -11,11 +11,10 @@ use std::time::{Duration, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
-use agentz_protocol::accounts::{AccountId, AgentAccounts, LimitWindow};
+use agentz_protocol::accounts::{AccountId, LimitWindow};
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, FontWeight, Pixels, Subscription, Task};
+use gpui::{AnyElement, App, Context, FontWeight, Pixels};
 use ui::{Tooltip, prelude::*};
-use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::model_picker::{current_choice_name, model_and_effort, session_start_options};
@@ -26,30 +25,23 @@ use crate::times::{format_ago, format_relative_time};
 use crate::usage_limits::model_limits::{
     ModelLimits, ModelRef, model_limits, pool_index, pool_short_name, pools,
 };
+use crate::usage_limits::refresh::{UsageRefresh, read_marks};
 
 use super::super::AgentView;
 use states::UsageNote;
 
 /// A read older than this says how old it is in the heading.
 const STALE_READ: Duration = Duration::from_secs(15 * 60);
-/// How long a Refresh shows its spinner at most, for a read that never answers.
-const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// The heading's extras' 11 px.
 const EXTRAS_TEXT: f32 = 11.;
 
 /// The section's own state in the thread's view.
 #[derive(Default)]
 pub(crate) struct PanelUsage {
+    /// The read the panel's Refresh (or Retry) asked for, until it's in.
     refresh: Option<UsageRefresh>,
     /// The window row under the pointer, whose bar draws its projection.
     hovered: Option<usize>,
-}
-
-/// A read the panel's Refresh (or Retry) asked for, until it's in.
-struct UsageRefresh {
-    account: Option<AccountId>,
-    _read: Subscription,
-    _timeout: Task<()>,
 }
 
 /// What the section shows.
@@ -61,18 +53,6 @@ enum UsageState {
     /// The account's first read is on its way.
     FirstRead,
     Windows(ModelLimits),
-}
-
-/// The account's read and the error of its last, as a Refresh compares them.
-fn read_marks(
-    accounts: &AgentAccounts,
-    account: Option<AccountId>,
-) -> (Option<SystemTime>, Option<String>) {
-    let read_at = accounts.status(account).map(|read| read.read_at);
-    let error = account
-        .and_then(|id| accounts.account(id))
-        .and_then(|account| account.read_error.clone());
-    (read_at, error)
 }
 
 impl AgentView {
@@ -104,47 +84,26 @@ impl AgentView {
     }
 
     /// Refresh or Retry, which reads the account's usage again; the heading's spinner turns
-    /// till it's in: a new read, or a failure once the server has cleared the last one's
-    /// error to read again.
+    /// till it's in.
     fn refresh_panel_usage(
         &mut self,
         agent_id: AgentId,
         account: Option<AccountId>,
         cx: &mut Context<Self>,
     ) {
-        let client = self.client.clone();
-        let (read_at, error) = read_marks(&client.read(cx).accounts(&agent_id), account);
-        let mut cleared = error.is_none();
-        client.read(cx).send(
-            Request::RefreshUsage {
-                agent_id: agent_id.clone(),
-                account,
+        self.panel_usage.refresh = Some(UsageRefresh::new(
+            &self.client,
+            agent_id.clone(),
+            account,
+            |this, cx| {
+                this.panel_usage.refresh = None;
+                cx.notify();
             },
             cx,
-        );
-        let read = cx.observe(&client, move |this, client, cx| {
-            let (read_at_now, error_now) =
-                read_marks(&client.read(cx).accounts(&agent_id), account);
-            if read_at_now != read_at || (cleared && error_now.is_some()) {
-                this.panel_usage.refresh = None;
-                cx.notify();
-            } else if error_now.is_none() {
-                cleared = true;
-            }
-        });
-        let timeout = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(READ_TIMEOUT).await;
-            this.update(cx, |this, cx| {
-                this.panel_usage.refresh = None;
-                cx.notify();
-            })
-            .log_err();
-        });
-        self.panel_usage.refresh = Some(UsageRefresh {
-            account,
-            _read: read,
-            _timeout: timeout,
-        });
+        ));
+        self.client
+            .read(cx)
+            .send(Request::RefreshUsage { agent_id, account }, cx);
         cx.notify();
     }
 

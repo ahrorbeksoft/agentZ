@@ -83,6 +83,9 @@ pub struct DiffPanel {
     finished_turns: Vec<agentz_protocol::diff::FinishedTurn>,
     error: Option<SharedString>,
     loading: bool,
+    /// What loads was asked for with Refresh, whose ↻ turns until it's in: the reload every
+    /// few seconds turns nothing.
+    refreshing: bool,
     /// Whether the first diff has arrived; the skeleton is only before it.
     has_loaded: bool,
     /// When the thread last finished a turn, to reload after the next one.
@@ -160,6 +163,7 @@ impl DiffPanel {
             finished_turns: Vec::new(),
             error: None,
             loading: false,
+            refreshing: false,
             has_loaded: false,
             completed_at,
             collapsed: HashSet::default(),
@@ -225,7 +229,7 @@ impl DiffPanel {
         self._load = cx.spawn(async move |this, cx| {
             let response = request.await;
             this.update(cx, |this, cx| {
-                this.loading = false;
+                this.loaded();
                 match response {
                     Ok(Response::ThreadDiff(diff)) => {
                         this.error = None;
@@ -242,6 +246,20 @@ impl DiffPanel {
             .ok();
         });
         cx.notify();
+    }
+
+    /// Refresh. What's loading already, a revert's answer included, is as fresh.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.loading {
+            self.reload(cx);
+        }
+        self.refreshing = self.loading;
+        cx.notify();
+    }
+
+    fn loaded(&mut self) {
+        self.loading = false;
+        self.refreshing = false;
     }
 
     pub fn set_scope(&mut self, scope: DiffScope, cx: &mut Context<Self>) {

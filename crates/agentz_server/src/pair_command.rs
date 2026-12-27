@@ -320,7 +320,7 @@ pub(crate) async fn devices(command: Option<DevicesCommand>) -> Result<()> {
     }
 }
 
-/// "Browser · Tailscale · 2 hours ago", as Sharing shows it.
+/// "Browser · Tailscale · 2h ago", as Sharing shows it.
 fn device_line(device: &Device, now: u64) -> String {
     let route = device.route.map_or("SSH", |route| route.label());
     let seen = if device.connected {
@@ -333,13 +333,13 @@ fn device_line(device: &Device, now: u64) -> String {
 
 fn ago(milliseconds: u64) -> String {
     let minutes = milliseconds / 60_000;
-    let (count, unit) = match minutes {
-        0 => return "just now".to_string(),
-        1..60 => (minutes, "minute"),
-        60..1440 => (minutes / 60, "hour"),
-        _ => (minutes / 1440, "day"),
-    };
-    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+    match minutes {
+        0 => "just now".to_string(),
+        1..60 => format!("{minutes}m ago"),
+        60..1440 => format!("{}h ago", minutes / 60),
+        1440..10_080 => format!("{}d ago", minutes / 1440),
+        _ => format!("{}w ago", minutes / 10_080),
+    }
 }
 
 fn now() -> u64 {
@@ -365,8 +365,9 @@ mod tests {
     #[test]
     fn how_long_ago() {
         assert_eq!(ago(30_000), "just now");
-        assert_eq!(ago(60_000), "1 minute ago");
-        assert_eq!(ago(3 * 3_600_000), "3 hours ago");
-        assert_eq!(ago(2 * 86_400_000), "2 days ago");
+        assert_eq!(ago(60_000), "1m ago");
+        assert_eq!(ago(3 * 3_600_000), "3h ago");
+        assert_eq!(ago(2 * 86_400_000), "2d ago");
+        assert_eq!(ago(15 * 86_400_000), "2w ago");
     }
 }

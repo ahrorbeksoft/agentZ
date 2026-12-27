@@ -118,7 +118,7 @@ impl DiffPanel {
             let response = request.await;
             let failure = this
                 .update(cx, |this, cx| {
-                    this.loading = false;
+                    this.loaded();
                     cx.notify();
                     match response {
                         Ok(Response::ThreadDiff(diff)) => {
