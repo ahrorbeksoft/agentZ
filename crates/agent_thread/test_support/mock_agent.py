@@ -10,6 +10,7 @@ session/load), calls its first tool, and replies "MCP: <tool result>"; "mcp <too
 MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those it's given with
 `mcp/message` requests instead; "mcp-cancel <tool> <json arguments>" then cancels the call
 (`$/cancel_request`) as soon as it's sent, and replies "MCP: error <code>" with the answer.
+"mcp-reported <tool> <json arguments>" is "mcp" with the call reported first, as agents do.
 "secret <json arguments>" calls agentZ's `request_secret` that way, reporting the call as Claude
 Agent does (titled `mcp__agentz__request_secret`, the arguments as `rawInput`), and replies
 "Secret: <status>"; once saved, with each file's length and SHA-256 ("Secret: saved, 7
@@ -1569,6 +1570,9 @@ def mcp_message(server, method, params, cancel=False):
         reply = json.loads(sys.stdin.readline())
         if reply.get("id") == request_id and "method" not in reply:
             return reply
+        if v2 and reply.get("method") == "session/prompt":
+            # Sent into the turn, it's taken in once the call returns.
+            v2_ready.append(reply)
 
 
 def call_mcp_tool_over_acp(server, name, arguments, cancel):
@@ -2095,6 +2099,18 @@ for message in incoming():
             update(params["sessionId"], text_chunk("agent_message_chunk",
                                                    ask_for_secret(params["sessionId"], arguments,
                                                                   command == "secret-cancel")))
+            send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        elif prompt_text.startswith("mcp-reported "):
+            _, name, arguments = prompt_text.split(" ", 2)
+            arguments = json.loads(arguments)
+            tool_call = {"toolCallId": f"mcp-{message['id']}"}
+            update(params["sessionId"], {"sessionUpdate": "tool_call", **tool_call,
+                                         "title": f"mcp__agentz__{name}", "kind": "other",
+                                         "status": "in_progress", "rawInput": arguments})
+            answer = call_mcp_tool(name, arguments)
+            update(params["sessionId"], {"sessionUpdate": "tool_call_update", **tool_call,
+                                         "status": "completed"})
+            update(params["sessionId"], text_chunk("agent_message_chunk", "MCP: " + answer))
             send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
         elif prompt_text in ("mcp", "mcp-cancel") or prompt_text.startswith(("mcp ", "mcp-cancel ")):
             parts = prompt_text.split(" ", 2)

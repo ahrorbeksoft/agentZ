@@ -663,7 +663,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_wait",
             "title": "Wait for an agentZ terminal",
-            "description": "Wait until a terminal's text contains match, or its process exits, then return the text as agentz_terminal_read does, with matched. Without match it waits for the process to exit; a pane closes as it does. Text already there counts, including a command line you typed, so match on output the command line doesn't contain. timeoutMs defaults to 60 seconds; a timeout returns timedOut=true and leaves the terminal running.",
+            "description": "Wait until a terminal's text contains match, or its process exits, then return the text as agentz_terminal_read does, with matched. Without match it waits for the process to exit; a pane closes as it does. Text already there counts, including a command line you typed, so match on output the command line doesn't contain. timeoutMs defaults to 60 seconds; a timeout, or a message sent into this turn, returns timedOut=true and leaves the terminal running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

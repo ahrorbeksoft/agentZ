@@ -1,5 +1,6 @@
 //! What the user does while a turn runs (`design/composer-subthreads`, topic 4 A): picks
-//! another agent for the next message, or steers a queued message into the running one.
+//! another agent for the next message, or steers a queued message into the running one, past a
+//! call of agentZ's own tools that only waits.
 
 use super::*;
 
@@ -210,4 +211,88 @@ async fn a_delegated_subthread_picked_mid_turn_switches_the_same_way() {
             !thread.is_working() && agent_text(thread).contains("Echo: next")
         })
         .await;
+}
+
+/// An agent takes a message in once its step's calls return, so one that only waits for another
+/// thread gives way to it: the message waited as long as the call did, up to an hour.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command.env.insert("MOCK_ACP_V2".into(), "1".into());
+    command.env.insert("MOCK_MCP_ACP".into(), "1".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        // Never run: the agent takes the tools on its ACP connection.
+        executable: PathBuf::from("/bin/false"),
+        socket: data_dir.path().join("server.sock"),
+    };
+    let Some(server) = TestServer::start_with_control(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        Some(control),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    client.ok(Request::SetAcpV2(true)).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let busy = client.create_thread_in(project_id).await;
+    client.wait_until_ready(busy).await;
+    client.start_waiting_turn(busy).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    let wait = format!(
+        "mcp-reported agentz_thread_wait {{\"threadId\": {}}}",
+        busy.0
+    );
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text(&wait),
+            message_id: None,
+        })
+        .await;
+    let answer = |client: &TestClient| {
+        client
+            .thread(connection)
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                Entry::AgentMessage(text) => Some(text.to_string()),
+                _ => None,
+            })
+    };
+    tokio::time::timeout(
+        Duration::from_millis(700),
+        client.wait_until(|client| answer(client).is_some()),
+    )
+    .await
+    .expect_err("it waits for the busy thread");
+
+    client.queue(thread_id, "next").await;
+    client
+        .wait_until(|client| client.queued_texts(thread_id).len() == 1)
+        .await;
+    let id = client.thread(connection).state.queued_messages[0].id;
+    client
+        .ok(Request::SteerQueuedMessage { connection, id })
+        .await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        client.wait_until(|client| {
+            client.user_messages(thread_id) == [wait.as_str(), "next"]
+                && !client.thread(connection).is_working()
+        }),
+    )
+    .await
+    .expect("the message was taken in while the other thread works on");
+    let answer = answer(&client).expect("the call's answer");
+    assert!(answer.contains("\"timedOut\": true"), "{answer}");
+    assert!(client.thread(ConnectionId::Thread(busy)).is_working());
 }
