@@ -736,9 +736,10 @@ async fn an_answer_outlives_the_turn_it_came_in() {
                 .await
                 .expect("the agent runs");
             assert!(
-                std::process::Command::new("kill")
+                tokio::process::Command::new("kill")
                     .args(["-9", &pid.to_string()])
                     .status()
+                    .await
                     .expect("kill runs")
                     .success()
             );
