@@ -222,6 +222,77 @@ fn escape_after_send_cancels_the_dictation_and_the_message(cx: &mut TestAppConte
     assert_eq!(composer_text(&view, cx), "Fix the login.");
 }
 
+/// Enter sends too while the key held to dictate is still down, whose modifiers make it another
+/// keystroke; letting go then has nothing left to stop. Not held, the same keystroke is left to
+/// what else it does.
+#[gpui::test]
+fn enter_sends_with_the_dictation_key_still_held(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, recognizer, cx) = open_dictating(directory.path(), "", cx);
+
+    cx.simulate_modifiers_change(gpui::Modifiers::function());
+    cx.executor().advance_clock(SHORTCUT_HOLD);
+    run_until(&view, cx, "listened", is(DictationPhase::Listening));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("fn-enter");
+    assert_eq!(phase(cx), DictationPhase::Finishing);
+    recognizer.finish("Fix the login.");
+    run_until(&view, cx, "finished", is(DictationPhase::Idle));
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(messages(&view, cx), [PromptPart::text("Fix the login.")]);
+
+    let enter = if cfg!(target_os = "macos") {
+        "cmd-shift-enter"
+    } else {
+        "ctrl-shift-enter"
+    };
+    tap_dictation(cx);
+    run_until(&view, cx, "listened", is(DictationPhase::Listening));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(enter);
+    assert_eq!(phase(cx), DictationPhase::Listening, "nothing is held");
+    cx.simulate_keystrokes("escape");
+
+    cx.simulate_keystrokes(SHORTCUT);
+    run_until(&view, cx, "listened", is(DictationPhase::Listening));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(enter);
+    assert_eq!(phase(cx), DictationPhase::Finishing);
+    recognizer.finish("Then the docs.");
+    run_until(&view, cx, "finished", is(DictationPhase::Idle));
+    release_dictation(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        messages(&view, cx),
+        [
+            PromptPart::text("Fix the login."),
+            PromptPart::text("Then the docs.")
+        ]
+    );
+
+    // Where only ⌘↵ (Ctrl-Enter) sends, Enter with the key held doesn't either.
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.use_modifier_to_send = true, cx)
+        })
+    });
+    cx.simulate_modifiers_change(gpui::Modifiers::function());
+    cx.executor().advance_clock(SHORTCUT_HOLD);
+    run_until(&view, cx, "listened", is(DictationPhase::Listening));
+    cx.simulate_keystrokes("fn-enter");
+    assert_eq!(phase(cx), DictationPhase::Listening);
+    cx.simulate_keystrokes("fn-secondary-enter");
+    assert_eq!(phase(cx), DictationPhase::Finishing);
+    // The microphone is the next test's.
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(phase(cx), DictationPhase::Idle);
+}
+
 /// Send before the microphone is on: the Mac's helper then ends without a word, which is a
 /// dictation that heard nothing, not one that failed, so what was typed goes.
 #[gpui::test]

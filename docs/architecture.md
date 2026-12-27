@@ -2051,7 +2051,9 @@ empty, in a working thread too (`takes_send`, `agent_view/send_button.rs`). With
 only what was typed goes, if anything, as when Send comes before the microphone is on (the Mac's
 helper then ends without a word, `heard_nothing`); a dictation that fails sends nothing; and
 Escape until the last words are in cancels both (during clean-up, it keeps the words as heard,
-unsent).
+unsent). Enter sends with the key held to dictate still down too, though its modifiers make it
+another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictation_key_held` meanwhile
+(`bind_send_while_held` in `agent_view/dictation.rs`).
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,

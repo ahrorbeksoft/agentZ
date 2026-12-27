@@ -49,6 +49,11 @@ pub(crate) struct FnKey {
 }
 
 impl FnKey {
+    /// Whether the press that started a dictation is still down.
+    pub(super) fn is_held(&self) -> bool {
+        matches!(self.press, Press::Holding | Press::HandsFree)
+    }
+
     fn cancel(&mut self) {
         self.press = Press::Ignored;
         self.hold = None;

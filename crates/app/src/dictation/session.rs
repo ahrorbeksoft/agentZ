@@ -230,6 +230,13 @@ impl DictationSession {
         self.target_key() == Some(key)
     }
 
+    /// Whether the shortcut's keys are still down since the press that started the dictation.
+    pub fn is_shortcut_held(&self) -> bool {
+        self.shortcut_hold
+            .as_ref()
+            .is_some_and(|hold| !hold.finished)
+    }
+
     /// Whether the failed dictation's audio is kept to be heard again.
     pub fn can_retry(&self) -> bool {
         self.kept.is_some()
@@ -291,6 +298,7 @@ impl DictationSession {
             let Some(hold) = session.shortcut_hold.take() else {
                 return;
             };
+            cx.notify();
             if hold.finished {
                 return;
             }

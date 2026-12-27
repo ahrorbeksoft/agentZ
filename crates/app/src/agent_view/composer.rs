@@ -223,6 +223,9 @@ impl AgentView {
                 {
                     context.add("use_modifier_to_send");
                 }
+                if self.is_dictation_key_held(cx) {
+                    context.add(super::dictation::KEY_HELD_CONTEXT);
+                }
                 context
             })
             .on_action(cx.listener(Self::send))
