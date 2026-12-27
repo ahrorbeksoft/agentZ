@@ -16,7 +16,7 @@ use agentz_protocol::thread::{
 use gpui_shared_string::SharedString;
 
 use crate::logins::{auth_description, is_auth_required};
-use crate::modes::{is_antigravity, offers_yolo};
+use crate::modes::{current_mode, is_antigravity, offers_yolo};
 use crate::{AgentThread, AgentThreadEvent, MessageKind, Session, SessionSetup, error_message};
 
 impl AgentThread {
@@ -92,6 +92,10 @@ impl AgentThread {
                 self.fork_source = None;
                 self.view.state.config_options = setup.config_options;
                 self.view.state.modes = setup.modes;
+                self.confirmed_mode = current_mode(
+                    self.view.state.modes.as_ref(),
+                    &self.view.state.config_options,
+                );
                 self.synthesizes_yolo = is_antigravity(self.view.state.agent_info.as_ref())
                     && !offers_yolo(
                         self.view.state.modes.as_ref(),

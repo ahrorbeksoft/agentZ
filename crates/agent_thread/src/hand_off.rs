@@ -27,7 +27,8 @@ use crate::client_handlers::{client_connection, stderr_reporter};
 use crate::connection::transport;
 #[cfg(unix)]
 use crate::modes::{
-    antigravity_steers_with_prompt, has_synthetic_yolo_entry, is_antigravity, is_showing_yolo,
+    antigravity_steers_with_prompt, current_mode, has_synthetic_yolo_entry, is_antigravity,
+    is_showing_yolo,
 };
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 #[cfg(unix)]
@@ -132,7 +133,12 @@ impl AgentThread {
         );
         let mut view = self.view.clone();
         // The new connection is asked again, which shows them again.
-        view.state.permission_requests.clear();
+        let shown_requests = view
+            .state
+            .permission_requests
+            .drain(..)
+            .map(|request| request.tool_call_id)
+            .collect();
         view.state.elicitations.clear();
         Ok(HandedOffAgent {
             snapshot: AgentSnapshot {
@@ -164,6 +170,7 @@ impl AgentThread {
                 steers_with_prompts: self.steers_with_prompts,
                 synthesizes_yolo: self.synthesizes_yolo,
                 synthetic_yolo: self.synthetic_yolo,
+                shown_requests,
                 blocked_actions: self.blocked_actions.clone(),
             },
             stdin: wire.stdin,
@@ -245,6 +252,21 @@ impl AgentThread {
         this.awaited_tool_calls = snapshot.awaited_tool_calls;
         this.step_plan_tool_calls = snapshot.step_plan_tool_calls;
         this.blocked_actions = snapshot.blocked_actions;
+        this.shown_requests = snapshot.shown_requests;
+        // Nothing sent to the agent but the prompt was unanswered, a change of mode included.
+        this.confirmed_mode = current_mode(
+            this.view.state.modes.as_ref(),
+            &this.view.state.config_options,
+        );
+        // Those shown keep their ids, by which they're dismissed and withdrawn.
+        this.next_notice_id = this
+            .view
+            .state
+            .notices
+            .iter()
+            .map(|notice| notice.id + 1)
+            .max()
+            .unwrap_or_default();
         this.synthesizes_yolo = snapshot.synthesizes_yolo
             || (is_antigravity(this.view.state.agent_info.as_ref())
                 && has_synthetic_yolo_entry(

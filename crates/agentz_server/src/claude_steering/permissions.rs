@@ -11,20 +11,22 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_thread::without_terminal_escapes;
+use agent_thread::{REMOVAL_CHECK_VARIABLE, without_terminal_escapes};
 use agentz_protocol::agents::AgentCommand;
 use serde_json::{Value, json};
 
+use super::REAL_CLI_VARIABLE;
 use crate::agent_settings::read_json;
 
-/// Set on Claude Agent's process to the file with the setting, which the proxy reads as a
-/// request comes, so a change holds for running agents.
-pub(super) const SETTING_VARIABLE: &str = "AGENTZ_APPROVE_IN_BYPASS";
-
-/// Tells Claude Agent's proxy where the setting is kept.
+/// Tells Claude Agent's proxy, if it has one, where the setting is kept: it's read as a request
+/// comes, so a change holds for running agents. Without it, the server leaves Claude's commands
+/// to the user.
 pub(crate) fn follow_setting(command: &mut AgentCommand, setting: &Path) {
+    if !command.env.contains_key(REAL_CLI_VARIABLE) {
+        return;
+    }
     command.env.insert(
-        SETTING_VARIABLE.to_string(),
+        REMOVAL_CHECK_VARIABLE.to_string(),
         setting.to_string_lossy().into_owned(),
     );
 }
@@ -38,7 +40,7 @@ pub(super) struct RemovalCheck {
 
 impl RemovalCheck {
     pub(super) fn from_environment() -> Self {
-        Self::new(std::env::var_os(SETTING_VARIABLE).map(PathBuf::from))
+        Self::new(std::env::var_os(REMOVAL_CHECK_VARIABLE).map(PathBuf::from))
     }
 
     fn new(setting: Option<PathBuf>) -> Self {
@@ -164,6 +166,25 @@ mod tests {
     }
 
     const DANGEROUS: &str = "Dangerous rm operation on critical path: $DIR/build";
+
+    /// The setting's variable says that the proxy refuses dangerous deletes, so an agent without
+    /// the proxy doesn't get it.
+    #[test]
+    fn tells_only_an_agent_behind_the_proxy_of_the_setting() {
+        let mut command = AgentCommand {
+            path: "claude-agent-acp".into(),
+            args: Vec::new(),
+            env: Default::default(),
+            env_remove: Vec::new(),
+        };
+        follow_setting(&mut command, Path::new("setting.json"));
+        assert!(command.env.is_empty());
+        command
+            .env
+            .insert(REAL_CLI_VARIABLE.into(), "claude".into());
+        follow_setting(&mut command, Path::new("setting.json"));
+        assert_eq!(command.env[REMOVAL_CHECK_VARIABLE], "setting.json");
+    }
 
     /// With the setting on, a dangerous delete is refused with the check's reason in Bypass
     /// permissions, one the user's own rule asks about too; everything else goes on.

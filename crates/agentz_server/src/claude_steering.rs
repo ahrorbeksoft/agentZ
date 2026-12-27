@@ -101,7 +101,7 @@ pub fn proxy(
         // Nothing the CLI runs should take itself for the proxy.
         .env_remove(REAL_CLI_VARIABLE)
         .env_remove(EXECUTABLE_VARIABLE)
-        .env_remove(permissions::SETTING_VARIABLE)
+        .env_remove(agent_thread::REMOVAL_CHECK_VARIABLE)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

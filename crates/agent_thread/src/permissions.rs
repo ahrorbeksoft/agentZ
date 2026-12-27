@@ -5,9 +5,14 @@ use agent_client_protocol::v1::Responder;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{Elicitation, Entry, ToolAnswer, form_answer};
 
-use crate::modes::{ANTIGRAVITY_QUESTION_PREFIX, is_bypassing, yolo_approval};
+use crate::modes::{ANTIGRAVITY_QUESTION_PREFIX, CLAUDES_BYPASS_MODE, yolo_approval};
 use crate::tool_calls::tool_name;
 use crate::{AgentThread, ElicitationResponder};
+
+/// Set on the process of a Claude Agent whose Claude Code runs behind agentZ's proxy, which
+/// refuses the deletes Claude Code finds dangerous while
+/// [`AgentThread::set_approves_in_bypass`] is on: to the file with that setting.
+pub const REMOVAL_CHECK_VARIABLE: &str = "AGENTZ_APPROVE_IN_BYPASS";
 
 impl AgentThread {
     /// Whether to allow by itself what the agent still asks for in a mode that approves
@@ -20,7 +25,8 @@ impl AgentThread {
     /// The option that answers a permission request without the user: agentZ's YOLO allows
     /// what `agy acp` asks, and [`Self::set_approves_in_bypass`] what an agent asks while the
     /// thread is in a mode that approves everything. A subagent's request comes in its
-    /// parent's thread and runs in its mode. Questions and plans are the user's to answer.
+    /// parent's thread and runs in its mode. Questions and plans are the user's to answer, and
+    /// so is what they were shown already.
     pub(crate) fn approval_without_asking(
         &self,
         request: &acp::RequestPermissionRequest,
@@ -31,10 +37,12 @@ impl AgentThread {
                 .then(|| yolo_approval(&request.options))
                 .flatten();
         }
-        let state = &self.view.state;
         if !self.approves_in_bypass
-            || !is_bypassing(state.modes.as_ref(), &state.config_options)
-            || self.is_question_or_plan(request)
+            || !self.is_bypassing()
+            || self
+                .shown_requests
+                .contains(&request.tool_call.tool_call_id)
+            || self.needs_the_user(request)
         {
             return None;
         }
@@ -46,10 +54,12 @@ impl AgentThread {
             .map(|option| option.option_id.clone())
     }
 
-    /// Whether a permission request is the agent's way to ask the user something: a plan to
-    /// approve or another change of mode, Claude Code's AskUserQuestion, or a choice with no
-    /// way to refuse it, whose options are answers.
-    fn is_question_or_plan(&self, request: &acp::RequestPermissionRequest) -> bool {
+    /// Whether a permission request asks for more than an approval: a plan to approve or
+    /// another change of mode, Claude Code's AskUserQuestion, a choice with no way to refuse it,
+    /// whose options are answers, or a call the agent neither names nor gives a kind, as
+    /// Codex's adapter asks an MCP server's question ("Question from MCP server"). A command of
+    /// Claude's too, where nothing refuses the dangerous deletes among them.
+    fn needs_the_user(&self, request: &acp::RequestPermissionRequest) -> bool {
         // The request may leave out what the tool call said before it.
         let known = self
             .view
@@ -79,12 +89,26 @@ impl AgentThread {
                 acp::PermissionOptionKind::RejectOnce | acp::PermissionOptionKind::RejectAlways
             )
         });
-        kind == Some(acp::ToolKind::SwitchMode)
-            || matches!(
-                name,
-                Some("AskUserQuestion" | "ExitPlanMode" | "EnterPlanMode")
-            )
-            || !refusable
+        match (kind, name) {
+            (Some(acp::ToolKind::SwitchMode), _)
+            | (_, Some("AskUserQuestion" | "ExitPlanMode" | "EnterPlanMode"))
+            | (None | Some(acp::ToolKind::Other), None) => true,
+            (Some(acp::ToolKind::Execute), _) => !refusable || self.lacks_removal_check(),
+            _ => !refusable,
+        }
+    }
+
+    /// Whether Claude Code runs without agentZ's proxy to refuse the deletes it finds dangerous:
+    /// where it has none, or with the one of an agentZ from before it did that, whose agents
+    /// went on through the update. ACP doesn't say which commands those are.
+    fn lacks_removal_check(&self) -> bool {
+        self.confirmed_mode.as_deref() == Some(CLAUDES_BYPASS_MODE)
+            && !self
+                .view
+                .state
+                .command
+                .as_ref()
+                .is_some_and(|command| command.env.contains_key(REMOVAL_CHECK_VARIABLE))
     }
 
     pub fn respond_to_permission(

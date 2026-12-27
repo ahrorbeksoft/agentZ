@@ -199,12 +199,16 @@ impl ProjectStore {
         if let Some(failure) = self.store.thread(id)?.failure {
             return Some(ThreadStatus::Failed(failure));
         }
-        if self.store.is_thread_waiting(id) {
+        let thread = self.store.thread(id)?;
+        let finished = thread
+            .completed_at
+            .filter(|completed_at| self.is_completion_unseen(id, *completed_at))
+            .map(|_| ThreadStatus::finished(thread));
+        // Nor does it get a turn that stopped at a block past it.
+        if self.store.is_thread_waiting(id) && finished != Some(ThreadStatus::AwaitingInput) {
             return Some(ThreadStatus::Waiting);
         }
-        let thread = self.store.thread(id)?;
-        self.is_completion_unseen(id, thread.completed_at?)
-            .then_some(ThreadStatus::finished(thread))
+        finished
     }
 
     /// Who an agent-started thread or agent-sent message came from, to follow "Started by" or

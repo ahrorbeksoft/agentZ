@@ -17,7 +17,19 @@ async fn connect_to_session(server: &TestServer) -> TestClient {
 /// there is allowed, and the thread never waits for an approval.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_in_bypass_is_allowed_with_nothing_to_answer() {
-    let Some(server) = TestServer::start() else {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // As a Claude Agent whose Claude Code runs behind the proxy, which refuses dangerous deletes.
+    command.env.insert(
+        agent_thread::REMOVAL_CHECK_VARIABLE.into(),
+        "approve-in-bypass.json".into(),
+    );
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
         return;
     };
     let mut client = connect_to_session(&server).await;

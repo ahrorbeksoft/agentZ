@@ -1,7 +1,7 @@
 //! Agent-behavior settings owned by this machine's server: model preferences, ACP v2, prompt
 //! suggestions, restart continuation, approval in Bypass permissions, native subagents, subthread
-//! limit, auto-archive and design defaults. Each is read from the session snapshot and kept current by server events; user edits
-//! send `Request::Set*` only to this server.
+//! limit, auto-archive and design defaults. Each is read from the session snapshot and kept
+//! current by server events; user edits send `Request::Set*` only to this server.
 
 use std::collections::BTreeMap;
 

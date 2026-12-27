@@ -2515,7 +2515,7 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   their tooltip. `agentz_thread_read` reports compactions with the
   activity.
 - **Requests in Bypass permissions** (`AgentThread::{set_approves_in_bypass,
-  approval_without_asking}` in `agent_thread/src/permissions.rs`, `modes::is_bypassing`,
+  approval_without_asking,is_bypassing}` in `agent_thread/src/{permissions,modes}.rs`,
   `claude_steering/permissions.rs`; t3code's `ClaudeAdapter.ts`): Claude Code allows by itself
   what it can in that mode, so what still reaches agentZ is, read in Claude Agent's adapter
   0.120.1, the Agent SDK 0.3.355's types and t3code:
@@ -2529,18 +2529,25 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
 
   With Approve everything in Bypass permissions on, the server allows the first two once
   ("always" would leave a rule that outlasts the mode), while the thread is in the mode, and says
-  nothing of it: the call shows as the call it is, with no card, answer or notification. An
-  agent's own subagents run in their parent's mode and ask in its session; a delegated subthread
-  goes by its own mode. A change of mode, a plan or a question asked as a permission request (one
-  with no way to refuse it) and forms still go to the user. Codex's Full access and Devin's
-  Bypass Permissions count as the mode (`BYPASS_MODES`); Droid's highest autonomy, which asks
-  before destructive commands by design, and the modes of agents not known to have one don't.
+  nothing of it: the call shows as the call it is, with no card, answer or notification. The
+  thread is in the mode while the user has it chosen and the agent has said it's in it
+  (`confirmed_mode`): not between a click and the agent's answer, nor after either left it. A
+  request the user was shown stays theirs, also after a hand-off, where it comes again
+  (`shown_requests`). An agent's own subagents run in their parent's mode and ask in its session;
+  a delegated subthread goes by its own mode. A change of mode, a plan, a question asked as a
+  permission request (one with no way to refuse it, or about a call with no name or kind, as
+  codex-acp 2.18.0 asks an MCP server's "Question from MCP server") and forms still go to the
+  user. Codex's Full access and Devin's Bypass Permissions count as the mode (`BYPASS_MODES`);
+  Droid's highest autonomy, which asks before destructive commands by design, and the modes of
+  agents not known to have one don't.
   Dangerous deletes (`rm -rf $DIR/build`, where an empty `$DIR` removes `/build`) are never
   allowed so. The adapter refuses most itself in Bypass permissions, with the setting on or off,
   and tells Claude it was the check, but passes on one that a rule of the user's names too, and
   ACP brings the server no reason. So Claude Code's proxy (see Steer), which sees the reason and
   the mode the CLI reports, refuses them all while the setting is on, in t3code's words, and the
-  turn goes on.
+  turn goes on. A Claude Agent without that proxy (a custom one, one whose CLI isn't found
+  beside it, or one an older server started and handed over) lacks `AGENTZ_APPROVE_IN_BYPASS` in
+  its environment, and its commands go to the user as before.
 - **Actions Claude Code blocks** (`agent_thread/src/blocked_actions.rs`,
   `projects::Thread::stopped_at_block`, `ThreadStatus::finished`; t3code's 033208fda): Claude Code
   can block a call without asking, by its review in Auto mode or a deny rule (`permission_denied`).
@@ -2552,9 +2559,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   worked but for tool lookups and task lists, and no message of the user's; a call sent along with
   the blocked one doesn't count), its notice becomes a Warning and the thread needs the user:
   Awaiting Input, its sound and its notification in place of Finished's, until the thread is
-  opened. A delegated task isn't marked: its result to its parent ends with what was blocked. A
-  call the user's hook refused, or a file tool's by a path rule, shows only as failed, as Claude
-  Code doesn't report those.
+  opened, over background work it left too. A delegated task isn't marked: its result to its
+  parent ends with what was blocked. A call the user's hook refused, or a file tool's by a path
+  rule, shows only as failed, as Claude Code doesn't report those.
 - **Prompt suggestions** (`AgentThread::apply_prompt_suggestions`, `ThreadState::prompt_suggestion`,
   `Request::SetPromptSuggestions`, `server/prompt_suggestions.rs`; t3code's prompt suggestion,
   `usePromptSuggestion.ts`; design round `design/prompt-suggestions/`): with the experimental

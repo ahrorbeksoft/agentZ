@@ -46,6 +46,7 @@ pub use background_work::BackgroundWait;
 pub use client_handlers::without_terminal_escapes;
 pub use instructions::DeliveredInstructions;
 pub use message_parts::MessagePart;
+pub use permissions::REMOVAL_CHECK_VARIABLE;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
 pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
@@ -263,6 +264,7 @@ enum MessageKind {
             std::result::Result<acp::SetSessionConfigOptionResponse, agent_client_protocol::Error>,
     },
     ModeSet {
+        mode: acp::SessionModeId,
         previous_mode: acp::SessionModeId,
         previous_synthetic_yolo: bool,
         result: std::result::Result<(), agent_client_protocol::Error>,
@@ -679,6 +681,12 @@ pub struct AgentThread {
     /// What the agent still asks for in a mode that approves everything is allowed without the
     /// user ([`Self::set_approves_in_bypass`]).
     approves_in_bypass: bool,
+    /// The mode the agent last said it's in. One the user just chose isn't it before the agent
+    /// has taken it ([`Self::is_bypassing`]).
+    confirmed_mode: Option<String>,
+    /// The tool calls whose permission requests the server before this one had shown the user
+    /// as it handed the agent over. They come again, and stay the user's to answer.
+    shown_requests: HashSet<acp::ToolCallId>,
     /// What Claude Code blocked by itself since the user last sent something.
     blocked_actions: Vec<BlockedAction>,
     /// Changes to the agent's settings sent so far. The agent's answer to an earlier change
@@ -842,6 +850,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::synthetic_yolo`].
     #[serde(default)]
     synthetic_yolo: bool,
+    /// [`AgentThread::shown_requests`].
+    #[serde(default)]
+    shown_requests: HashSet<acp::ToolCallId>,
     /// [`AgentThread::blocked_actions`].
     #[serde(default)]
     blocked_actions: Vec<BlockedAction>,
@@ -995,6 +1006,8 @@ impl AgentThread {
             synthesizes_yolo: false,
             synthetic_yolo: false,
             approves_in_bypass: false,
+            confirmed_mode: None,
+            shown_requests: HashSet::new(),
             blocked_actions: Vec::new(),
             config_changes: 0,
         };

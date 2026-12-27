@@ -278,17 +278,17 @@ impl AgentThread {
                 result,
             } => match result {
                 // A later change was made since, which its own answer settles.
-                _ if change != self.config_changes => {
-                    if let Err(error) = result {
-                        log::error!("failed to change an agent setting: {error:?}");
-                    }
-                }
+                _ if change != self.config_changes => match result {
+                    Ok(response) => self.mode_confirmed(chosen_mode(&response.config_options)),
+                    Err(error) => log::error!("failed to change an agent setting: {error:?}"),
+                },
                 Ok(response) => {
                     // An agent can decline the user's model and keep its own, answering
                     // with it (t3code's c0caa190c): the turn's divider shows what it kept.
                     // Not while settings are applied, which don't make the turn's dividers.
                     let before = self.current_model_choice();
                     self.view.state.config_options = response.config_options;
+                    self.mode_confirmed(chosen_mode(&self.view.state.config_options));
                     if model_change
                         && self.choices_run.is_none()
                         && before.model != self.view.model_name()
@@ -315,6 +315,7 @@ impl AgentThread {
                 }
             },
             MessageKind::ModeSet {
+                mode,
                 previous_mode,
                 previous_synthetic_yolo,
                 result,
@@ -323,10 +324,12 @@ impl AgentThread {
                     log::error!("failed to change the agent's mode: {error:?}");
                     if self.synthesizes_yolo {
                         self.synthetic_yolo = previous_synthetic_yolo;
-                        self.show_mode(&previous_mode.0);
                     } else if let Some(modes) = &mut self.view.state.modes {
-                        modes.current_mode_id = previous_mode;
+                        modes.current_mode_id = previous_mode.clone();
                     }
+                    self.show_mode(&previous_mode.0);
+                } else {
+                    self.mode_confirmed(Some(mode.0.to_string()));
                 }
                 self.remember_choices();
             }
@@ -490,6 +493,7 @@ impl AgentThread {
                     }
                     return;
                 }
+                self.shown_requests.remove(&tool_call_id);
                 self.permission_responders
                     .push((tool_call_id.clone(), responder));
                 self.view.state.permission_requests.push(PermissionRequest {

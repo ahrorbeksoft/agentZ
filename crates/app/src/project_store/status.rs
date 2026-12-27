@@ -120,5 +120,25 @@ mod tests {
             project_store.mark_viewed(thread, cx);
             assert_eq!(project_store.thread_status(thread), None);
         });
+
+        // Over a command it left running, whose end isn't news then.
+        store.set_thread_working(thread, true);
+        store.set_thread_stopped_at_block(thread, false);
+        show(&store, cx);
+        attention.borrow_mut().clear();
+        store.set_thread_waiting(thread, true);
+        store.set_thread_working(thread, false);
+        store.set_thread_stopped_at_block(thread, true);
+        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
+        project_store.update(cx, |project_store, cx| {
+            project_store.mark_viewed(thread, cx);
+            assert_eq!(
+                project_store.thread_status(thread),
+                Some(ThreadStatus::Waiting)
+            );
+        });
+        store.set_thread_waiting(thread, false);
+        assert_eq!(show(&store, cx), None);
+        assert_eq!(*attention.borrow(), [ThreadStatus::AwaitingInput]);
     }
 }

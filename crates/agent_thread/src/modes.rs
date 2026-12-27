@@ -120,9 +120,13 @@ impl AgentThread {
         let Some(modes) = &mut self.view.state.modes else {
             return;
         };
-        let previous_mode = std::mem::replace(&mut modes.current_mode_id, mode_id.clone());
         let session_id = session.session_id.clone();
         let connection = session.connection.clone();
+        let replaced = std::mem::replace(&mut modes.current_mode_id, mode_id.clone());
+        let previous_mode =
+            chosen_mode(&self.view.state.config_options).map_or(replaced, acp::SessionModeId::new);
+        // In the mode selector too, where Codex doesn't report it.
+        self.show_mode(&mode_id.0);
         let previous_synthetic_yolo = self.synthetic_yolo;
         let mut sent_mode = mode_id.clone();
         if self.synthesizes_yolo {
@@ -130,12 +134,12 @@ impl AgentThread {
             if self.synthetic_yolo {
                 sent_mode = acp::SessionModeId::new(ANTIGRAVITY_ASKING_MODE);
             }
-            self.show_mode(&mode_id.0);
         }
         let request = acp::SetSessionModeRequest::new(session_id, sent_mode);
         let response = connection.send_request(request).block_task();
         self.spawn(async move {
             MessageKind::ModeSet {
+                mode: mode_id,
                 previous_mode,
                 previous_synthetic_yolo,
                 result: response.await.map(|_| ()),
@@ -223,6 +227,25 @@ impl AgentThread {
         {
             self.show_mode(&mode);
         }
+    }
+
+    /// The agent said which mode it's in, if it did.
+    pub(crate) fn mode_confirmed(&mut self, mode: Option<String>) {
+        if mode.is_some() {
+            self.confirmed_mode = mode;
+        }
+    }
+
+    /// Whether the thread is in a mode that approves everything: the user's choice, and the
+    /// agent's own word. So it ends as the user leaves the mode, before the agent has heard of
+    /// it, and starts once the agent has taken it, which it may not.
+    pub(crate) fn is_bypassing(&self) -> bool {
+        let state = &self.view.state;
+        let chosen = current_mode(state.modes.as_ref(), &state.config_options);
+        [&chosen, &self.confirmed_mode].into_iter().all(|mode| {
+            mode.as_deref()
+                .is_some_and(|mode| BYPASS_MODES.contains(&mode))
+        })
     }
 
     /// The agent reported its settings, its mode selector among them.
@@ -383,20 +406,21 @@ pub(crate) fn is_showing_yolo(
 /// Agent's, Devin's, and Codex's (its adapter's now, and in earlier releases). An agent's
 /// highest autonomy that still asks before some commands, as Droid's does, isn't one.
 const BYPASS_MODES: [&str; 4] = [
-    "bypassPermissions",
+    CLAUDES_BYPASS_MODE,
     "bypass",
     "agent-full-access",
     "full-access",
 ];
 
-/// Whether the session is in a mode that approves everything.
-pub(crate) fn is_bypassing(
+pub(crate) const CLAUDES_BYPASS_MODE: &str = "bypassPermissions";
+
+/// The session's mode: its mode selector's, or the current one of its modes for an agent that
+/// has no selector.
+pub(crate) fn current_mode(
     modes: Option<&acp::SessionModeState>,
     config_options: &[acp::SessionConfigOption],
-) -> bool {
-    chosen_mode(config_options)
-        .or_else(|| modes.map(|modes| modes.current_mode_id.0.to_string()))
-        .is_some_and(|mode| BYPASS_MODES.contains(&mode.as_str()))
+) -> Option<String> {
+    chosen_mode(config_options).or_else(|| modes.map(|modes| modes.current_mode_id.0.to_string()))
 }
 
 /// The mode the agent's mode selector has chosen.

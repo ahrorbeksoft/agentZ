@@ -150,6 +150,79 @@ async fn hands_off_a_waiting_permission_request() {
     );
 }
 
+/// A request the user was shown stays theirs on the new connection, though the server would
+/// allow it by itself now: the setting was off, or the mode another, as it came.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_shown_before_a_hand_off_stays_the_users() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| {
+        thread.set_config_option(
+            acp::SessionConfigId::new("mode"),
+            acp::SessionConfigOptionValue::value_id("agent-full-access"),
+        );
+        thread.send("run-tests".into());
+    });
+    thread
+        .wait_until(|thread| {
+            !thread.state.permission_requests.is_empty()
+                && thread.confirmed_mode.as_deref() == Some("agent-full-access")
+        })
+        .await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread.update(|thread| thread.set_approves_in_bypass(true));
+    let is_asked = |thread: &AgentThread| !thread.state.permission_requests.is_empty();
+    thread
+        .wait_until(|thread| is_asked(thread) || !thread.is_working())
+        .await;
+    assert!(is_asked(&thread.thread), "the request was allowed");
+    // The next one is allowed.
+    thread.update(|thread| thread.cancel());
+    thread.wait_until(|thread| !thread.is_working()).await;
+    thread.update(|thread| thread.send("run-tests".into()));
+    thread
+        .wait_until(|thread| is_asked(thread) || !thread.is_working())
+        .await;
+    assert!(!is_asked(&thread.thread));
+}
+
+/// The notices shown go along, and the next one doesn't take the id of one of them, by which
+/// they're dismissed.
+#[tokio::test(flavor = "multi_thread")]
+async fn notices_keep_their_own_ids_after_a_hand_off() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("notice".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    let shown = thread.thread.notices().len();
+    assert!(shown > 0);
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("notice".into()));
+    thread.wait_until(|thread| !thread.is_working()).await;
+    let ids: HashSet<u64> = thread
+        .thread
+        .notices()
+        .iter()
+        .map(|notice| notice.id)
+        .collect();
+    assert_eq!(ids.len(), 2 * shown);
+}
+
 /// A pause that's called off loses nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn resumes_after_a_pause() {
