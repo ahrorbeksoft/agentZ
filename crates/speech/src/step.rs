@@ -115,7 +115,7 @@ impl StepDictation {
         let models = loaded.models(route.pack)?;
         let codes = route_codes(models, &route, options);
         let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
-        let session = live(models, &codes, None);
+        let session = live(models, &codes, &options.phrases, None);
         Ok(Running {
             route,
             session,
@@ -321,7 +321,7 @@ impl StepDictation {
         let codes = route_codes(models, route, &self.options);
         let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
         let mut words = Words::default();
-        for piece in whole(models, &self.audio, &codes) {
+        for piece in whole(models, &self.audio, &codes, &self.options.phrases) {
             append_words(&mut words.committed, &piece);
         }
         Ok(words)

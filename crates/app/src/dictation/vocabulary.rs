@@ -1,11 +1,12 @@
 //! Words dictation should spell your way (`design/upstream-features`, topic 9 B): the terms in
 //! Settings › Dictation › Vocabulary, Dictator's vocabulary (`DictationVocabulary.swift`, from
-//! its commits cf87d1a, a6608ef and 4a22102). tinyasr takes no word hints, so the vocabulary
-//! works after recognition: a term's "sounds like" spellings are replaced by its written one
-//! as whole words in every dictation, and the written words go to clean-up
-//! ([`crate::dictation::cleanup`]) as words to spell exactly. A term that would make the
-//! replacements ambiguous (repeated, chained, inside or overlapping another) isn't applied,
-//! and Settings lists it with why.
+//! its commits cf87d1a, a6608ef and 4a22102). The written words go to tinyasr as phrases to
+//! lean to (`speech::Options::phrases`), which can hear one it would have missed but knows
+//! nothing of how the user says it. So once words are heard, a term's "sounds like" spellings
+//! are replaced by its written one as whole words in every dictation, and the written words go
+//! to clean-up ([`crate::dictation::cleanup`]) as words to spell exactly. A term that would
+//! make the replacements ambiguous (repeated, chained, inside or overlapping another) isn't
+//! applied, and Settings lists it with why.
 
 mod matching;
 #[cfg(test)]
@@ -21,7 +22,8 @@ use crate::app_settings::DictationTerm;
 pub const MAXIMUM_LINES: usize = 300;
 pub const MAXIMUM_LENGTH: usize = 100;
 pub const MAXIMUM_WORDS: usize = 5;
-/// How many words clean-up is given to spell, before its 2,000 characters.
+/// How many words clean-up is given to spell, before its 2,000 characters. tinyasr takes the
+/// first 64 of them.
 const MAXIMUM_HINTS: usize = 100;
 
 /// Why a spelling isn't applied, as Dictator's `Rejection`.
@@ -138,7 +140,8 @@ impl TokenIndex {
 pub struct Vocabulary {
     /// What wasn't applied, and why, in the order found.
     pub rejected: Vec<(String, Rejection)>,
-    /// The written words clean-up is told to spell exactly, the first 100.
+    /// The written words recognition leans to and clean-up is told to spell exactly, the first
+    /// 100.
     pub hints: Vec<String>,
     /// Each spelling's key to its written form; `None` for a plain term, matched so no
     /// replacement overlaps it but left as it was said.

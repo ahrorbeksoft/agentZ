@@ -26,6 +26,9 @@ pub struct Start {
     pub candidates: Vec<String>,
     #[serde(default)]
     pub writing_systems: BTreeMap<String, String>,
+    /// [`speech::Options::phrases`].
+    #[serde(default)]
+    pub phrases: Vec<String>,
     #[serde(default = "detect_by_default")]
     pub detect: bool,
     /// Where the previous dictation was sure it was.
@@ -140,6 +143,7 @@ pub fn start(start: Start) -> Result<()> {
     let options = speech::Options {
         writing_systems: start.writing_systems,
         detect: start.detect,
+        phrases: start.phrases,
     };
     WORKER.with_borrow_mut(|worker| {
         let dictation = StepDictation::start(

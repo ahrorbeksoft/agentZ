@@ -138,6 +138,7 @@ impl Recognizer for WorkerRecognizer {
                 "candidates": candidates,
                 "writing_systems": options.writing_systems,
                 "detect": options.detect,
+                "phrases": options.phrases,
                 "last_language": LAST_LANGUAGE.with_borrow(Clone::clone),
             },
             "files": {

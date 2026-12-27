@@ -85,6 +85,7 @@ fn run_live(
     let mut session = live(
         models,
         codes,
+        &shared.options.phrases,
         Some(Box::new(move || started.elapsed().as_secs_f64())),
     );
     let mut words = Words::default();
@@ -143,7 +144,7 @@ fn run_file(
     let (transcription, audio_ms) = {
         let audio = shared.audio.lock();
         (
-            whole(models, &audio.samples, codes),
+            whole(models, &audio.samples, codes, &shared.options.phrases),
             audio.samples.len() / 16,
         )
     };

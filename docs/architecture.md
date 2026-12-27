@@ -2072,7 +2072,12 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   and 10 s of speech and after pauses, and a sure verdict for another language replays the
   capture in that language's pack. At the stop, an unconfirmed language gets one verdict on all
   the speech, and a changed route is heard again as a file. Beam 4, tinypar's paragraphs, and
-  words joined as Telegram's `appendWords` does (`text.rs`).
+  words joined as Telegram's `appendWords` does (`text.rs`). The vocabulary's words
+  (`Options::phrases`) are given to tinyasr as phrases to lean to (`words.rs`; its
+  `set_context_phrases`, at its default score): they count only in the full-context passes,
+  which hear the open sentence again as it's spoken and the whole capture as a file, so the
+  dimmed guess after them, from the streaming pass, comes without them. With no vocabulary
+  nothing is given, and recognition is as it was.
 - **Session** (`dictation/session.rs`): owns the one app-wide dictation, which keeps its
   target thread's view open after the user leaves the thread (the pill at the window's top,
   `shell/dictation.rs`). The words go into the composer at the cursor with the guess dimmed
@@ -2125,21 +2130,23 @@ listens stops it and leaves the words in the composer to read, and the next Ente
   a6608ef and 4a22102): words dictation should spell the user's way, kept as
   `DictationSettings::vocabulary`. Settings › Dictation › Vocabulary, between Dictation and
   Clean-up, has a row per term, Written and Sounds like (optional, several separated by
-  commas), with Add Term and × on each, saved as typed. tinyasr takes no word hints, so the
-  vocabulary works after recognition: the session builds it as a dictation starts and writes
-  each spelling heard as its term, as whole words with case ignored (a lower-case term that
-  starts a sentence gets a capital), in the words as they come (the words that could begin a
-  longer spelling move to the dimmed guess, Dictator's `holdBack`) and in the final ones.
-  Clean-up's instructions end with Dictator's "Spell these terms exactly like this when the
-  transcript has a word that sounds like one of them: …" (the written words, first 100, up to
-  2,000 characters), its answer is written the same way, and `accept_with_terms` lets a
-  one-word term stand in for a word heard that's gone, and end the answer. Dictator's checks
-  turn away a spelling that's repeated, written as another is heard, inside or overlapping
-  another term, or past its limits (300 spellings, 100 characters, 5 words), listed under the
-  rows ("Not applied: agent z – repeated"). Left out: Dictator's Import from Handy, its NFC
-  normalization of keys (no Unicode normalization crate here), and the Latin transliteration
-  in its check of an answer's last word (ICU's `Any-Latin`); that check compares the words as
-  they are.
+  commas), with Add Term and × on each, saved as typed. It works twice. The written words are
+  phrases recognition leans to (`DictationSettings::speech_options`; the first 64, tinyasr's
+  limit), so it can hear "Lanivor" where it heard "Telaneever". That says nothing of how the
+  user pronounces a word, and a word heard wrong still comes, so the vocabulary also works
+  after recognition: the session builds it as a dictation starts and writes each spelling heard
+  as its term, as whole words with case ignored (a lower-case term that starts a sentence gets
+  a capital), in the words as they come (the words that could begin a longer spelling move to
+  the dimmed guess, Dictator's `holdBack`) and in the final ones. Clean-up's instructions end
+  with Dictator's "Spell these terms exactly like this when the transcript has a word that
+  sounds like one of them: …" (the written words, first 100, up to 2,000 characters), its
+  answer is written the same way, and `accept_with_terms` lets a one-word term stand in for a
+  word heard that's gone, and end the answer. Dictator's checks turn away a spelling that's
+  repeated, written as another is heard, inside or overlapping another term, or past its limits
+  (300 spellings, 100 characters, 5 words), listed under the rows ("Not applied: agent z –
+  repeated"). Left out: Dictator's Import from Handy, its NFC normalization of keys (no Unicode
+  normalization crate here), and the Latin transliteration in its check of an answer's last
+  word (ICU's `Any-Latin`); that check compares the words as they are.
 
 tinyasr is pinned to upstream main of December 23, 2026 (`b73ffea`), the last commit before
 `39021c5`, which has every recognition take exactly one language. A route can hold several (the
@@ -2149,7 +2156,7 @@ commit means picking one with tinylid first. Telegram's own pin, `70dc7786`, pre
 library version that loads the Zapformer packs. tinylid is a module of it now (`tinyasr::lid`),
 its own repository archived. tinyasr's repository is 1.4 GB, with the models in its history,
 which is why it's vendored rather than a git dependency. `crates/speech/examples/measure.rs`
-measures loading and recognition with downloaded models. On a
+measures loading and recognition with downloaded models, with phrases to lean to if given. On a
 Linux x86_64 machine this pin heard the same words as the last (`f50c63d4`) in the same time,
 loaded a pack in 58 MB at its peak instead of 94, as it's streamed from its file, and ran
 tinylid in 4 MB instead of 34, over four times faster.

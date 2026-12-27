@@ -3,9 +3,10 @@
 //!   measure <models folder> load-all
 //!       loads every pack there (tinyasr must read each), with its time and languages, and
 //!       tinylid's languages
-//!   measure <models folder> dictate <pack> <language tag> <16 kHz WAV>
+//!   measure <models folder> dictate <pack> <language tag> <16 kHz WAV> [phrase]…
 //!       dictates the WAV through the app's engine twice, as if spoken (the second run with the
-//!       model loaded), and prints how long recognition took against the audio's length
+//!       model loaded), leaning to the phrases as to a vocabulary's words, and prints how long
+//!       recognition took against the audio's length
 //!
 //! Run it under `/usr/bin/time -l` for its peak memory.
 
@@ -26,9 +27,13 @@ fn main() -> Result<()> {
             let pack = arguments.get(2).context("the pack")?;
             let language = arguments.get(3).context("the language tag")?;
             let wav = arguments.get(4).context("the WAV file")?;
-            dictate(&folder, pack, language, Path::new(wav))
+            let options = speech::Options {
+                phrases: arguments[5..].to_vec(),
+                ..speech::Options::default()
+            };
+            dictate(&folder, pack, language, Path::new(wav), &options)
         }
-        _ => bail!("measure <models folder> load-all | dictate <pack> <language> <wav>"),
+        _ => bail!("measure <models folder> load-all | dictate <pack> <language> <wav> [phrase]…"),
     }
 }
 
@@ -78,7 +83,13 @@ fn wav_samples(bytes: &[u8]) -> Vec<f32> {
     Vec::new()
 }
 
-fn dictate(folder: &Path, pack: &str, language: &str, wav: &Path) -> Result<()> {
+fn dictate(
+    folder: &Path,
+    pack: &str,
+    language: &str,
+    wav: &Path,
+    options: &speech::Options,
+) -> Result<()> {
     let samples = wav_samples(&std::fs::read(wav)?);
     let audio_ms = samples.len() / 16;
     let engine = Engine::new(ModelStore::new(folder.to_path_buf()));
@@ -92,7 +103,7 @@ fn dictate(folder: &Path, pack: &str, language: &str, wav: &Path) -> Result<()> 
         let dictation = engine.start(
             packs.clone(),
             &[language.to_string()],
-            speech::Options::default(),
+            options.clone(),
             move |update| {
                 sender.send((Instant::now(), update)).ok();
             },
@@ -135,7 +146,7 @@ fn dictate(folder: &Path, pack: &str, language: &str, wav: &Path) -> Result<()> 
     let dictation = engine.start(
         packs,
         &[language.to_string()],
-        speech::Options::default(),
+        options.clone(),
         move |update| {
             sender.send(update).ok();
         },

@@ -54,6 +54,9 @@ pub struct Options {
     /// Telegram's Auto-Detect: tinylid hears which language it is and moves the dictation to
     /// it. Off, the dictation stays in the candidates, as tinyasr picks among them.
     pub detect: bool,
+    /// Words the user expects to say, as they're written, for the full-context passes to lean
+    /// to (tinyasr's context biasing); none leaves recognition as it is without them.
+    pub phrases: Vec<String>,
 }
 
 impl Default for Options {
@@ -61,6 +64,7 @@ impl Default for Options {
         Self {
             writing_systems: Default::default(),
             detect: true,
+            phrases: Vec::new(),
         }
     }
 }

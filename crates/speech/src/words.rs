@@ -1,7 +1,7 @@
 //! A tinyasr session's words as the dictation shows them, and the codes it's started with:
 //! shared by the threaded dictation (`dictation/session.rs`) and the browser's (`step.rs`).
 
-use tinyasr::{Event, Models, Session, Transcription};
+use tinyasr::{DEFAULT_CONTEXT_SCORE, Event, Models, Session, Transcription};
 
 use crate::text::{append_words, base, concat, first_joins};
 
@@ -10,13 +10,15 @@ const BEAM: usize = 4;
 /// The most audio pushed at once, so the text keeps coming while the capture is replayed.
 pub(crate) const MAX_PUSH: usize = 320 * 16;
 
-/// A live session in `codes`, starting in the first.
+/// A live session in `codes`, starting in the first, leaning to `phrases` in its full-context
+/// passes: the streaming pass, whose words are the tentative ones, takes none.
 pub(crate) fn live<'m>(
     models: &'m Models,
     codes: &[&str],
+    phrases: &[String],
     clock: Option<Box<dyn Fn() -> f64>>,
 ) -> Session<'m> {
-    Session::new(
+    let mut session = Session::new(
         models,
         codes,
         tinyasr::Options {
@@ -28,20 +30,28 @@ pub(crate) fn live<'m>(
             low_cpu: false,
             ..tinyasr::Options::default()
         },
-    )
+    );
+    session.set_context_phrases(&borrowed(phrases), DEFAULT_CONTEXT_SCORE);
+    session
 }
 
-/// All of `samples` at once in `codes`, the full-context pass alone: the words come piece by
-/// piece.
+/// All of `samples` at once in `codes`, the full-context pass alone, leaning to `phrases`: the
+/// words come piece by piece.
 pub(crate) fn whole<'m>(
     models: &'m Models,
     samples: &[f32],
     codes: &[&str],
+    phrases: &[String],
 ) -> Transcription<'m> {
     let mut transcription = Transcription::new(models, codes, BEAM);
+    transcription.set_context_phrases(&borrowed(phrases), DEFAULT_CONTEXT_SCORE);
     transcription.push(samples);
     transcription.finish();
     transcription
+}
+
+fn borrowed(phrases: &[String]) -> Vec<&str> {
+    phrases.iter().map(String::as_str).collect()
 }
 
 /// The session's words: final ones, and the ones after them that may still change (of which

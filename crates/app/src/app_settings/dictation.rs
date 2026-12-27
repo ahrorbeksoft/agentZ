@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use agentz_protocol::title_generation::TitleProvider;
 use serde::{Deserialize, Serialize};
 
+use crate::dictation::vocabulary::Vocabulary;
 use crate::machines::MachineId;
 
 /// What finishing a dictation does with its transcript (`design/dictation`, topic 4 C).
@@ -113,8 +114,8 @@ impl Default for DictationCleanup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DictationTerm {
     pub written: String,
-    /// The spellings recognition may give for it, replaced by `written`; none for a word only
-    /// clean-up is told to spell.
+    /// The spellings recognition may give for it, replaced by `written`; none for a word
+    /// recognition and clean-up are only told of.
     #[serde(default)]
     pub heard: Vec<String>,
 }
@@ -210,7 +211,7 @@ impl DictationSettings {
     }
 
     /// How a dictation recognizes beyond its languages: with one language ticked it needs no
-    /// tinylid at all.
+    /// tinylid at all, and the vocabulary's words are ones to expect.
     pub fn speech_options(&self, packs: &[&'static speech::Pack]) -> speech::Options {
         speech::Options {
             writing_systems: self.writing_systems_for(packs),
@@ -218,6 +219,7 @@ impl DictationSettings {
                 || self
                     .fixed_languages()
                     .is_some_and(|languages| languages.len() > 1),
+            phrases: Vocabulary::new(&self.vocabulary).hints,
         }
     }
 
@@ -259,5 +261,26 @@ mod tests {
         settings.auto_detect = false;
         assert_eq!(settings.fixed_languages(), Some(vec!["uz".to_string()]));
         assert!(!settings.speech_options(&[]).detect);
+    }
+
+    #[test]
+    fn recognition_leans_to_the_vocabularys_written_words() {
+        let term = |written: &str, heard: &[&str]| DictationTerm {
+            written: written.into(),
+            heard: heard.iter().map(|heard| heard.to_string()).collect(),
+        };
+        let mut settings = DictationSettings::default();
+        assert!(settings.speech_options(&[]).phrases.is_empty());
+        settings.vocabulary = vec![
+            term("agentZ", &["agent z", "agents e"]),
+            // Repeated, so nothing of it applies.
+            term("agent zero", &["agent z"]),
+            term("Lanivor", &[]),
+        ];
+        assert_eq!(
+            settings.speech_options(&[]).phrases,
+            ["Lanivor", "agentZ"],
+            "each once, as it's written and never as it's heard"
+        );
     }
 }
