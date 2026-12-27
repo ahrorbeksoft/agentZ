@@ -881,6 +881,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   control, a centered crumb title and the same edge swipe. A narrow native window keeps the
   desktop chrome (`desktop_chrome_for_test` in tests), including the older narrow settings and
   pane pill switcher.
+- **One icon for each thing** (`design/consistency`, topic 6), at whatever size a place draws
+  it, and one thing for each icon: two round bubbles are a chat (`IconName::Chat`), one bubble
+  a thread (`Thread`), the robot a subthread (`Bot`), the bare ± the changes (`Diff`), the
+  globe a web page or a local server (`ToolWeb`), the outlined prompt a terminal (`Terminal`,
+  whose drawing here isn't Zed's solid one), two folders a pasture and the forked arrows a
+  worktree (`project_info::workspace_icon`), and the alarm clock a snooze, crossed out for Wake
+  Now (`AlarmClock`, `AlarmClockOff`), as the plain clock is the status Waiting. The two sheets
+  only copy and + only adds: a list shows its next rows with a chevron and gray words, "Show
+  12 more" (`show_more.rs`).
 - **Shortcuts** (`shortcut_sheet.rs`, herdr's keybind help): Cmd-/ shows the shortcuts of
   what's focused first (a terminal, its find bar, a thread's message editor, a sidebar's
   search), then Workspace mode's and the app's, filtered by command or key as you type.
@@ -994,7 +1003,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `list`, and the project groups their rows come from are cached by the store's revision. A
   card has title, agent and machine icons (the machine's only
   mark on a card, Disconnected while it's offline; draft rows name it), the thread's own
-  branch with a worktree or pasture marker, its subthreads' count by a people icon (accent
+  branch with a worktree or pasture marker, its subthreads' count by a robot (accent
   while one runs; the details say "3 subthreads, 1 running") that folds their rows (see
   Subthreads), attention state, details popover
   (a custom anchored element, since GPUI tooltips follow the cursor), rename, delete, archive
@@ -1261,7 +1270,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   once show the list as it is; with Reduce Motion nothing moves.
 - **Snooze** (`snooze.rs`, `sidebar/snoozing.rs`, `sidebar/shelves.rs`, `projects::ProjectStore::{snooze_thread,
   wake_thread, is_thread_snoozed, has_thread_woken}`; t3code's snooze, the user's picks in
-  `design/snooze/`): a card's clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
+  `design/snooze/`): a card's alarm clock ("Snooze Thread", before Archive), Snooze ▸ after Archive
   in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
@@ -5611,7 +5620,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of ·
   parent" ("Subagent of · parent" for an agent's own subagent, and a subchat's "Context from ·
   parent"), a pill that opens the parent. Messages from other threads' agents fold to t3code's
-  one-line bubble (`FoldedMessageHeader`, `render_folded_bubble`): speech bubbles, the sender's
+  one-line bubble (`FoldedMessageHeader`, `render_folded_bubble`): a thread's bubble, the sender's
   title, the first line as plain text (see Previews without Markdown) and ⌄, which opens the whole
   message under it (replacing `design/subthreads-machines` topic 6's four-line fold). A subthread
   has a composer, as t3code's subagents do (`sideThreadComposer`; `AgentView::takes_messages`):

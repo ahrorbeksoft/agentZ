@@ -17,6 +17,7 @@ use super::{
 };
 use crate::machines::{ThreadKey, project_at};
 use crate::project_store::ProjectStore;
+use crate::show_more::show_more_parts;
 use crate::snooze;
 
 impl Sidebar {
@@ -438,18 +439,12 @@ impl Sidebar {
             .rounded_md()
             .cursor_pointer()
             .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
-            .child(
-                Icon::new(IconName::Plus)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
-            .child(
-                Label::new(format!(
-                    "Show {} more",
-                    hidden_count.min(ARCHIVED_PAGE_COUNT)
-                ))
-                .color(Color::Muted),
-            )
+            .children(show_more_parts(
+                hidden_count,
+                ARCHIVED_PAGE_COUNT,
+                IconSize::Small,
+                LabelSize::Default,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 show_more(this);
                 cx.notify();

@@ -51,7 +51,7 @@ impl AgentView {
                 (IconName::Bot, "Subthread of")
             }
         } else {
-            (IconName::MessagesSquare, "Context from")
+            (IconName::Chat, "Context from")
         };
         let title = self.parent_title(cx);
         let colors = cx.theme().colors();

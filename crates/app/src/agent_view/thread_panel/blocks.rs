@@ -107,7 +107,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
     PanelBlock {
         id: "changes",
         label: "Changes",
-        icon: IconName::FileDiff,
+        icon: IconName::Diff,
         group: Some(BlockGroup::VersionControl),
         fills: false,
         is_meter: false,
@@ -118,7 +118,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
     PanelBlock {
         id: "servers",
         label: "Servers",
-        icon: IconName::Public,
+        icon: IconName::ToolWeb,
         group: None,
         fills: false,
         is_meter: false,
@@ -151,7 +151,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
     PanelBlock {
         id: "lineage",
         label: "Lineage",
-        icon: IconName::ListTree,
+        icon: IconName::Bot,
         group: None,
         fills: true,
         is_meter: false,
@@ -162,7 +162,7 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
     PanelBlock {
         id: "chats",
         label: "Chats",
-        icon: IconName::MessagesSquare,
+        icon: IconName::Chat,
         group: None,
         fills: true,
         is_meter: false,

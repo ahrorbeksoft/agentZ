@@ -17,6 +17,7 @@ use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsP
 use crate::controls::{ActionButton, ActionStyle, spinner, status_dot};
 use crate::machines::ThreadKey;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::show_more::show_more_parts;
 use crate::sidebar::format_relative_time;
 
 impl SettingsPage {
@@ -537,15 +538,12 @@ fn render_show_more_sessions(hidden: usize, cx: &mut Context<SettingsPage>) -> A
         .gap_2()
         .cursor_pointer()
         .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
-        .child(
-            Icon::new(IconName::Plus)
-                .size(IconSize::Small)
-                .color(Color::Muted),
-        )
-        .child(
-            Label::new(format!("Show {} more", hidden.min(SESSIONS_PAGE_COUNT)))
-                .color(Color::Muted),
-        )
+        .children(show_more_parts(
+            hidden,
+            SESSIONS_PAGE_COUNT,
+            IconSize::Small,
+            LabelSize::Default,
+        ))
         .on_click(cx.listener(|this, _, _, cx| {
             if let Some(panel) = this.agent_panel_mut() {
                 panel.sessions_shown += SESSIONS_PAGE_COUNT;

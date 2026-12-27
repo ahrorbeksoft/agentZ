@@ -139,7 +139,7 @@ impl SmallCall {
         match self.tool {
             Tool::LoadTools | Tool::ListTools => IconName::Blocks,
             Tool::Stop => IconName::Stop,
-            Tool::Message => IconName::Chat,
+            Tool::Message => IconName::Thread,
             Tool::Watch | Tool::Check => IconName::Activity,
             Tool::Skill => IconName::Book,
             Tool::ListAgents => IconName::Bot,

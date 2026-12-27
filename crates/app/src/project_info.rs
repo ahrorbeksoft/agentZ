@@ -24,7 +24,7 @@ use crate::machines::{MachineId, Machines};
 pub fn workspace_icon(kind: WorkspaceKind) -> IconName {
     match kind {
         WorkspaceKind::Worktree => IconName::GitWorktree,
-        WorkspaceKind::Pasture => IconName::Copy,
+        WorkspaceKind::Pasture => IconName::Folders,
     }
 }
 

@@ -336,7 +336,7 @@ impl Sidebar {
             tile(
                 "phone-row-snooze",
                 "phone-row-snooze",
-                IconName::Clock,
+                IconName::AlarmClock,
                 "Snooze",
                 colors.panel_background.blend(status.info.opacity(0.7)),
             )

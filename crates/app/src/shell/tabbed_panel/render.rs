@@ -421,7 +421,7 @@ impl Shell {
             }
             PanelTab::Thread { .. } => match tab.thread_key() {
                 Some(key) => key,
-                None => return plain(IconName::Bot, "Thread"),
+                None => return plain(IconName::Thread, "Thread"),
             },
         };
         let thread = self.thread(key, cx);
@@ -431,10 +431,10 @@ impl Shell {
         });
         TabLabel {
             icon: match &thread {
-                Some(thread) if thread.is_subchat() => Icon::new(IconName::MessagesSquare),
+                Some(thread) if thread.is_subchat() => Icon::new(IconName::Chat),
                 Some(thread) if thread.terminal.is_some() => Icon::new(IconName::Terminal),
                 Some(thread) => thread_agent_icon(thread, cx),
-                None => Icon::new(IconName::Bot),
+                None => Icon::new(IconName::Thread),
             },
             state: self
                 .panel_thread_status(key, cx)

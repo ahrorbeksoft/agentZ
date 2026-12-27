@@ -541,7 +541,7 @@ impl ThreadInspector {
                         cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)
                     }
                 }))
-                .child(rows::row_icon(IconName::FileDiff))
+                .child(rows::row_icon(IconName::Diff))
                 .child(
                     h_flex()
                         .flex_1()

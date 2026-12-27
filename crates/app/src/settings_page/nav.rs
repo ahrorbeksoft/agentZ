@@ -29,8 +29,8 @@ pub(super) const PAGES: [(&str, &[(&str, IconName, Section)]); 4] = [
     (
         "Threads",
         &[
-            ("Threads", IconName::Chat, Section::Threads),
-            ("Subthreads", IconName::UserGroup, Section::Subthreads),
+            ("Threads", IconName::Thread, Section::Threads),
+            ("Subthreads", IconName::Bot, Section::Subthreads),
             ("Thread titles", IconName::Pencil, Section::ThreadTitles),
             ("Artifacts", IconName::File, Section::Artifacts),
         ],

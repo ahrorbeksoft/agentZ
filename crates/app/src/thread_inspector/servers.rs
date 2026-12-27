@@ -69,7 +69,7 @@ impl ThreadInspector {
                 };
                 Tooltip::with_meta(title, None, url.clone(), cx)
             })
-            .child(rows::row_icon(IconName::Public))
+            .child(rows::row_icon(IconName::ToolWeb))
             .child(
                 h_flex()
                     .flex_1()

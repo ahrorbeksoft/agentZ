@@ -127,7 +127,7 @@ impl AgentView {
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(index, cx)))
                     .child(
-                        Icon::new(IconName::MessagesSquare)
+                        Icon::new(IconName::Thread)
                             .size(IconSize::Small)
                             .color(Color::Muted),
                     )

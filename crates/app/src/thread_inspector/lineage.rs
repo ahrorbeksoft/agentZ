@@ -12,6 +12,7 @@ use super::{LINEAGE_INITIAL_ROWS, LINEAGE_PAGE_ROWS, ThreadInspector, ThreadInsp
 use crate::agent_icons::AgentLogo;
 use crate::agent_view::confirm_delete_thread;
 use crate::project_store::ThreadStatus;
+use crate::show_more::show_more_words;
 use crate::sidebar::{DETAILS_DELAY, details_card};
 use crate::subthread_rows::wants_other_place;
 use crate::subthread_state::SubthreadState;
@@ -197,8 +198,7 @@ impl ThreadInspector {
             // A chevron, as the plus means "add" in the panel (t3code PR #25251).
             .child(rows::row_chevron(IconName::ChevronDown))
             .child(
-                rows::row_label(format!("Show {} more", hidden.min(LINEAGE_PAGE_ROWS)), cx)
-                    .color(Color::Muted),
+                rows::row_label(show_more_words(hidden, LINEAGE_PAGE_ROWS), cx).color(Color::Muted),
             )
     }
 
@@ -267,7 +267,7 @@ impl ThreadInspector {
         let hover = rows::row_hover(cx);
         let icon = match &kind {
             LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
-            LineageKind::Subchat => Icon::new(IconName::MessagesSquare),
+            LineageKind::Subchat => Icon::new(IconName::Chat),
         };
         let dot = match state {
             LineageState::Running | LineageState::Waiting => status.info,
