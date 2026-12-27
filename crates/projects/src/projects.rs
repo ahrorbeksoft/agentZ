@@ -299,6 +299,8 @@ struct PersistedState {
     archived_expanded: bool,
     #[serde(default)]
     workspaces_expanded: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workspace_shells: BTreeMap<u64, ThreadId>,
 }
 
 pub struct ProjectStore {
@@ -311,6 +313,9 @@ pub struct ProjectStore {
     archived_expanded: bool,
     /// Whether the sidebar's Workspaces section is open.
     workspaces_expanded: bool,
+    /// The terminal thread each of Workspace mode's shells became, by its pane, until the file
+    /// they came from is gone: a server that ended before it was makes no second one.
+    workspace_shells: BTreeMap<u64, ThreadId>,
     /// Where a chat works until its first message makes its own folder: the folder those are
     /// made in. Set by the server, which knows its data directory. Not persisted.
     chats_folder: Option<PathBuf>,

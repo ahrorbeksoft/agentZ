@@ -26,8 +26,8 @@ fn terminal_threads(session: &agentz_protocol::SessionSnapshot) -> Vec<&projects
 
 /// The first start without Workspace mode: each shell that belonged to no thread is a terminal
 /// thread in its folder, under the user's name for it, an agent CLI that ran in one resumes,
-/// threads keep the terminals they had in panes, and `spaces.json` goes. The next start makes
-/// no more.
+/// threads keep the terminals they had in panes, and `spaces.json` goes. A server killed on the
+/// way makes no more of them as it starts again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_workspaces_shells_start_again_as_terminal_threads() {
     let agents = FakeAgents::new();
@@ -82,14 +82,11 @@ async fn a_workspaces_shells_start_again_as_terminal_threads() {
     let spaces_file = data_dir.path().join("spaces.json");
     std::fs::write(&spaces_file, spaces.to_string()).expect("spaces.json");
     // Claude ran in the unnamed shell, in a folder it was told to go to.
-    std::fs::write(
-        data_dir.path().join("terminal-agents.json"),
-        json!({"terminals": [{"terminal": {"Pane": 14}, "session": {
-            "agent": "claude", "folder": inner, "session_id": "claude-session-7",
-        }}]})
-        .to_string(),
-    )
-    .expect("terminal-agents.json");
+    let agents_file = data_dir.path().join("terminal-agents.json");
+    let pane_agents = json!({"terminals": [{"terminal": {"Pane": 14}, "session": {
+        "agent": "claude", "folder": inner, "session_id": "claude-session-7",
+    }}]});
+    std::fs::write(&agents_file, pane_agents.to_string()).expect("terminal-agents.json");
 
     let server = agents
         .start_server(data_dir, project_dir)
@@ -164,8 +161,16 @@ async fn a_workspaces_shells_start_again_as_terminal_threads() {
     let sessions: Value = serde_json::from_str(&saved("terminal-agents.json")).expect("JSON");
     assert_eq!(sessions["terminals"][0]["terminal"], json!(claude));
 
-    let count = shells.len();
+    // The user closes one, and the server is killed with the threads saved but not yet what
+    // follows: the agents' sessions, and the file's removal.
+    let TerminalKey::Thread(closed) = api else {
+        panic!("a terminal thread");
+    };
+    client.ok(Request::DeleteThread(*closed)).await;
+    let left: Vec<_> = keys.iter().filter(|key| *key != api).cloned().collect();
     let (data_dir, project_dir) = stop(server, client).await;
+    std::fs::write(&spaces_file, spaces.to_string()).expect("spaces.json");
+    std::fs::write(&agents_file, pane_agents.to_string()).expect("terminal-agents.json");
     let server = agents
         .start_server(data_dir, project_dir)
         .expect("the server starts");
@@ -173,7 +178,15 @@ async fn a_workspaces_shells_start_again_as_terminal_threads() {
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };
-    assert_eq!(terminal_threads(&session).len(), count);
+    let shells: Vec<TerminalKey> = terminal_threads(&session)
+        .iter()
+        .map(|thread| TerminalKey::Thread(thread.id))
+        .collect();
+    assert_eq!(shells, left);
+    client.subscribe_terminal(claude.clone()).await;
+    client
+        .wait_for_screen(claude, "claude args: --resume claude-session-7")
+        .await;
 }
 
 /// One that can't be read is left for the user, and the agents of its shells with it.

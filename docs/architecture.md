@@ -5932,7 +5932,9 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   `SavedTerminalKey` reads); after a plain start it's a new shell in its folder, or its agent
   CLI resumed as below. Threads and their own terminals that were in panes were the threads'
   already. `spaces.json` is removed once `state.json` and `terminal-agents.json` are written with
-  them, so it happens once; one that can't be read stays, with an error in the log.
+  them, so it happens once: until then `state.json` names each pane's thread
+  (`ProjectStore::workspace_shell`), for a server that ended, or a handoff that failed, on the
+  way. One that can't be read stays, with an error in the log.
 - **Resuming agents after a restart** (`agent_resume.rs` with `agent_resume/agent_files.rs`,
   `server/terminal_requests/agent_resume.rs`; herdr's `agent_resume.rs` and deferred
   resumes): the handoff keeps terminals running across Update Server, but a full restart or
