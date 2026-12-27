@@ -1,7 +1,11 @@
-//! How much of the machine's memory is in use, where `sysinfo` can't say it. On macOS that's
-//! Activity Monitor's Memory Used, read from the kernel: `sysinfo` takes the compressor's
-//! pages off the free and inactive ones, which leaves nothing available on a Mac with much
-//! compressed, so its memory always read as full.
+//! How much of the machine's memory and swap is in use, where `sysinfo` can't say it. On macOS
+//! the memory is Activity Monitor's Memory Used, read from the kernel: `sysinfo` takes the
+//! compressor's pages off the free and inactive ones, which leaves nothing available on a Mac
+//! with much compressed, so its memory always read as full. On Windows the swap is what its
+//! page files hold: `sysinfo` gives the memory programs reserved past the physical, which is
+//! nothing with a page file in use and gigabytes with an empty one.
+
+use sysinfo::System;
 
 /// The page counts Activity Monitor adds up, of the kernel's `vm_statistics64`.
 #[cfg(any(target_os = "macos", test))]
@@ -71,6 +75,49 @@ pub(super) fn used_bytes() -> Option<u64> {
 #[cfg(not(target_os = "macos"))]
 pub(super) fn used_bytes() -> Option<u64> {
     None
+}
+
+/// Linux's `SwapTotal` less `SwapFree`, and macOS's `vm.swapusage`, Activity Monitor's Swap
+/// Used. `system`'s swap has to be refreshed.
+#[cfg(not(target_os = "windows"))]
+pub(super) fn used_swap_bytes(system: &System) -> u64 {
+    system.used_swap()
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn used_swap_bytes(_: &System) -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{
+        ENUM_PAGE_FILE_INFORMATION, K32EnumPageFilesW, K32GetPerformanceInfo,
+        PERFORMANCE_INFORMATION,
+    };
+    use windows_sys::core::{BOOL, PCWSTR};
+
+    /// Adds a page file's pages in use to the count `pages` points at, and goes on.
+    unsafe extern "system" fn add_pages(
+        pages: *mut std::ffi::c_void,
+        file: *mut ENUM_PAGE_FILE_INFORMATION,
+        _: PCWSTR,
+    ) -> BOOL {
+        // SAFETY: `K32EnumPageFilesW` passes on the `u64` it's given below, which nothing else
+        // uses until it returns, and the page file's information, which lives for this call.
+        unsafe { *pages.cast::<u64>() += (*file).TotalInUse as u64 };
+        1
+    }
+
+    let mut pages = 0u64;
+    // SAFETY: the callback takes the pointer for the `u64` it is, before this returns.
+    let listed = unsafe { K32EnumPageFilesW(Some(add_pages), (&raw mut pages).cast()) };
+    let size = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+    let mut information = PERFORMANCE_INFORMATION {
+        cb: size,
+        ..Default::default()
+    };
+    // SAFETY: `information` has the size it's said to.
+    let read = unsafe { K32GetPerformanceInfo(&mut information, size) };
+    if listed == 0 || read == 0 {
+        return 0;
+    }
+    pages.saturating_mul(information.PageSize as u64)
 }
 
 #[cfg(test)]

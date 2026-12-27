@@ -1,8 +1,11 @@
 //! The thread panel's Machine load rows (t3code's `ThreadDetailsMachineLoad`): CPU, memory
-//! and disk on the machine the thread runs on, as muted bars that turn amber or red only while
-//! work there stalls, each row's details in its tooltip. The machine's server samples them
-//! only while the rows are drawn in a window that can be seen.
+//! with its swap, and disk on the machine the thread runs on, as percentages with muted bars,
+//! the amounts in each row's tooltip. Each turns amber or red by what matters for it
+//! (`design/december-26`, topics 9 C and 10 A): the CPU by how busy it was over the last 15
+//! seconds, memory when the system says it's short, the disk when little room is left. The
+//! machine's server samples them only while the rows are drawn in a window that can be seen.
 
+mod memory;
 mod storage;
 
 use std::rc::Rc;
@@ -15,15 +18,20 @@ use super::AgentView;
 use super::blocks::BlockInputs;
 use crate::server_client::{MachineLoadFeed, ServerClient};
 use crate::thread_inspector::{
-    METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_VALUE_WIDTH, foot_column_width, rows,
-    shortens_values,
+    METER_ERROR, METER_LABEL_WIDTH, METER_ROW_HEIGHT, METER_WARNING, USAGE_VALUE_WIDTH,
+    foot_column_width, rows,
 };
-use storage::{
-    PrimarySource, StorageSummary, format_bytes, format_bytes_of, percent_of, summarize_storage,
-};
+use memory::{memory_amounts, summarize_memory};
+use storage::{PrimarySource, StorageSummary, format_bytes, percent_of, summarize_storage};
 
 /// As high as the foot's Context and usage meters, so the meters keep one rhythm.
 const ROW_HEIGHT: Rems = METER_ROW_HEIGHT;
+/// The least a bar's fill shows of what there is, t3code's `max(fill%, 6px)`.
+const MIN_FILL: Pixels = px(6.);
+/// Between Memory's fill and its swap's.
+const SWAP_GAP: Pixels = px(2.);
+/// The swap's share of Memory's tone.
+const SWAP_SHARE: f32 = 0.5;
 
 /// Holds the machine's feed while the rows are drawn (it's kept in their element state, which
 /// goes once a frame doesn't draw them) and the window can be seen, as t3code's stops while
@@ -113,89 +121,106 @@ fn tone_of(level: PressureLevel) -> Tone {
     }
 }
 
+/// The CPU's, at the Context bar's marks. `percent` is the row's own number, so the two never
+/// disagree about where a mark is.
+fn cpu_tone(percent: u32) -> Tone {
+    let busy = percent as f32 / 100.;
+    if busy >= METER_ERROR {
+        Tone::Error
+    } else if busy >= METER_WARNING {
+        Tone::Warning
+    } else {
+        Tone::Calm
+    }
+}
+
 type TooltipContent = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// How far a row's bar is filled, as shares of it.
+#[derive(Clone, Copy)]
+struct Fill {
+    used: f32,
+    /// Memory's swap, after what's used of it.
+    swap: Option<f32>,
+}
 
 struct Row {
     id: &'static str,
     label: &'static str,
-    /// From 0 to 100; `None` hides the bar.
-    fill: Option<u32>,
+    /// `None` hides the bar.
+    fill: Option<Fill>,
     tone: Tone,
     value: String,
     tooltip: TooltipContent,
 }
 
-fn text_tooltip(text: String, color: Color) -> TooltipContent {
+fn percent_fill(percent: u32) -> Fill {
+    Fill {
+        used: percent as f32 / 100.,
+        swap: None,
+    }
+}
+
+/// A line for each of `lines`, the ones after the first muted.
+fn text_tooltip(lines: Vec<String>) -> TooltipContent {
     Rc::new(move |_, _| {
-        Label::new(text.clone())
-            .size(LabelSize::Small)
-            .color(color)
+        v_flex()
+            .gap_0p5()
+            .children(lines.iter().enumerate().map(|(index, line)| {
+                Label::new(line.clone())
+                    .size(LabelSize::Small)
+                    .color(if index == 0 {
+                        Color::Default
+                    } else {
+                        Color::Muted
+                    })
+            }))
             .into_any_element()
     })
 }
 
-/// The machine's rows, their values `short` where the panel stopped growing with the text.
-fn machine_rows(load: &MachineLoad, short: bool) -> Vec<Row> {
-    let pressure = load.pressure;
-    // CPU and storage stalls both slow work down, so the CPU row carries the worse of the two.
-    let cpu_tone = tone_of(pressure.cpu.max(pressure.io));
+fn machine_rows(load: &MachineLoad) -> Vec<Row> {
+    let unavailable = || "Unavailable".to_string();
     let cpu_percent = load.cpu_utilization.map(|used| percent_of(f64::from(used)));
     let cpus = match load.cpu_count {
         1 => "1 CPU".to_string(),
         count => format!("{count} CPUs"),
     };
-    let used_memory = load
-        .total_memory_bytes
-        .saturating_sub(load.available_memory_bytes);
+    let memory = summarize_memory(load);
+    let mut memory_tooltip = match load.pressure.memory {
+        PressureLevel::None => Vec::new(),
+        _ => vec!["Agents keep waiting while the system frees up memory.".to_string()],
+    };
+    memory_tooltip.extend(memory_amounts(load));
     let mut rows = vec![
         Row {
             id: "panel-machine-load-cpu",
             label: "CPU",
-            fill: cpu_percent,
-            tone: cpu_tone,
-            value: cpu_percent
-                .map_or_else(|| "Unavailable".into(), |percent| format!("{percent}%")),
-            tooltip: if cpu_tone == Tone::Calm {
-                text_tooltip(cpus, Color::Default)
-            } else {
-                text_tooltip(
-                    "Work waits for a free CPU or for the disk, so agents run slowly.".into(),
-                    Color::Default,
-                )
-            },
+            fill: cpu_percent.map(percent_fill),
+            tone: cpu_percent.map_or(Tone::Calm, cpu_tone),
+            value: cpu_percent.map_or_else(unavailable, |percent| format!("{percent}%")),
+            tooltip: text_tooltip(vec![cpus]),
         },
         Row {
             id: "panel-machine-load-memory",
             label: "Memory",
-            fill: (load.total_memory_bytes > 0)
-                .then(|| percent_of(used_memory as f64 / load.total_memory_bytes as f64)),
-            tone: tone_of(pressure.memory),
-            value: format_bytes_of(used_memory, load.total_memory_bytes, short),
-            tooltip: if pressure.memory == PressureLevel::None {
-                text_tooltip(
-                    format!("{} available", format_bytes(load.available_memory_bytes)),
-                    Color::Default,
-                )
-            } else {
-                text_tooltip(
-                    "Agents keep waiting while the system frees up memory.".into(),
-                    Color::Default,
-                )
-            },
+            fill: memory.as_ref().map(|memory| Fill {
+                used: memory.fill,
+                swap: memory.swap,
+            }),
+            tone: tone_of(load.pressure.memory),
+            value: memory.map_or_else(unavailable, |memory| memory.value),
+            tooltip: text_tooltip(memory_tooltip),
         },
     ];
     if let Some(storage) = summarize_storage(load) {
         rows.push(Row {
             id: "panel-machine-load-disk",
             label: "Disk",
-            fill: Some(storage.primary.used_percent),
-            tone: tone_of(pressure.disk),
-            value: format_bytes_of(
-                storage.primary.used_bytes,
-                storage.primary.total_bytes,
-                short,
-            ),
-            tooltip: disk_tooltip(storage, pressure.disk),
+            fill: Some(percent_fill(storage.primary.used_percent)),
+            tone: tone_of(load.pressure.disk),
+            value: format!("{}%", storage.primary.used_percent),
+            tooltip: disk_tooltip(storage, load.pressure.disk),
         });
     }
     rows
@@ -314,10 +339,47 @@ fn disk_tooltip(storage: StorageSummary, level: PressureLevel) -> TooltipContent
     })
 }
 
-/// t3code's grid of rows: labels, bars and values in columns, so the values share the widest
-/// one's width and the bars end together, with the foot's other meters'; each row's hover and tooltip span all three.
+/// A row's bar: what's used, and Memory's swap after it, dimmer and cut off at the bar's end
+/// where there's more than fits.
+fn render_bar(id: &'static str, fill: Fill, color: Hsla, cx: &App) -> AnyElement {
+    let part = || div().h_full().min_w(MIN_FILL).bg(color);
+    div()
+        .debug_selector(move || format!("{id}-track"))
+        .flex()
+        .w_full()
+        .h(rows::BAR_HEIGHT)
+        .rounded_full()
+        .bg(rows::bar_track(cx))
+        .when(fill.used > 0., |track| {
+            track.child(
+                part()
+                    .debug_selector(move || format!("{id}-fill"))
+                    .flex_none()
+                    .w(gpui::relative(fill.used))
+                    .map(|part| match fill.swap {
+                        Some(_) => part.rounded_l_full(),
+                        None => part.rounded_full(),
+                    }),
+            )
+        })
+        .when_some(fill.swap, |track, swap| {
+            track.child(
+                part()
+                    .debug_selector(move || format!("{id}-swap"))
+                    .ml(SWAP_GAP)
+                    .w(gpui::relative(swap))
+                    .rounded_r_full()
+                    .opacity(SWAP_SHARE),
+            )
+        })
+        .into_any_element()
+}
+
+/// t3code's rows: the labels in a column, so the bars start together, with the foot's other
+/// meters'. They end with the usage's too, a "100%"'s room from the edge, but for one whose
+/// value is longer (Memory's with swap); each row's hover and tooltip span all three.
 fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
-    let rows = machine_rows(load, shortens_values(rem_size));
+    let rows = machine_rows(load);
     let colors = cx.theme().colors();
     let status = cx.theme().status();
     let fill_color = |tone: Tone| -> Hsla {
@@ -328,7 +390,7 @@ fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
         }
     };
     let cell = || h_flex().h(ROW_HEIGHT).flex_none();
-    // Each column fits its widest text, so nothing is cut; the bars take what's left.
+    // It fits the widest label, so none is cut; the bars take what's left.
     let labels = v_flex()
         .min_w(foot_column_width(METER_LABEL_WIDTH, rem_size))
         .flex_none()
@@ -343,49 +405,33 @@ fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
                 ),
             )
         }));
-    let bars = v_flex().flex_1().min_w_0().children(rows.iter().map(|row| {
+    let bars_and_values = v_flex().flex_1().min_w_0().children(rows.iter().map(|row| {
         let id = row.id;
-        let fill = row.fill.map(|fill| {
-            div()
-                .debug_selector(move || format!("{id}-track"))
-                .w_full()
-                .h(rows::BAR_HEIGHT)
-                .rounded_full()
-                .bg(rows::bar_track(cx))
-                .when(fill > 0, |track| {
-                    track.child(
-                        div()
-                            .debug_selector(move || format!("{id}-fill"))
-                            .h_full()
-                            .min_w(px(6.))
-                            .rounded_full()
-                            .bg(fill_color(row.tone))
-                            .w(gpui::relative(fill as f32 / 100.)),
-                    )
-                })
-        });
-        cell().w_full().children(fill)
-    }));
-    // At least as wide as Context's and the usage's values, so the bars end with theirs.
-    let values = v_flex()
-        .flex_none()
-        .min_w(foot_column_width(METER_VALUE_WIDTH, rem_size))
-        .items_end()
-        .children(rows.iter().map(|row| {
-            let id = row.id;
-            cell().debug_selector(move || format!("{id}-value")).child(
-                Label::new(row.value.clone())
-                    .size(LabelSize::Small)
-                    .single_line()
-                    .color(match row.tone {
-                        Tone::Calm if row.fill.is_none() => Color::Muted,
-                        // t3code's `text-foreground/80`, as the panel's rows.
-                        Tone::Calm => Color::Custom(rows::row_text(cx)),
-                        Tone::Warning => Color::Warning,
-                        Tone::Error => Color::Error,
-                    }),
+        let bar = row
+            .fill
+            .map(|fill| render_bar(id, fill, fill_color(row.tone), cx));
+        let value = Label::new(row.value.clone())
+            .size(LabelSize::Small)
+            .single_line()
+            .color(match row.tone {
+                Tone::Calm if row.fill.is_none() => Color::Muted,
+                // t3code's `text-foreground/80`, as the panel's rows.
+                Tone::Calm => Color::Custom(rows::row_text(cx)),
+                Tone::Warning => Color::Warning,
+                Tone::Error => Color::Error,
+            });
+        cell()
+            .w_full()
+            .gap_3()
+            .child(div().flex_1().min_w_0().children(bar))
+            .child(
+                cell()
+                    .debug_selector(move || format!("{id}-value"))
+                    .min_w(foot_column_width(USAGE_VALUE_WIDTH, rem_size))
+                    .justify_end()
+                    .child(value),
             )
-        }));
+    }));
     // Under the columns, which take no mouse, so hovering anywhere in a row lights it and
     // shows its tooltip.
     let hover = rows::row_hover(cx);
@@ -414,8 +460,7 @@ fn render_rows(load: &MachineLoad, rem_size: Pixels, cx: &App) -> AnyElement {
                 .px(DynamicSpacing::Base04.rems(cx))
                 .gap_3()
                 .child(labels)
-                .child(bars)
-                .child(values),
+                .child(bars_and_values),
         )
         .into_any_element()
 }

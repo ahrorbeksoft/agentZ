@@ -5,7 +5,7 @@ use gpui::{
 };
 use ui::prelude::*;
 
-use super::render_machine_load;
+use super::{Tone, cpu_tone, render_machine_load};
 use crate::machines::MachineId;
 use crate::server_client::{MachineLoadFeed, ServerClient};
 
@@ -29,10 +29,11 @@ impl Render for Foot {
 
 fn load() -> MachineLoad {
     MachineLoad {
-        cpu_utilization: Some(0.05),
+        cpu_utilization: Some(0.02),
         cpu_count: 8,
         available_memory_bytes: 38 * GB,
         total_memory_bytes: 62 * GB,
+        used_swap_bytes: 0,
         disk_free_bytes: Some(700 * GB),
         disk_total_bytes: Some(1_536 * GB),
         disks: vec![
@@ -112,7 +113,7 @@ fn shows_the_machines_load_once_sampled_and_follows_while_drawn(cx: &mut TestApp
         .debug_bounds("panel-machine-load-disk-track")
         .expect("disk bar");
     assert_eq!(cpu.right(), disk.right());
-    // 5% fills its minimum, past nothing.
+    // 2% fills its minimum, so it shows.
     let fill = cx
         .debug_bounds("panel-machine-load-cpu-fill")
         .expect("CPU fill");
@@ -146,6 +147,60 @@ fn shows_the_machines_load_once_sampled_and_follows_while_drawn(cx: &mut TestApp
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!(held_feed(&client, cx).is_none());
+}
+
+#[test]
+fn the_cpu_turns_at_the_context_bars_marks() {
+    let tones = [79, 80, 89, 90, 100].map(cpu_tone);
+    assert_eq!(
+        tones,
+        [
+            Tone::Calm,
+            Tone::Warning,
+            Tone::Warning,
+            Tone::Error,
+            Tone::Error
+        ]
+    );
+}
+
+/// Memory's swap takes no row: it goes on after the memory on the same bar, which never runs
+/// out of its row, however much there is.
+#[gpui::test]
+fn swap_goes_on_along_memorys_bar(cx: &mut TestAppContext) {
+    let (client, _foot, cx) = open_foot(cx);
+    let feed = held_feed(&client, cx).expect("the rows hold the feed");
+    let sample = |used_swap_bytes: u64, cx: &mut VisualTestContext| {
+        let load = MachineLoad {
+            available_memory_bytes: 0,
+            used_swap_bytes,
+            ..load()
+        };
+        feed.update(cx, |feed, cx| feed.set_load_for_test(load, cx))
+            .expect("the feed");
+        cx.run_until_parked();
+    };
+    sample(0, cx);
+    assert!(cx.debug_bounds("panel-machine-load-memory-swap").is_none());
+    let bounds = |name: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+    };
+    let track = bounds("panel-machine-load-memory-track", cx);
+    assert_eq!(
+        bounds("panel-machine-load-memory-fill", cx).right(),
+        track.right(),
+        "a full memory fills the bar"
+    );
+    for swap in [GB, 10 * GB, 200 * GB] {
+        sample(swap, cx);
+        let track = bounds("panel-machine-load-memory-track", cx);
+        let memory = bounds("panel-machine-load-memory-fill", cx);
+        let swap = bounds("panel-machine-load-memory-swap", cx);
+        assert_eq!(swap.left(), memory.right() + px(2.), "{memory:?} {swap:?}");
+        assert!(swap.size.width >= px(6.), "{swap:?}");
+        assert!(swap.right() <= track.right(), "{swap:?} in {track:?}");
+    }
 }
 
 #[gpui::test]

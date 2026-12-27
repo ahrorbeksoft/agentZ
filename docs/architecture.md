@@ -2631,9 +2631,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   and B): a column docked at the thread's right, 280 px wide
   (`INSPECTOR_WIDTH`), or 17.5 rem once a larger text size needs more, up to 360 px (text size
   18, `MAX_INSPECTOR_WIDTH`), where it stays (`thread_inspector::inspector_width`;
-  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 the foot's values
-  shorten, without their spaces and repeated unit ("6.9/8 GB", "839 GB/1.5 TB";
-  `shortens_values`, `storage::format_bytes_of`), its label and value
+  `design/next-ideas/`, 13 C), so the foot's rows keep their text; past 18 Context's value
+  shortens, without its spaces ("170k/1M"; `shortens_values`), the foot's label and value
   columns stop growing with the panel (`foot_column_width`), and names truncate as the rows
   already cut them, under the header and beside the conversation and the drawer, with a
   border at its left (not in a workspace pane). Its left edge drags it wider (Panels below). As
@@ -2784,29 +2783,36 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   as two grey placeholder rows, OpenUsage's skeleton without its shimmer. Under them, the Machine
   load block, shown by default (the user asked for it), t3code's Machine load rows
   (`ThreadDetailsMachineLoad.tsx`; `agent_view/thread_panel/machine_load.rs`,
-  `AgentView::render_machine_load_block`): CPU "5%", Memory "24.7 GB / 62.4 GB" and Disk "839 GB /
-  1.50 TB" for the thread's machine, as high as the other meters, muted labels at their label
-  width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track (`rows::BAR_HEIGHT`,
-  `rows::bar_track`) that turn amber or red only under pressure, values in the rows' text color
-  (`thread_inspector/rows.rs`, as its hover fill) in one column sized by the widest and at least
-  `METER_VALUE_WIDTH` (6.25 rem: 100 px at the default text size), so the load's bars end at one
-  place; the usage's start with them and run on to their narrower values. The foot's rows are
-  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each column fits its widest text, never cut, and
-  the bars take what's left (bytes as t3code's `formatBytes`, `machine_load/storage.rs`). Tooltips
-  as t3code's: the CPU count, the memory available, and the disk's free space with its warning
+  `AgentView::render_machine_load_block`; `design/december-26`, topics 9 C and 10 A): CPU "36%",
+  Memory "72%" and Disk "54%" for the thread's machine, as high as the other meters, muted labels
+  at their label width (`METER_LABEL_WIDTH`, 3.5 rem), muted bars on the usage's 3 px track
+  (`rows::BAR_HEIGHT`, `rows::bar_track`), values in the rows' text color
+  (`thread_inspector/rows.rs`, as its hover fill) at least as wide as the usage's
+  (`USAGE_VALUE_WIDTH`), so the bars start and end with its. With swap in use Memory reads
+  "94% + 3.1 GB" and its bar goes on into the swap, after a 2 px gap and at half its tone
+  (`machine_load/memory.rs`): the whole memory is 70% of the bar then, and the swap is to the same
+  scale, up to the bar's end; swap that would read 0.0 GB isn't said. That longer value takes its
+  room from Memory's bar alone. A bar and its number turn amber or red together: the CPU's from 80%
+  and 90% of how busy it was over the last 15 seconds, Context's marks (`METER_WARNING`,
+  `METER_ERROR`), the row's number being that same average; Memory's, its swap with it, while the
+  system says memory is short; and the disk's with little room left. The foot's rows are
+  sized in rems (`METER_ROW_HEIGHT`, 1.75 rem), each value fits its text, never cut, and
+  the bars take what's left. The amounts are in the tooltips (bytes as t3code's `formatBytes`,
+  `machine_load/storage.rs`): the CPU count; the memory used and available and the swap used, under
+  a line that agents wait for memory while it's short; and the disk's free space with its warning
   and, with several disks or one that isn't the gauge's, each disk (`summarizeHostStorage`). The
   machine's server samples it (`agentz_server/src/machine_load.rs`, t3code's `HostResources.ts`)
   every 5 s only while a client subscribes (`Request::SubscribeMachineLoad`, `Event::MachineLoad`;
-  `server/machine_load_requests.rs`), so it works over SSH too: CPU and memory through `sysinfo`
-  (macOS's memory aside, below), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
+  `server/machine_load_requests.rs`), so it works over SSH too: CPU, memory and swap through `sysinfo`
+  (macOS's memory and Windows' swap aside, below), the CPU averaged over the last 15 seconds of
+  samples by how long each covers (`machine_load/cpu.rs`), the gauge's disk with `statvfs` (`statfs` on macOS) on the data folder (where worktrees and
   pastures are), the other local disks from `/proc/self/mountinfo` or `getfsstat` filtered and
   deduplicated as t3code's `parseLinuxMounts` and `parseDarwinMounts`. Its levels are t3code's
   `nextPressureLevels` (`machine_load/pressure.rs`), with hysteresis: memory from Linux PSI or
-  macOS's `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), CPU from Linux PSI
-  while the CPUs are nearly all busy (the CPU row carries storage stalls too), the disk elevated
+  macOS's `kern.memorystatus_vm_pressure_level` (elevated at 2, severe at 4), and the disk elevated
   under min(20 GiB, 15%) free and severe under min(5 GiB, 5%), left with 1.25 times that; a kind
-  unread for 6 samples is calm again. macOS has no CPU level, as t3code's `loadavg` fallback
-  wasn't ported. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one per machine,
+  unread for 6 samples is calm again. t3code's levels for work that waits for a CPU or for storage
+  aren't used: a busy CPU stayed plain while work got through. The app's `MachineLoadFeed` (`server_client/machine_load.rs`), one per machine,
   subscribes while held; the rows hold it in their element state while drawn and the window can be
   seen (t3code stops while the document is hidden), and the last sample stays for the next time
   they're drawn (`ServerClient::last_machine_load`) until the connection drops, when the rows hide
@@ -2814,7 +2820,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   sum: the apps' (internal pages less purgeable ones), wired and compressed memory, read with
   `host_statistics64` (`machine_load/memory.rs`), with the files' cache counted as available.
   `sysinfo` takes compressed pages off the free ones, so a Mac with much compressed read as full.
-  Linux's is `MemAvailable`. A chat has no folder, Open in or git rows. On the
+  Linux's is `MemAvailable`. Swap in use is Linux's `SwapTotal` less `SwapFree` and macOS's
+  `vm.swapusage`; on Windows it's what the page files hold (`EnumPageFiles`), as `sysinfo` gives
+  what programs reserved past the physical memory there. A chat has no folder, Open in or git rows. On the
   new thread screen the panel has the pickers the strip under the composer had
   (`render_panel_pickers`), drawn as the sent thread's rows (`ChipStyle::PanelRow`; the strip's
   chips are `ChipStyle::Strip`): the machine, the checkout (Local, New Worktree, New Pasture; a
