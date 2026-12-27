@@ -412,6 +412,11 @@ impl WindowsWindowInner {
         if let Some(platform) = self.platform.upgrade() {
             platform.restore_cursor_visibility();
         }
+        // Closing a window hides its HWND, which can report that the mouse left
+        // before the queued destruction runs. GPUI has already removed the window.
+        if !self.is_registered() {
+            return Some(0);
+        }
         if let Some(mut callback) = self.state.callbacks.hovered_status_change.take() {
             callback(false);
             self.state
@@ -1030,6 +1035,11 @@ impl WindowsWindowInner {
 
     fn handle_hit_test_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         if self.state.is_fullscreen() {
+            return None;
+        }
+        // Closing a window unregisters it before its queued HWND destruction runs.
+        // Calling the GPUI hit-test callback after that logs "window not found".
+        if !self.is_registered() {
             return None;
         }
 

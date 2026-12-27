@@ -195,11 +195,11 @@ impl Drop for CancellationTimer {
 
 unsafe extern "system" fn cancel_dialog(_: HWND, _: u32, _: usize, _: u32) {
     if cancellation_requested() {
+        // SAFETY: `EnumThreadWindows` invokes `close_dialog` synchronously on this thread. It
+        // answers false, and sets no error, when the thread has no windows.
         unsafe {
-            EnumThreadWindows(GetCurrentThreadId(), Some(close_dialog), LPARAM(0))
-                .ok()
-                .log_err();
-        };
+            let _ = EnumThreadWindows(GetCurrentThreadId(), Some(close_dialog), LPARAM(0));
+        }
     }
 }
 
