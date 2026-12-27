@@ -366,7 +366,6 @@ pub struct ActionLabel {
     pub outcome: Option<String>,
 }
 
-#[cfg(test)]
 impl ActionLabel {
     /// The line as one run of words, as it reads.
     pub fn plain_text(&self) -> String {
