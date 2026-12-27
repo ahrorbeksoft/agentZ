@@ -626,7 +626,7 @@ fn a_thread_can_be_a_tab_of_its_own_panel_and_anothers(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     let of_six = [PanelTab::Own, PanelTab::thread(key(5)), PanelTab::Changes];
-    assert_eq!(drawn_tabs(&shell, cx), [of_six.clone()]);
+    assert_eq!(drawn_tabs(&shell, cx), std::slice::from_ref(&of_six));
     assert_eq!(shown_tabs(&shell, cx), [PanelTab::thread(key(5))]);
     assert!(is_shown("agent-conversation", cx));
 
