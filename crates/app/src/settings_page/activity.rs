@@ -16,6 +16,7 @@ use ui::{Switch, prelude::*};
 use super::rows::{render_row, render_section, render_section_with_note};
 use super::{Section, SettingsPage};
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClientEvent;
 use crate::sidebar::format_relative_time;
 
@@ -187,9 +188,7 @@ impl SettingsPage {
                         crate::quick_loading::shown_once_slow(
                             "activity-loading",
                             "activity-loading",
-                            Label::new("Reading…")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
+                            loading_line("Reading…"),
                         )
                     } else {
                         Label::new(

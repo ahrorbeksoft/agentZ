@@ -21,6 +21,7 @@ use crate::controls::AgentIcon;
 use crate::dialog_layout::{DialogFrame, dialog_surface};
 use crate::machines::{Machines, ProjectKey, ThreadKey};
 use crate::project_info::render_project_icon;
+use crate::quick_loading::loading_line;
 use crate::sidebar::thread_agent_icon;
 use crate::spaces_view::{PaneKey, SpaceKey, TabKey};
 use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
@@ -397,11 +398,7 @@ impl Render for GoToPicker {
                         .py_1()
                         .border_t_1()
                         .border_color(divider)
-                        .child(
-                            Label::new("Searching messages…")
-                                .size(LabelSize::XSmall)
-                                .color(Color::Placeholder),
-                        ),
+                        .child(loading_line("Searching messages…").label_size(LabelSize::XSmall)),
                 )
             })
     }

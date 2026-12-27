@@ -12,6 +12,7 @@ use markdown::{MarkdownFont, MarkdownStyle};
 use ui::{CommonAnimationExt as _, ScrollAxes, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
+use crate::quick_loading::loading_line;
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::commands;
 use crate::tool_calls::{
@@ -523,9 +524,7 @@ impl AgentView {
             .child(crate::quick_loading::shown_once_slow(
                 ("tool-call-loading", index),
                 "tool-call-loading-label",
-                Label::new("Loading…")
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted),
+                loading_line("Loading…").label_size(LabelSize::XSmall),
             ))
             .into_any_element()
     }

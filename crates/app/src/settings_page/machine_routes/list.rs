@@ -16,6 +16,7 @@ use super::{render_route, round_trip_text};
 use crate::app_settings::SavedRoute;
 use crate::controls::fold_arrow;
 use crate::machines::MachineId;
+use crate::quick_loading::ask_again_icon;
 use crate::server_client::{RouteSource, RouteStatus, ServerClient, route_icon};
 use crate::settings_page::SettingsPage;
 
@@ -142,13 +143,15 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let machine = MachineId::Remote(id);
-        let (routes, has_own_order, changes, is_online) = {
+        let (routes, has_own_order, changes, is_online, is_checking, is_connecting) = {
             let client = client.read(cx);
             (
                 client.routes(),
                 client.has_own_route_order(),
                 client.route_changes(),
                 client.is_online(),
+                client.is_checking_routes(),
+                client.is_connecting(),
             )
         };
         let any_pinned = routes.iter().any(|status| status.is_pinned);
@@ -204,18 +207,18 @@ impl SettingsPage {
                 Button::new(("machine-routes-check", id as usize), "Check Now")
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
-                    .start_icon(Icon::new(IconName::RotateCw).size(IconSize::XSmall))
+                    .start_icon(ask_again_icon(IconSize::XSmall, is_checking))
                     .tooltip(Tooltip::text("Try every route now"))
                     .on_click({
                         let client = client.clone();
-                        move |_, _, cx| client.update(cx, |client, _| client.check_routes())
+                        move |_, _, cx| client.update(cx, |client, cx| client.check_routes(cx))
                     }),
             )
             .child(
                 Button::new(("machine-routes-reconnect", id as usize), "Reconnect")
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
-                    .start_icon(Icon::new(IconName::ArrowCircle).size(IconSize::XSmall))
+                    .start_icon(ask_again_icon(IconSize::XSmall, is_connecting))
                     .tooltip(Tooltip::text(if is_online {
                         "Close the connection and connect again from the top of the order"
                     } else {

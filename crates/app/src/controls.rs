@@ -10,7 +10,7 @@ use gpui::{
     linear_gradient, point,
 };
 use text_input::TextInput;
-use ui::{CommonAnimationExt as _, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 /// What a field's text, and a button's label, are set in.
@@ -592,15 +592,6 @@ pub(crate) fn fold_arrow(is_open: bool) -> Icon {
     .color(Color::Muted)
 }
 
-/// A spinner, the icon Zed spins for work in progress.
-pub(crate) fn spinner(color: Color) -> AnyElement {
-    Icon::new(IconName::ArrowCircle)
-        .size(IconSize::Small)
-        .color(color)
-        .with_rotate_animation(2)
-        .into_any_element()
-}
-
 /// What the link's page is on, for "Open github.com".
 pub(crate) fn link_host(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
@@ -610,52 +601,7 @@ pub(crate) fn link_host(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-    use std::time::Duration;
-
-    use gpui::{TestAppContext, prelude::*, px, size};
-
-    use super::{ACCOUNT_COLORS, Color, color_hex, spinner};
-
-    struct Spinner {
-        renders: Rc<Cell<usize>>,
-    }
-
-    impl gpui::Render for Spinner {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl IntoElement {
-            self.renders.set(self.renders.get() + 1);
-            spinner(Color::Muted)
-        }
-    }
-
-    /// A spinner turns as the window presents its last frame again, with no render (Zed's timed
-    /// transformations), where it once rendered its view 60 times a second, and the main thread
-    /// with it.
-    #[gpui::test]
-    fn a_spinner_turns_without_rendering_its_view_again(cx: &mut TestAppContext) {
-        cx.update(crate::init_for_test);
-        let renders = Rc::new(Cell::new(0));
-        cx.open_window(size(px(100.), px(100.)), {
-            let renders = renders.clone();
-            move |_, _| Spinner { renders }
-        });
-        cx.run_until_parked();
-        let before = renders.get();
-        for _ in 0..100 {
-            cx.executor().advance_clock(Duration::from_millis(10));
-            cx.run_until_parked();
-        }
-        assert_eq!(
-            renders.get() - before,
-            0,
-            "a spinner rendered its view again"
-        );
-    }
+    use super::{ACCOUNT_COLORS, color_hex};
 
     /// The server gives accounts colors from the menu's, as kept.
     #[test]

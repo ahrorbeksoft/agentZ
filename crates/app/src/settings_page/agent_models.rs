@@ -17,6 +17,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
+use super::rows::render_loading_row;
 use super::{
     AccountView, AgentPanel, ContentRow, SettingsPage, account_entry, render_row, render_section,
     skills, with_offers,
@@ -391,16 +392,22 @@ impl SettingsPage {
             };
             let session = panel.session(account).unwrap_or(&panel.external);
             let connection = session.connection.read(cx);
-            let message = match (connection.status(), connection.logged_in()) {
-                (_, Some(false)) => format!("Log in to {agent_name} to see its models here."),
-                (ConnectionStatus::Connecting, _) => format!("Loading {agent_name}'s models…"),
-                _ => format!("{agent_name} doesn't offer a choice of models."),
+            let message = |text: String| {
+                div()
+                    .px_4()
+                    .py_3()
+                    .child(Label::new(text).color(Color::Muted))
+                    .into_any_element()
             };
-            let row = div()
-                .px_4()
-                .py_3()
-                .child(Label::new(message).color(Color::Muted))
-                .into_any_element();
+            let row = match (connection.status(), connection.logged_in()) {
+                (_, Some(false)) => {
+                    message(format!("Log in to {agent_name} to see its models here."))
+                }
+                (ConnectionStatus::Connecting, _) => {
+                    render_loading_row(format!("Loading {agent_name}'s models…"))
+                }
+                _ => message(format!("{agent_name} doesn't offer a choice of models.")),
+            };
             return vec![ContentRow::section(render_section(TITLE, vec![row], cx))];
         }
         let shared = client

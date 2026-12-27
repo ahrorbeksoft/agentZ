@@ -10,7 +10,8 @@ use util::ResultExt as _;
 
 use super::SettingsPage;
 use super::rows::{
-    render_row, render_row_description, render_row_with_details, render_section_with_actions,
+    render_loading_row, render_row, render_row_description, render_row_with_details,
+    render_section_with_actions,
 };
 use super::search::wrap_section;
 use crate::agent_icons::agent_logo_or;
@@ -120,7 +121,7 @@ impl SettingsPage {
             rows.push(crate::quick_loading::shown_once_slow(
                 "project-skills-loading",
                 "project-skills-loading",
-                muted_row("Looking for skills…"),
+                render_loading_row("Looking for skills…"),
             ));
         } else if self.project_skills.is_empty() && agentz_skills.is_empty() {
             rows.push(muted_row(

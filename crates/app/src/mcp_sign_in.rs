@@ -25,8 +25,9 @@ use util::ResultExt as _;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::HeldForward;
 
-use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, spinner, text_field};
+use crate::controls::{ActionButton, ActionSize, ActionStyle, dialog_title, text_field};
 use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet, sheet_title};
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
@@ -393,12 +394,9 @@ impl McpSignInDialog {
                 .into_any_element();
         }
         if self.page.is_none() && self.error.is_none() {
-            return h_flex()
+            return div()
                 .py_4()
-                .justify_center()
-                .gap_2p5()
-                .child(spinner(Color::Muted))
-                .child(Label::new("Asking for a sign-in page…").color(Color::Muted))
+                .child(loading_line("Asking for a sign-in page…").label_size(LabelSize::Default))
                 .into_any_element();
         }
         let error = self.error.clone().map(|error| {

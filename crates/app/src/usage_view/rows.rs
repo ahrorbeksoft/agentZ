@@ -20,11 +20,11 @@ use super::pool::{PooledWindow, pooled_windows};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::render_figure_text;
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::ask_again_button;
 use crate::settings_page::{
     SETTINGS_CORNER_RADIUS, read_ago, render_entry_avatar, render_row_description,
     render_row_title, render_section_title,
 };
-use crate::sheet_header::render_refresh_button;
 use crate::theme_colors::soft_card_shadow;
 use crate::usage_limits::model_limits::{UsageTone, tone_of, usage_tone};
 use crate::usage_limits::{
@@ -151,7 +151,7 @@ impl UsageView {
                         .map(|(index, pool)| render_pooled_badge(&agent.id.0, index, pool, cx)),
                 ),
             )
-            .child(render_refresh_button(
+            .child(ask_again_button(
                 format!("usage-refresh-{}", agent.id.0),
                 refresh_tooltip,
                 self.is_refreshing(&agent.id),

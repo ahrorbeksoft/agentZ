@@ -24,11 +24,12 @@ use gpui::{
 };
 use projects::ThreadId;
 use text_input::{CHIP_IMAGE_PREVIEW_SIZE, FittedImage, secondary};
-use ui::{CommonAnimationExt as _, prelude::*};
+use ui::prelude::*;
 
 use crate::image_assets::{ImageAssetKey, note_image_asset};
 use crate::image_markup::MARKUP_TEXT_KEY_CONTEXT;
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::loading_ring;
 
 const VIEWER_KEY_CONTEXT: &str = "ImageViewer";
 /// In the viewer's key context while a label or note is typed on the image, whose field takes
@@ -554,12 +555,7 @@ pub(crate) fn render_hover_preview(source: ImageSource, cx: &App) -> AnyElement 
                     .with_loading(|| {
                         div()
                             .p_2()
-                            .child(
-                                Icon::new(IconName::LoadCircle)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted)
-                                    .with_rotate_animation(2),
-                            )
+                            .child(loading_ring(IconSize::Small))
                             .into_any_element()
                     })
                     .with_fallback(|| {

@@ -7,11 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, Context, Task};
-use ui::{CommonAnimationExt as _, TintColor, prelude::*};
+use ui::{TintColor, prelude::*};
 use util::ResultExt as _;
 
 use super::{GitOutcome, InspectorMenu, ThreadInspector};
 use crate::agent_view::format_elapsed;
+use crate::quick_loading::loading_ring;
 
 /// A push on its way, after its commit.
 pub(super) struct Pushing {
@@ -116,12 +117,7 @@ impl ThreadInspector {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .child(
-                            Icon::new(IconName::LoadCircle)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted)
-                                .with_rotate_animation(2),
-                        )
+                        .child(loading_ring(IconSize::XSmall))
                         .child(
                             Label::new(format!("Pushing… {elapsed}"))
                                 .size(LabelSize::XSmall)

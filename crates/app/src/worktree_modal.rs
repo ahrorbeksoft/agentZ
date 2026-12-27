@@ -14,9 +14,7 @@ use gpui::{
 };
 use projects::WorkspaceKind;
 use text_input::{TextInput, TextInputEvent};
-use ui::{
-    CommonAnimationExt as _, ListItem, ListItemSpacing, PopoverMenu, WithScrollbar as _, prelude::*,
-};
+use ui::{ListItem, ListItemSpacing, PopoverMenu, WithScrollbar as _, prelude::*};
 
 use crate::branch_picker::{BranchPicker, FetchOrigin};
 use crate::dialog_layout::{
@@ -26,6 +24,7 @@ use crate::machines::{MachineId, Machines, project_at};
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
+use crate::quick_loading::loading_line;
 use crate::sidebar::render_folder_icon;
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -487,13 +486,7 @@ impl WorktreeModal {
             .border_color(divider);
         if let Some(creating) = &self.creating {
             return footer
-                .child(
-                    Icon::new(IconName::LoadCircle)
-                        .size(IconSize::Small)
-                        .color(Color::Muted)
-                        .with_rotate_animation(2),
-                )
-                .child(Label::new(creating.clone()).color(Color::Muted))
+                .child(loading_line(creating.clone()).label_size(LabelSize::Default))
                 .into_any_element();
         }
         let hint = match self.mode {
@@ -684,15 +677,23 @@ impl Render for WorktreeModal {
                 .map(|(index, checkout)| self.render_checkout_row(index, checkout, sheet, cx))
                 .collect(),
         };
-        let note: Option<SharedString> = match (&self.repository, self.mode) {
-            (None, WorktreeModalMode::Open) => Some("Reading the repository…".into()),
-            (Some(Err(error)), WorktreeModalMode::Open) => Some(error.clone()),
+        let words = |words: SharedString| {
+            Label::new(words)
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .into_any_element()
+        };
+        let note = match (&self.repository, self.mode) {
+            (None, WorktreeModalMode::Open) => {
+                Some(loading_line("Reading the repository…").into_any_element())
+            }
+            (Some(Err(error)), WorktreeModalMode::Open) => Some(words(error.clone())),
             (Some(Ok(_)), WorktreeModalMode::Open) if rows.is_empty() => {
-                Some(if self.input.read(cx).text().trim().is_empty() {
+                Some(words(if self.input.read(cx).text().trim().is_empty() {
                     "The repository has no other checkouts yet".into()
                 } else {
                     "No matching worktrees".into()
-                })
+                }))
             }
             _ => None,
         };
@@ -740,12 +741,7 @@ impl Render for WorktreeModal {
                         }
                     })
                     .children(rows)
-                    .children(note.map(|note| {
-                        div()
-                            .px_2()
-                            .py_1p5()
-                            .child(Label::new(note).size(LabelSize::Small).color(Color::Muted))
-                    })),
+                    .children(note.map(|note| div().px_2().py_1p5().child(note))),
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 

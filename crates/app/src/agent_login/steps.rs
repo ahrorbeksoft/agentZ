@@ -13,9 +13,8 @@ use super::{
     AgentLogin, KEY_CONTEXT, LOGIN_TERMINAL_HEIGHT, LoginLayout, LoginStep, LoginWait,
     login_elicitation,
 };
-use crate::controls::{
-    ActionButton, ActionStyle, code_boxes, field_label, link_host, spinner, text_field,
-};
+use crate::controls::{ActionButton, ActionStyle, code_boxes, field_label, link_host, text_field};
+use crate::quick_loading::loading_line;
 use crate::terminal_view::TerminalView;
 
 impl AgentLogin {
@@ -94,15 +93,7 @@ impl AgentLogin {
             );
         }
         // Picked, until the agent says it's logging in.
-        Some(
-            v_flex()
-                .py_2()
-                .items_center()
-                .gap_3()
-                .child(spinner(Color::Accent))
-                .child(Label::new(format!("Logging in to {agent_name}…")))
-                .into_any_element(),
-        )
+        Some(render_logging_in(&agent_name))
     }
 
     /// Under a card's step: Back to the methods, and Cancel, or Log In for a key or a gateway.
@@ -451,24 +442,15 @@ impl AgentLogin {
                         }),
                 )
                 .child(
-                    h_flex()
+                    div()
                         .mt_1()
-                        .gap_1p5()
-                        .child(spinner(Color::Muted))
-                        .child(
-                            Label::new("Waiting for you to finish")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
+                        .child(loading_line("Waiting for you to finish…")),
                 )
                 .into_any_element();
         }
 
         if login_input(method) != LoginInput::Nothing {
-            return panel
-                .child(spinner(Color::Accent))
-                .child(Label::new(format!("Logging in to {agent_name}…")))
-                .into_any_element();
+            return render_logging_in(&agent_name);
         }
 
         // A page the agent asked to open that hasn't been yet waits on the user to open it.
@@ -520,7 +502,6 @@ impl AgentLogin {
             }
         });
         panel
-            .child(spinner(Color::Accent))
             .child(Label::new(title).size(LabelSize::Custom(rems_from_px(16_f32))))
             .child(
                 div().max_w(px(380.)).child(
@@ -548,6 +529,20 @@ impl AgentLogin {
                 self.render_paste_address(window, cx)
                     .map(|field| div().mt_2().w_full().flex().justify_center().child(field)),
             )
+            .child(
+                div()
+                    .mt_1()
+                    .child(loading_line("Waiting for you to finish…")),
+            )
             .into_any_element()
     }
+}
+
+/// A login with nothing for the user to do yet.
+fn render_logging_in(agent_name: &str) -> AnyElement {
+    div()
+        .debug_selector(|| "login-logging-in".into())
+        .py_2()
+        .child(loading_line(format!("Logging in to {agent_name}…")).label_size(LabelSize::Default))
+        .into_any_element()
 }

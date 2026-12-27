@@ -13,9 +13,11 @@ use gpui::{
 use search_folding::{fold_search_text, fuzzy_match};
 use text_input::{TextInput, TextInputEvent};
 use ui::{
-    ButtonLike, CommonAnimationExt as _, Divider, HighlightedLabel, ListItem, ListItemSpacing,
-    Tooltip, WithScrollbar as _, prelude::*,
+    ButtonLike, Divider, HighlightedLabel, ListItem, ListItemSpacing, Tooltip, WithScrollbar as _,
+    prelude::*,
 };
+
+use crate::quick_loading::ask_again_icon;
 
 const KEY_CONTEXT: &str = "BranchPicker";
 
@@ -271,9 +273,6 @@ impl BranchPicker {
                 ),
             )
             .when(self.fetch.is_some(), |head| {
-                let icon = Icon::new(IconName::ArrowCircle)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted);
                 // Zed's Fetch: its icon turns while it runs.
                 head.child(
                     div().debug_selector(|| "branch-picker-fetch".into()).child(
@@ -283,11 +282,7 @@ impl BranchPicker {
                             .child(
                                 h_flex()
                                     .gap_1()
-                                    .child(if is_fetching {
-                                        icon.with_rotate_animation(2).into_any_element()
-                                    } else {
-                                        icon.into_any_element()
-                                    })
+                                    .child(ask_again_icon(IconSize::XSmall, is_fetching))
                                     .child(Label::new("Fetch").size(LabelSize::Small)),
                             )
                             .tooltip(Tooltip::text("Fetch origin's branches"))

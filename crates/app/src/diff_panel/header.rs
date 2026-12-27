@@ -8,6 +8,7 @@ use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 use super::DiffPanel;
 use super::rows::{content_hash, line_stat};
 use crate::agent_view::TOOLBAR_HEIGHT;
+use crate::quick_loading::ask_again_button;
 
 impl DiffPanel {
     /// t3code's names for the scopes.
@@ -219,13 +220,12 @@ impl DiffPanel {
                     )
                 },
             )
-            .child(
-                IconButton::new("diff-refresh", IconName::ArrowCircle)
-                    .icon_size(IconSize::Small)
-                    .disabled(self.loading)
-                    .tooltip(Tooltip::text("Refresh"))
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
-            )
+            .child(ask_again_button(
+                "diff-refresh",
+                "Refresh",
+                self.loading,
+                cx.listener(|this, _, _, cx| this.reload(cx)),
+            ))
     }
 
     /// The reverted checkpoint belongs to the thread rather than one scope, so every turns

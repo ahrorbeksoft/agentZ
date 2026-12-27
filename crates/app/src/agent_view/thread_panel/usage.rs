@@ -14,11 +14,12 @@ use agentz_protocol::Request;
 use agentz_protocol::accounts::{AccountId, AgentAccounts, LimitWindow};
 use agentz_protocol::agents::AgentId;
 use gpui::{AnyElement, App, Context, FontWeight, Pixels, Subscription, Task};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo_or;
 use crate::model_picker::{current_choice_name, model_and_effort, session_start_options};
+use crate::quick_loading::loading_ring;
 use crate::settings_page::{AccountEntry, account_entry, render_entry_avatar};
 use crate::sidebar::format_relative_time;
 use crate::thread_inspector::{METER_ROW_HEIGHT, rows};
@@ -319,12 +320,7 @@ fn render_heading(
                 div()
                     .debug_selector(|| "panel-usage-spinner".into())
                     .flex_none()
-                    .child(
-                        Icon::new(IconName::LoadCircle)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted)
-                            .with_rotate_animation(2),
-                    ),
+                    .child(loading_ring(IconSize::XSmall)),
             )
         })
         .into_any_element()

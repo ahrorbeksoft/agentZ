@@ -8,13 +8,14 @@ use gpui::{
     ScrollEvent, Size, Stateful, Window, img, point, size,
 };
 use text_input::{FittedImage, image_size};
-use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 
 use super::{
     NextImage, PanDown, PanUp, PreviousImage, RedoMark, TYPING_KEY_CONTEXT, ToggleZoom, UndoMark,
     VIEWER_KEY_CONTEXT, ZoomIn, ZoomOut, ZoomToFit,
 };
 use crate::image_markup::{Mark, Markup, MarkupColor, MarkupEvent, MarkupTool};
+use crate::quick_loading::loading_ring;
 
 /// An image the viewer shows, and the name under it.
 #[derive(Clone)]
@@ -650,13 +651,7 @@ impl ImageViewer {
                         image
                             .debug_selector(|| "image-viewer-image".into())
                             .rounded_lg()
-                            .with_loading(|| {
-                                Icon::new(IconName::LoadCircle)
-                                    .size(IconSize::Medium)
-                                    .color(Color::Muted)
-                                    .with_rotate_animation(2)
-                                    .into_any_element()
-                            })
+                            .with_loading(|| loading_ring(IconSize::Small).into_any_element())
                             .with_fallback(|| {
                                 div()
                                     .p_6()

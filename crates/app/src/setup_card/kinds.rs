@@ -8,8 +8,9 @@ use ui::{CopyButton, Tooltip, prelude::*};
 
 use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
-    ActionButton, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, spinner, text_field,
+    ActionButton, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
 };
+use crate::quick_loading::loading_line;
 
 use super::SetupCardView;
 
@@ -313,19 +314,9 @@ impl SetupCardView {
                 if *started && error.is_none() {
                     let url = url.clone();
                     footer
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .gap_1p5()
-                                .child(spinner(Color::Muted))
-                                .child(
-                                    Label::new(format!(
-                                        "Waiting for you in the browser at {host}…"
-                                    ))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                                ),
-                        )
+                        .child(div().flex_1().min_w_0().child(loading_line(format!(
+                            "Waiting for you in the browser at {host}…"
+                        ))))
                         .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                         .child(
                             CopyButton::new(("setup-card-copy-page", id), url.clone())
@@ -357,15 +348,10 @@ impl SetupCardView {
                 if *started && self.offer.is_some() {
                     footer
                         .child(
-                            h_flex()
+                            div()
                                 .flex_1()
-                                .gap_1p5()
-                                .child(spinner(Color::Muted))
-                                .child(
-                                    Label::new("Waiting for the device…")
-                                        .size(LabelSize::Small)
-                                        .color(Color::Muted),
-                                ),
+                                .min_w_0()
+                                .child(loading_line("Waiting for the device…")),
                         )
                         .child(button("setup-card-cancel", "Cancel", SetupAnswer::Cancel))
                 } else if *started {

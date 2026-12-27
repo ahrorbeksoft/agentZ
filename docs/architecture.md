@@ -274,13 +274,13 @@ agentZ's own crates. Everything else in `crates/` is copied from Zed at the same
 The copies match Zed (synced from Zed's `278361180c` of December 7, 2026, with `gpui_ios` and
 `gpui_d3d11` copied only because `gpui_platform` and `gpui_windows` name them) except here.
 `ui`'s looping animations that render again on every redraw (the pulses of `ThreadItem` and
-`AiSettingItem`) and the app's own (the shimmer, the pulses in `agent_view/`) redraw at
+`AiSettingItem`) and the app's own (the shimmer) redraw at
 `LOOPING_ANIMATION_FPS` (15) rather than on every frame: no view is cached, so each redraw renders
 every view again, and at 60 a second a running turn kept the main thread at 35-45% of a core.
 Caching the sidebar wouldn't help while a turn runs: a view that animates marks its ancestors
 dirty. Any new looping animation needs `with_max_fps(LOOPING_ANIMATION_FPS)`. Spinners need none
 of it: Zed's `with_rotate_animation` turns an icon with a timed transformation the window applies
-as it presents the last frame again, with no render (`controls::tests`), and `SpinnerLabel` and
+as it presents the last frame again, with no render (`quick_loading::tests`), and `SpinnerLabel` and
 `LoadingLabel` render only when their glyph or dots change.
 `gpui_apple`'s `MetalRenderer` fetches drawables on a helper thread (`drawable_provider.rs`) on
 macOS, and the macOS window draws again on the next frame when no drawable was ready
@@ -1374,7 +1374,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Each agent is one unified elevated card (`rows.rs`): its header holds the agent icon, name,
   account count, pooled remaining percentages (pooled with full pool qualifiers via
   `pool.rs` and `windows_with_pool_labels`), and the agent's own ↻ (a 22 px button with the
-  14 px icon, `sheet_header::render_refresh_button`, its tooltip "Refresh Claude Agent's
+  14 px icon, `quick_loading::ask_again_button`, its tooltip "Refresh Claude Agent's
   usage · read 2m ago" with its accounts' least recent read), which reads its accounts
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
@@ -2386,7 +2386,13 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `who_answers::shown_options`), so none flashes the agent's own. "Loading…" shows only for a
   thread that takes a moment to open (`layout.rs`), as do the panel's, the panes', the menus'
   and Settings' own loading words and the Changes skeleton
-  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). A thread whose agent works
+  (`quick_loading::shown_once_slow`, after `LOADING_SHOWS_AFTER`). What loads looks the same
+  everywhere (`design/consistency`, topic 9; `quick_loading.rs`): an open ring that turns,
+  gray, 14 px or 12 in a row of the agent panel, before gray words that end in …
+  (`loading_line`, or `loading_ring` alone over a picture). What asks again (Refresh, Retry,
+  Reconnect, Check, Fetch, Restart) has ↻, which turns while its own request runs
+  (`ask_again_button`, and `ask_again_icon` in a button with words); the two arrows are Sync
+  from Project's only. A thread whose agent works
   is drawn at work, with Stop, while its conversation is on its way
   (`AgentView::is_opening_at_work`), not idle or as a new thread.
 - **Long threads** (`agent_view/entries.rs`, `agent_view/conversation.rs`, `thread_entity.rs`; Zed's thread list): the conversation is

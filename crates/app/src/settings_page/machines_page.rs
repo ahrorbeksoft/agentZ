@@ -17,6 +17,7 @@ use crate::app_settings::MachineProfile;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machine_icon_picker::MachineIconPicker;
 use crate::machines::{MachineId, Machines};
+use crate::quick_loading::{ask_again_button, ask_again_icon};
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate, VERSION};
 
 impl SettingsPage {
@@ -208,15 +209,16 @@ impl SettingsPage {
                         .style(ButtonStyle::Subtle)
                         .label_size(LabelSize::Small)
                         .color(Color::Muted)
-                        .start_icon(
-                            Icon::new(IconName::RotateCw)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
+                        .start_icon(ask_again_icon(
+                            IconSize::XSmall,
+                            remote
+                                .iter()
+                                .any(|client| client.read(cx).is_checking_routes()),
+                        ))
                         .tooltip(Tooltip::text("Try every machine's routes now"))
                         .on_click(move |_, _, cx| {
                             for client in &remote {
-                                client.update(cx, |client, _| client.check_routes());
+                                client.update(cx, |client, cx| client.check_routes(cx));
                             }
                         }),
                 )
@@ -369,20 +371,24 @@ impl SettingsPage {
                 } else {
                     "Retry Now"
                 };
-                IconButton::new(element_id("retry"), IconName::RotateCw)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Muted)
-                    .tooltip(Tooltip::text(tooltip))
-                    .on_click(move |_, _, cx| client.update(cx, |client, cx| client.reconnect(cx)))
+                let is_connecting = client.read(cx).is_connecting();
+                ask_again_button(
+                    element_id("retry"),
+                    tooltip,
+                    is_connecting,
+                    move |_, _, cx| client.update(cx, |client, cx| client.reconnect(cx)),
+                )
             });
         let restart_button = (profile.is_none() && is_online).then(|| {
-            IconButton::new(element_id("restart"), IconName::ArrowCircle)
-                .icon_size(IconSize::Small)
-                .icon_color(Color::Muted)
-                .tooltip(Tooltip::text("Restart Server…"))
-                .on_click(cx.listener(|this, _, window, cx| {
+            // While it restarts, Retry Now turns in its place.
+            ask_again_button(
+                element_id("restart"),
+                "Restart Server…",
+                false,
+                cx.listener(|this, _, window, cx| {
                     this.confirm_restart_server(Machines::local(cx), window, cx)
-                }))
+                }),
+            )
         });
         // A paired machine's address and name come from pairing; there's nothing to edit.
         let edit_button = profile

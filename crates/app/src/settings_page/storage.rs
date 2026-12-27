@@ -24,6 +24,7 @@ use super::{Section, SettingsPage, render_rows};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::ACCOUNT_COLORS;
 use crate::machines::MachineId;
+use crate::quick_loading::loading_line;
 use groups::listed_threads;
 
 const ROW_GROUP: &str = "storage-row";
@@ -171,12 +172,16 @@ impl SettingsPage {
         let storage = client.read(cx).storage().clone();
         let store = self.machines.read(cx).projects(machine, cx);
         let (Some(store), true) = (store, storage.measured) else {
-            let text = if client.read(cx).is_online() {
-                format!("Measuring what agentZ uses on {label}…")
+            let line = if client.read(cx).is_online() {
+                loading_line(format!("Measuring what agentZ uses on {label}…"))
+                    .label_size(LabelSize::Default)
+                    .into_any_element()
             } else {
-                format!("{label} isn't connected.")
+                Label::new(format!("{label} isn't connected."))
+                    .color(Color::Muted)
+                    .into_any_element()
             };
-            return vec![render_unmeasured(text, cx)];
+            return vec![render_unmeasured(line, cx)];
         };
 
         let (chats, project_threads) = listed_threads(&storage, store.read(cx));
@@ -351,11 +356,11 @@ pub(crate) fn format_size(bytes: u64) -> String {
 }
 
 /// Before the server's first measurement, or while its machine is away.
-fn render_unmeasured(text: String, cx: &App) -> AnyElement {
+fn render_unmeasured(line: AnyElement, cx: &App) -> AnyElement {
     v_flex()
         .debug_selector(|| "storage-measuring".into())
         .gap_2()
-        .child(Label::new(text).color(Color::Muted))
+        .child(line)
         .child(
             div()
                 .h(px(10.))

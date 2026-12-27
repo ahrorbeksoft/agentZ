@@ -460,6 +460,11 @@ impl ServerClient {
         self.status == MachineStatus::Online
     }
 
+    /// Whether it's being connected to now, rather than waiting to try again.
+    pub fn is_connecting(&self) -> bool {
+        self.status == MachineStatus::Connecting
+    }
+
     /// Whether what's kept of the machine's settings is the server's, this connection.
     pub fn is_session_loaded(&self) -> bool {
         self.is_online() && self.session_loaded

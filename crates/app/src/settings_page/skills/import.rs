@@ -18,10 +18,11 @@ use util::ResultExt as _;
 
 use super::super::{SettingsPage, SettingsPageEvent, account_entry, account_tag};
 use super::render_error;
+use crate::controls::dialog_title;
 use crate::controls::{ActionButton, ActionSize, ActionStyle};
-use crate::controls::{dialog_title, spinner};
 use crate::dialog_layout::{DialogFrame, dialog_surface, in_sheet};
 use crate::project_switcher::compact_path;
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 
 /// The dialog's width, narrower than the account card's since its rows are lines.
@@ -301,15 +302,8 @@ impl Render for ImportSkillsDialog {
         let body: AnyElement = match &found {
             None => h_flex()
                 .debug_selector(|| "import-skills-scanning".into())
-                .gap_2()
                 .py_4()
-                .items_center()
-                .child(spinner(Color::Muted))
-                .child(
-                    Label::new("Looking for skills in your agents…")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
+                .child(loading_line("Looking for skills in your agents…"))
                 .into_any_element(),
             Some(found) if found.is_empty() => div()
                 .py_4()

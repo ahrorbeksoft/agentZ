@@ -10,6 +10,7 @@ use gpui::{
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 
+use crate::quick_loading::loading_line;
 use crate::terminal_element::{GridLayout, HoveredLink, TerminalElement, TerminalMode};
 use crate::terminal_entity::Terminal;
 use crate::terminal_mouse::SelectionSide;
@@ -320,8 +321,13 @@ impl Render for TerminalView {
         }
         let terminal = self.terminal.read(cx);
         let status = match (terminal.frame(), terminal.error()) {
-            (_, Some(error)) => Some(error.clone()),
-            (None, None) => Some("Starting…".into()),
+            (_, Some(error)) => Some(
+                Label::new(error.clone())
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            ),
+            (None, None) => Some(loading_line("Starting…").into_any_element()),
             (Some(_), None) => None,
         };
         let scrollable = self.mode == TerminalMode::Scrollable;
@@ -361,13 +367,7 @@ impl Render for TerminalView {
                 self.mode,
             ))
             .when_some(status, |this, status| {
-                this.child(
-                    div().absolute().top_2().right_3().child(
-                        Label::new(status)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-                )
+                this.child(div().absolute().top_2().right_3().child(status))
             });
         // The find bar sits beside the terminal rather than in it, outside its key context.
         v_flex()

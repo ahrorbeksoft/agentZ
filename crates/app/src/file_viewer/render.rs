@@ -9,7 +9,7 @@ use markdown::MarkdownElement;
 use projects::{ProjectStore, ThreadId};
 use ui::{ContextMenu, KeyBinding, PopoverMenu, Tooltip, WithScrollbar as _, prelude::*};
 
-use crate::quick_loading::shown_once_slow;
+use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::find::{FIND_KEY_CONTEXT, FindMode};
 use super::media::MEDIA_KEY_CONTEXT;
@@ -31,7 +31,7 @@ impl Render for FileViewer {
             Content::Loading => in_place_of_the_file(shown_once_slow(
                 "file-viewer-loading",
                 "file-viewer-loading",
-                message_words("Reading the file…"),
+                loading_line("Reading the file…"),
             )),
             Content::Binary => self.render_binary(cx),
             Content::Error(error) => message(error.clone()),

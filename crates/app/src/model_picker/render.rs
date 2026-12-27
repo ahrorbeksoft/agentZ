@@ -15,6 +15,7 @@ use crate::agent_icons::agent_logo_or;
 use crate::agent_view::subthreads::{render_working_dot, working_tooltip};
 use crate::app_settings::AppSettingsStore;
 use crate::controls::{AgentIcon, account_color};
+use crate::quick_loading::loading_line;
 
 use super::data::{FavoriteEntry, SearchMatch};
 use super::*;
@@ -807,15 +808,14 @@ impl ModelPicker {
                                 })
                                 .px_3()
                                 .py_3()
-                                .child(
-                                    Label::new(if is_loading {
-                                        "Loading models…"
-                                    } else {
-                                        "Models load when this agent starts"
-                                    })
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                                )
+                                .child(if is_loading {
+                                    loading_line("Loading models…").into_any_element()
+                                } else {
+                                    Label::new("Models load when this agent starts")
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .into_any_element()
+                                })
                                 .into_any_element(),
                         );
                     } else {

@@ -94,15 +94,21 @@ impl ServerClient {
 
     /// Check Now (topic 10 A): tries every route now, connected or not, a route that flapped
     /// included.
-    pub fn check_routes(&mut self) {
+    pub fn check_routes(&mut self, cx: &mut Context<Self>) {
         self.clear_cooldowns();
         if self.is_online() {
             if let Some(probe_now) = &self.routes.probe_now {
-                probe_now.unbounded_send(true).ok();
+                self.routes.checking = probe_now.unbounded_send(true).is_ok();
+                cx.notify();
             }
         } else {
             self.retry();
         }
+    }
+
+    /// Whether Check Now is trying the routes: each of them while connected, else to connect.
+    pub fn is_checking_routes(&self) -> bool {
+        self.routes.checking || self.is_connecting()
     }
 
     /// Reconnect (topic 10 E): closes the connection and connects again from the top of the
@@ -130,7 +136,7 @@ impl ServerClient {
         let issued = self.issue_device_token(cx);
         cx.spawn(async move |this, cx| {
             issued.await?;
-            this.update(cx, |this, _| this.check_routes())
+            this.update(cx, |this, cx| this.check_routes(cx))
         })
     }
 

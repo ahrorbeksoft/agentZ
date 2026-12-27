@@ -17,6 +17,7 @@ use crate::dialog_layout::{
     DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
 };
 use crate::machines::{MachineId, Machines, ProjectKey};
+use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -702,9 +703,7 @@ impl Render for AddProjectModal {
                     |modal| {
                         modal.child(
                             div().px_4().pb_4().child(
-                                Label::new("Adding…")
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
+                                loading_line("Adding…"),
                             ),
                         )
                     },

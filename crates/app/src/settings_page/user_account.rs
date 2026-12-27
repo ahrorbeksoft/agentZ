@@ -4,8 +4,9 @@
 use gpui::{AnyElement, App, Context, Window};
 use ui::{Switch, ToggleState, prelude::*};
 
-use super::rows::{render_row, render_section, render_section_with_actions};
+use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
 use super::{SettingsPage, SettingsPageEvent};
+use crate::quick_loading::ask_again_icon;
 use crate::user_account::{
     DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
 };
@@ -212,7 +213,7 @@ impl SettingsPage {
             "account-sync-now",
             if is_syncing { "Syncing…" } else { "Sync Now" },
         )
-        .start_icon(Icon::new(IconName::RotateCw).size(IconSize::Small))
+        .start_icon(ask_again_icon(IconSize::Small, is_syncing))
         .style(ButtonStyle::Subtle)
         .size(ButtonSize::Compact)
         .disabled(is_syncing)
@@ -304,19 +305,18 @@ impl SettingsPage {
         let refresh_btn = Button::new("account-refresh-devices", "Refresh")
             .style(ButtonStyle::Subtle)
             .size(ButtonSize::Compact)
+            .start_icon(ask_again_icon(IconSize::Small, loading_sessions))
             .disabled(loading_sessions)
             .on_click(move |_, _, cx| {
                 refresh_store.update(cx, |s, cx| s.refresh_sessions(cx));
             })
             .into_any_element();
 
-        let device_rows: Vec<AnyElement> = if sessions.is_empty() {
+        let device_rows: Vec<AnyElement> = if sessions.is_empty() && loading_sessions {
+            vec![render_loading_row("Loading devices…")]
+        } else if sessions.is_empty() {
             vec![render_row(
-                if loading_sessions {
-                    "Loading devices…"
-                } else {
-                    "No active sessions loaded"
-                },
+                "No active sessions loaded",
                 "Devices signed in to your agentZ account appear here.",
                 div().into_any_element(),
                 cx,
