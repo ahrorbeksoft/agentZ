@@ -7,6 +7,7 @@ use projects::{ProjectsSnapshot, ThreadId};
 
 use super::modal_tests::demo_project;
 use super::panel_tests::{drag, open_beside, open_shell, width};
+use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::ToggleDiff;
 use crate::app_settings::PanelWidths;
@@ -283,8 +284,9 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     drag("tabbed-panel-resize-edge", 195., cx);
     open_tab(&shell, 6, cx);
     open_tab(&shell, 7, cx);
+    list(5, &[(1, None)], cx);
     shell.update_in(cx, |shell, window, cx| {
-        shell.open_in_panel(PanelTab::Terminal, window, cx)
+        shell.open_in_panel(terminal(5, 1), window, cx)
     });
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
@@ -295,7 +297,7 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_tab_is_whole("panel-tab-local-7", cx);
 
-    let from = bounds("panel-tab-terminal", cx).center();
+    let from = bounds("panel-tab-terminal-5-1", cx).center();
     let to = point(bounds("panel-new-tab-1", cx).left() - px(6.), from.y);
     let none = Modifiers::none();
     cx.simulate_mouse_down(from, MouseButton::Left, none);
@@ -314,7 +316,7 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
             PanelTab::Changes,
             PanelTab::thread(key(6)),
             PanelTab::thread(key(7)),
-            PanelTab::Terminal,
+            terminal(5, 1),
         ]
     );
 }

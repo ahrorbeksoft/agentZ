@@ -12,9 +12,10 @@ use super::full_place::tests::{
     bounds, click, is_shown, key, open_file, open_five, press, resize, settle, view,
 };
 use super::panel_tests::{open, set_panel};
+use super::terminal_tests::terminal;
 use super::*;
 use crate::tabbed_panel::{PanelState, PanelTab};
-use crate::{ToggleDiff, ToggleSidePanel, ToggleTerminalDrawer};
+use crate::{ToggleDiff, ToggleSidePanel, ToggleTerminal};
 
 const PAY: &str = "/tmp/demo/src/pay.ts";
 const PAY_TAB: &str = "panel-tab-file-/tmp/demo/src/pay.ts";
@@ -136,13 +137,13 @@ fn the_icon_moves_what_is_open_beside_the_thread(cx: &mut TestAppContext) {
     let things: [(PanelTab, Show); 3] = [
         (pay(), |shell, cx| open_file(shell, PAY, cx)),
         (PanelTab::Changes, |_, cx| press(ToggleDiff, cx)),
-        (PanelTab::Terminal, |_, cx| press(ToggleTerminalDrawer, cx)),
+        (terminal(5, 1), |_, cx| press(ToggleTerminal, cx)),
     ];
     let mut tabs = Vec::new();
     for (tab, show) in things {
         show(&shell, cx);
         assert_eq!(state(&shell, cx), PanelState::Closed);
-        assert!(is_shown("full-place", cx), "{tab:?}");
+        assert!(!is_shown("agent-conversation", cx), "{tab:?}");
         assert!(!is_shown("tabbed-panel", cx), "{tab:?}");
 
         click("toggle-side-panel", cx);
@@ -162,7 +163,7 @@ fn the_icon_moves_what_is_open_beside_the_thread(cx: &mut TestAppContext) {
     // With nothing in the thread's place, the tabs as they were left.
     click("toggle-side-panel", cx);
     assert_eq!(drawn_tabs(&shell, cx), [tabs]);
-    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Terminal]);
+    assert_eq!(shown_tabs(&shell, cx), [terminal(5, 1)]);
 }
 
 /// A subthread in its parent's place moves beside it as a file does, in the view it has, with
@@ -467,11 +468,11 @@ fn a_drop_lights_up_over_whatever_shows(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
     set_panel(&shell, PanelState::FullScreen, cx);
     open_file(&shell, PAY, cx);
-    press(ToggleTerminalDrawer, cx);
+    press(ToggleTerminal, cx);
     for (over, tab, held) in [
         (
-            PanelTab::Terminal,
-            "panel-tab-terminal",
+            terminal(5, 1),
+            "panel-tab-terminal-5-1",
             "panel-tab-changes",
         ),
         (pay(), PAY_TAB, "panel-tab-changes"),

@@ -1,5 +1,5 @@
 //! How the view lays itself out for its size: the Render impl, the header, conversation,
-//! composer and drawer around each other, and the widths where each goes compact.
+//! composer and a phone's drawer around each other, and the widths where each goes compact.
 
 use std::time::Duration;
 
@@ -50,9 +50,9 @@ impl AgentView {
             is_drawer_full_screen,
             shows_new_thread_screen,
         } = layout;
-        // The panel docks at the right of the conversation (or the new thread screen) and the
-        // drawer, or where that leaves the conversation too narrow, floats over them
-        // (`design/thread-panel`, topics 1 A and 5 A). A full-screen terminal hides it.
+        // The panel docks at the right of the conversation (or the new thread screen, or the
+        // terminal in their place), or where that leaves the conversation too narrow, floats
+        // over them (`design/thread-panel`, topics 1 A and 5 A).
         let is_floating = !self.is_inspector_inline();
         let is_card = self.is_panel_card && !is_floating;
         let panel = (!is_drawer_full_screen && self.shows_inspector())
@@ -68,7 +68,8 @@ impl AgentView {
                 self.render_thread_panel(is_new_thread, placement, window, cx)
             })
             .flatten();
-        let card_clearance = if is_card && panel.is_some() {
+        let panel_shows = panel.is_some();
+        let card_clearance = if is_card && panel_shows {
             self.card_clearance(window)
         } else {
             px(0.)
@@ -80,17 +81,25 @@ impl AgentView {
         };
         // Only the popover closes on a click outside; the card stays open.
         let closes_on_click_outside = is_floating && floating_panel.is_some();
+        // A terminal goes up to the card, as it isn't a column in the middle.
+        let terminal_clearance = if is_card && panel_shows {
+            super::panes::card_room(self.rem_size)
+        } else {
+            px(0.)
+        };
+        let terminal = self.render_terminal_place(terminal_clearance, window, cx);
+        let shows_thread = !is_drawer_full_screen && !self.is_covered_by_terminal();
         self.conversation_height = self.list_state.viewport_bounds().size.height;
         let thread = v_flex()
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .when(!is_drawer_full_screen && shows_new_thread_screen, |this| {
+            .when(shows_thread && shows_new_thread_screen, |this| {
                 this.child(self.render_new_thread(window, cx))
             })
-            // A full-screen terminal hides the conversation and the composer.
-            .when(!is_drawer_full_screen && !shows_new_thread_screen, |this| {
+            // A terminal in their place hides the conversation and the composer.
+            .when(shows_thread && !shows_new_thread_screen, |this| {
                 this.child(
                     v_flex()
                         .debug_selector(|| "thread-canvas".into())
@@ -265,6 +274,7 @@ impl AgentView {
                 )
             })
             .children(self.render_drawer(cx))
+            .children(terminal)
             .children(self.render_message_menu())
             // A click outside the popover closes it.
             .when(closes_on_click_outside, |this| {
@@ -278,6 +288,8 @@ impl AgentView {
             })
             .children(floating_panel.map(|panel| {
                 div()
+                    // A terminal under it takes a click outside as leaving it.
+                    .when(self.terminal_place.is_some(), |this| this.occlude())
                     .absolute()
                     .top(INSPECTOR_GAP)
                     .right(INSPECTOR_GAP)
@@ -410,6 +422,9 @@ impl Render for AgentView {
         // Until it's drawn again below, if it is.
         self.composer_bounds.set(None);
         self.remeasure_loaded_images(window, cx);
+        if !self.in_mobile_shell && self.drawer.is_some() {
+            self.drop_drawer();
+        }
         self.refocus_after_drawer(window, cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
@@ -424,10 +439,8 @@ impl Render for AgentView {
 
         let parent = self.parent(cx);
         let is_subthread = self.is_subthread(cx);
-        let is_drawer_full_screen = self.drawer_full_screen
-            && self.is_drawer_open
-            && self.drawer.is_some()
-            && !self.is_terminal_in_panel;
+        let is_drawer_full_screen =
+            self.drawer_full_screen && self.is_drawer_open && self.drawer.is_some();
         // A thread that never had a session has no history to load, so it shows the new
         // thread screen while its agent starts too, and so does a draft (but a fork's), which
         // has had nothing sent: one made in another's place, with another agent, takes its
@@ -471,14 +484,18 @@ impl Render for AgentView {
         let view = cx.entity();
 
         v_flex()
-            .key_context(THREAD_KEY_CONTEXT)
-            // Dictation's keys work wherever focus is in the thread, not only in the composer:
-            // 🌐 held in the conversation or the panel dictates into the composer too (the
-            // user's word of December 16, 2026). Modifier changes go only along the focus's
-            // path, so they're heard here, at the thread's root.
-            .on_key_up(cx.listener(Self::dictation_key_up))
-            .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
-            .capture_key_down(cx.listener(Self::dictation_key_down))
+            // The keys act on what's seen: with a terminal in the thread's place, none answers a
+            // request there or dictates into its composer.
+            .when(self.terminal_in_place().is_none(), |this| {
+                this.key_context(THREAD_KEY_CONTEXT)
+                    // Dictation's keys work wherever focus is in the thread, not only in the
+                    // composer: 🌐 held in the conversation or the panel dictates into the
+                    // composer too (the user's word of December 16, 2026). Modifier changes go
+                    // only along the focus's path, so they're heard here, at the thread's root.
+                    .on_key_up(cx.listener(Self::dictation_key_up))
+                    .on_modifiers_changed(cx.listener(Self::dictation_modifiers_changed))
+                    .capture_key_down(cx.listener(Self::dictation_key_down))
+            })
             // Otherwise clicking the conversation would take focus from the message editor.
             // On a phone it's tracked too, so a tap on the conversation can collapse the
             // composer onto it.
@@ -563,15 +580,9 @@ impl Render for AgentView {
             })
             .size_full()
             .bg(thread_background)
-            // In a tab of the panel, ⌘J is the main thread's, but for a drawer `/terminal`
-            // opened here, which it closes.
-            .when(!self.is_panel_tab || self.is_drawer_open, |this| {
-                this.on_action(cx.listener(Self::toggle_terminal_drawer))
-            })
             .when(!self.is_panel_tab, |this| {
                 this.on_action(cx.listener(Self::open_in_editor))
             })
-            .on_drag_move(cx.listener(Self::drag_drawer_edge))
             // The header and composer leave parts out as the view narrows, so its contents
             // are built for the size it was given.
             .child(container_query(move |size, window, cx| {

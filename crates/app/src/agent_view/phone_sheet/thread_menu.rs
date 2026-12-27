@@ -6,7 +6,6 @@
 use gpui::Context;
 use ui::prelude::*;
 
-use crate::ToggleTerminalDrawer;
 use crate::agent_view::header::{
     archive_or_unarchive_thread, confirm_delete_thread, pin_or_unpin_thread,
 };
@@ -68,7 +67,7 @@ impl AgentView {
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.close_phone_sheet(cx);
-                    this.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx);
+                    this.toggle_terminal_drawer(window, cx);
                 }))
                 .into_any_element(),
             );

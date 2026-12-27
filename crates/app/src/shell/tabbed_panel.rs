@@ -1,8 +1,8 @@
 //! The side panel's tabs (`design/panels`, topics 6 to 11): the active thread's
-//! (`crate::tabbed_panel`, each thread's own), the views they show (its changes, its terminals,
-//! files, threads, each live with its own composer, and the thread itself while the panel is
-//! full screen), and what ⌘D, a subthread opened as a tab and a group's buttons do.
-//! `side_panel.rs` has the state it's in.
+//! (`crate::tabbed_panel`, each thread's own), the views they show (its changes, files, threads,
+//! each live with its own composer, and the thread itself while the panel is full screen), and
+//! what ⌘D, a subthread opened as a tab and a group's buttons do. `side_panel.rs` has the state
+//! it's in, and `terminals.rs` the terminals' tabs.
 //! `render.rs` draws it, `tab_drag.rs` moves a dragged tab along its bar or to another group,
 //! and `file_tabs.rs` keeps the files' viewers.
 
@@ -120,16 +120,6 @@ impl Shell {
         result
     }
 
-    /// The last of `host`'s terminals ended, in its own panel, whichever thread is active.
-    pub(super) fn close_terminal_tab_of(&mut self, host: ThreadKey, cx: &mut Context<Self>) {
-        if self.active_thread == Some(host) {
-            self.update_panel(|tabs| tabs.remove(&PanelTab::Terminal), cx);
-        }
-        // Also the tab kept for the panel while it's closed.
-        PanelLayouts::update_tabs(host, |tabs| tabs.remove(&PanelTab::Terminal), cx);
-        self.sync_panel(cx);
-    }
-
     /// Whether the thread has changes to show: a chat has none.
     pub(super) fn has_changes(&self, key: ThreadKey, cx: &App) -> bool {
         !self.thread(key, cx).is_some_and(|thread| thread.is_chat())
@@ -141,12 +131,10 @@ impl Shell {
         match tab {
             PanelTab::Own => return false,
             PanelTab::Changes => return !self.has_changes(host, cx),
-            // A chat's folder is never shown, and a terminal thread is a terminal already.
-            PanelTab::Terminal => {
-                return !self.has_changes(host, cx)
-                    || self
-                        .thread(host, cx)
-                        .is_some_and(|thread| thread.terminal.is_some());
+            PanelTab::Terminal { .. } => {
+                return tab
+                    .terminal_place()
+                    .is_none_or(|(thread, number)| self.is_terminal_gone(thread, number, cx));
             }
             PanelTab::File { .. } => return tab.file_place().is_none(),
             PanelTab::Thread { .. } => {}
@@ -211,28 +199,35 @@ impl Shell {
         self.active_thread.is_some_and(|host| host != thread)
     }
 
+    /// Closes the tabs of `thread`'s that no longer belong there, and gives the rest.
+    pub(super) fn drop_gone_tabs(
+        &mut self,
+        thread: ThreadKey,
+        cx: &mut Context<Self>,
+    ) -> PanelTabs {
+        let gone: Vec<PanelTab> = self
+            .tabs_of(thread, cx)
+            .tabs()
+            .map(|(_, tab)| tab.clone())
+            .filter(|tab| self.is_gone(thread, tab, cx))
+            .collect();
+        self.update_tabs_of(
+            thread,
+            |tabs| {
+                tabs.retain(|tab| !gone.contains(tab));
+                tabs.clone()
+            },
+            cx,
+        )
+    }
+
     /// Drops the tabs of threads that are gone, makes or drops the Changes panel, drops the
     /// views of thread tabs no longer in the panel, and tells the views what shows.
     pub(super) fn sync_panel(&mut self, cx: &mut Context<Self>) {
-        let is_in_place = self.opens_in_place(cx);
         let is_full = self.is_panel_full(cx);
-        let panel = self.active_thread.map(|key| {
-            let gone: Vec<PanelTab> = self
-                .tabs_of(key, cx)
-                .tabs()
-                .map(|(_, tab)| tab.clone())
-                .filter(|tab| self.is_gone(key, tab, cx))
-                .collect();
-            let tabs = self.update_tabs_of(
-                key,
-                |tabs| {
-                    tabs.retain(|tab| !gone.contains(tab));
-                    tabs.clone()
-                },
-                cx,
-            );
-            (key, tabs)
-        });
+        let panel = self
+            .active_thread
+            .map(|key| (key, self.drop_gone_tabs(key, cx)));
         let open = panel
             .as_ref()
             .filter(|(key, _)| self.open_threads.contains_key(key));
@@ -255,22 +250,7 @@ impl Shell {
             // A closed tab may have had focus, which goes back to the thread.
             self.refocus_after_panel_close = true;
         }
-        let shown_terminal = open.filter(|(_, tabs)| tabs.shows(&PanelTab::Terminal));
-        for (key, open_thread) in &self.open_threads {
-            if let ThreadView::Agent(view) = &open_thread.view {
-                // The terminals' tab, open or not, has the drawer, also while its thread is
-                // hidden, so it closes as its last shell ends then.
-                let has_tab = self.tabs_of(*key, cx).find(&PanelTab::Terminal).is_some();
-                let shown = shown_terminal
-                    .filter(|(host, _)| host == key)
-                    .map(|(_, tabs)| tabs);
-                view.update(cx, |view, cx| {
-                    // Only on a phone is there a drawer under a thread.
-                    view.set_terminal_in_panel(!self.is_phone, has_tab, cx);
-                    view.set_terminal_tab(shown.is_some(), is_full, is_in_place, cx);
-                });
-            }
-        }
+        self.drop_terminal_views(cx);
         let shows_changes = open
             .filter(|(_, tabs)| tabs.shows(&PanelTab::Changes))
             .map(|(key, _)| *key);
@@ -284,18 +264,26 @@ impl Shell {
                 .set_diff_open(shows_changes == Some(*key), cx);
             open_thread.view.set_own_tab(own_tab == Some(*key), cx);
             if let ThreadView::Agent(view) = &open_thread.view {
-                let open_beside = open
+                let shown = open
                     .filter(|(host, _)| host == key)
-                    .map(|(_, tabs)| {
-                        tabs.shown_tabs()
-                            .into_iter()
-                            .filter_map(PanelTab::thread_key)
-                            .filter(|thread| thread.machine == key.machine)
-                            .map(|thread| thread.thread)
-                            .collect()
-                    })
+                    .map(|(_, tabs)| tabs.shown_tabs())
                     .unwrap_or_default();
-                view.update(cx, |view, cx| view.set_open_beside(open_beside, cx));
+                let open_beside = shown
+                    .iter()
+                    .filter_map(|tab| tab.thread_key())
+                    .filter(|thread| thread.machine == key.machine)
+                    .map(|thread| thread.thread)
+                    .collect();
+                let terminals = shown
+                    .iter()
+                    .filter_map(|tab| tab.terminal_place())
+                    .filter(|(thread, _)| thread == key)
+                    .map(|(_, number)| number)
+                    .collect();
+                view.update(cx, |view, cx| {
+                    view.set_open_beside(open_beside, cx);
+                    view.set_shown_terminals(terminals, cx);
+                });
             }
         }
         cx.notify();
@@ -355,6 +343,7 @@ impl Shell {
             self.file_viewer(tab, window, cx);
         }
         self.show_panel_files(&shown, cx);
+        self.prepare_terminals(&shown, cx);
         for (key, open_thread) in &self.panel_views {
             if let ThreadView::Terminal(view) = &open_thread.view {
                 let hidden = !shown.contains(&PanelTab::thread(*key));
@@ -386,6 +375,7 @@ impl Shell {
         {
             self.focus_main(window, cx);
         }
+        self.forget_ended_terminals();
         self.panel_group_focus.retain(|id, _| groups.contains(id));
         // Back in sight, what the thread did meanwhile is seen.
         let is_covered = self.is_thread_covered(cx);
@@ -415,35 +405,13 @@ impl Shell {
                 .and_then(|key| self.panel_views.get(&key))
                 .map(|open_thread| open_thread.view.focus_handle(cx)),
             PanelTab::Changes => self.diff_panel.as_ref().map(|panel| panel.focus_handle(cx)),
-            PanelTab::Terminal => self
-                .terminal_drawer(cx)
-                .map(|drawer| drawer.focus_handle(cx)),
+            PanelTab::Terminal { .. } => {
+                self.terminal_view_of(tab).map(|view| view.focus_handle(cx))
+            }
             PanelTab::File { .. } => self.panel_file(tab).map(|viewer| viewer.focus_handle(cx)),
         };
         if let Some(focus) = focus {
             window.focus(&focus, cx);
-        }
-    }
-
-    /// The terminals the Terminal tab shows: the main view's drawer.
-    pub(super) fn terminal_drawer(
-        &self,
-        cx: &App,
-    ) -> Option<gpui::Entity<crate::terminal_drawer::TerminalDrawer>> {
-        self.active_agent_view()?.read(cx).terminal_drawer()
-    }
-
-    /// ⌘J: the terminals show, focused, or, shown already, they close, running on.
-    pub(super) fn toggle_terminal_tab(&mut self, cx: &mut Context<Self>) {
-        let shows = self.update_panel(
-            |tabs| {
-                tabs.toggle(PanelTab::Terminal);
-                tabs.shows(&PanelTab::Terminal)
-            },
-            cx,
-        );
-        if shows == Some(true) {
-            self.focus_panel_tab = Some(PanelTab::Terminal);
         }
     }
 
@@ -467,6 +435,7 @@ impl Shell {
                 cx,
             )
             .flatten();
+        self.note_terminal_shown(self.focus_panel_tab.clone().as_ref());
         // A click on the file already showing reads it again, as showing another does.
         if let Some(viewer) = self
             .focus_panel_tab
@@ -508,6 +477,7 @@ impl Shell {
             && tabs.focused() != group
         {
             self.update_tabs_of(key, |tabs| tabs.focus_group(group), cx);
+            self.note_terminal_shown(tabs.selected_tab(group));
             cx.notify();
         }
     }

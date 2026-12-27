@@ -6,10 +6,10 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
 
 use super::panel_tests::{open, open_beside, open_shell, set_panel};
+use super::terminal_tests::{list, terminal};
 use super::*;
 use crate::ToggleDiff;
 use crate::tabbed_panel::{PanelState, PanelTab};
-use crate::thread_terminals::numbers_from;
 
 fn key(thread: u64) -> ThreadKey {
     ThreadKey {
@@ -331,41 +331,44 @@ fn a_tab_slides_along_its_bar(cx: &mut TestAppContext) {
     assert_eq!(order, [PanelTab::thread(key(6)), PanelTab::Changes]);
 }
 
-/// ⌘J shows the thread's terminals as a tab of the open panel and closes it again, the focus
-/// going back to the thread; the shells are the same ones the next time, as they are once the
-/// panel closes and they have the thread's place.
+/// ⌘J shows the thread's terminal as a tab of the open panel and closes it again, the focus
+/// going back to the thread; it's the same view the next time, as it is once the panel closes
+/// and it has the thread's place.
 #[gpui::test]
-fn the_terminals_move_into_a_tab_and_back(cx: &mut TestAppContext) {
+fn a_terminal_moves_into_a_tab_and_back(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open_beside(&shell, 5, cx);
+    list(5, &[(1, None)], cx);
     let toggle = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             // Focus went back to the thread, whose composer isn't drawn without its agent.
             assert!(!shell.panel_focus.contains_focused(window, cx));
             window.focus(&shell.focus_handle, cx);
         });
-        cx.dispatch_action(crate::ToggleTerminalDrawer);
+        cx.dispatch_action(crate::ToggleTerminal);
         cx.run_until_parked();
     };
-    let drawer = |cx: &mut VisualTestContext| {
+    let view = |cx: &mut VisualTestContext| {
         shell
-            .read_with(cx, |shell, cx| shell.terminal_drawer(cx))
-            .expect("the terminals")
+            .read_with(cx, |shell, _| {
+                shell.terminal_view_of(&terminal(5, 1)).cloned()
+            })
+            .expect("the terminal's view")
     };
     toggle(cx);
-    assert!(cx.debug_bounds("panel-tab-terminal").is_some());
-    let first = drawer(cx);
-    cx.dispatch_action(crate::ToggleTerminalDrawer);
+    assert!(cx.debug_bounds("panel-tab-terminal-5-1").is_some());
+    let first = view(cx);
+    cx.dispatch_action(crate::ToggleTerminal);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("panel-tab-terminal").is_none());
+    assert!(cx.debug_bounds("panel-tab-terminal-5-1").is_none());
     toggle(cx);
-    assert!(cx.debug_bounds("panel-tab-terminal").is_some());
-    assert_eq!(drawer(cx), first);
+    assert!(cx.debug_bounds("panel-tab-terminal-5-1").is_some());
+    assert_eq!(view(cx), first);
 
     set_panel(&shell, PanelState::Closed, cx);
     toggle(cx);
-    assert!(cx.debug_bounds("full-place").is_some());
-    assert_eq!(drawer(cx), first);
+    assert!(cx.debug_bounds("terminal-place").is_some());
+    assert_eq!(view(cx), first);
 }
 
 /// In a bar too narrow for its tabs a long title gives way first: a short one beside it is
@@ -430,51 +433,4 @@ fn long_titles_give_way_before_short_ones(cx: &mut TestAppContext) {
     }
     let buttons = cx.debug_bounds("panel-new-tab-1").expect("+");
     assert!(bounds.right() <= buttons.left());
-}
-
-/// The Terminal tab says what runs in the shell in front, or Shell, with a dot while it runs,
-/// and one shell has no strip of its own: only the terminal, evenly in from the panel's edges.
-#[gpui::test]
-fn the_terminal_tab_is_only_the_terminal(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx);
-    open_beside(&shell, 5, cx);
-    open_tab(&shell, PanelTab::Terminal, cx);
-    let label = |cx: &mut VisualTestContext| {
-        shell.read_with(cx, |shell, cx| {
-            let drawer = shell.terminal_drawer(cx).expect("the terminals");
-            let label = shell.panel_tab_label(&PanelTab::Terminal, cx);
-            let is_running = drawer.read(cx).is_active_running(cx);
-            (label.title.to_string(), is_running)
-        })
-    };
-    assert_eq!(label(cx), ("Shell".to_string(), false));
-    assert!(cx.debug_bounds("panel-tab-terminal-state").is_none());
-    assert!(cx.debug_bounds("drawer-tab-1").is_none());
-
-    shell.update(cx, |shell, cx| {
-        let projects = shell
-            .machines
-            .read(cx)
-            .projects(MachineId::Local, cx)
-            .expect("This Mac");
-        projects.update(cx, |store, cx| {
-            let mut snapshot = store.snapshot();
-            snapshot.drawer_terminals = vec![(ThreadId(5), 1, Some("npm run dev".into()))];
-            store.set_snapshot(snapshot, cx);
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(label(cx), ("npm run dev".to_string(), true));
-    assert!(cx.debug_bounds("panel-tab-terminal-state").is_some());
-
-    // A second shell brings the strip, to pick from.
-    shell.update(cx, |shell, cx| {
-        let client = Machines::local(cx);
-        client.update(cx, |client, _| client.answer_for_test(numbers_from(2)));
-        let drawer = shell.terminal_drawer(cx).expect("the terminals");
-        drawer.update(cx, |drawer, cx| drawer.new_terminal(cx));
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("drawer-tab-1").is_some());
-    assert!(cx.debug_bounds("drawer-tab-2").is_some());
 }

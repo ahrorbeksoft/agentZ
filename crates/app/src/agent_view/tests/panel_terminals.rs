@@ -1,6 +1,9 @@
 //! Tests of the panel's Terminals and of `/terminal`: the rows of the thread's shells, what a
 //! click, × and New Terminal do, and which threads have them.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use agentz_protocol::terminal::TerminalKey;
 
 use super::*;
@@ -31,13 +34,22 @@ fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pi
         .unwrap_or_else(|| panic!("{selector} is shown"))
 }
 
-/// The terminal in the open drawer, and whether it has the focus.
-fn shown(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Option<(u32, bool)> {
-    view.update_in(cx, |view, window, cx| {
-        let (drawer, _) = view.drawer.as_ref().filter(|_| view.is_drawer_open)?;
-        let is_focused = drawer.focus_handle(cx).is_focused(window);
-        Some((drawer.read(cx).active(), is_focused))
-    })
+/// What the view has the shell show from now on: a terminal by its number, or a new one.
+fn asked_for(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<Option<u32>>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let asked = asked.clone();
+        cx.subscribe(view, move |_, event, _| {
+            if let AgentViewEvent::OpenTerminal(number) = event {
+                asked.borrow_mut().push(*number);
+            }
+        })
+        .detach();
+    });
+    asked
 }
 
 fn closed(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Vec<TerminalKey> {
@@ -52,16 +64,16 @@ fn closed(view: &Entity<AgentView>, cx: &mut VisualTestContext) -> Vec<TerminalK
     })
 }
 
-/// The shells the server lists are rows before the thread's drawer is ever made, idle ones
-/// too, then New Terminal. A click shows one in the drawer, focused, its row lit.
+/// The shells the server lists are rows, idle ones too, then New Terminal. A click has the shell
+/// show one, and those on screen are lit.
 #[gpui::test]
 fn the_panel_lists_the_threads_terminals(cx: &mut TestAppContext) {
     let (view, cx) = open_wide(snapshot(None), 2, cx);
+    let asked = asked_for(&view, cx);
     assert!(cx.debug_bounds("panel-terminal-new").is_some());
     assert!(cx.debug_bounds("panel-terminal-1").is_none());
 
     list(&view, &[(1, None), (3, Some("npm run dev"))], cx);
-    assert!(view.read_with(cx, |view, _| view.drawer.is_none()));
     let (idle, busy) = (
         bounds("panel-terminal-1", cx),
         bounds("panel-terminal-3", cx),
@@ -69,57 +81,21 @@ fn the_panel_lists_the_threads_terminals(cx: &mut TestAppContext) {
     assert_eq!(idle.size.height, px(32.), "as the panel's other rows");
     assert_eq!(idle.bottom(), busy.top());
     assert!(busy.bottom() <= bounds("panel-terminal-new", cx).top());
-    let lit = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, cx| {
-            [1, 3].map(|number| view.is_terminal_shown(number, cx))
-        })
-    };
-    assert_eq!(lit(cx), [false, false]);
 
     click_on("panel-terminal-3", cx);
-    assert_eq!(shown(&view, cx), Some((3, true)));
-    assert_eq!(lit(cx), [false, true]);
-    // A click on the one on screen focuses it, and leaves the drawer open.
-    let composer = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
-    cx.update(|window, cx| window.focus(&composer, cx));
-    assert_eq!(shown(&view, cx), Some((3, false)));
-    click_on("panel-terminal-3", cx);
-    assert_eq!(shown(&view, cx), Some((3, true)));
-    click_on("panel-terminal-1", cx);
-    assert_eq!(shown(&view, cx), Some((1, true)));
+    click_on("panel-terminal-new", cx);
+    assert_eq!(*asked.borrow(), [Some(3), None]);
 
     list(&view, &[(3, None)], cx);
     assert!(cx.debug_bounds("panel-terminal-1").is_none(), "it ended");
 }
 
-/// New Terminal shows another shell, focused: the first of a thread without any.
-#[gpui::test]
-fn new_terminal_shows_another(cx: &mut TestAppContext) {
-    let (view, cx) = open_wide(snapshot(None), 2, cx);
-    click_on("panel-terminal-new", cx);
-    assert_eq!(shown(&view, cx), Some((1, true)));
-    let starts = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, cx| {
-            let sent = view.client.read(cx).sent_for_test();
-            sent.iter()
-                .filter(|request| matches!(request, Request::StartTerminal(ThreadId(2))))
-                .count()
-        })
-    };
-    assert_eq!(starts(cx), 0, "the drawer's first shell is it");
-    list(&view, &[(1, None)], cx);
-    click_on("panel-terminal-new", cx);
-    assert_eq!(starts(cx), 1);
-    // The number is the server's.
-    assert_eq!(shown(&view, cx), Some((4, true)));
-}
-
-/// × under the mouse ends an idle shell at once and asks while a program runs, whether or not
-/// the thread's drawer was made.
+/// × under the mouse ends an idle shell at once and asks while a program runs.
 #[gpui::test]
 fn a_row_closes_its_terminal(cx: &mut TestAppContext) {
     let (view, cx) = open_wide(snapshot(None), 2, cx);
-    list(&view, &[(1, None), (2, None), (3, Some("cargo test"))], cx);
+    let asked = asked_for(&view, cx);
+    list(&view, &[(1, None), (3, Some("cargo test"))], cx);
     let close = |row: &'static str, close: &'static str, cx: &mut VisualTestContext| {
         let row = bounds(row, cx).center();
         cx.simulate_mouse_move(row, None, gpui::Modifiers::none());
@@ -129,23 +105,16 @@ fn a_row_closes_its_terminal(cx: &mut TestAppContext) {
     let key = |number| TerminalKey::drawer(ThreadId(2), number);
     close("panel-terminal-1", "panel-terminal-close-1", cx);
     assert_eq!(closed(&view, cx), [key(1)]);
-    assert!(shown(&view, cx).is_none(), "the row isn't clicked");
+    assert!(asked.borrow().is_empty(), "the row isn't clicked");
     close("panel-terminal-3", "panel-terminal-close-3", cx);
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Cancel");
     cx.run_until_parked();
     assert_eq!(closed(&view, cx), [key(1)]);
-
-    list(&view, &[(2, None), (3, Some("cargo test"))], cx);
-    click_on("panel-terminal-2", cx);
-    close("panel-terminal-2", "panel-terminal-close-2", cx);
-    assert_eq!(closed(&view, cx), [key(1), key(2)]);
-    assert_eq!(shown(&view, cx).map(|(number, _)| number), Some(3));
     close("panel-terminal-3", "panel-terminal-close-3", cx);
     cx.simulate_prompt_answer("Close");
     cx.run_until_parked();
-    assert_eq!(closed(&view, cx), [key(1), key(2), key(3)]);
-    assert!(shown(&view, cx).is_none(), "the drawer goes with the last");
+    assert_eq!(closed(&view, cx), [key(1), key(3)]);
 }
 
 /// The commands that `/te` lists.
@@ -167,13 +136,13 @@ fn slash_terminal_starts_a_terminal(cx: &mut TestAppContext) {
     let (view, cx) = open_wide(snapshot(None), 2, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| thread.set_working_for_test(true, cx));
-    list(&view, &[(1, None)], cx);
+    let asked = asked_for(&view, cx);
     assert_eq!(terminal_commands(&view, cx), ["terminal"]);
     let composer = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&composer, cx));
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(shown(&view, cx), Some((4, true)));
+    assert_eq!(*asked.borrow(), [None]);
     let typed = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
     };
@@ -209,18 +178,60 @@ fn a_chat_has_no_terminals(cx: &mut TestAppContext) {
     assert_eq!(terminal_commands(&view, cx), Vec::<String>::new());
 }
 
-/// A subthread has its own, also in a tab of its parent's panel, where they open under its
-/// conversation.
+/// A subthread has its own, also in a tab of its parent's panel.
 #[gpui::test]
 fn a_subthread_has_terminals(cx: &mut TestAppContext) {
     let (view, cx) = open_wide(subthreads_snapshot(&[]), 11, cx);
     assert_eq!(terminal_commands(&view, cx), ["terminal"]);
     view.update(cx, |view, cx| view.show_in_panel_tab(cx));
     cx.run_until_parked();
+    let asked = asked_for(&view, cx);
     view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
     cx.run_until_parked();
-    assert_eq!(shown(&view, cx), Some((1, true)));
-    cx.dispatch_action(ToggleTerminalDrawer);
+    assert_eq!(*asked.borrow(), [None]);
+}
+
+/// A phone has them in a drawer under the conversation, which `/terminal` and its sheet's Open
+/// Terminal open, and which leaves the conversation room over a keyboard.
+#[gpui::test]
+fn a_phones_terminals_are_under_its_conversation(cx: &mut TestAppContext) {
+    let (view, cx) = open_wide(snapshot(None), 2, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx)
+    });
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
     cx.run_until_parked();
-    assert_eq!(shown(&view, cx), None);
+    let asked = asked_for(&view, cx);
+    let height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("terminal-drawer")
+            .map(|drawer| drawer.size.height)
+    };
+    view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
+    cx.run_until_parked();
+    assert_eq!(height(cx), Some(px(280.)));
+    assert!(cx.debug_bounds("agent-conversation").is_some());
+    assert!(asked.borrow().is_empty());
+    cx.simulate_resize(gpui::size(px(390.), px(400.)));
+    cx.run_until_parked();
+    assert_eq!(height(cx), Some(px(240.)));
+
+    list(&view, &[(1, None)], cx);
+    view.update(cx, |view, cx| view.run_command_for_test("terminal", cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("drawer-tab-4").is_some(), "another one");
+    // Its last shells end.
+    list(&view, &[(1, None), (4, None)], cx);
+    list(&view, &[], cx);
+    view.update_in(cx, |view, window, cx| {
+        assert!(!view.is_drawer_open);
+        view.toggle_terminal_drawer(window, cx);
+    });
+    cx.run_until_parked();
+    assert!(height(cx).is_some());
+    view.update_in(cx, |view, window, cx| {
+        view.toggle_terminal_drawer(window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(height(cx), None);
 }

@@ -10,12 +10,12 @@ use gpui::{Focusable as _, Modifiers, TestAppContext, VisualTestContext, point};
 use projects::{ProjectId, ProjectsSnapshot, ThreadId};
 
 use super::*;
+use crate::ToggleDiff;
 use crate::machines::{MachineId, Machines};
 use crate::shell::draft_tests::install_mock_agent;
 use crate::shell::modal_tests::demo_project;
 use crate::shell::panel_tests::{open, open_shell, width};
-use crate::thread_terminals::{list_for_test, numbers_from};
-use crate::{ToggleDiff, ToggleTerminalDrawer};
+use crate::thread_terminals::numbers_from;
 
 const PATCH: &str = "\
 diff --git a/src/pay.ts b/src/pay.ts
@@ -136,7 +136,7 @@ pub(in crate::shell) fn open_five(
     resize(1440., cx);
     let client = cx.update(|_, cx| Machines::local(cx));
     client.update(cx, |client, cx| {
-        client.set_online_for_test(cx);
+        client.set_session_loaded_for_test(cx);
         let start_terminal = numbers_from(2);
         client.answer_for_test(move |request| match request {
             Request::ListFiles(_) => Some(Response::Files(FileListing {
@@ -206,7 +206,8 @@ fn assert_thread_shows(what: &str, cx: &mut VisualTestContext) {
 
 /// Each thing takes the whole of the thread's area, its list in the panel's column with the
 /// way back over it, and goes by its key, ‹ in the column, the thread's title in the header and
-/// Escape. The sidebar doesn't move and no tabbed panel shows.
+/// Escape. The sidebar doesn't move and no tabbed panel shows. A terminal's is
+/// `terminal_tests.rs`'.
 #[gpui::test]
 fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
@@ -215,11 +216,8 @@ fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext)
     assert_thread_shows("opening it", cx);
 
     type Show = fn(&Entity<Shell>, &mut VisualTestContext);
-    let things: [(&str, &'static str, Show); 3] = [
+    let things: [(&str, &'static str, Show); 2] = [
         ("Changes", "changed-files", |_, cx| press(ToggleDiff, cx)),
-        ("the terminals", "terminal-list", |_, cx| {
-            press(ToggleTerminalDrawer, cx)
-        }),
         ("a file", "file-explorer", |shell, cx| {
             open_file(shell, "/tmp/demo/src/pay.ts", cx)
         }),
@@ -232,10 +230,6 @@ fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext)
     ];
     for (thing, list, show) in things {
         for (way, go_back) in ways {
-            // Escape in a terminal is its program's.
-            if thing == "the terminals" && way == "Escape" {
-                continue;
-            }
             show(&shell, cx);
             assert!(!is_shown("agent-conversation", cx), "{thing}");
             assert!(!is_shown("tabbed-panel", cx), "{thing}");
@@ -258,16 +252,11 @@ fn each_thing_takes_the_threads_place_and_gives_it_back(cx: &mut TestAppContext)
             assert_eq!(bounds("thread-inspector", cx), panel);
         }
     }
-    // Their own keys go back too.
-    for toggle in [
-        |cx: &mut VisualTestContext| press(ToggleDiff, cx),
-        |cx: &mut VisualTestContext| press(ToggleTerminalDrawer, cx),
-    ] {
-        toggle(cx);
-        assert!(is_shown("full-place", cx));
-        toggle(cx);
-        assert_thread_shows("its key", cx);
-    }
+    // Its own key goes back too.
+    press(ToggleDiff, cx);
+    assert!(is_shown("full-place", cx));
+    press(ToggleDiff, cx);
+    assert_thread_shows("its key", cx);
 }
 
 /// The keys go to what opened, and back to the thread, whose place and draft are as they were.
@@ -349,62 +338,6 @@ fn the_changed_files_go_to_their_changes(cx: &mut TestAppContext) {
     assert!(is_shown("changed-file-0", cx) || is_shown("changed-file-current-0", cx));
     click("changed-file-1", cx);
     assert!(is_shown("changed-file-current-1", cx));
-}
-
-/// The terminals' list shows and adds shells, and stands in for their strip of tabs.
-#[gpui::test]
-fn the_terminals_list_switches_shells(cx: &mut TestAppContext) {
-    let (_shell, cx) = open_five(cx);
-    press(ToggleTerminalDrawer, cx);
-    assert!(is_shown("terminal-list-1", cx));
-    assert!(!is_shown("terminal-list-2", cx));
-    click("terminal-list-new", cx);
-    assert!(is_shown("terminal-list-2", cx));
-    assert!(is_shown("full-place", cx));
-    click("terminal-list-1", cx);
-    assert!(is_shown("full-place", cx));
-    press(ToggleTerminalDrawer, cx);
-    assert_thread_shows("⌘J", cx);
-}
-
-/// A click on a terminal in the thread's panel gives it the thread's place, focused, and a new
-/// one from there or from `/terminal` too. The list beside it marks the same one.
-#[gpui::test]
-fn the_panels_terminals_take_the_threads_place(cx: &mut TestAppContext) {
-    let (shell, cx) = open_five(cx);
-    cx.update(|_, cx| {
-        let client = Machines::local(cx);
-        list_for_test(&client, ThreadId(5), &[(1, None), (2, Some("cargo"))], cx);
-    });
-    cx.run_until_parked();
-    let shown = |cx: &mut VisualTestContext| {
-        shell.update_in(cx, |shell, window, cx| {
-            let drawer = shell.terminal_drawer(cx)?;
-            let is_focused = drawer.focus_handle(cx).is_focused(window);
-            Some((drawer.read(cx).active(), is_focused))
-        })
-    };
-    click("panel-terminal-2", cx);
-    assert!(is_shown("terminal-list-2", cx));
-    assert!(!is_shown("agent-conversation", cx));
-    assert_eq!(shown(cx), Some((2, true)));
-
-    click("back-line", cx);
-    assert_thread_shows("a terminal", cx);
-    let is_lit = view(&shell, cx).read_with(cx, |view, cx| view.is_terminal_shown(2, cx));
-    assert!(!is_lit, "none is on screen");
-    click("panel-terminal-new", cx);
-    assert!(is_shown("full-place", cx));
-    assert_eq!(shown(cx).map(|(_, focused)| focused), Some(true));
-    let new = shown(cx).map(|(number, _)| number);
-
-    click("back-line", cx);
-    view(&shell, cx).update(cx, |view, cx| view.run_command_for_test("terminal", cx));
-    cx.run_until_parked();
-    settle(cx);
-    assert!(is_shown("full-place", cx));
-    let newer = shown(cx).map(|(number, _)| number);
-    assert!(newer > new, "{newer:?} {new:?}");
 }
 
 /// The header over what's open is a subthread's: the project, the thread and what's open, each

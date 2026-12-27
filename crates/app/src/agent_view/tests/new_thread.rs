@@ -208,11 +208,7 @@ fn a_chat_has_no_project_or_checkout(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("thread-header-project").is_none());
     assert!(cx.debug_bounds("thread-header-folder").is_none());
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.toggle_terminal_drawer(&ToggleTerminalDrawer, window, cx)
-        })
-    });
+    cx.update(|window, cx| view.update(cx, |view, cx| view.toggle_terminal_drawer(window, cx)));
     assert!(view.read_with(cx, |view, _| !view.is_drawer_open));
 }
 

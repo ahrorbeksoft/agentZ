@@ -1,7 +1,8 @@
 //! A thread's terminals as its server lists them
-//! ([`projects::ProjectsSnapshot::drawer_terminals`]), for every place that shows them: its
-//! drawer and the agent panel. What each is called, how a new one starts, what closing one
-//! asks, and their row.
+//! ([`projects::ProjectsSnapshot::drawer_terminals`]), for every place that shows them: the
+//! agent panel's list, a tab of the side panel or the thread's place (`shell/terminals.rs`), and
+//! a phone's drawer. What each is called, how a new one starts, what closing one asks, their
+//! row, and how one is drawn in the panel.
 
 use std::collections::BTreeSet;
 
@@ -9,13 +10,19 @@ use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
-use gpui::{App, ClickEvent, Entity, PromptLevel, Stateful, Window};
+use gpui::{AnyElement, App, ClickEvent, Entity, PromptLevel, Stateful, Window};
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
 use crate::server_client::ServerClient;
 use crate::subthread_rows::render_agent_avatar;
+use crate::terminal_element::TerminalMetrics;
+use crate::terminal_view::TerminalView;
 use crate::thread_inspector::rows;
+
+/// Around a terminal in the side panel and in the thread's place, as in the design's mock.
+const PANE_MARGIN_X: Pixels = px(16.);
+const PANE_MARGIN_Y: Pixels = px(10.);
 
 /// The terminals a server listed last, to tell which ended since. A server that started again
 /// lists none at first, though those shown in the app start again with it: what it lists is
@@ -125,10 +132,12 @@ pub(crate) fn start_terminal(
 }
 
 /// Ends the terminal: an idle shell at once, and one a program runs in once the user agreed.
+/// `on_close` hears of it then, before the server's list says so.
 pub(crate) fn request_close(
     client: &Entity<ServerClient>,
     id: ThreadId,
     number: u32,
+    on_close: impl FnOnce(&mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -137,6 +146,7 @@ pub(crate) fn request_close(
         move |cx: &mut App| {
             let key = TerminalKey::drawer(id, number);
             client.read(cx).send(Request::CloseTerminal(key), cx);
+            on_close(cx);
         }
     };
     let terminal = thread_terminal(client.read(cx).projects().read(cx), id, number);
@@ -167,6 +177,45 @@ pub(crate) fn ask_to_close(
         &["Close", "Cancel"],
         cx,
     )
+}
+
+/// The terminal by itself, on the side panel's background and evenly in from its edges, in a tab
+/// or in the thread's place. One whose machine is away has nothing to show yet.
+pub(crate) fn render_pane(
+    view: Option<&Entity<TerminalView>>,
+    client: Option<&Entity<ServerClient>>,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let pane = v_flex()
+        .debug_selector(|| "terminal-pane".into())
+        .size_full()
+        .bg(cx.theme().colors().editor_background);
+    let Some(view) = view else {
+        let away = client
+            .map(|client| client.read(cx))
+            .filter(|client| client.shows_offline())
+            .map(|client| format!("{} is offline", client.label()));
+        return pane
+            .items_center()
+            .justify_center()
+            .children(away.map(|away| Label::new(away).color(Color::Muted)))
+            .into_any_element();
+    };
+    // A terminal starts a cell in from its left side by itself.
+    let margin_left = (PANE_MARGIN_X - TerminalMetrics::new(window, cx).cell_width).max(px(0.));
+    pane.pl(margin_left)
+        .pr(PANE_MARGIN_X)
+        .py(PANE_MARGIN_Y)
+        .child(
+            div()
+                .debug_selector(|| "thread-terminal".into())
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(view.clone()),
+        )
+        .into_any_element()
 }
 
 /// Fills a row with a terminal: its icon, its name, and × under the mouse. `list` names the

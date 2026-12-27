@@ -28,7 +28,7 @@ use crate::terminal_view::{
 use crate::{
     BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
     ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar,
-    ToggleTerminalDrawer, shell, sidebar, text_size,
+    ToggleTerminal, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -207,7 +207,7 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             entry("Reset Layout", &crate::ResetLayout),
             // The open thread's panels, and the sidebar's cards.
             entry("Toggle Changes", &ToggleDiff),
-            entry("Toggle Terminal", &ToggleTerminalDrawer),
+            entry("Toggle Terminal", &ToggleTerminal),
             entry("Browse Files", &BrowseFiles),
             entry("Open in Editor", &OpenInEditor),
             (
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(find_titles, ["Find in Thread", "General"]);
     }
 
-    /// Cmd-W closes a terminal thread; a thread's drawer terminal has no such key.
+    /// Cmd-W closes a terminal thread; a thread's own terminal has no such key.
     #[gpui::test]
     fn a_terminal_thread_closes_with_cmd_w(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -544,14 +544,14 @@ mod tests {
         cx.simulate_input(crate::platform_keys("cmd-w", "ctrl-shift-w"));
         assert_eq!(labels(&sheet, cx), ["Close Terminal"]);
 
-        let in_drawer = stack(&["Shell", "Terminal"]);
-        let drawer_labels: Vec<&str> = cx.update(|_, cx| {
-            shortcut_groups(&in_drawer, cx)
+        let in_thread_terminal = stack(&["Shell", "Terminal"]);
+        let thread_terminal_labels: Vec<&str> = cx.update(|_, cx| {
+            shortcut_groups(&in_thread_terminal, cx)
                 .iter()
                 .flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.label))
                 .collect()
         });
-        assert!(drawer_labels.contains(&"Find"));
-        assert!(!drawer_labels.contains(&"Close Terminal"));
+        assert!(thread_terminal_labels.contains(&"Find"));
+        assert!(!thread_terminal_labels.contains(&"Close Terminal"));
     }
 }
