@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_thread::AgentThread;
-use projects::{TaskEnd, ThreadId};
+use agentz_protocol::ConnectionId;
+use projects::{TaskEnd, TaskOutcome, ThreadId};
+use util::ResultExt as _;
 
 use super::Server;
 
@@ -62,6 +64,60 @@ impl Server {
                 }
             },
         );
+    }
+
+    /// Stop on a task whose turn has ended and that only waits for what its agent left running:
+    /// there's no turn to cancel, so that work is stopped and the task ends as one whose turn
+    /// was stopped does. Returns whether it was one. One that waits for its own tasks isn't:
+    /// they go on when a turn is stopped too.
+    pub(in crate::server) fn stop_waiting_task(&mut self, task: ThreadId) -> bool {
+        let is_unfinished = self
+            .projects
+            .thread(task)
+            .and_then(|thread| thread.task.as_ref())
+            .is_some_and(|task| {
+                task.outcome.is_none() && !task.is_agents_own() && task.runs_on.is_none()
+            });
+        let has_own_tasks = self.projects.subthreads(task).iter().any(|thread| {
+            thread.task.as_ref().is_some_and(|task| {
+                !task.is_agents_own() && (task.outcome.is_none() || !task.delivered)
+            })
+        });
+        if !is_unfinished || has_own_tasks {
+            return false;
+        }
+        let Some(thread) = self.threads.get(&task) else {
+            return false;
+        };
+        let only_waits = !thread.is_working()
+            && (thread.is_waiting()
+                || thread.left_tool_calls_running()
+                || thread.unprompted_work_due_until().is_some());
+        if !only_waits
+            || self
+                .update_thread(ConnectionId::Thread(task), |thread| {
+                    thread.stop_awaited_background()
+                })
+                .log_err()
+                .is_none()
+        {
+            return false;
+        }
+        self.left_running_since.remove(&task);
+        // Nothing it started asks on, as when its parent cancels it.
+        self.close_secret_requests(task);
+        self.projects.update_task(task, |task| {
+            task.outcome = Some(TaskOutcome {
+                summary_cut: false,
+                end: TaskEnd::Interrupted,
+                summary: Some(
+                    "The task was stopped while it waited for its background work.".to_string(),
+                ),
+                ended_at: SystemTime::now(),
+            });
+        });
+        self.read_task_changes(task);
+        true
     }
 
     /// Opens again the completed tasks whose agent went on by itself since: on v1 Claude

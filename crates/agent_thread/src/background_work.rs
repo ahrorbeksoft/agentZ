@@ -270,6 +270,27 @@ impl AgentThread {
         wait
     }
 
+    /// Asks the agent to stop the background work its turn waits for, where it lets that be
+    /// stopped. What it left running without waiting for (a dev server) goes on, as when a
+    /// turn is stopped.
+    pub fn stop_awaited_background(&mut self) {
+        let awaited: Vec<BackgroundTask> = self
+            .view
+            .state
+            .background_tasks
+            .iter()
+            .filter(|task| task.holds_turn() && !task.stopping)
+            .cloned()
+            .collect();
+        for task in awaited {
+            match (task.kind, task.tool_call_id) {
+                (BackgroundTaskKind::Subagent, _) => self.stop_subagent(&task.id),
+                (_, Some(tool_call_id)) => self.cancel_tool_call(&tool_call_id),
+                (_, None) => {}
+            }
+        }
+    }
+
     /// The agent's process is gone, and what it left running with it.
     pub(crate) fn clear_background(&mut self) {
         self.view.state.background_tasks.clear();

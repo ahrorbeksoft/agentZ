@@ -136,6 +136,15 @@ impl ProjectStore {
         self.awaiting_input_threads.contains(&id)
     }
 
+    /// The thread, or a subthread of it at any depth, waits for the user to answer a request
+    /// for input: a question, a change to allow or a secret. A subthread's shows in its
+    /// parent's conversation, where it's answered.
+    pub fn is_thread_or_subthread_awaiting_input(&self, id: ThreadId) -> bool {
+        self.thread_and_subthreads(id)
+            .into_iter()
+            .any(|id| self.awaiting_input_threads.contains(&id))
+    }
+
     /// Marks whether the thread's agent waits for the user to answer a request for input.
     pub fn set_thread_awaiting_input(&mut self, id: ThreadId, awaiting_input: bool) {
         let changed = if awaiting_input {
@@ -146,14 +155,6 @@ impl ProjectStore {
         if changed {
             self.runtime_changed();
         }
-    }
-
-    /// The thread, or a subthread of it at any depth, has a secret card waiting: the card
-    /// shows in the parent's conversation too (design/secrets topic 12 B).
-    pub fn is_thread_or_subthread_asking_for_secret(&self, id: ThreadId) -> bool {
-        self.thread_and_subthreads(id)
-            .into_iter()
-            .any(|id| self.secret_threads.contains(&id))
     }
 
     /// The thread itself has a secret card waiting.

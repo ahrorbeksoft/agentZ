@@ -406,7 +406,7 @@ impl Render for AgentView {
         // The thread is Zed's center pane: the editor's color, between the docks' panel color.
         let thread_background = cx.theme().colors().editor_background;
         let entry_count = self.thread.read(cx).entries().len();
-        let has_rows = entry_count > 0 || !self.render_tail_rows(cx).is_empty();
+        let has_rows = entry_count > 0 || !self.render_tail_rows(window, cx).is_empty();
         let is_connecting = self.thread.read(cx).status() == &ConnectionStatus::Connecting;
         let needs_login = self.needs_login(cx);
 

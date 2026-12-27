@@ -83,6 +83,7 @@ mod setup_cards;
 mod status_line;
 mod subthread_card;
 mod subthread_head;
+mod subthread_requests;
 pub(crate) mod subthreads;
 mod thread_media;
 mod thread_panel;
@@ -240,18 +241,9 @@ enum ImagePlace {
 }
 /// The [`MarkdownKey`] part holding a tool call's raw input.
 const RAW_INPUT_PART: usize = usize::MAX;
-/// The [`MarkdownKey`] part holding the summary of the first subthread a task notice announced
-/// ([`summary_part`]).
-const SUMMARY_PART: usize = usize::MAX - 1;
 /// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
 /// to see it.
-const SENT_PART: usize = usize::MAX - 2;
-
-/// The [`MarkdownKey`] part holding the summary of a notice's subthread, by its place among
-/// them.
-fn summary_part(position: usize) -> usize {
-    SUMMARY_PART - position
-}
+const SENT_PART: usize = usize::MAX - 1;
 
 pub enum AgentViewEvent {
     Unarchive,
@@ -522,19 +514,12 @@ pub struct AgentView {
     /// The turn completion each subthread's changes were last asked for at.
     subthread_changes_asked_for: HashMap<ThreadId, Option<SystemTime>>,
     _subthread_change_loads: HashMap<ThreadId, Task<()>>,
-    /// Subthreads at any depth waiting for a permission answer, which is given here (t3code).
-    blocked_subthreads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
     /// The subthreads at work with a line in a card, which says what they do now: the agent's
     /// own subagents and those `delegate_task` started.
     subagent_threads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
     /// The subthreads each `delegate_task` or `delegate_tasks` call started, and each card of
     /// the agent's own subagents, by the call's entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
-    /// The subthreads' results unfolded to the whole of them, by their notice's entry and
-    /// subthread.
-    opened_results: HashSet<(usize, ThreadId)>,
-    /// The subthreads whose question is open under their line in the card, to be answered.
-    answering_subthreads: HashSet<ThreadId>,
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
@@ -568,8 +553,9 @@ pub struct AgentView {
     folded_setup_cards: Vec<u64>,
     /// The secrets the agent waits for (`request_secret`, design/secrets).
     secret_cards: Vec<Entity<crate::secret_card::SecretCard>>,
-    /// Subthreads at any depth waiting for input, whose secret requests are answered here too.
-    secret_subthreads: HashMap<ThreadId, secret_requests::SecretSubthread>,
+    /// The subthreads at any depth that wait for the user, answered here as t3code answers
+    /// their permissions, in their order.
+    asking_subthreads: BTreeMap<ThreadId, subthread_requests::AskingSubthread>,
     /// The header title's menu: Pin, Rename, Regenerate Title, Archive, Delete.
     title_menu: PopoverMenuHandle<ContextMenu>,
     /// The who-answers chip's picker, which ⌥⌘/ opens.
@@ -709,7 +695,7 @@ impl AgentView {
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
                 this.load_waiting_reads(cx);
-                sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+                sync_elicitation_cards(&mut this.elicitation_cards, &thread, None, cx);
                 this.sync_setup_cards(cx);
                 this.sync_secret_cards(cx);
                 this.schedule_find_rescan(cx);
@@ -721,7 +707,7 @@ impl AgentView {
                 this.sync_agent(cx);
                 this.sync_open_model_picker(cx);
                 this.sync_fork_dividers(cx);
-                this.sync_blocked_subthreads(cx);
+                this.sync_asking_subthreads(cx);
                 this.load_subthread_changes(cx);
                 this.sync_delegated_cards(cx);
                 this.follow_discarded_unsent_text(cx);
@@ -916,11 +902,8 @@ impl AgentView {
             subthread_changes: HashMap::default(),
             subthread_changes_asked_for: HashMap::default(),
             _subthread_change_loads: HashMap::default(),
-            blocked_subthreads: HashMap::default(),
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
-            opened_results: HashSet::default(),
-            answering_subthreads: HashSet::default(),
             shown_subthreads: HashMap::default(),
             drawer: None,
             is_drawer_open: false,
@@ -937,7 +920,7 @@ impl AgentView {
             setup_cards: Vec::new(),
             folded_setup_cards: Vec::new(),
             secret_cards: Vec::new(),
-            secret_subthreads: HashMap::default(),
+            asking_subthreads: BTreeMap::new(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),
             open_model_picker: Rc::default(),
@@ -1009,10 +992,10 @@ impl AgentView {
         crate::updates::register_composer(cx.weak_entity(), cx);
         this.sync_entries(cx);
         let thread = this.thread.clone();
-        sync_elicitation_cards(&mut this.elicitation_cards, &thread, cx);
+        sync_elicitation_cards(&mut this.elicitation_cards, &thread, None, cx);
         this.sync_setup_cards(cx);
         this.sync_secret_cards(cx);
-        this.sync_blocked_subthreads(cx);
+        this.sync_asking_subthreads(cx);
         this.load_subthread_changes(cx);
         this
     }

@@ -24,7 +24,7 @@ impl AgentView {
     /// instead.
     pub(super) fn render_phone_dock(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.is_phone() {
@@ -38,13 +38,18 @@ impl AgentView {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()
             })
+            .chain(
+                self.asking_subthreads
+                    .values()
+                    .flat_map(|asking| asking.waiting_questions(cx)),
+            )
             .map(|card| card.clone().into_any_element())
             .collect();
         if permission.is_none() && cards.is_empty() {
             return None;
         }
         let approval = permission.and_then(|(thread, tool_call_id)| {
-            self.render_phone_approval(&thread, &tool_call_id, cx)
+            self.render_phone_approval(&thread, &tool_call_id, window, cx)
         });
         let insets = crate::responsive::SafeAreaInsets::current();
         let colors = cx.theme().colors();
@@ -80,6 +85,7 @@ impl AgentView {
         &self,
         thread: &Entity<AgentThread>,
         tool_call_id: &acp::ToolCallId,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let request = thread.read(cx).permission_request(tool_call_id)?.clone();
@@ -106,8 +112,13 @@ impl AgentView {
             None => "Allow this?".into(),
         };
 
-        // Who asks: the agent's own subagent (its card's description) or a blocked subthread
-        // (its title), each as the tail rows name them.
+        let subthread = self
+            .asking_subthreads
+            .iter()
+            .find(|(_, asking)| asking.thread() == thread)
+            .map(|(thread_id, _)| *thread_id);
+        // Who asks: the agent's own subagent (its card's description) or a subthread (its
+        // title), each as the tail rows name them.
         let asker: Option<String> = if let Some(card) = &request.subagent_card {
             thread
                 .read(cx)
@@ -122,20 +133,18 @@ impl AgentView {
                     }
                     _ => None,
                 })
-        } else if thread != &self.thread {
-            self.blocked_subthreads
-                .iter()
-                .find(|(_, (blocked, _))| blocked == thread)
-                .and_then(|(thread_id, _)| {
-                    self.store
-                        .read(cx)
-                        .thread(*thread_id)
-                        .map(|thread| thread.title.clone())
-                })
         } else {
-            None
+            subthread.and_then(|thread_id| {
+                self.store
+                    .read(cx)
+                    .thread(thread_id)
+                    .map(|thread| thread.title.clone())
+            })
         };
 
+        // A subthread's plan is in its conversation, not in this one, so the card has it.
+        let plan = subthread
+            .and_then(|thread_id| self.render_subthread_plan(thread_id, tool_call_id, window, cx));
         // The detail block: the command for a command, nothing for a plan (it's in the
         // conversation), else the request's own words.
         let detail: Option<String> = match &tool_call {
@@ -159,9 +168,9 @@ impl AgentView {
         // "1 of N": this thread's requests and the blocked subthreads' together.
         let waiting = self.thread.read(cx).state.permission_requests.len()
             + self
-                .blocked_subthreads
+                .asking_subthreads
                 .values()
-                .map(|(blocked, _)| blocked.read(cx).state.permission_requests.len())
+                .map(|asking| asking.thread().read(cx).state.permission_requests.len())
                 .sum::<usize>();
 
         let colors = cx.theme().colors();
@@ -240,6 +249,13 @@ impl AgentView {
                         .id("phone-approval-detail")
                         .overflow_y_scroll()
                         .child(detail)
+                }))
+                .children(plan.map(|plan| {
+                    div()
+                        .debug_selector(|| "phone-approval-plan".into())
+                        .px(px(14.))
+                        .py(px(6.))
+                        .child(plan)
                 }))
                 .child(buttons)
                 .into_any_element(),

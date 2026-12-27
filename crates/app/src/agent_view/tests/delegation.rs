@@ -268,7 +268,8 @@ fn calls_one_after_another_share_a_card(cx: &mut TestAppContext) {
 
 /// Where a thread heard its subthreads ended, their results show
 /// (`design/small-and-wide`, topic 39 B), a small card each, one under another: never taller,
-/// however long the result, until a click unfolds it.
+/// however long the result. A click opens the subthread, where the whole of it is, as a click
+/// on its line in the card does.
 #[gpui::test]
 fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[]);
@@ -314,16 +315,24 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("task-result-1-11-summary").is_none());
+    let height = cx
+        .debug_bounds("task-result-1-11-card")
+        .map(|card| card.size.height);
     click("task-result-1-11", cx);
-    assert!(cx.debug_bounds("task-result-1-11-summary").is_some());
-    // Its Open opens it where a click opens subthreads: as a tab beside the parent.
-    click("task-result-1-11-open", cx);
     assert_eq!(*in_panel.borrow(), vec![ThreadId(11)]);
-    click_for_other_place("task-result-1-11-open", cx);
+    click_for_other_place("task-result-1-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
+    assert_eq!(
+        cx.debug_bounds("task-result-1-11-card")
+            .map(|card| card.size.height),
+        height,
+        "nothing opened in the parent"
+    );
+    // One that left no message opens too.
+    click("task-result-3-10", cx);
+    assert_eq!(*in_panel.borrow(), vec![ThreadId(11), ThreadId(10)]);
 
-    // One without a message is as tall as one with a long one.
+    // It's as tall as one with a long message.
     let failed = cx.debug_bounds("task-result-3-10").expect("the failed one");
     let done = cx.debug_bounds("task-result-3-11").expect("the done one");
     assert!(failed.top() < done.top());
@@ -432,8 +441,8 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
 }
 
 /// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
-/// project, the parent, then the subthread, marked, with the model, how long it works and
-/// Stop), "Subthread of · parent" at the top of the conversation, which opens the parent,
+/// project, the parent, then the subthread, marked), with neither its state nor Stop, which
+/// the composer has, "Subthread of · parent" at the top of the conversation, which opens the parent,
 /// its task as the conversation's first message, folded, and a composer, as the user can
 /// message it. The agent's own subagents are read-only: their conversation runs to the bottom.
 #[gpui::test]
@@ -462,14 +471,17 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         "thread-header-child-title",
         "parent-divider",
         "folded-message-0",
-        "subthread-status",
-        "subthread-stop",
+        "stop-generation",
         "composer",
         "thread-header-child-kind-Subthread",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
     }
-    for selector in ["read-only-bar", "subthread-crumb-line"] {
+    for selector in [
+        "read-only-bar",
+        "subthread-crumb-line",
+        "subthread-mark-Working",
+    ] {
         assert!(
             cx.debug_bounds(selector).is_none(),
             "{selector} is not shown on a subthread"
@@ -507,7 +519,7 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
         store.set_snapshot(subthreads_snapshot(&[]), cx)
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("subthread-stop").is_none());
+    assert!(cx.debug_bounds("stop-generation").is_none());
     // Ended, it still takes messages.
     assert!(cx.debug_bounds("composer").is_some());
 
@@ -549,8 +561,8 @@ fn a_subthread_shows_where_it_belongs(cx: &mut TestAppContext) {
     assert_eq!(opened.borrow().last(), Some(&ThreadId(2)));
 }
 
-/// A permission asked inside a subthread with no line here is a card in its parent; the header that opens the
-/// subthread answers the pointer as the conversation's other clickable rows do.
+/// The header of a subthread's permission, which opens the subthread, answers the pointer as
+/// the conversation's other clickable rows do.
 #[gpui::test]
 fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[10]);
@@ -572,7 +584,7 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let header = cx
-        .debug_bounds("subthread-permission-10")
+        .debug_bounds("subthread-permission-header-0")
         .expect("the permission header");
     cx.simulate_mouse_move(
         gpui::point(px(-10.), px(-10.)),
@@ -580,10 +592,10 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     cx.run_until_parked();
-    let before = painted_hovers(cx, "subthread-permission-10");
+    let before = painted_hovers(cx, "subthread-permission-header-0");
     cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::none());
     cx.run_until_parked();
-    assert!(painted_hovers(cx, "subthread-permission-10") > before);
+    assert!(painted_hovers(cx, "subthread-permission-header-0") > before);
 }
 
 /// Stop on a thread with subthreads running asks first (`design/planned-ui`, topic 6 A), with

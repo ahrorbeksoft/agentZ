@@ -51,6 +51,7 @@ mod secret_requests;
 mod setup_cards;
 mod steering;
 mod subagents;
+mod subthread_requests;
 mod subthreads_panel;
 mod thread_markdown;
 mod thread_window;

@@ -7,8 +7,6 @@ use gpui::{AnyElement, App, Context, FollowMode, ListOffset, ListState, Window, 
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::tool_calls::ToolCallKind;
-
 use super::timeline::Row;
 use super::turn_rail::TurnsInView;
 use super::{
@@ -201,7 +199,7 @@ impl AgentView {
             Row::Tail => v_flex()
                 .w_full()
                 .pb_4()
-                .children(self.render_tail_rows(cx))
+                .children(self.render_tail_rows(window, cx))
                 .into_any_element(),
         };
         let content = if is_replaced {
@@ -230,8 +228,12 @@ impl AgentView {
     }
 
     /// What follows the entries: where the thread went on, permission requests without a tool
-    /// call or from subthreads, requests for input, and what the agent left running.
-    pub(super) fn render_tail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// call, requests for input, what its subthreads need, and what the agent left running.
+    pub(super) fn render_tail_rows(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let entry_count = self.thread.read(cx).entries().len();
         let mut rows: Vec<AnyElement> = self.render_workspace_setup(cx).into_iter().collect();
         // On a phone every waiting request is the dock's, shown there one at a time.
@@ -252,52 +254,6 @@ impl AgentView {
                 rows.push(element);
             }
         }
-        // One of the agent's own subagents asks in its line of the card that has it, and here
-        // when none does, naming the subagent.
-        let subagent_requests: Vec<(acp::ToolCallId, String, String)> = {
-            let thread = self.thread.read(cx);
-            thread
-                .state
-                .permission_requests
-                .iter()
-                .filter_map(|request| {
-                    let card = request.subagent_card.as_ref()?;
-                    if self.subagent_card_entry(card, cx).is_some() {
-                        return None;
-                    }
-                    let description = thread.entries().iter().find_map(|entry| match entry {
-                        Entry::ToolCall(tool_call) if &tool_call.id == card => {
-                            match ToolCallKind::of(tool_call) {
-                                ToolCallKind::Subagent(subagent) => Some(subagent.description),
-                                _ => Some(tool_call.title.clone()),
-                            }
-                        }
-                        _ => None,
-                    })?;
-                    Some((
-                        request.tool_call_id.clone(),
-                        request.title.clone(),
-                        description,
-                    ))
-                })
-                .collect()
-        };
-        if !phone {
-            for (offset, (tool_call_id, title, asker)) in subagent_requests.iter().enumerate() {
-                let index = entry_count + orphans.len() + offset;
-                if let Some(card) =
-                    self.render_permission_card(index, tool_call_id, title, Some(asker), cx)
-                {
-                    rows.push(
-                        card.debug_selector(move || format!("subagent-permission-{offset}"))
-                            .my_1p5()
-                            .mx_5()
-                            .into_any_element(),
-                    );
-                }
-            }
-            rows.extend(self.render_subthread_permissions(cx));
-        }
         rows.extend(
             self.elicitation_cards
                 .iter()
@@ -309,6 +265,7 @@ impl AgentView {
         );
         rows.extend(self.render_open_setup_cards());
         rows.extend(self.render_secret_cards());
+        rows.extend(self.render_subthread_requests(window, cx));
         // What the agent left running ends the conversation, as in t3code.
         rows.extend(self.render_background_work_line(cx));
         rows
@@ -393,43 +350,29 @@ impl AgentView {
     }
 
     /// The row of the first request in the conversation waiting on the user: a permission's
-    /// tool call, a subthread's card, or the tail, where the other requests show.
+    /// tool call, or the tail, where the other requests show, the subthreads' among them.
     fn waiting_row(&self, cx: &App) -> Option<usize> {
         let thread = self.thread.read(cx);
         let entries = thread.entries();
         let tail = self.rows.len().saturating_sub(1);
         let permissions = thread.state.permission_requests.iter().map(|request| {
-            let entry = match &request.subagent_card {
-                Some(card) => self.subagent_card_entry(card, cx),
-                None => entries.iter().position(|entry| {
-                    matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == request.tool_call_id)
-                }),
-            };
-            entry.map_or(tail, |entry| self.entry_row(entry))
+            entries
+                .iter()
+                .position(|entry| {
+                    request.subagent_card.is_none()
+                        && matches!(entry, Entry::ToolCall(tool_call) if tool_call.id == request.tool_call_id)
+                })
+                .map_or(tail, |entry| self.entry_row(entry))
         });
-        // A subthread asks in its line, or at the end when it has none here.
-        let subthreads = self
-            .blocked_subthreads
-            .iter()
-            .filter(|(_, (thread, _))| !thread.read(cx).state.permission_requests.is_empty())
-            .map(|(thread_id, _)| *thread_id)
-            .map(|thread_id| {
-                self.subthread_card_entry(thread_id, cx)
-                    .map_or(tail, |entry| self.entry_row(entry))
-            })
-            .chain(
-                self.questioning_subthreads(cx)
-                    .filter_map(|thread_id| self.subthread_card_entry(thread_id, cx))
-                    .map(|entry| self.entry_row(entry)),
-            );
-        let elsewhere = (self.has_open_setup_card()
+        let elsewhere = (self.has_subthread_request(cx)
+            || self.has_open_setup_card()
             || self.has_waiting_secret_card(cx)
             || self.elicitation_cards.iter().any(|card| {
                 let card = card.read(cx);
                 card.is_waiting() && !card.is_for_request()
             }))
         .then_some(tail);
-        permissions.chain(subthreads).chain(elsewhere).min()
+        permissions.chain(elsewhere).min()
     }
 
     /// Whether the conversation's first request waiting on the user is out of view: above it,

@@ -38,10 +38,12 @@ pub fn init(cx: &mut App) {
 
 /// Keeps one card per elicitation the thread is waiting on, in its order, keeping what the
 /// user has typed in the ones still open. The page a login asks to open shows in the login
-/// panel instead.
+/// panel instead. `asker` heads each card when it shows outside its own thread (a
+/// subthread's, in its parent: "Write the tests asks").
 pub(crate) fn sync_elicitation_cards(
     cards: &mut Vec<Entity<ElicitationCard>>,
     thread: &Entity<AgentThread>,
+    asker: Option<SharedString>,
     cx: &mut App,
 ) {
     let login_request = login_elicitation(thread.read(cx)).map(|elicitation| elicitation.id);
@@ -61,8 +63,9 @@ pub(crate) fn sync_elicitation_cards(
         let card = match previous.remove(&elicitation.id) {
             Some(card) => {
                 card.update(cx, |card, cx| {
-                    if card.elicitation != elicitation {
+                    if card.elicitation != elicitation || card.asker != asker {
                         card.elicitation = elicitation;
+                        card.asker = asker.clone();
                         cx.notify();
                     }
                 });
@@ -71,7 +74,8 @@ pub(crate) fn sync_elicitation_cards(
             None => {
                 let thread = thread.clone();
                 let requester_name = requester_name.clone();
-                cx.new(|cx| ElicitationCard::new(thread, elicitation, requester_name, cx))
+                let asker = asker.clone();
+                cx.new(|cx| ElicitationCard::new(thread, elicitation, requester_name, asker, cx))
             }
         };
         cards.push(card);
@@ -82,6 +86,8 @@ pub struct ElicitationCard {
     thread: Entity<AgentThread>,
     elicitation: Elicitation,
     requester_name: SharedString,
+    /// Who asks, when the card shows outside the thread that asked.
+    asker: Option<SharedString>,
     form: Option<FormState>,
     /// The agent's own questions (Claude Agent's), each a field with choices and the field
     /// for an answer of the user's own: `(field, other)`.
@@ -101,6 +107,7 @@ impl ElicitationCard {
         thread: Entity<AgentThread>,
         elicitation: Elicitation,
         requester_name: SharedString,
+        asker: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Self {
         let (form, questions) = match &elicitation.request.mode {
@@ -120,6 +127,7 @@ impl ElicitationCard {
             thread,
             elicitation,
             requester_name,
+            asker,
             form,
             questions,
             step: 0,
@@ -531,27 +539,26 @@ impl Render for ElicitationCard {
         let is_url = self.elicitation.url().is_some();
         let is_opened = self.elicitation.opened;
         // A page's card says in its title who sends you there and why, in the agent's words.
-        let title = if is_url {
-            one_line(&self.elicitation.request.message)
-        } else {
-            format!("{} is asking", self.requester_name)
+        let title = match &self.asker {
+            Some(asker) => format!("{asker} asks"),
+            None if is_url => one_line(&self.elicitation.request.message),
+            None => format!("{} is asking", self.requester_name),
         };
+        let title_says_why = is_url && self.asker.is_none();
         // Of several questions, each step shows its own.
         let asks_one_at_a_time = self
             .questions
             .as_ref()
             .is_some_and(|questions| questions.len() > 1);
-        let body =
-            v_flex()
-                .px(px(14.))
-                .pb(px(14.))
-                .gap_3()
-                .when(!is_url && !asks_one_at_a_time, |this| {
-                    this.child(
-                        Label::new(self.elicitation.request.message.clone())
-                            .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE))),
-                    )
-                });
+        let body = v_flex().px(px(14.)).pb(px(14.)).gap_3().when(
+            !title_says_why && !asks_one_at_a_time,
+            |this| {
+                this.child(
+                    Label::new(self.elicitation.request.message.clone())
+                        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE))),
+                )
+            },
+        );
         let body = match &self.elicitation.request.mode {
             acp::ElicitationMode::Form(mode) => body.child(self.render_form(mode, window, cx)),
             acp::ElicitationMode::Url(mode) => body.child(self.render_url(&mode.url, cx)),

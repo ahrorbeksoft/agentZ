@@ -533,7 +533,7 @@ impl SettingsPage {
                 .agent_panel_mut()
                 .and_then(|panel| panel.session_mut(account))
             {
-                sync_elicitation_cards(&mut session.elicitation_cards, &connection, cx);
+                sync_elicitation_cards(&mut session.elicitation_cards, &connection, None, cx);
                 let thread = connection.read(cx);
                 let was_authenticating =
                     std::mem::replace(&mut session.was_authenticating, thread.is_authenticating());

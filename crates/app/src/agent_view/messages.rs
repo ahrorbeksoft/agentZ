@@ -182,7 +182,7 @@ impl AgentView {
     ) -> AnyElement {
         match entry {
             Entry::UserMessage(_) if self.thread.read(cx).is_task_notice(index) => {
-                self.render_task_results(index, window, cx)
+                self.render_task_results(index, cx)
             }
             Entry::UserMessage(_) => {
                 let style = self.message_style(chat_style(window, cx), true);

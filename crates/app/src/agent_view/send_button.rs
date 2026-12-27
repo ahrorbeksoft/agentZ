@@ -1,7 +1,8 @@
 //! The composer's primary action buttons (`design/model-picker-3`, topics 6 B & 7 A):
 //! - Idle: matched 30 px high-contrast ↑ circle (dimmed when empty or unavailable).
 //! - Working: soft-red 30 px circular ■ Stop button while the composer is empty; once
-//!   something's typed it's the same ↑ Send, which queues (Enter again steers).
+//!   something's typed it's the same ↑ Send, which queues (Enter again steers). A subthread
+//!   that only waits for what its agent left running has it too.
 //! - Dictating: ↑ Send even while the composer is empty, which stops and sends what was heard.
 //! On a phone they're bigger (32 px at rest, 36 expanded) and accent-filled
 //! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
@@ -63,7 +64,7 @@ impl AgentView {
         let needs_login = self.needs_login(cx);
         let error = cx.theme().status().error;
 
-        if is_generating && has_nothing_to_send {
+        if (is_generating || self.waits_in_background(cx)) && has_nothing_to_send {
             let stop_button = div()
                 .id("stop-generation")
                 .debug_selector(|| "stop-generation".into())
