@@ -312,7 +312,7 @@ list, most of them unused (`unused_workspace_dependencies` is allowed).
 | `releases` | Reading agentZ's GitHub releases (`read_release`, `AGENTZ_RELEASES_URL` to read them elsewhere) and downloading a server from one, checked against the release's `SHA256SUMS` before it's unpacked (`download_server`), for the app and the server alike; installing a release's app in place of the installed one (`app_install`), for the app's own update and a server updating its machine's app; `test_support` serves a fake release over HTTP. |
 | `child_process` | Running a command for what it prints without waiting on its pipes past its exit, and giving it input in a file: see the pipe pitfall in `AGENTS.md`. Clippy forbids tokio's and smol's `output` and `wait_with_output` for it. |
 | `code_highlight` | An opened file's code in the theme's colors, as Zed gives them: tree-sitter grammars with Zed's `highlights.scm` and `injections.scm` queries (`queries/`, their provenance in `LICENSES.md` there), a file's language by its name or first line (`languages.rs`), and `highlight`, which gives up on a file over 8 MB or after 10 seconds. Native only: the web app builds without it. |
-| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.9.0 (ACP schema 1.25.0) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
+| `agent_thread` | One ACP connection and session: process, protocol, entries, permissions, requests for input (elicitations), config options, login (with an API key, a gateway, a browser or a terminal), the reported account, logout, reload, the per-turn hook; where a thread's images and uploaded files are kept (`attachments.rs`); ACP v2 under the SDK's v1 connection (`acp_v2.rs` with `acp_v2/`), on `agent-client-protocol` 5.10.0 (ACP schema 1.26.1) as Zed (`Client.v1()`, `v1::schema`). Each feature is a module beside the crate root: connecting (`connection.rs`), the process (`process.rs`), sessions (`sessions.rs`, `interrupted_sessions.rs`, `session_listing.rs`), turns (`turns.rs`, `steering.rs`, `own_work.rs`, `antigravity_outcome.rs`), what the agent streams (`updates.rs`, `tool_calls.rs`), permissions and elicitations (`permissions.rs`), logins (`logins.rs`), modes (`modes.rs`), subagents (`subagents.rs`), transcripts (`transcripts.rs`) and handing off (`hand_off.rs`); the tests are in `tests/`. `test_support/mock_agent.py` is the scripted test agent. |
 | `projects` | `ProjectStore` (`store.rs`, its methods for threads in `store/`): projects, threads (`thread.rs`, and subthread tasks, `task.rs`), workspaces, scope, order, pins; `saving.rs` writes state files; `order_key.rs` is t3code's fractional order keys; `state.json`. |
 | `registry` | `AgentRegistryStore`: the ACP Registry (`index.rs`), installs (binary archives, or npm) and launch commands (`install.rs`); `node_runtime.rs` finds or downloads Node.js. |
 | `paths` | Data locations (`AGENTZ_DATA_DIR` overrides). |
@@ -2451,8 +2451,12 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   with the create or agent switch and is merged over those choices then
   (`AgentThread::choose_for_next_session`). Agents load a session on their own defaults
   (Claude Agent's "Default (recommended)" model and Default effort), so a thread whose
-  agent stopped while idle or with the server came back on them. They go one at a time,
-  each once the one before
+  agent stopped while idle or with the server came back on them. An agent that takes them
+  with `session/new` (ACP's `session/options`, stable since schema 1.26) gets a new session's
+  there (`initial_config_options`), in the order it last listed its options, since one can
+  decide which values another accepts, and opens on them; the account's `known_config_options`
+  give a thread's first session that order (`set_listed_options`). Any it left alone, and
+  every other agent's, go one at a time, each once the one before
   is answered, in the agent's order, and a prompt waits until they're all in: sent at once,
   a quick change's answer (effort) came before Claude Agent's slower model change and showed
   the model as it was, and the turn ran on it. A turn whose prompt waited for them (sent
@@ -3474,7 +3478,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   agent's own terminals, shown by their output, CRLF read as one line end), plans by id as v1's
   `plan_update` and `plan_removed`, context usage as patches (schema 1.24: a count left out
   keeps its value, `null` clears it; `acp_v2/usage.rs` keeps each session's counts and sends
-  v1 both, an unknown one as 0, and a window of size 0 shows as none), and permission
+  v1 both, an unknown one as 0, and a window of size 0 shows as none; the tokens of each model
+  call, `token_usage`, and the session's running total, `cumulativeUsage`, go unread, as agentZ
+  shows no token counts but the context's), and permission
   requests about a subject. `auth/status`,
   `auth/status_update` and `session/set_title` pass as they are. `replay_complete` ends a
   session's history (`AgentThread::replays`): a subagent's state after it is live, though the
@@ -3490,9 +3496,23 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   opens, as what the agent is doing, not a turn's end. A resume without one is logged, as in
   Zed, which then shows the work as unconfirmed; agentZ doesn't, since the agent's process
   started for the thread and none of the session's work can have begun in it. Other updates
-  before the answer apply as they come, and the answer's config options and commands replace
-  theirs. The connection ends with the agent's process, as on v1 (Zed gave its own v2 runtime
-  a shutdown in #65873).
+  before the answer apply as they come (what the agent held back while it replayed the
+  history, after its `replay_complete`, too), and the answer's config options and commands
+  replace theirs.
+  A session that's active on the connection already is resumed there when the user logs in
+  another way in the middle of a conversation (Check Again). When that fails, the agent keeps
+  the session and works on in it, so the thread stays with it too, as in Zed
+  (`agent_thread/src/interrupted_sessions.rs`), unless the agent has no such session
+  (`-32002`): no new session opens, the login card says why, and trying again, there or by
+  logging in, resumes it on the same connection. Reload Agent still starts the agent again.
+  What the agent goes on with shows, its subagents' in their subthreads, and the thread works
+  as long as the agent does (`follows_work`); the permissions and forms it asks for in the
+  session or a subagent's wait until it's resumed. One the agent calls off meanwhile is answered
+  as cancelled, as they all are once the turn is stopped or over. The wire says that a resume
+  failed ahead of the error (`_agentz/resume_failed`), since the agent's next messages can reach
+  the thread first.
+  The connection ends with the agent's process, as on v1 (Zed gave its own v2 runtime a
+  shutdown in #65873).
   Steer shows for every agent on v2 and sends the message as a prompt of its own, marked for
   the wire (`agentz/steered`); it shows in the thread once the agent takes it in (its
   `user_message`, which the wire reports as `_agentz/prompt_taken`), and the thread works on
@@ -3741,10 +3761,11 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   cancels, giving the composer back what was typed before. When files changed since the
   message, an unticked box under the chip, "Put back the 3 files changed since", whose count
   lists them, puts them back before sending. When the live session advertised an ACP rewind
-  cursor right before the message (`agent_thread/src/cursors.rs`, schema 1.25+, Zed's 7de85334;
-  `session.cursors` and `session.rewind` client capabilities), the server calls `session/rewind`
-  in place, waits for both `session_rewound` and the response, keeps the conversation intact on
-  refusal so the client preserves its draft, and sends the edited prompt in the same session.
+  cursor right before the message (`agent_thread/src/cursors.rs`, Zed's 7de85334; on ACP v2
+  only, which alone has rewind since schema 1.26: the `session.rewind` client capability, and
+  v2's types under the SDK's v1 connection), the server calls `session/rewind` in place, waits
+  for both `session_rewound` and the response, keeps the conversation intact on refusal so the
+  client preserves its draft, and sends the edited prompt in the same session.
   Otherwise sending does what a fork does, in the same thread:
   the server cuts the transcript before the message
   (`replace_from`: what it replaced is kept in the transcript's `edits`, and the turns, marks and

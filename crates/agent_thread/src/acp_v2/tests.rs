@@ -62,7 +62,7 @@ fn asks_for_v2_and_goes_on_with_v1_unchanged() {
     assert_eq!(
         params["capabilities"],
         json!({"auth": {"terminal": {}, "_meta": {"gateway": true}},
-               "session": {"cursors": {}, "rewind": {}},
+               "session": {"rewind": {}},
                "elicitation": {"form": {}}, "_meta": {"terminal-auth": true}})
     );
     let answer = line(json!({"jsonrpc": "2.0", "id": 0, "result": {
@@ -155,15 +155,13 @@ fn answers_a_prompt_when_its_turn_goes_idle() {
     let idle = translator.incoming(update(
         "s",
         json!({
-        "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled",
-        "usage": {"totalTokens": 3, "inputTokens": 2, "outputTokens": 1}}),
+        "sessionUpdate": "state_update", "state": "idle", "stopReason": "cancelled"}),
     ));
     let idle = parse(&idle);
     assert_eq!(idle.len(), 2);
     assert_eq!(idle[0]["params"]["update"]["state"], "idle");
     assert_eq!(idle[1]["id"], 5);
     assert_eq!(idle[1]["result"]["stopReason"], "cancelled");
-    assert_eq!(idle[1]["result"]["usage"]["totalTokens"], 3);
     // The agent's own work after it answers nothing.
     let idle = translator.incoming(update(
         "s",
@@ -274,6 +272,31 @@ fn passes_a_prompt_ended_before_it_was_taken_in() {
                                                       "state": "idle"}),
     ));
     assert_eq!(idle.len(), 1);
+}
+
+/// What an agent sends after a failed resume is live, and it can come before the thread hears
+/// of the error, unless the agent has no such session.
+#[test]
+fn says_a_resume_failed_ahead_of_its_error() {
+    let mut translator = on_v2();
+    let mut resume = |code: i64| {
+        translator.outgoing(line(json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/load",
+            "params": {"sessionId": "s", "cwd": "/p", "mcpServers": []}})));
+        let error = line(json!({"jsonrpc": "2.0", "id": 2,
+                                "error": {"code": code, "message": "No"}}));
+        let lines = parse(&translator.incoming(error));
+        assert!(translator.replaying.is_empty());
+        lines
+    };
+    let failed = resume(-32602);
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["method"], RESUME_FAILED_NOTIFICATION);
+    assert_eq!(failed[0]["params"]["sessionId"], "s");
+    assert_eq!(failed[1]["error"]["code"], -32602);
+    let not_found = resume(-32002);
+    assert_eq!(not_found.len(), 1);
+    assert_eq!(not_found[0]["error"]["code"], -32002);
 }
 
 #[test]

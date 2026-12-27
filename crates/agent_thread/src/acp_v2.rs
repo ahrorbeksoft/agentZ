@@ -15,6 +15,7 @@ mod usage;
 
 use std::collections::{HashMap, VecDeque};
 
+use agent_client_protocol::ErrorCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -31,6 +32,11 @@ pub(crate) const PROMPT_TAKEN_NOTIFICATION: &str = "_agentz/prompt_taken";
 /// A notification no agent sends: the agent assigned `messageId` to a prompt the thread
 /// already showed locally (v2's echoed `user_message`), so rewind cursors can anchor to it.
 pub(crate) const PROMPT_MESSAGE_ID_NOTIFICATION: &str = "_agentz/prompt_message_id";
+
+/// A notification no agent sends: the agent couldn't resume the session given, which it may
+/// have active still. It goes ahead of the error, which reaches the thread after what the
+/// agent sends next.
+pub(crate) const RESUME_FAILED_NOTIFICATION: &str = "_agentz/resume_failed";
 
 /// The error by which an agent refuses the protocol version asked for.
 pub(crate) const UNSUPPORTED_VERSION: i32 = -32022;
@@ -250,7 +256,23 @@ impl Translator {
         if message.contains_key("error") {
             match request.method.as_str() {
                 "session/prompt" => self.prompts.retain(|prompt| prompt.id != id),
-                "session/load" => self.end_replay(request.session.as_deref()),
+                "session/load" => {
+                    self.end_replay(request.session.as_deref());
+                    // An agent that has no such session has nothing active in it either.
+                    let not_found = i32::from(ErrorCode::RESOURCE_NOT_FOUND);
+                    let code = message
+                        .get("error")
+                        .and_then(|error| error.get("code"))
+                        .and_then(Value::as_i64);
+                    if code != Some(not_found.into()) {
+                        let failed = json!({
+                            "jsonrpc": "2.0",
+                            "method": RESUME_FAILED_NOTIFICATION,
+                            "params": {"sessionId": request.session},
+                        });
+                        return vec![failed.to_string(), line];
+                    }
+                }
                 _ => {}
             }
             return vec![line];

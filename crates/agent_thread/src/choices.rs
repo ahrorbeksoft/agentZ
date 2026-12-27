@@ -8,6 +8,7 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::agents::{select_choices, select_choices_of, select_offers};
 use agentz_protocol::thread::SessionDefaults;
 
+use crate::modes::is_synthetic_yolo;
 use crate::{AgentThread, AgentThreadEvent};
 
 /// The settings being applied to a session that just opened.
@@ -46,6 +47,54 @@ impl AgentThread {
         if !self.send_next_choice() {
             self.finish_choices();
         }
+    }
+
+    /// The thread's choices, or the defaults, that a new session can open on: sent with
+    /// `session/new` to an agent that takes them there (ACP's `session/options`), so it doesn't
+    /// open on its own model first. They go in the order the agent last listed its options, as
+    /// in Zed, since one option (the model) can decide which values another accepts, and
+    /// [`Self::apply_choices`] still gives those it ignored another chance.
+    ///
+    /// Only options the agent listed go, and values of their kind: a thread's choices can be
+    /// another agent's, which it answered before, and an agent refuses the session for a kind
+    /// of value it doesn't know. agentZ's own YOLO isn't the agent's to take.
+    pub(crate) fn initial_config_options(&self) -> Vec<acp::InitialSessionConfigOption> {
+        let takes_them = self
+            .view
+            .state
+            .capabilities
+            .session_capabilities
+            .options
+            .is_some();
+        if !takes_them || !self.opens_session {
+            return Vec::new();
+        }
+        let listed = match self.view.state.config_options.as_slice() {
+            [] => self.listed_options.as_slice(),
+            options => options,
+        };
+        let target = self.choices.as_ref().unwrap_or(&self.defaults);
+        listed
+            .iter()
+            .filter_map(|option| {
+                let (config_id, value) = target
+                    .config_options
+                    .iter()
+                    .find(|(config_id, _)| *config_id == option.id)?;
+                let is_of_its_kind = matches!(
+                    (&option.kind, value),
+                    (
+                        acp::SessionConfigKind::Select(_),
+                        acp::SessionConfigOptionValue::ValueId { .. }
+                    ) | (
+                        acp::SessionConfigKind::Boolean(_),
+                        acp::SessionConfigOptionValue::Boolean { .. }
+                    )
+                );
+                (is_of_its_kind && !is_synthetic_yolo(option, value))
+                    .then(|| acp::InitialSessionConfigOption::new(config_id.clone(), value.clone()))
+            })
+            .collect()
     }
 
     /// Shows what the session will be set to, from before it opens until it is

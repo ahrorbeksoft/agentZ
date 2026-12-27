@@ -36,6 +36,13 @@ impl AgentThread {
         }
     }
 
+    /// The options the agent last listed for the thread's account, whose order the defaults go
+    /// in with the thread's first session ([`Self::initial_config_options`]). Set it right
+    /// after starting.
+    pub fn set_listed_options(&mut self, options: Vec<acp::SessionConfigOption>) {
+        self.listed_options = options;
+    }
+
     pub(crate) fn open_session(&mut self) {
         if self.transcript_pending {
             return;
@@ -43,18 +50,18 @@ impl AgentThread {
         let Some(connection) = self.connection.clone() else {
             return;
         };
+        let resumes_active = self.resumes_active_session();
         self.view.state.status = ConnectionStatus::Connecting;
         self.view.state.auth_error = None;
         self.choices_run = None;
         self.show_opening_choices();
         // Its model reports are a new session's.
         self.reported_model = None;
-        self.end_subagents();
-        // The new session's are new.
-        self.subagent_sessions.clear();
-        self.stoppable_subagents.clear();
-        self.subagent_messages.clear();
-        self.subagent_answers.clear();
+        self.opening_session = true;
+        // An active session's subagents work on, whether or not it can be resumed.
+        if !resumes_active {
+            self.forget_subagents();
+        }
         self.replay_completed.clear();
         self.step_plan_tool_calls.clear();
         self.cursors.clear();
@@ -64,10 +71,14 @@ impl AgentThread {
         let opening = open_session(
             connection.clone(),
             self.view.state.capabilities.clone(),
-            self.view.state.cwd.clone(),
-            self.previous_session.clone(),
-            self.fork_source.clone(),
-            self.mcp_servers.clone(),
+            SessionSource {
+                cwd: self.view.state.cwd.clone(),
+                previous_session: self.previous_session.clone(),
+                stays_active: resumes_active,
+                fork_source: self.fork_source.clone(),
+                mcp_servers: self.mcp_servers.clone(),
+                config_options: self.initial_config_options(),
+            },
         );
         self.spawn(async move {
             MessageKind::SessionOpened {
@@ -83,9 +94,19 @@ impl AgentThread {
         result: std::result::Result<SessionSetup, agent_client_protocol::Error>,
     ) {
         self.dropping_replay = false;
+        self.opening_session = false;
         let mut opening_states = std::mem::take(&mut self.opening_states);
         match result {
             Ok(setup) => {
+                // The one that was active here is gone, if the agent didn't have it any more.
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|open| open.session_id != setup.session_id)
+                {
+                    self.forget_subagents();
+                    self.forget_interrupted_session();
+                }
                 let session = setup.session_id.0.to_string();
                 let reported_state = opening_states.remove(&session);
                 self.has_conversation = true;
@@ -172,6 +193,7 @@ impl AgentThread {
                     }
                     None => {}
                 }
+                self.show_waiting_requests();
                 for prompt in std::mem::take(&mut self.queued_prompts) {
                     self.send_to_agent(prompt);
                 }
@@ -181,11 +203,31 @@ impl AgentThread {
                 self.view.state.status = ConnectionStatus::AuthRequired;
                 self.found_logged_out();
                 self.view.state.auth_description = auth_description(&error);
-                self.fail_queued_prompts(FailedMessage::NeedsLogin);
-                self.set_working(false);
+                self.fail_waiting_message();
+            }
+            // The agent works on in the session it couldn't resume, so the thread stays with
+            // it, where the user tried to go on with it, to try again.
+            Err(error) if self.interrupted_session.is_some() => {
+                self.view.state.status = ConnectionStatus::AuthRequired;
+                self.view.state.auth_error = Some(
+                    format!("Couldn't load the session again: {}", error_message(&error)).into(),
+                );
+                self.view.state.opening_choices = None;
+                self.fail_waiting_message();
             }
             Err(error) => self.fail(format!("starting a session: {}", error_message(&error))),
         }
+    }
+
+    /// The session didn't open for want of a login, so the message that waited for it fails, and
+    /// its turn ends. A turn the agent still runs, in an active session it couldn't resume, goes
+    /// on.
+    fn fail_waiting_message(&mut self) {
+        if self.interrupted_session.is_some() && !self.turn_waits_for_session {
+            return;
+        }
+        self.fail_queued_prompts(FailedMessage::NeedsLogin);
+        self.set_working(false);
     }
 
     /// The conversations to go with the next message ([`ThreadState::pending_handoffs`]).
@@ -378,29 +420,6 @@ impl AgentThread {
     }
 }
 
-/// Opens the thread's session: loads or resumes
-/// `previous_session` when the agent supports it (in that order, like Zed), or else forks
-/// `fork_source` when the agent can, otherwise starts a new one.
-async fn open_session(
-    connection: ConnectionTo<Agent>,
-    capabilities: acp::AgentCapabilities,
-    cwd: PathBuf,
-    previous_session: Option<acp::SessionId>,
-    fork_source: Option<acp::SessionId>,
-    mcp_servers: Vec<acp::McpServer>,
-) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
-    let mcp_servers = servers_the_agent_takes(&capabilities.mcp_capabilities, mcp_servers);
-    open_session_with(
-        connection,
-        capabilities,
-        cwd,
-        previous_session,
-        fork_source,
-        mcp_servers,
-    )
-    .await
-}
-
 /// Every agent takes stdio servers; HTTP and SSE ones only go to agents that announce them, as
 /// ACP asks. So do servers on the ACP connection itself, each in place of the stdio server of
 /// its name — an `mcp-bridge` to the same tools — which goes to the agents that don't take them.
@@ -428,14 +447,35 @@ pub(crate) fn servers_the_agent_takes(
         .collect()
 }
 
-async fn open_session_with(
-    connection: ConnectionTo<Agent>,
-    capabilities: acp::AgentCapabilities,
+/// What the thread's session opens from.
+struct SessionSource {
     cwd: PathBuf,
     previous_session: Option<acp::SessionId>,
+    /// `previous_session` is active on this connection, and stays so if resuming it fails.
+    stays_active: bool,
     fork_source: Option<acp::SessionId>,
     mcp_servers: Vec<acp::McpServer>,
+    /// What a new session starts on.
+    config_options: Vec<acp::InitialSessionConfigOption>,
+}
+
+/// Opens the thread's session: loads or resumes `previous_session` when the agent supports it
+/// (in that order, like Zed), or else forks `fork_source` when the agent can, otherwise starts
+/// a new one.
+async fn open_session(
+    connection: ConnectionTo<Agent>,
+    capabilities: acp::AgentCapabilities,
+    source: SessionSource,
 ) -> std::result::Result<SessionSetup, agent_client_protocol::Error> {
+    let SessionSource {
+        cwd,
+        previous_session,
+        stays_active,
+        fork_source,
+        mcp_servers,
+        config_options,
+    } = source;
+    let mcp_servers = servers_the_agent_takes(&capabilities.mcp_capabilities, mcp_servers);
     let had_previous_session = previous_session.is_some();
     if let Some(session_id) = previous_session {
         if capabilities.load_session {
@@ -455,6 +495,13 @@ async fn open_session_with(
                     });
                 }
                 Err(error) if is_auth_required(&error) => return Err(error),
+                // A new session would leave this one working out of the thread's reach.
+                Err(error)
+                    if stays_active
+                        && error.code != agent_client_protocol::ErrorCode::RESOURCE_NOT_FOUND =>
+                {
+                    return Err(error);
+                }
                 Err(error) => {
                     log::warn!(
                         "couldn't load session {session_id}: {}",
@@ -516,7 +563,11 @@ async fn open_session_with(
     }
 
     let new_session = connection
-        .send_request(acp::NewSessionRequest::new(cwd).mcp_servers(mcp_servers))
+        .send_request(
+            acp::NewSessionRequest::new(cwd)
+                .mcp_servers(mcp_servers)
+                .config_options(config_options),
+        )
         .block_task()
         .await?;
     Ok(SessionSetup {

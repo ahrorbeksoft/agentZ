@@ -550,6 +550,66 @@ async fn agents_are_asked_for_acp_v2_only_once_it_is_on() {
     assert_eq!(kept.trim(), "true");
 }
 
+/// A new thread's session opens on its account's defaults, for an agent that takes them with
+/// `session/new`, in the order the agent listed its options to an earlier thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_session_takes_the_defaults_in_the_agents_order() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let notes_dir = tempfile::tempdir().expect("temp dir");
+    let notes = notes_dir.path().join("options");
+    command.env.insert(
+        "MOCK_SESSION_OPTIONS".into(),
+        notes.to_string_lossy().into_owned(),
+    );
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command,
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let first = client.create_thread_in(project_id).await;
+    client.wait_until_ready(first).await;
+    client
+        .wait_until(|client| {
+            client
+                .accounts("mock")
+                .account(AccountId(1))
+                .is_some_and(|account| !account.settings.known_config_options.is_empty())
+        })
+        .await;
+    for (config_id, value) in [("effort", "high"), ("model", "opus")] {
+        client
+            .ok(Request::UpdateAgentSettings {
+                agent_id: AgentId::new("mock"),
+                account: Some(AccountId(1)),
+                change: AgentSettingsChange::SetDefaultConfigOption {
+                    config_id: config_id.into(),
+                    value: Some(acp::SessionConfigOptionValue::value_id(value.to_string())),
+                },
+            })
+            .await;
+    }
+
+    let second = client.create_thread_in(project_id).await;
+    client.wait_until_ready(second).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(ConnectionId::Thread(second));
+            config_value(thread, "effort").as_deref() == Some("high")
+        })
+        .await;
+    assert_eq!(
+        std::fs::read_to_string(&notes).expect("the settings it took"),
+        "new model=opus\nnew effort=high\n"
+    );
+}
+
 /// A client that has the registry from before sends its hash, and the session leaves the
 /// registry out while it's that copy.
 #[tokio::test(flavor = "multi_thread")]

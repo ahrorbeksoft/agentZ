@@ -231,6 +231,39 @@ async fn applies_a_yolo_default_to_antigravity() {
     }
 }
 
+/// agentZ's YOLO isn't sent with `session/new`, as the agent doesn't know it; it goes on once
+/// the session is open.
+#[tokio::test(flavor = "multi_thread")]
+async fn opens_no_antigravity_session_on_agentzs_yolo() {
+    let Some(command) = antigravity_mock_agent("1.5.2") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    let choose = |mode: &str| SessionDefaults {
+        mode: None,
+        config_options: vec![(
+            acp::SessionConfigId::new("mode"),
+            acp::SessionConfigOptionValue::value_id(mode.to_string()),
+        )],
+    };
+    thread.update(|thread| {
+        thread
+            .view
+            .state
+            .capabilities
+            .session_capabilities
+            .options
+            .get_or_insert_default();
+        thread.choices = Some(choose("yolo"));
+        assert_eq!(thread.initial_config_options(), []);
+        thread.choices = Some(choose("plan"));
+        assert_eq!(thread.initial_config_options().len(), 1);
+    });
+}
+
 /// Only `agy acp` gets agentZ's YOLO.
 #[tokio::test(flavor = "multi_thread")]
 async fn offers_no_yolo_to_other_agents() {

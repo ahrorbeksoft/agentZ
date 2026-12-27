@@ -227,8 +227,6 @@ impl AgentThread {
             acp::SessionUpdate::PromptSuggestionsUpdate(update) => {
                 self.apply_prompt_suggestions(update)
             }
-            acp::SessionUpdate::CursorUpdate(update) => self.apply_cursor_update(update),
-            acp::SessionUpdate::SessionRewound(update) => self.apply_session_rewound(update),
             _ => {}
         }
     }
@@ -462,8 +460,6 @@ pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
             | acp::SessionUpdate::PlanRemoved(_)
             | acp::SessionUpdate::CompactionUpdate(_)
             | acp::SessionUpdate::CompactionSummaryChunk(_)
-            | acp::SessionUpdate::CursorUpdate(_)
-            | acp::SessionUpdate::SessionRewound(_)
     )
 }
 
