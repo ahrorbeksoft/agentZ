@@ -7,11 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, Context, Task};
-use ui::{TintColor, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::{GitOutcome, InspectorMenu, ThreadInspector};
 use crate::agent_view::format_elapsed;
+use crate::controls::stop_button;
 use crate::quick_loading::loading_ring;
 
 /// A push on its way, after its commit.
@@ -126,11 +127,7 @@ impl ThreadInspector {
                 )
                 .child(
                     div().debug_selector(|| "inspector-push-stop".into()).child(
-                        Button::new("inspector-push-stop", "Stop")
-                            .style(ButtonStyle::Tinted(TintColor::Error))
-                            .label_size(LabelSize::Small)
-                            .start_icon(Icon::new(IconName::Stop).size(IconSize::XSmall))
-                            .disabled(pushing.stopping)
+                        stop_button("inspector-push-stop", pushing.stopping)
                             .on_click(cx.listener(|this, _, _, cx| this.stop_push(cx))),
                     ),
                 )

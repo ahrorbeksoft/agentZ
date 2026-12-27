@@ -12,6 +12,7 @@ use gpui::{AnyElement, App, Context, Entity, SharedString};
 use ui::prelude::*;
 
 use crate::animated_height::{HEIGHT_DURATION, Motion, animated_height};
+use crate::controls::stop_button;
 use crate::terminal_entity::Terminal;
 use crate::tool_calls::{ToolCallKind, commands, duration_words};
 
@@ -268,22 +269,13 @@ impl AgentView {
                     .debug_selector(move || format!("tool-call-live-stop-{index}"))
                     // Touch can't hover: Stop is always there.
                     .when(!self.is_touch(), |this| this.visible_on_hover(row_group))
-                    .child(
-                        Button::new(("tool-call-live-stop", index), "Stop")
-                            .style(ButtonStyle::Filled)
-                            .size(ButtonSize::Compact)
-                            .label_size(LabelSize::Small)
-                            .start_icon(
-                                Icon::new(IconName::Stop)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Error),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                // The row behind it opens and closes on a click.
-                                cx.stop_propagation();
-                                this.stop_call(&stop, cx);
-                            })),
-                    )
+                    .child(stop_button(("tool-call-live-stop", index), false).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            // The row behind it opens and closes on a click.
+                            cx.stop_propagation();
+                            this.stop_call(&stop, cx);
+                        }),
+                    ))
                     .into_any_element(),
             );
         }

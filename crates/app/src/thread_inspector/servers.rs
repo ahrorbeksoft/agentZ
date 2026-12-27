@@ -10,6 +10,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::{ThreadInspector, rows};
+use crate::controls::stop_icon_button;
 use crate::machines::MachineId;
 
 impl ThreadInspector {
@@ -80,10 +81,7 @@ impl ThreadInspector {
                 div()
                     .debug_selector(move || format!("inspector-server-stop-{index}"))
                     .child(
-                        IconButton::new(("inspector-server-stop", index), IconName::Stop)
-                            .icon_size(IconSize::Small)
-                            .icon_color(Color::Muted)
-                            .disabled(stopping)
+                        stop_icon_button(("inspector-server-stop", index), stopping)
                             .tooltip(Tooltip::text(if stopping {
                                 "Stopping…"
                             } else {

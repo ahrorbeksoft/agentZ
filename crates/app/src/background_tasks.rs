@@ -8,6 +8,7 @@ use gpui::{AnyElement, App, Entity, relative};
 use ui::{CommonAnimationExt as _, Tooltip, prelude::*};
 
 use crate::agent_view::format_elapsed;
+use crate::controls::stop_button;
 use crate::thread_entity::AgentThread;
 
 /// The tasks the line and its rows list: all but subagents.
@@ -33,7 +34,7 @@ pub(crate) fn background_tasks_label(tasks: &[BackgroundTask]) -> &'static str {
 
 /// A row each, hanging off the line as t3code's `BackgroundWorkBranchRow` does: a spinner, the
 /// name, "Shell · 13s" under it ("Shell · Waiting · 13s" for what the agent waits for), and
-/// Stop where the agent lets it be stopped.
+/// Stop where the agent lets it be stopped, which says while it is.
 pub(crate) fn render_background_task_rows(
     thread: &Entity<AgentThread>,
     tasks: &[BackgroundTask],
@@ -44,42 +45,33 @@ pub(crate) fn render_background_task_rows(
         .iter()
         .enumerate()
         .map(|(index, task)| {
-            let state = if task.stopping {
-                "Stopping…".to_string()
+            let ran = format_elapsed(crate::clock::elapsed(task.started_at));
+            let details = if task.holds_turn() {
+                format!("{} · Waiting · {ran}", background_task_kind(task.kind))
             } else {
-                format_elapsed(crate::clock::elapsed(task.started_at))
-            };
-            let details = if task.holds_turn() && !task.stopping {
-                format!("{} · Waiting · {state}", background_task_kind(task.kind))
-            } else {
-                format!("{} · {state}", background_task_kind(task.kind))
+                format!("{} · {ran}", background_task_kind(task.kind))
             };
             let name = task.name.clone();
             let about = task
                 .holds_turn()
                 .then_some("The agent goes on once this ends, so the thread waits for it.");
-            let stop = task
-                .tool_call_id
-                .clone()
-                .filter(|_| task.can_stop)
-                .map(|tool_call_id| {
-                    let thread = thread.clone();
-                    div()
-                        .debug_selector(move || format!("stop-background-task-{index}"))
-                        .child(
-                            Button::new(("stop-background-task", index), "Stop")
-                                .style(ButtonStyle::Transparent)
-                                .size(ButtonSize::None)
-                                .label_size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .disabled(task.stopping)
-                                .on_click(move |_, _, cx| {
-                                    thread.update(cx, |thread, cx| {
-                                        thread.cancel_tool_call(tool_call_id.clone(), cx)
-                                    });
-                                }),
-                        )
-                });
+            let stop =
+                task.tool_call_id
+                    .clone()
+                    .filter(|_| task.can_stop)
+                    .map(|tool_call_id| {
+                        let thread = thread.clone();
+                        div()
+                            .debug_selector(move || format!("stop-background-task-{index}"))
+                            .child(
+                                stop_button(("stop-background-task", index), task.stopping)
+                                    .on_click(move |_, _, cx| {
+                                        thread.update(cx, |thread, cx| {
+                                            thread.cancel_tool_call(tool_call_id.clone(), cx)
+                                        });
+                                    }),
+                            )
+                    });
             let row = h_flex()
                 .items_start()
                 .gap_2()

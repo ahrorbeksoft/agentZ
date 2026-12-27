@@ -2,7 +2,7 @@
 //! styles fall short: buttons with a solid accent or red fill, a field frame with a focus
 //! ring, an account avatar, an agent's icon on its account's color, an icon tile, a one-time
 //! code in boxes, a dialog's frame, and the Usage and Stats sheets' large figures. And what
-//! the whole app draws one way: the arrow of what opens in place.
+//! the whole app draws one way: the arrow of what opens in place, and Stop.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -590,6 +590,29 @@ pub(crate) fn fold_arrow(is_open: bool) -> Icon {
     })
     .size(IconSize::XSmall)
     .color(Color::Muted)
+}
+
+/// Stop, wherever its word fits (design/consistency, topic 10): a running command's, with the
+/// red ■ of every Stop. While the work stops it says "Stopping…", dimmed.
+pub(crate) fn stop_button(id: impl Into<ElementId>, is_stopping: bool) -> Button {
+    Button::new(id, if is_stopping { "Stopping…" } else { "Stop" })
+        .style(ButtonStyle::Filled)
+        .size(ButtonSize::Compact)
+        .label_size(LabelSize::Small)
+        .start_icon(
+            Icon::new(IconName::Stop)
+                .size(IconSize::XSmall)
+                .color(Color::Error),
+        )
+        .disabled(is_stopping)
+}
+
+/// [`stop_button`]'s ■ where only an icon fits: a subthread's row, a server's.
+pub(crate) fn stop_icon_button(id: impl Into<ElementId>, is_stopping: bool) -> IconButton {
+    IconButton::new(id, IconName::Stop)
+        .icon_size(IconSize::XSmall)
+        .icon_color(Color::Error)
+        .disabled(is_stopping)
 }
 
 /// What the link's page is on, for "Open github.com".

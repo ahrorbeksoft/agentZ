@@ -12,6 +12,7 @@ use gpui::{AnyElement, App, ClickEvent, Context, HighlightStyle, StyledText};
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
+use crate::controls::stop_icon_button;
 use crate::sidebar::{SUBTHREADS_INITIAL_COUNT, SUBTHREADS_PAGE_COUNT};
 use crate::subthread_rows::{result_line, thread_agent_icon, wants_other_place};
 use crate::subthread_state::{
@@ -432,9 +433,7 @@ impl AgentView {
             div()
                 .debug_selector(move || format!("subthread-batch-stop-{id}"))
                 .child(
-                    IconButton::new(("subthread-batch-stop", id), IconName::Stop)
-                        .icon_size(IconSize::Small)
-                        .icon_color(Color::Error)
+                    stop_icon_button(("subthread-batch-stop", id), false)
                         .tooltip(Tooltip::text(format!("Stop {kind}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             // The row behind it opens it on a click.

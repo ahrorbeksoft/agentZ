@@ -18,6 +18,7 @@ use super::work_groups::format_work_duration;
 use crate::background_tasks::{
     background_tasks_label, listed_background_tasks, one_line, render_background_task_rows,
 };
+use crate::controls::stop_button;
 
 /// Whether Details has unfolded the rows, and whether the line fits.
 #[derive(Default)]
@@ -213,25 +214,18 @@ impl AgentView {
         let stop = div()
             .debug_selector(|| "background-work-stop".into())
             .child(
-                Button::new(
-                    "background-work-stop-button",
-                    if stopping { "Stopping…" } else { "Stop" },
-                )
-                .style(ButtonStyle::Transparent)
-                .size(ButtonSize::None)
-                .label_size(LabelSize::Small)
-                .color(Color::Muted)
-                .disabled(!can_stop)
-                .when(thread.read(cx).is_working(), |this| {
-                    this.tooltip(Tooltip::text("Stop the turn first"))
-                })
-                .on_click(move |_, _, cx| {
-                    thread.update(cx, |thread, cx| {
-                        for tool_call_id in &stoppable {
-                            thread.cancel_tool_call(tool_call_id.clone(), cx);
-                        }
-                    });
-                }),
+                stop_button("background-work-stop-button", stopping)
+                    .disabled(!can_stop)
+                    .when(thread.read(cx).is_working(), |this| {
+                        this.tooltip(Tooltip::text("Stop the turn first"))
+                    })
+                    .on_click(move |_, _, cx| {
+                        thread.update(cx, |thread, cx| {
+                            for tool_call_id in &stoppable {
+                                thread.cancel_tool_call(tool_call_id.clone(), cx);
+                            }
+                        });
+                    }),
             );
 
         let line = h_flex()

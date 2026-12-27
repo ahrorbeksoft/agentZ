@@ -3607,7 +3607,8 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   measures its line); it unfolds the rows under the line, in the conversation, and becomes
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
   commands), each a spinner, the name, "Shell · Waiting · 1m 12s" under it ("Waiting" for
-  those that hold) and its own Stop (`render_background_task_rows`). The next work after the
+  those that hold) and its own Stop, which says "Stopping…" while the time goes on
+  (`render_background_task_rows`). The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
   keeps the agent from being stopped as idle. *Stop on a task that waits*
@@ -4696,7 +4697,10 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   where `ui`'s styles fall short. And what the whole app draws one way
   (`design/consistency/`): `fold_arrow`, the arrow of whatever opens in place, › closed and ⌄
   open, 12 px and gray (`ui`'s `Disclosure` and the agent panel's `rows::fold_chevron` are the
-  same), where a ⌄ that doesn't change is a menu's.
+  same), where a ⌄ that doesn't change is a menu's; and Stop, `stop_button` (gray, 18 px tall,
+  a red ■ and the word, "Stopping…" and dimmed while the work stops) or `stop_icon_button`,
+  the ■ alone where only an icon fits. The composer's round Stop is its own, and Stop Reading
+  Aloud stays gray, as it ends no work.
 - **Background turns** (`agentz_server`, herdr): agents keep working when the app quits; the app
   reattaches with a snapshot, then live events.
 

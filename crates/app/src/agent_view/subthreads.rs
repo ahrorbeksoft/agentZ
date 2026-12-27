@@ -16,6 +16,7 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
+use crate::controls::stop_button;
 use crate::layout_mode::LayoutMode;
 use crate::machines::{Machines, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
@@ -364,16 +365,11 @@ impl AgentView {
                         )
                         .when(can_stop, |bar| {
                             bar.child(
-                                div().debug_selector(|| "read-only-stop".into()).child(
-                                    Button::new("read-only-stop", "Stop")
-                                        .label_size(LabelSize::Small)
-                                        .start_icon(
-                                            Icon::new(IconName::Stop)
-                                                .size(IconSize::Small)
-                                                .color(Color::Error),
-                                        )
-                                        .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx))),
-                                ),
+                                div()
+                                    .debug_selector(|| "read-only-stop".into())
+                                    .child(stop_button("read-only-stop", false).on_click(
+                                        cx.listener(|this, _, _, cx| this.stop_turn(cx)),
+                                    )),
                             )
                         })
                         .children(parent.map(|parent| {

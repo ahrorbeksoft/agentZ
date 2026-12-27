@@ -19,7 +19,7 @@ use super::lineage::{
 };
 use super::{LINEAGE_INITIAL_ROWS, ThreadInspector, ThreadInspectorEvent, rows};
 use crate::agent_view::format_elapsed;
-use crate::controls::fold_arrow;
+use crate::controls::{fold_arrow, stop_icon_button};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::subthread_rows::{
     latest_line, result_line, thread_agent_icon, wants_other_place, working_thread,
@@ -514,9 +514,7 @@ impl ThreadInspector {
                         .right(px(4.))
                         .visible_on_hover(group.clone())
                         .child(
-                            IconButton::new(("inspector-subthread-stop", id.0), IconName::Stop)
-                                .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Error)
+                            stop_icon_button(("inspector-subthread-stop", id.0), false)
                                 .tooltip(Tooltip::text(format!("Stop {kind}")))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
