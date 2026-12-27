@@ -84,8 +84,8 @@ impl ActionButton {
     }
 
     /// The key that does the same, small and dim after the label.
-    pub(crate) fn key_binding(mut self, key_binding: ui::KeyBinding) -> Self {
-        self.key_binding = Some(key_binding.size(rems_from_px(10_f32)));
+    pub(crate) fn key_binding(mut self, key_binding: Option<ui::KeyBinding>) -> Self {
+        self.key_binding = key_binding.map(|key_binding| key_binding.size(rems_from_px(10_f32)));
         self
     }
 
