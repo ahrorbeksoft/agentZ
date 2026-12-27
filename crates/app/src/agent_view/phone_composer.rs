@@ -99,7 +99,7 @@ impl AgentView {
                         .bg(fill)
                         .pl(px(14.))
                         .pr(px(4.))
-                        .gap(px(2.))
+                        .gap(px(4.))
                         .items_center()
                         .cursor_pointer()
                         .on_click(open)
@@ -243,6 +243,8 @@ impl AgentView {
             .items_center()
             .justify_center()
             .rounded_full()
+            .border_1()
+            .border_color(super::dictation::mic_outline(cx))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();

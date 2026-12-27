@@ -1,14 +1,15 @@
 //! The composer's side of dictation (`design/dictation-2`): its mic before Send (t3code's
-//! place for it, `ComposerSpeechButton.tsx`), the shortcut and Escape, the capsules over the
+//! place for it, `ComposerSpeechButton.tsx`; drawn as `design/december-26`, topic 15 B), the
+//! shortcut and Escape, the capsules over the
 //! mic for clean-up and failures, and the thin hooks the app-wide session in
 //! `crate::dictation::session` needs to write into this composer. The session owns the
 //! recording, so dictation keeps running when this view leaves the screen.
 
 use gpui::{
-    AnyElement, App, Context, Focusable, KeyBinding, KeyBindingContextPredicate, Keystroke,
+    AnyElement, App, Context, Focusable, Hsla, KeyBinding, KeyBindingContextPredicate, Keystroke,
     Modifiers, Window, px,
 };
-use ui::{SpinnerLabel, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::app_settings::AppSettingsStore;
@@ -330,21 +331,31 @@ impl AgentView {
         let colors = cx.theme().colors();
         let focus = self.composer.focus_handle(cx);
         let button_size = super::send_button::SEND_BUTTON_SIZE;
-        let spinner = |id: &'static str, selector: &'static str, tooltip: &'static str| {
+        let outline = mic_outline(cx);
+        // As round as Send, so the microphone reads as a button beside it.
+        let circle = || {
             div()
-                .id(id)
-                .debug_selector(move || selector.into())
+                .id("dictation")
                 .size(button_size)
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(colors.element_background.opacity(0.45))
+                .border_1()
+                .border_color(outline)
+        };
+        // Not listening yet, or no longer: the microphone is faded until it can be clicked
+        // again.
+        let waiting = |selector: &'static str, tooltip: &'static str| {
+            circle()
+                .debug_selector(move || selector.into())
                 .child(
-                    SpinnerLabel::new()
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                    div().opacity(0.4).child(
+                        Icon::new(IconName::Mic)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    ),
                 )
                 .tooltip(Tooltip::text(tooltip))
                 .into_any_element()
@@ -360,16 +371,8 @@ impl AgentView {
                     IconName::Mic
                 };
                 let disabled = active_elsewhere || blocker.is_some();
-                let button = div()
-                    .id("dictation")
+                let button = circle()
                     .debug_selector(|| "dictation-button".into())
-                    .size(button_size)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(colors.element_background.opacity(0.45))
                     .when(disabled, |button| button.opacity(0.45))
                     .when(!disabled, |button| {
                         button
@@ -401,15 +404,9 @@ impl AgentView {
                     button.into_any_element()
                 }
             }
-            DictationPhase::Preparing => {
-                spinner("dictation", "dictation-preparing", "Starting voice input…")
-            }
-            DictationPhase::Finishing => {
-                spinner("dictation", "dictation-finishing", "Transcribing…")
-            }
-            DictationPhase::CleaningUp => {
-                spinner("dictation", "dictation-cleaning", "Cleaning up…")
-            }
+            DictationPhase::Preparing => waiting("dictation-preparing", "Starting voice input…"),
+            DictationPhase::Finishing => waiting("dictation-finishing", "Transcribing…"),
+            DictationPhase::CleaningUp => waiting("dictation-cleaning", "Cleaning up…"),
             DictationPhase::Listening => {
                 let seconds = listening.elapsed.as_secs();
                 let tooltip = format!(
@@ -577,6 +574,11 @@ impl AgentView {
                 .into_any_element(),
         )
     }
+}
+
+/// The line round the microphone, here and in the phone's composer.
+pub(super) fn mic_outline(cx: &App) -> Hsla {
+    cx.theme().colors().text.opacity(0.2)
 }
 
 /// What the listening pill shows, read from the session before drawing.

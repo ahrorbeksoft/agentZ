@@ -2849,7 +2849,9 @@ loses neither. Each thread's tabs and the layout mode are saved there too.
   `Plan ×` pill only while in Plan mode (1-click exit back to the last non-Plan mode; in
   everyday default modes Mode stays inside the picker), and any other non-mode session
   settings. The footer's right holds the 30 px circular mic (`render_dictation_control` in
-  `agent_view/dictation.rs`; Dictation
+  `agent_view/dictation.rs`; `design/december-26`, topic 15 B: an outline as round as Send, a
+  red pill with the voice's level and a stop square while it listens, and the microphone faded
+  while it starts and while the last words are written down; Dictation
   below), then the 30 px Send / Stop action button. A thread's
   machine, branch and context are in its panel (t3code's compact composer, the user's
   screenshots of December 8, 2026; on the new thread screen its pickers, see Thread panel), so
