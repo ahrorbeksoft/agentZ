@@ -623,8 +623,14 @@ impl WindowsWindowInner {
                 .get(),
         };
 
-        let wheel_distance =
-            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
+        let window_size = self.state.logical_size.get();
+        let wheel_distance = wheel_scroll_amount.distance(
+            wparam.signed_hiword() as f32 / WHEEL_DELTA as f32,
+            match modifiers.shift {
+                true => window_size.width,
+                false => window_size.height,
+            },
+        );
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
@@ -668,8 +674,10 @@ impl WindowsWindowInner {
             .wheel_scroll_chars
             .get();
 
-        let wheel_distance =
-            (-wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_chars as f32;
+        let wheel_distance = wheel_scroll_chars.distance(
+            -wparam.signed_hiword() as f32 / WHEEL_DELTA as f32,
+            self.state.logical_size.get().width,
+        );
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
