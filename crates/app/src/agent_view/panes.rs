@@ -257,15 +257,9 @@ impl AgentView {
         }
     }
 
-    /// Whether the thread draws its panel itself. In a pane of a workspace the shell draws it,
-    /// over the status line, for the pane in focus.
+    /// Whether the thread draws a panel. One in a tab of the tabbed panel doesn't.
     pub(super) fn has_own_panel(&self) -> bool {
-        self.inspector.is_some() && !self.is_in_pane
-    }
-
-    pub fn show_in_pane(&mut self, cx: &mut Context<Self>) {
-        self.is_in_pane = true;
-        cx.notify();
+        self.inspector.is_some()
     }
 
     pub fn set_archived(&mut self, is_archived: bool, cx: &mut Context<Self>) {
@@ -275,9 +269,9 @@ impl AgentView {
         }
     }
 
-    pub(crate) fn set_tabbed_panel(&mut self, tabbed_panel: Option<bool>, cx: &mut Context<Self>) {
-        if self.tabbed_panel != tabbed_panel {
-            self.tabbed_panel = tabbed_panel;
+    pub(crate) fn set_own_tab(&mut self, is_own_tab: bool, cx: &mut Context<Self>) {
+        if self.is_own_tab != is_own_tab {
+            self.is_own_tab = is_own_tab;
             cx.notify();
         }
     }
@@ -312,7 +306,7 @@ impl AgentView {
         if self.is_chat(cx) && !self.is_drawer_open {
             return;
         }
-        // In the tabbed panel, ⌘J is its tab's.
+        // In the panel or the thread's place, ⌘J is the shell's.
         if self.is_terminal_in_panel {
             cx.emit(AgentViewEvent::ToggleTerminalTab);
             return;
@@ -333,21 +327,6 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether ⌘J acts on the drawer under the thread, rather than on its tab in the panel. A
-    /// chat has none.
-    pub(crate) fn can_toggle_drawer(&self, cx: &App) -> bool {
-        !self.is_terminal_in_panel && !self.is_chat(cx)
-    }
-
-    /// Focuses the drawer when it's open. Returns whether it was.
-    pub(crate) fn focus_open_drawer(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((drawer, _)) = self.drawer.as_ref().filter(|_| self.is_drawer_open) else {
-            return false;
-        };
-        window.focus(&drawer.focus_handle(cx), cx);
-        true
-    }
-
     /// The thread's terminals, made the first time they're asked for.
     pub(super) fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
         if let Some((drawer, _)) = &self.drawer {
@@ -355,7 +334,12 @@ impl AgentView {
         }
         let client = self.client.clone();
         let thread_id = self.thread_id;
-        let drawer = cx.new(|cx| TerminalDrawer::new(client, thread_id, cx));
+        let is_in_panel = self.is_terminal_in_panel;
+        let drawer = cx.new(|cx| {
+            let mut drawer = TerminalDrawer::new(client, thread_id, cx);
+            drawer.set_in_panel(is_in_panel, cx);
+            drawer
+        });
         let events = cx.subscribe(&drawer, |this, drawer, event, cx| match event {
             // As a tab, its Full Screen is the panel's.
             TerminalDrawerEvent::ToggleFullScreen if this.is_terminal_in_panel => {
@@ -404,10 +388,9 @@ impl AgentView {
         }
     }
 
-    /// The thread's terminals as a tab of the tabbed panel (`design/panels`, topic 6 F): the
-    /// drawer moves into the panel, and ⌘J goes to its tab there, until the tab closes and
-    /// the drawer is under the conversation again, closed. In Full Screen it's always the
-    /// shell's, which shows it in the thread's place, `is_open` or not.
+    /// The thread's terminals are the shell's, `is_open` or not, which shows them as a tab of
+    /// the side panel (`design/panels`, topic 6 F) or in the thread's place, and ⌘J goes there.
+    /// On a phone, and for a thread in another's panel, the drawer is under the conversation.
     pub(crate) fn set_terminal_in_panel(
         &mut self,
         in_panel: bool,
@@ -433,8 +416,8 @@ impl AgentView {
     }
 
     /// How the panel draws the Terminal tab: whether it shows, and full screen, which the
-    /// drawer's own button then leaves. In the thread's place, in Full Screen, the terminals
-    /// are listed beside the one that shows, so it has no strip of tabs.
+    /// drawer's own button then leaves. In the thread's place the terminals are listed beside
+    /// the one that shows, so it has no strip of tabs.
     pub(crate) fn set_terminal_tab(
         &mut self,
         is_shown: bool,
@@ -519,9 +502,9 @@ impl AgentView {
         cx.notify();
     }
 
-    /// A link in a message. A file on this machine opens in its OS default app; a file on
-    /// another machine opens in the editor Open in Editor opens, at its line; in a browser, a
-    /// machine's file opens as `machine_files` opens it. Anything else goes to the OS.
+    /// A link in a message. A file opens as a tab of the tabbed panel, at its line. A folder on
+    /// this machine opens in its file manager, and one on another machine in the editor Open in
+    /// Editor opens; in a browser, as `machine_files` opens it. Anything else goes to the OS.
     pub(super) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         // A secret's chip names its file, which it never opens: the value stays out of sight.
         if agentz_protocol::parse_secret_uri(url).is_some() {
@@ -534,10 +517,8 @@ impl AgentView {
             cx.open_url(url);
             return;
         };
-        // Beside the thread, a file opens as a tab of the tabbed panel (`design/panels`, topic
-        // 6 E), as does one from a thread in a tab there. A workspace pane has no panel, and a
-        // folder no viewer.
-        if (!self.is_in_pane || self.is_panel_tab) && !url.trim_end().ends_with('/') {
+        // `design/panels`, topic 6 E. A folder has no viewer.
+        if !url.trim_end().ends_with('/') {
             cx.emit(AgentViewEvent::OpenFile {
                 path: link.path,
                 line: link.line,

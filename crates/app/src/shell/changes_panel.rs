@@ -5,16 +5,15 @@
 use agentz_protocol::diff::DiffScope;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::diff_panel::{DiffPanel, DiffPanelEvent};
 use crate::machines::ThreadKey;
-use crate::panel_layouts::PanelLayouts;
 use crate::tabbed_panel::PanelTab;
 
 impl Shell {
     /// Shows the Changes panel for `key`, as it was left or a new one, or none. The one shown
-    /// before is kept hidden while its thread is open and has its tab, so its place, scope and
-    /// viewed files are there on coming back.
+    /// before is kept hidden while its thread is open, so its place, scope and viewed files are
+    /// there on coming back, after ⌘D closed it too.
     pub(super) fn sync_diff_panel(&mut self, key: Option<ThreadKey>, cx: &mut Context<Self>) {
         let current = self.diff_panel.as_ref().map(|panel| {
             let panel = panel.read(cx);
@@ -34,15 +33,8 @@ impl Shell {
             }
         }
         let open_threads = &self.open_threads;
-        // In Full Screen they have no tab to stand for them between two looks.
-        let is_in_place = self.is_full_screen_mode(cx);
-        self.hidden_diff_panels.retain(|key, _| {
-            open_threads.contains_key(key)
-                && (is_in_place
-                    || PanelLayouts::tabs(*key, cx)
-                        .find(&PanelTab::Changes)
-                        .is_some())
-        });
+        self.hidden_diff_panels
+            .retain(|key, _| open_threads.contains_key(key));
     }
 
     /// A thread's Changes, shown or as they were left.
@@ -102,7 +94,7 @@ impl Shell {
     }
 
     fn show_changes_of(&mut self, thread: ThreadKey, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_thread != Some(thread) || self.view(cx) != MainView::Agents {
+        if self.active_thread != Some(thread) {
             self.open_thread(thread, window, cx);
         }
         self.open_in_panel(PanelTab::Changes, window, cx);

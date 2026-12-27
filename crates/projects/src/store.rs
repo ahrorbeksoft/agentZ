@@ -493,11 +493,9 @@ impl ProjectStore {
         }
     }
 
-    /// Writes the state now, and returns once it's written.
-    pub fn flush_saves(&self) {
-        if let Some(saver) = &self.saver {
-            saver.flush();
-        }
+    /// Writes the state now, and returns once it's written: whether it reached the disk.
+    pub fn flush_saves(&self) -> bool {
+        self.saver.as_ref().is_none_or(Saver::flush)
     }
 
     /// Stops writing the state: another process owns it now.

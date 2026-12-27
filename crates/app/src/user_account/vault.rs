@@ -10,8 +10,8 @@ use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::{
-    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, SavedLayout, ThemeMode,
-    ThreadPanelPart, UsageWindow,
+    AppSettings, ArtifactAutoOpen, MachineProfile, PlaySound, ThemeMode, ThreadPanelPart,
+    UsageWindow,
 };
 use crate::machines::{GroupKey, ProjectGroupingMode};
 use crate::shared_settings::{
@@ -104,7 +104,6 @@ pub(crate) struct SyncedPreferences {
     pub last_combined_grouping: ProjectGroupingMode,
     pub show_repository_owner: bool,
     pub text_size: f32,
-    pub saved_layouts: Vec<SavedLayout>,
     pub use_modifier_to_send: bool,
     pub show_thinking: bool,
     pub chats: bool,
@@ -145,7 +144,6 @@ impl SyncedPreferences {
             last_combined_grouping: settings.last_combined_grouping,
             show_repository_owner: settings.show_repository_owner,
             text_size: settings.text_size,
-            saved_layouts: settings.saved_layouts.clone(),
             use_modifier_to_send: settings.use_modifier_to_send,
             show_thinking: settings.show_thinking,
             chats: settings.chats,
@@ -178,7 +176,6 @@ impl SyncedPreferences {
         settings.last_combined_grouping = self.last_combined_grouping;
         settings.show_repository_owner = self.show_repository_owner;
         settings.text_size = self.text_size;
-        settings.saved_layouts = self.saved_layouts.clone();
         settings.use_modifier_to_send = self.use_modifier_to_send;
         settings.show_thinking = self.show_thinking;
         settings.chats = self.chats;
@@ -284,8 +281,6 @@ pub(crate) fn needs_first_sync_choice(
                     && settings.accent_color != prefs.accent_color)
                 || (!settings.favorite_models.is_empty()
                     && settings.favorite_models != prefs.favorite_models)
-                || (!settings.saved_layouts.is_empty()
-                    && settings.saved_layouts != prefs.saved_layouts)
         }
         None => {
             settings.theme_mode != default.theme_mode
@@ -293,7 +288,6 @@ pub(crate) fn needs_first_sync_choice(
                 || settings.light_theme != default.light_theme
                 || settings.accent_color != default.accent_color
                 || !settings.favorite_models.is_empty()
-                || !settings.saved_layouts.is_empty()
         }
     };
     if has_divergent_prefs {

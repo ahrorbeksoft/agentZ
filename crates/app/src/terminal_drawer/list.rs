@@ -1,5 +1,5 @@
 //! The thread's terminals as a list beside the one that shows, in place of the strip of tabs,
-//! while they have the thread's place in Full Screen (`shell/full_place.rs`;
+//! while they have the thread's place (`shell/full_place.rs`;
 //! `design/small-and-wide`, topic 16 B): a row for each shell, named by what runs in it, then
 //! New Terminal.
 

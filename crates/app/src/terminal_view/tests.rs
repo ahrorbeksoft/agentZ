@@ -1,6 +1,4 @@
 //! Tests of the terminal view: the app's font size keys in it, links, and the find bar.
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::terminal::{
     TerminalFrame, TerminalInput, TerminalKey, TerminalLine, TerminalLink, TerminalMatches,
     TerminalPoint, TerminalRun, TerminalSelection, TerminalStyle,
@@ -37,12 +35,7 @@ impl Render for InShell {
 fn the_text_size_keys_size_terminals_in_step(cx: &mut TestAppContext) {
     let terminal = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx)
     });
     let (host, cx) = cx.add_window_view(|_, cx| InShell {
@@ -111,12 +104,7 @@ fn cmd_click_opens_a_link_and_a_plain_click_one_the_program_set(cx: &mut TestApp
     };
     let terminal = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| match request {
                 Request::SubscribeTerminal(_) => Some(Response::TerminalFrame(frame.clone())),
@@ -188,12 +176,7 @@ fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut Test
     };
     let (client, terminal) = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let answer_matches = matches.clone();
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| match request {

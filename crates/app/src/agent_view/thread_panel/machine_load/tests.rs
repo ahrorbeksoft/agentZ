@@ -1,5 +1,4 @@
 use agentz_protocol::machine_load::{MachineDisk, MachineLoad, MachinePressure, PressureLevel};
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{
     Entity, Render, TestAppContext, VisualTestContext, WeakEntity, WindowVisibility, point,
 };
@@ -64,12 +63,7 @@ fn open_foot(
 ) -> (Entity<ServerClient>, Entity<Foot>, &mut VisualTestContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
     });

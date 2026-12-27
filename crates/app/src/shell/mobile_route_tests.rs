@@ -25,8 +25,8 @@ fn phone_back_from_thread_routes_to_the_list(cx: &mut TestAppContext) {
         shell.open_thread(key, window, cx);
     });
     cx.run_until_parked();
-    shell.update_in(cx, |shell, window, cx| {
-        assert_eq!(shell.current_route(window, cx), Route::Thread(key));
+    shell.update_in(cx, |shell, window, _| {
+        assert_eq!(shell.current_route(window), Route::Thread(key));
     });
 
     let back = cx
@@ -36,7 +36,7 @@ fn phone_back_from_thread_routes_to_the_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     shell.update_in(cx, |shell, window, cx| {
-        assert_eq!(shell.current_route(window, cx), Route::Home);
+        assert_eq!(shell.current_route(window), Route::Home);
         assert_eq!(shell.route_title(Route::Home, cx), "agentZ");
         assert_eq!(shell.active_thread, None);
         assert!(!shell.mobile_showing_thread);
@@ -90,13 +90,13 @@ fn phone_never_opens_a_blank_draft(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("mobile-home").is_some());
 
-    // Switching to Workspaces and back doesn't open one either.
+    // Going to Settings and back doesn't open one either.
     shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx);
+        shell.show_route(Route::Settings, window, cx);
     });
     cx.run_until_parked();
     shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Agents, window, cx);
+        shell.show_route(Route::Home, window, cx);
     });
     cx.run_until_parked();
     assert!(created.borrow().is_empty());

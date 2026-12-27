@@ -57,18 +57,12 @@ const PAGE: &str = "https://claude.ai/oauth/authorize?code=true&redirect_uri=\
 fn only_machines_nothing_forwards_to_take_the_address(cx: &mut gpui::TestAppContext) {
     use crate::machines::MachineId;
     use crate::server_client::{ServerClient, Transport};
-    use agentz_protocol::spaces::SpacesSnapshot;
     use agentz_protocol::{ConnectionId, Request};
     use projects::ThreadId;
 
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "Studio".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
@@ -184,7 +178,6 @@ fn open<'a>(
 fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui::TestAppContext) {
     use crate::machines::MachineId;
     use crate::server_client::{ServerClient, Transport};
-    use agentz_protocol::spaces::SpacesSnapshot;
     use agentz_protocol::{ConnectionId, Request, Response};
     use projects::ThreadId;
     use std::io::{Read as _, Write as _};
@@ -193,12 +186,7 @@ fn a_network_machines_login_completes_when_the_browser_comes_back(cx: &mut gpui:
     cx.executor().allow_parking();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "Studio".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_transport_for_test(Transport::Network);

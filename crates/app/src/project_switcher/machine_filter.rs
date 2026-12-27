@@ -126,7 +126,6 @@ impl ProjectSwitcher {
 
 #[cfg(test)]
 mod tests {
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::ProjectSwitcher;
@@ -162,9 +161,7 @@ mod tests {
                 (MachineId::Local, "This Mac"),
                 (MachineId::Remote(1), "Devbox"),
             ]
-            .map(|(machine, label)| {
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx)
-            });
+            .map(|(machine, label)| ServerClient::new_for_test(machine, label.into(), cx));
             crate::machines::init_for_test(clients.to_vec(), cx);
         });
         let (_, cx) =
@@ -196,12 +193,7 @@ mod tests {
     fn one_machine_has_no_machines_group(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             crate::machines::init_for_test(vec![client], cx);
         });
         let (_, cx) =

@@ -1,7 +1,7 @@
 //! Showing one of the thread's terminals, or a new one, from its panel's Terminals or
-//! `/terminal`: where ⌘J opens them in the layout mode. In Full Screen that's the thread's
-//! place, in Side the Terminal tab if there is one and else the drawer under the conversation,
-//! and in Workspace, where a pane has no drawer, a pane of its own.
+//! `/terminal`, where ⌘J opens them: the side panel's Terminal tab, or with that closed the
+//! thread's place. On a phone, and for a thread in another's panel, it's the drawer under the
+//! conversation.
 
 use gpui::{App, Context, Window};
 
@@ -22,10 +22,6 @@ impl AgentView {
         }
         self.is_inspector_floating = false;
         cx.notify();
-        if self.is_in_pane && !self.is_panel_tab {
-            cx.emit(AgentViewEvent::OpenTerminal(number));
-            return;
-        }
         // A drawer made for a thread without any starts the first by itself.
         let starts_first = self.drawer.is_none()
             && self
@@ -65,23 +61,10 @@ impl AgentView {
     /// Whether the terminal is on screen, which its row in the panel is lit for.
     pub(crate) fn is_terminal_shown(&self, number: u32, cx: &App) -> bool {
         let is_drawer_shown = self.is_drawer_open || self.is_terminal_tab_shown;
-        self.terminals_in_panes.contains(&number)
-            || is_drawer_shown
-                && self
-                    .drawer
-                    .as_ref()
-                    .is_some_and(|(drawer, _)| drawer.read(cx).active() == number)
-    }
-
-    /// The thread's terminals in panes on screen: their rows in the panel are lit.
-    pub(crate) fn set_terminals_in_panes(
-        &mut self,
-        numbers: collections::HashSet<u32>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.terminals_in_panes != numbers {
-            self.terminals_in_panes = numbers;
-            cx.notify();
-        }
+        is_drawer_shown
+            && self
+                .drawer
+                .as_ref()
+                .is_some_and(|(drawer, _)| drawer.read(cx).active() == number)
     }
 }

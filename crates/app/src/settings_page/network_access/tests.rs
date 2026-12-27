@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use agentz_protocol::https_exit::{ExitAccount, ExitAddress, ExitMachine, ExitStatus};
 use agentz_protocol::network::{Device, DeviceId, DeviceRoute, PairingOffer};
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -67,12 +66,7 @@ fn sharing_client(
     paired: Option<Device>,
     cx: &mut App,
 ) -> Entity<ServerClient> {
-    let client = ServerClient::new_for_test(
-        machine,
-        label.to_string().into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
+    let client = ServerClient::new_for_test(machine, label.to_string().into(), cx);
     let requests = requests.clone();
     client.update(cx, |client, cx| {
         client.set_online_for_test(cx);

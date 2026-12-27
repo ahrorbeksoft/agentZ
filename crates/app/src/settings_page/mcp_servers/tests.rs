@@ -7,7 +7,6 @@ use std::rc::Rc;
 use agentz_protocol::Response;
 use agentz_protocol::agents::{AgentSettings, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpTransport;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable, TestAppContext};
 
 use super::super::Section;
@@ -81,12 +80,7 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -251,12 +245,7 @@ fn agentz_is_only_switched(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, cx| {
             client.answer_for_test(move |request| {
@@ -304,12 +293,7 @@ fn servers_are_kept_off_accounts_from_their_menu(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(

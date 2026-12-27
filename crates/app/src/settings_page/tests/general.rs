@@ -9,12 +9,7 @@ use crate::text_size;
 fn picking_when_a_sound_plays_plays_it(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -73,12 +68,7 @@ fn picking_when_a_sound_plays_plays_it(cx: &mut TestAppContext) {
 fn only_when_a_thread_needs_you_dims_the_finished_sound(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -151,12 +141,7 @@ fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_title_generation_for_test(state, cx)
         });
@@ -227,12 +212,7 @@ fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
 fn letting_go_of_the_volume_saves_it_and_plays_the_finished_sound(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
     });
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
@@ -777,12 +757,7 @@ fn the_shell_row_picks_from_the_shells_the_server_found(cx: &mut TestAppContext)
     }));
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This PC".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This PC".into(), cx);
         let answered = shells.clone();
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| {

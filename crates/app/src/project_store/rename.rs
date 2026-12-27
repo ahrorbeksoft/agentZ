@@ -50,7 +50,6 @@ impl RenameStart {
 
 #[cfg(test)]
 mod tests {
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
 
     use super::*;
@@ -64,7 +63,7 @@ mod tests {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
             let label = "This Mac".into();
-            ServerClient::new_for_test(MachineId::Local, label, SpacesSnapshot::default(), cx)
+            ServerClient::new_for_test(MachineId::Local, label, cx)
         });
         let store = client.read_with(cx, |client, _| client.projects().clone());
         let dir = tempfile::tempdir().expect("temp dir");

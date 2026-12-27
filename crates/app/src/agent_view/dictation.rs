@@ -83,8 +83,8 @@ fn bind_shortcut(old: Option<&str>, new: &str, cx: &mut App) {
 }
 
 /// Has the key that sends, Enter or ⌘↵ as Settings says, send while a key with the modifiers
-/// `held` is held to dictate too: they make it another keystroke. Only while it's held, as
-/// ⌘⇧↵ zooms a workspace's pane otherwise.
+/// `held` is held to dictate too: they make it another keystroke. Only while it's held:
+/// otherwise the keystroke is left to what else it does.
 fn bind_send_while_held(held: Modifiers, cx: &mut App) {
     let bindings: Vec<KeyBinding> = [
         (Modifiers::none(), "!use_modifier_to_send"),

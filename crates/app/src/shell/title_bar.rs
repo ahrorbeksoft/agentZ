@@ -1,14 +1,13 @@
 //! The title bar agentZ draws itself: the traffic lights' room, the project switcher, the
-//! Artifacts button, Update, each machine's connection, and the switch between the layout
-//! modes (`modes.rs`).
+//! Artifacts button, Update, each machine's connection, the account, and at the right end the
+//! side panel's icon (`side_panel.rs`), as the sidebar's is at the left.
 
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
 use ui::{ButtonLike, ContextMenu, PopoverMenu, Tooltip, prelude::*};
 
 use util::ResultExt as _;
 
-use super::attention::render_waiting_badge;
-use super::{MainView, Shell};
+use super::Shell;
 use crate::app_settings::is_sidebar_hidden;
 use crate::artifacts_list::{ArtifactsList, ShowInList};
 use crate::machines::{Machines, Scope};
@@ -47,10 +46,6 @@ impl Shell {
             .any(|(machine, artifact)| *machine == action.machine && artifact.id == action.id);
         if !is_listed {
             Machines::set_scope(Scope::All, cx);
-        }
-        // A phone's Workspaces page has no such button.
-        if self.is_phone && self.view(cx) != MainView::Agents {
-            self.set_view(MainView::Agents, window, cx);
         }
         self.artifact_to_select
             .set(Some((action.machine, action.id.clone())));
@@ -121,9 +116,8 @@ impl Shell {
         let width = window.viewport_size().width;
         let compact = width < COMPACT_TITLE_BAR_WIDTH;
         let icon_switcher = width < ICON_SWITCHER_WIDTH;
-        let mode_switch = self.render_mode_switch(compact, cx).into_any_element();
         let colors = cx.theme().colors();
-        let tabs_border = colors.border;
+        let border = colors.border;
         let machines = self.machines.read(cx);
         let scope = machines.scope(cx);
         let scope_group = match &scope {
@@ -165,13 +159,6 @@ impl Shell {
             scope_label
         };
         let shell = cx.entity().downgrade();
-        // The agents in panes waiting on the user, beside Workspace's side of the switch. In
-        // Workspace the status line counts them.
-        let badge = (self.view(cx) == MainView::Agents)
-            .then(|| self.spaces_view.read(cx).waiting(cx))
-            .and_then(|(count, status)| Some(render_waiting_badge(count, status?, cx)));
-        let mode_switch = h_flex().gap_1p5().child(mode_switch).children(badge);
-
         let decorations = window_decorations::frame(window);
         let supported_controls = window.window_controls();
         #[cfg(windows)]
@@ -303,10 +290,10 @@ impl Shell {
                     title_bar.pl_2()
                 }
             })
-            .when(right_controls.is_none(), |title_bar| title_bar.pr_3())
+            .when(right_controls.is_none(), |title_bar| title_bar.pr_2())
             .gap_2()
             .border_b_1()
-            .border_color(tabs_border)
+            .border_color(border)
             .bg(title_bar_background)
             .map(|title_bar| match decorations {
                 Decorations::Client { tiling } => title_bar.rounded_top_corners(tiling).when(
@@ -348,22 +335,11 @@ impl Shell {
             .child(div().flex_none().child(self.update_button.clone()))
             .children(self.render_connection_status(cx))
             .child(
-                // Keeps a press on the switch from starting a window drag. Outlined in the
-                // title bar's own border color: Zed's outlined group fades it to near nothing.
-                div()
-                    .debug_selector(|| "layout-mode-switch".into())
-                    .flex_none()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(tabs_border)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(mode_switch),
-            )
-            .child(
                 div()
                     .flex_none()
                     .child(self.render_account_button(compact, cx)),
             )
+            .child(self.render_panel_icon(cx))
             .children(right_controls)
             .into_any_element()
     }

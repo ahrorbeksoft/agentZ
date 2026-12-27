@@ -4,7 +4,6 @@
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::Request;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use projects::{Project, ProjectId, ProjectsSnapshot, Thread, ThreadId};
 use serde_json::json;
@@ -27,20 +26,10 @@ pub(super) fn thread(id: u64, is_draft: bool, unsent_text: Option<&str>) -> Thre
 }
 
 pub(super) fn show(store: &Entity<ProjectStore>, threads: Vec<Thread>, cx: &mut VisualTestContext) {
-    show_with(store, threads, false, cx)
-}
-
-fn show_with(
-    store: &Entity<ProjectStore>,
-    threads: Vec<Thread>,
-    workspaces_expanded: bool,
-    cx: &mut VisualTestContext,
-) {
     show_snapshot(
         store,
         ProjectsSnapshot {
             threads,
-            workspaces_expanded,
             ..Default::default()
         },
         cx,
@@ -121,14 +110,6 @@ pub(super) fn organizing_requests(cx: &mut VisualTestContext) -> Vec<Request> {
     })
 }
 
-/// A thread started in a workspace pane, working in `folder`.
-fn workspaces_thread(id: u64, folder: &str) -> Thread {
-    let mut thread = thread(id, false, None);
-    thread.project_id = ProjectId::WORKSPACES;
-    thread.workspace = Some(folder.into());
-    thread
-}
-
 pub(super) fn new_sidebar(
     cx: &mut TestAppContext,
 ) -> (
@@ -138,12 +119,7 @@ pub(super) fn new_sidebar(
 ) {
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let store = client.read(cx).projects().clone();
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
@@ -395,57 +371,6 @@ fn colors_a_threads_agent_icon_by_its_account(cx: &mut TestAppContext) {
     terminal.agent_id = None;
     assert_eq!(color_of(&terminal, cx), None);
     assert_eq!(account_in_details(&terminal, cx), None);
-}
-
-#[gpui::test]
-fn threads_started_in_panes_list_in_the_workspaces_shelf(cx: &mut TestAppContext) {
-    let (sidebar, store, cx) = new_sidebar(cx);
-    let shown = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).is_some();
-    let threads = || {
-        vec![
-            thread(1, false, None),
-            workspaces_thread(2, "/tmp/demo/src"),
-            workspaces_thread(3, "/tmp/docs"),
-        ]
-    };
-    // Not among the cards, and closed at first.
-    show(&store, threads(), cx);
-    assert!(shown("thread-card-1", cx));
-    assert!(!shown("thread-card-2", cx));
-    assert!(shown("workspaces-shelf-toggle", cx));
-    assert!(!shown("workspaces-row-2", cx));
-
-    show_with(&store, threads(), true, cx);
-    assert!(shown("workspaces-row-2", cx));
-    assert!(shown("workspaces-row-3", cx));
-
-    // Search finds them, named as Workspaces threads.
-    sidebar.update(cx, |sidebar, cx| {
-        sidebar
-            .search
-            .update(cx, |search, cx| search.set_text("Thread", cx))
-    });
-    cx.run_until_parked();
-    assert!(shown("search-result-1", cx));
-    assert!(!shown("search-list-Workspaces-1", cx));
-    assert!(shown("search-list-Workspaces-2", cx));
-    assert!(shown("search-list-Workspaces-3", cx));
-    sidebar.update(cx, |sidebar, cx| {
-        sidebar
-            .search
-            .update(cx, |search, cx| search.set_text("", cx))
-    });
-
-    // Under a project, only those whose folder is in it.
-    cx.update(|_, cx| {
-        let key = Machines::global(cx).read(cx).project_groups(cx)[0]
-            .key
-            .clone();
-        Machines::set_scope(Scope::Group(key), cx);
-    });
-    cx.run_until_parked();
-    assert!(shown("workspaces-row-2", cx));
-    assert!(!shown("workspaces-row-3", cx));
 }
 
 /// A chat, last active `minutes_ago` minutes ago.

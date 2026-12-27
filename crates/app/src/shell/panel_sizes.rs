@@ -7,11 +7,11 @@
 //! room or more. Also dragging the sidebar's edge and the tabbed panel's, which set their
 //! widths (topic 3 A).
 
-use gpui::{App, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Window, px};
+use gpui::{AnyElement, App, ClickEvent, Context, DragMoveEvent, MouseButton, Pixels, Window, px};
 use ui::prelude::*;
 
 use super::tabbed_panel::{DraggedPanelEdge, MIN_THREAD_WIDTH};
-use super::{MainView, Shell, ThreadView};
+use super::{Shell, ThreadView};
 use crate::agent_view::RESIZE_EDGE_SIZE;
 use crate::app_settings::is_sidebar_hidden;
 use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
@@ -108,7 +108,7 @@ pub(super) struct SetWidths {
     pub(super) is_full_screen: bool,
     /// The thread panel's, while the thread docks it with nothing open beside it.
     pub(super) agent_panel: Option<Pixels>,
-    /// The tabbed panel leaves the thread panel no room to dock.
+    /// The tabbed panel beside the thread leaves the thread panel no room to dock.
     pub(super) is_agent_panel_undocked: bool,
 }
 
@@ -116,13 +116,19 @@ impl SetWidths {
     /// The widths they draw at.
     pub(super) fn fit(self) -> Fitted {
         let changes = self.changes.filter(|_| !self.is_full_screen);
-        if !self.is_agent_panel_undocked {
+        if !self.undocks_agent_panel() {
             return fit(self.window, self.sidebar, changes, self.agent_panel);
         }
         // The docked panel may have narrowed the sidebar. Opening something in its place keeps
         // it so, or the sidebar would widen just as the thread loses room.
         let sidebar = fit(self.window, self.sidebar, None, self.agent_panel).sidebar;
         fit(self.window, sidebar, changes, None)
+    }
+
+    /// Whether the thread panel makes way for the tabbed panel. Full screen, the thread is a tab
+    /// of that one, with its panel in it where its own width has room.
+    pub(super) fn undocks_agent_panel(self) -> bool {
+        self.is_agent_panel_undocked && !self.is_full_screen
     }
 
     /// Whether the tabbed panel fits beside the thread once the panels have given way. Full
@@ -145,7 +151,7 @@ impl Shell {
     pub(super) fn set_widths(&self, window: &Window, cx: &App) -> SetWidths {
         let panel = self.side_panel(cx);
         SetWidths {
-            is_full_screen: panel.as_ref().is_some_and(|(_, tabs)| tabs.is_full_screen),
+            is_full_screen: panel.is_some() && self.is_panel_full(cx),
             ..self.set_widths_with(panel.is_some(), window, cx)
         }
     }
@@ -153,10 +159,8 @@ impl Shell {
     /// The widths with the tabbed panel open beside the thread or not, as opening or closing it
     /// would leave them.
     pub(super) fn set_widths_with(&self, has_panel: bool, window: &Window, cx: &App) -> SetWidths {
-        // Workspace's panes give the sidebar what it's set to, as the thread alone does.
         let active_view = self
             .active_thread
-            .filter(|_| self.view(cx) == MainView::Agents)
             .and_then(|thread| self.open_threads.get(&thread))
             .and_then(|open_thread| match &open_thread.view {
                 ThreadView::Agent(view) => Some(view.read(cx)),
@@ -207,6 +211,40 @@ impl Shell {
                 }
             }))
             .on_drag(DraggedSidebarEdge, |_, _, _, cx| cx.new(|_| gpui::Empty))
+    }
+
+    /// The sidebar beside the content, as wide as `width`.
+    pub(super) fn render_inline_sidebar(
+        &self,
+        width: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_touch = crate::responsive::is_touch_layout(window);
+        div()
+            .debug_selector(|| "sidebar".into())
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(width)
+            .child(self.sidebar.clone())
+            .when(!is_touch, |sidebar| {
+                sidebar.child(self.render_sidebar_edge(cx))
+            })
+            .into_any_element()
+    }
+
+    /// The sidebar over the content, where the window has no room for it beside.
+    pub(super) fn render_sidebar_drawer(&self, cx: &mut Context<Self>) -> AnyElement {
+        crate::sidebar_drawer::render_sidebar_drawer(
+            "sidebar-drawer",
+            self.sidebar.clone().into_any_element(),
+            cx.listener(|this, _, _, cx| {
+                this.tablet_drawer_open = false;
+                cx.notify();
+            }),
+        )
+        .into_any_element()
     }
 
     /// The sidebar's edge follows the pointer, from its minimum up to what leaves the thread

@@ -1,6 +1,4 @@
 //! Headless GPUI tests for the adaptive mobile view (`design/mobile-view`).
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, size};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
@@ -12,12 +10,7 @@ pub(super) fn init_shell_with_thread(cx: &mut TestAppContext) -> ThreadKey {
     let thread_id = ThreadId(10);
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| {
             store.set_snapshot(
@@ -63,7 +56,7 @@ fn phone_viewport_shows_mobile_home_pushes_thread_and_returns(cx: &mut TestAppCo
     cx.run_until_parked();
 
     // Home screen: two-row mobile header + Needs you/Running/Recent list; no desktop sidebar.
-    assert!(cx.debug_bounds("mobile-two-row-header").is_some());
+    assert!(cx.debug_bounds("mobile-home-header").is_some());
     assert!(cx.debug_bounds("mobile-home").is_some());
     assert!(cx.debug_bounds("mobile-thread-header").is_none());
 
@@ -156,6 +149,6 @@ fn desktop_viewport_keeps_desktop_header_and_layout(cx: &mut TestAppContext) {
     cx.simulate_window_resize(cx.window_handle(), size(px(1280.), px(800.)));
     cx.run_until_parked();
 
-    assert!(cx.debug_bounds("mobile-two-row-header").is_none());
+    assert!(cx.debug_bounds("mobile-home-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
 }

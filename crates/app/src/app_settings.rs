@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::models::FavoriteModel;
-use agentz_protocol::spaces::LayoutNode;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
@@ -297,13 +296,8 @@ pub struct AppSettings {
     /// Appearance sets (`text_size`): everything else, code and terminals included, keeps its
     /// size relative to it.
     pub text_size: f32,
-    /// The sidebar was hidden with Cmd-B, in every layout mode.
+    /// The sidebar was hidden with Cmd-B.
     pub is_sidebar_hidden: bool,
-    /// In the Workspace mode, each pane has tabs of its own, and the workspace none at the top
-    /// (`design/small-and-wide`, topic 23 B).
-    pub tabs_in_panes: bool,
-    /// Tabs saved with Save Layout…, which open in any workspace on any machine.
-    pub saved_layouts: Vec<SavedLayout>,
     /// Zed's `agent.use_modifier_to_send`: Cmd-Enter sends and Enter makes a new line.
     pub use_modifier_to_send: bool,
     /// The agent's thoughts show in threads, each a row that opens to it. Off, they're hidden.
@@ -381,12 +375,6 @@ pub struct AppSettings {
     pub route_order: Vec<RouteKind>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SavedLayout {
-    pub name: String,
-    pub layout: LayoutNode,
-}
-
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -404,7 +392,6 @@ impl Default for AppSettings {
             show_repository_owner: true,
             text_size: crate::text_size::DEFAULT_TEXT_SIZE,
             is_sidebar_hidden: false,
-            tabs_in_panes: false,
             use_modifier_to_send: false,
             show_thinking: false,
             chats: true,
@@ -425,7 +412,6 @@ impl Default for AppSettings {
             privacy_mode: false,
             last_editor: None,
             opened_over_ssh: false,
-            saved_layouts: Vec::new(),
             shared: SharedMachineSettings::default(),
             thread_panel_order: Vec::new(),
             thread_panel_items: Default::default(),
@@ -505,18 +491,6 @@ impl AppSettings {
         }
         let favorite = self.favorite_models.remove(from);
         self.favorite_models.insert(to, favorite);
-    }
-
-    /// Saves a layout, in place of one with the same name.
-    pub fn save_layout(&mut self, layout: SavedLayout) {
-        match self
-            .saved_layouts
-            .iter_mut()
-            .find(|saved| saved.name == layout.name)
-        {
-            Some(saved) => *saved = layout,
-            None => self.saved_layouts.push(layout),
-        }
     }
 }
 

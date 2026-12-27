@@ -42,12 +42,7 @@ fn open_devin(
     }
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| store.set_snapshot(snapshot, cx));

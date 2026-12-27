@@ -1,9 +1,8 @@
 //! Switching threads from the keyboard, as t3code's `thread.jump` and `thread.previous`/`next`
 //! do: ⌘1–⌘9 open the first nine cards in the sidebar's order, ⌘⇧[ and ⌘⇧] (and ⌃⇧Tab and
 //! ⌃Tab, t3code 14ff392f7) the card above or below the open one, going round past either end,
-//! and holding ⌘ for a moment shows each card's key on it. The shell runs the keys in the
-//! Threads view; Workspace mode keeps the same keys for its tabs, and a focused terminal
-//! keeps ⌃Tab.
+//! and holding ⌘ for a moment shows each card's key on it. The shell runs the keys; a focused
+//! terminal keeps ⌃Tab.
 
 use std::time::Duration;
 
@@ -100,12 +99,7 @@ impl Sidebar {
 
     /// The card above or below the open thread's.
     pub fn adjacent_card(&self, direction: Direction, cx: &App) -> Option<ThreadKey> {
-        // In Workspace mode a subthread can have the focus, whose card is its top-level
-        // thread's.
-        let open = self
-            .active_thread
-            .map(|thread| self.machines.read(cx).root_thread(thread, cx));
-        adjacent(&self.listed_cards(cx), open, direction)
+        adjacent(&self.listed_cards(cx), self.active_thread, direction)
     }
 
     /// The modifiers held changed. Once ⌘ alone has been held for [`JUMP_HINT_DELAY`] the

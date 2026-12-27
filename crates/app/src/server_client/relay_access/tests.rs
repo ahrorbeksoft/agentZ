@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::network::{NetworkHello, NetworkRequest, RelayLinkGrant};
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{Request, Response};
 use gpui::{Entity, TestAppContext};
 use http_client::{AsyncBody, FakeHttpClient, StatusCode};
@@ -95,12 +94,7 @@ fn start(cx: &mut TestAppContext) -> (Worker, Entity<UserAccountStore>) {
 fn machine(renewals: &Arc<Mutex<Vec<String>>>, cx: &mut TestAppContext) -> Entity<ServerClient> {
     let renewals = renewals.clone();
     cx.update(|cx| {
-        let client = ServerClient::new_for_test(
-            MachineId::Remote(1),
-            "devbox1".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Remote(1), "devbox1".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {

@@ -397,7 +397,7 @@ mod tests {
         let machine = MachineId::Remote(4242);
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(machine, "devbox".into(), Default::default(), cx)
+            ServerClient::new_for_test(machine, "devbox".into(), cx)
         });
         let written = || {
             WRITTEN

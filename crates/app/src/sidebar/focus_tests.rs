@@ -104,8 +104,7 @@ fn escape_gives_a_custom_title_back(cx: &mut gpui::TestAppContext) {
     assert_eq!(renames(cx).last().map(String::as_str), Some("Thread 1"));
 }
 
-/// Escape clears the search, then, empty, leaves it for the main area, as the Workspaces
-/// search does.
+/// Escape clears the search, then, empty, leaves it for the main area.
 #[gpui::test]
 fn escape_in_an_empty_search_gives_focus_back(cx: &mut gpui::TestAppContext) {
     let (sidebar, store, cx) = new_sidebar(cx);

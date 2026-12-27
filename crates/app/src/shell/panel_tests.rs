@@ -1,8 +1,6 @@
 //! Tests of the panels' widths (`design/panels`, topics 3 to 5): the sidebar's and Changes'
 //! edges, double-clicks that put them back, shrinking before hiding, widths kept per thread
 //! or shared, and Reset Layout.
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::{ProjectsSnapshot, ThreadId};
 
@@ -11,6 +9,7 @@ use super::*;
 use crate::ToggleDiff;
 use crate::panel_layouts::{DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::server_client::ServerClient;
+use crate::tabbed_panel::PanelState;
 
 /// Half of what the sidebar and the thread panel leave in [`open_shell`]'s window, as
 /// [`width`] rounds it.
@@ -19,12 +18,7 @@ const DIFF_PANEL_WIDTH: Pixels = px(716.);
 pub(super) fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         let thread = |id: u64, title: &str| -> projects::Thread {
             serde_json::from_value(serde_json::json!({
@@ -63,6 +57,18 @@ pub(super) fn open(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContex
         shell.open_thread(key, window, cx);
         window.focus(&shell.focus_handle, cx);
     });
+    cx.run_until_parked();
+}
+
+/// Opens the thread with the side panel open and nothing in it yet: what's opened next is
+/// beside the thread.
+pub(super) fn open_beside(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
+    open(shell, thread, cx);
+    set_panel(shell, PanelState::Open, cx);
+}
+
+pub(super) fn set_panel(shell: &Entity<Shell>, state: PanelState, cx: &mut VisualTestContext) {
+    shell.update(cx, |shell, cx| shell.set_panel_state(state, cx));
     cx.run_until_parked();
 }
 
@@ -129,7 +135,7 @@ fn the_sidebar_edge_drags_and_double_clicks_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn changes_shrinks_before_the_sidebar(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
@@ -152,15 +158,13 @@ fn changes_shrinks_before_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn changes_widths_are_per_thread_or_shared(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     drag("tabbed-panel-resize-edge", -100., cx);
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH + px(100.)));
 
     open(&shell, 6, cx);
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
     assert_eq!(width("tabbed-panel", cx), Some(DIFF_PANEL_WIDTH));
 
     cx.update(|_, cx| {
@@ -185,7 +189,7 @@ fn changes_widths_are_per_thread_or_shared(cx: &mut TestAppContext) {
 #[gpui::test]
 fn reset_layout_puts_every_width_back(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     drag("sidebar-resize-edge", 60., cx);

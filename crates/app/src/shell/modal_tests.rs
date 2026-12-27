@@ -1,19 +1,14 @@
 //! The shell's view tests: its modals and overlays and the focus they give back, the command
-//! palette, Go To, Settings, the sidebar toggle and each thread's Changes panel. Drafts have
+//! palette, Go To, Settings, the sidebar toggle and a narrow thread's Changes. Drafts have
 //! their own, in `draft_tests`.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use agentz_protocol::artifacts::Artifact;
-use agentz_protocol::spaces::SpacesSnapshot;
-use gpui::{Modifiers, MouseButton, TestAppContext, point};
+use gpui::{Modifiers, TestAppContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
 #[cfg(target_os = "macos")]
 use super::title_bar::TRAFFIC_LIGHTS_WIDTH;
 use super::*;
-use crate::ToggleDiff;
 use crate::artifacts_list::ShowInList;
 use crate::server_client::ServerClient;
 
@@ -21,12 +16,7 @@ use crate::server_client::ServerClient;
 fn clicking_outside_new_thread_closes_it(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| {
             store.set_snapshot(
@@ -85,12 +75,7 @@ fn the_artifacts_button_lists_the_picked_projects_artifacts(cx: &mut TestAppCont
 
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         client.read(cx).projects().clone().update(cx, |store, cx| {
             store.set_snapshot(
@@ -197,12 +182,7 @@ fn the_artifacts_button_lists_the_picked_projects_artifacts(cx: &mut TestAppCont
 fn full_screen_moves_the_title_bar_left(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
     });
@@ -225,12 +205,7 @@ fn full_screen_moves_the_title_bar_left(cx: &mut TestAppContext) {
 fn cmd_slash_shows_the_shortcuts_and_gives_focus_back(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
         crate::shortcut_sheet::init(cx);
@@ -266,34 +241,11 @@ fn cmd_slash_shows_the_shortcuts_and_gives_focus_back(cx: &mut TestAppContext) {
     assert!(!is_open(cx));
 }
 
-/// A project with a thread, and its workspace with two tabs of one pane each.
+/// A project with a thread.
 pub(super) fn init_places(cx: &mut TestAppContext) {
-    use agentz_protocol::layout::{Node, PaneId};
-    use agentz_protocol::spaces::{Pane, PaneContent, Space, SpaceId, Tab, TabId};
-
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let tab = |tab: u64, pane: u64| Tab {
-            id: TabId(tab),
-            name: (tab == 6).then(|| "servers".to_string()),
-            root: Node::Pane(PaneId(pane)),
-            panes: vec![Pane::new(
-                PaneId(pane),
-                PaneContent::Unknown(serde_json::Value::Null),
-            )],
-        };
-        let spaces = SpacesSnapshot {
-            spaces: vec![Space {
-                id: SpaceId(1),
-                name: None,
-                folder: "/tmp/demo".into(),
-                project_id: None,
-                tabs: vec![tab(2, 3), tab(6, 7)],
-                git: None,
-                current: None,
-            }],
-        };
-        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces, cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 5,
@@ -341,17 +293,17 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
         window.focus(&shell.focus_handle, cx)
     });
     cx.run_until_parked();
+    // Its Changes open beside the thread, so the focus stays where it was.
+    super::panel_tests::set_panel(&shell, crate::tabbed_panel::PanelState::Open, cx);
     let is_open = |cx: &mut gpui::VisualTestContext| {
         shell.read_with(cx, |shell, _| {
             shell.overlay_kind() == Some(OverlayKind::CommandPalette)
         })
     };
 
-    // The Threads view's actions, and not Workspace mode's.
     cx.simulate_keystrokes("secondary-shift-p");
     assert!(is_open(cx));
     assert!(cx.debug_bounds("command-agentz: toggle diff").is_some());
-    assert!(cx.debug_bounds("command-workspaces: split right").is_none());
     // A list's own keys aren't commands.
     assert!(cx.debug_bounds("command-menu: confirm").is_none());
 
@@ -365,14 +317,8 @@ fn cmd_shift_p_runs_what_applies_where_it_was_opened(cx: &mut TestAppContext) {
         assert!(shell.focus_handle.is_focused(window));
     });
 
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
-    });
-    cx.run_until_parked();
-    cx.simulate_keystrokes("secondary-shift-p");
-    assert!(cx.debug_bounds("command-workspaces: split right").is_some());
-    assert!(cx.debug_bounds("command-agentz: toggle diff").is_none());
     // Its key closes it, and Go To's opens Go To in its place.
+    cx.simulate_keystrokes("secondary-shift-p");
     cx.simulate_keystrokes("secondary-shift-p");
     assert!(!is_open(cx));
     cx.simulate_keystrokes("secondary-shift-p secondary-p");
@@ -431,116 +377,35 @@ fn custom_snooze_asks_for_how_long(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn save_layout_names_the_tab_then_gives_focus_back_to_it(cx: &mut TestAppContext) {
+fn cmd_p_goes_to_a_thread(cx: &mut TestAppContext) {
     init_places(cx);
-    cx.update(crate::save_layout_modal::init);
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
-    });
-    cx.run_until_parked();
-
-    cx.simulate_keystrokes("secondary-shift-p");
-    cx.simulate_input("save layout");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(
-        shell.read_with(cx, |shell, _| shell.overlay_kind()),
-        Some(OverlayKind::SaveLayout)
-    );
-    cx.simulate_input("dev");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    shell.update_in(cx, |shell, window, cx| {
-        assert!(shell.overlay.is_none());
-        let names: Vec<String> = AppSettingsStore::global(cx)
-            .read(cx)
-            .settings()
-            .saved_layouts
-            .iter()
-            .map(|layout| layout.name.clone())
-            .collect();
-        assert_eq!(names, ["dev"]);
-        assert!(
-            shell
-                .spaces_view
-                .focus_handle(cx)
-                .contains_focused(window, cx)
-        );
-    });
-}
-
-#[gpui::test]
-fn cmd_p_goes_to_a_tab_or_a_thread(cx: &mut TestAppContext) {
-    use agentz_protocol::spaces::{PaneContent, PanePlace, SpaceRequest};
-
-    init_places(cx);
-    cx.update(|cx| {
-        Machines::local(cx).update(cx, |client, cx| client.set_online_for_test(cx));
-    });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     shell.update_in(cx, |shell, window, cx| {
         window.focus(&shell.focus_handle, cx)
     });
     cx.run_until_parked();
-
-    // In Agents, its threads come first.
     cx.simulate_keystrokes("secondary-p");
-    let thread = cx
-        .debug_bounds("go-to-Fix the login")
-        .expect("the thread is listed");
-    let workspace = cx
-        .debug_bounds("go-to-demo")
-        .expect("the workspace is listed");
-    assert!(thread.top() < workspace.top());
-
-    // A tab, by its name.
-    cx.simulate_input("servers");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    shell.read_with(cx, |shell, cx| {
-        assert!(shell.overlay.is_none());
-        assert!(shell.view(cx) == MainView::Workspaces);
-        let pane = shell.spaces_view.read(cx).focused_pane(cx);
-        assert_eq!(pane.map(|pane| pane.pane.0), Some(7));
-    });
-
-    // In Workspace mode, the workspaces come first; a thread opens in a pane there.
-    cx.simulate_keystrokes("secondary-p");
-    let thread = cx
-        .debug_bounds("go-to-Fix the login")
-        .expect("the thread is listed");
-    let workspace = cx
-        .debug_bounds("go-to-demo")
-        .expect("the workspace is listed");
-    assert!(workspace.top() < thread.top());
+    assert!(cx.debug_bounds("go-to-Fix the login").is_some());
     cx.simulate_input("login");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, cx| shell.view(cx) == MainView::Workspaces));
-    let sent = cx.update(|_, cx| Machines::local(cx).read(cx).sent_for_test());
-    assert!(
-        sent.iter().any(|request| matches!(
-            request,
-            agentz_protocol::Request::Spaces(SpaceRequest::OpenPane {
-                content: PaneContent::Thread(ThreadId(5)),
-                at: PanePlace::Tab { .. },
+    shell.read_with(cx, |shell, _| {
+        assert!(shell.overlay.is_none());
+        assert_eq!(
+            shell.active_thread,
+            Some(ThreadKey {
+                machine: MachineId::Local,
+                thread: ThreadId(5),
             })
-        )),
-        "{sent:?}"
-    );
+        );
+    });
 }
 
 #[gpui::test]
 fn new_thread_reuses_the_open_draft_until_something_is_typed(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         let draft: projects::Thread = serde_json::from_value(serde_json::json!({
@@ -659,66 +524,11 @@ fn cmd_comma_opens_settings_while_a_terminal_has_focus(cx: &mut TestAppContext) 
     assert!(shell.read_with(cx, |shell, _| shell.settings_page.is_some()));
 }
 
-/// The same in Workspaces, where a terminal pane holds the focus.
-#[gpui::test]
-fn cmd_comma_opens_settings_while_a_workspaces_terminal_has_focus(cx: &mut TestAppContext) {
-    use agentz_protocol::layout::{Node, PaneId};
-    use agentz_protocol::spaces::{Pane, PaneContent, PaneTerminal, Space, SpaceId, Tab, TabId};
-
-    cx.update(|cx| {
-        crate::init_for_test(cx);
-        let spaces = SpacesSnapshot {
-            spaces: vec![Space {
-                id: SpaceId(1),
-                name: None,
-                folder: "/tmp/demo".into(),
-                project_id: None,
-                tabs: vec![Tab {
-                    id: TabId(2),
-                    name: None,
-                    root: Node::Pane(PaneId(3)),
-                    panes: vec![Pane::new(
-                        PaneId(3),
-                        PaneContent::Terminal(PaneTerminal {
-                            folder: "/tmp/demo".into(),
-                            command: None,
-                        }),
-                    )],
-                }],
-                git: None,
-                current: None,
-            }],
-        };
-        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces, cx);
-        crate::machines::init_for_test(vec![client], cx);
-        crate::sidebar::init(cx);
-    });
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
-    });
-    cx.run_until_parked();
-    let pane = cx.debug_bounds("pane-3").expect("the pane is drawn");
-    cx.simulate_click(pane.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, cx| {
-        shell.spaces_view.read(cx).focused_pane(cx).is_some()
-    }));
-
-    cx.simulate_keystrokes("secondary-,");
-    assert!(shell.read_with(cx, |shell, _| shell.settings_page.is_some()));
-}
-
 #[gpui::test]
 fn cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
     });
@@ -734,114 +544,13 @@ fn cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     assert!(!hidden(cx));
 }
 
-/// Each thread keeps its Changes panel as it was left there: shown or hidden, and as wide
-/// as it was dragged.
-#[gpui::test]
-fn each_thread_keeps_its_own_changes_panel(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
-        let projects = client.read(cx).projects().clone();
-        let thread = |id: u64, title: &str| -> projects::Thread {
-            serde_json::from_value(serde_json::json!({
-                "id": id,
-                "project_id": 1,
-                "title": title,
-                "agent_id": "mock",
-            }))
-            .expect("a thread")
-        };
-        projects.update(cx, |store, cx| {
-            store.set_snapshot(
-                ProjectsSnapshot {
-                    projects: vec![demo_project(1, "/tmp/demo")],
-                    threads: vec![thread(5, "Fix the login"), thread(6, "Add a test")],
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
-        crate::machines::init_for_test(vec![client], cx);
-        crate::sidebar::init(cx);
-    });
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    // Wide enough that Changes, dragged wider, needn't shrink beside the thread panel. Until
-    // then it's half of what the sidebar and the thread panel leave.
-    cx.simulate_resize(gpui::size(px(2000.), px(800.)));
-    let default_width = px(715.);
-    let open = |thread: u64, cx: &mut gpui::VisualTestContext| {
-        shell.update_in(cx, |shell, window, cx| {
-            let key = ThreadKey {
-                machine: MachineId::Local,
-                thread: ThreadId(thread),
-            };
-            shell.open_thread(key, window, cx);
-            // The thread's composer isn't drawn without its agent, so its focus would
-            // leave the keys nowhere.
-            window.focus(&shell.focus_handle, cx);
-        });
-        cx.run_until_parked();
-    };
-    let panel_width = |cx: &mut gpui::VisualTestContext| {
-        cx.debug_bounds("tabbed-panel")
-            .map(|bounds| bounds.size.width)
-    };
-
-    // Shown in one thread and dragged wider there.
-    open(5, cx);
-    assert_eq!(panel_width(cx), None);
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(default_width));
-    let edge = cx
-        .debug_bounds("tabbed-panel-resize-edge")
-        .expect("the edge drags");
-    let none = gpui::Modifiers::none();
-    cx.simulate_mouse_down(edge.center(), MouseButton::Left, none);
-    // The first move picks the edge up; the next ones move it.
-    let picked_up = edge.center() - point(px(2.), px(0.));
-    cx.simulate_mouse_move(picked_up, MouseButton::Left, none);
-    let dragged = edge.center() - point(px(100.), px(0.));
-    cx.simulate_mouse_move(dragged, MouseButton::Left, none);
-    cx.simulate_mouse_move(dragged, MouseButton::Left, none);
-    cx.simulate_mouse_up(dragged, MouseButton::Left, none);
-    cx.run_until_parked();
-    let wider = panel_width(cx).expect("the panel is shown");
-    assert!(wider > default_width + px(90.), "{wider:?}");
-
-    // The other thread's stays hidden, and opens at its own width.
-    open(6, cx);
-    assert_eq!(panel_width(cx), None);
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-    assert_eq!(panel_width(cx), Some(default_width));
-    cx.dispatch_action(ToggleDiff);
-    cx.run_until_parked();
-
-    // Back in the first, it's as it was left.
-    open(5, cx);
-    assert_eq!(panel_width(cx), Some(wider));
-    open(6, cx);
-    assert_eq!(panel_width(cx), None);
-}
-
 /// A narrow thread's panel floats from its header's button, and its changes row shows and
 /// hides the Changes panel.
 #[gpui::test]
 fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let projects = client.read(cx).projects().clone();
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 5,
@@ -889,50 +598,13 @@ fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
+    super::panel_tests::set_panel(&shell, crate::tabbed_panel::PanelState::Open, cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
     click("thread-header-details", cx);
     click("inspector-changes", cx);
     assert!(cx.debug_bounds("tabbed-panel").is_some());
     click("inspector-changes", cx);
     assert!(cx.debug_bounds("tabbed-panel").is_none());
-}
-
-#[gpui::test]
-fn cmd_d_splits_in_workspaces_and_shows_changes_in_agents(cx: &mut TestAppContext) {
-    init_places(cx);
-    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
-    shell.update_in(cx, |shell, window, cx| {
-        let key = ThreadKey {
-            machine: MachineId::Local,
-            thread: ThreadId(5),
-        };
-        shell.open_thread(key, window, cx);
-        window.focus(&shell.focus_handle, cx);
-    });
-    let dispatched = Rc::new(RefCell::new(Vec::new()));
-    let _subscription = cx.update(|_, cx| {
-        let dispatched = dispatched.clone();
-        cx.observe_keystrokes(move |event, _, _| {
-            if let Some(action) = &event.action {
-                dispatched.borrow_mut().push(action.name());
-            }
-        })
-    });
-
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
-    });
-    cx.simulate_keystrokes(crate::platform_keys("cmd-d", "ctrl-shift-o"));
-    assert_eq!(dispatched.borrow().last(), Some(&"workspaces::SplitRight"));
-    assert!(!shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
-
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Agents, window, cx);
-        window.focus(&shell.focus_handle, cx);
-    });
-    cx.simulate_keystrokes("secondary-d");
-    assert_eq!(dispatched.borrow().last(), Some(&"agentz::ToggleDiff"));
-    assert!(shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 }
 
 pub(super) fn demo_project(id: u64, path: &str) -> Project {

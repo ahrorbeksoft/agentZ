@@ -27,9 +27,8 @@ impl AgentView {
             let Some(folder) = thread.starting_folder().cloned() else {
                 return;
             };
-            let checkouts = store.repository_checkouts(folder.clone(), cx);
             // Outside git, the server answers with an error.
-            let git = cx.spawn(async move |_, _| anyhow::Ok(checkouts.await?.git));
+            let git = store.folder_git(folder.clone(), cx);
             (Some(folder), git)
         } else {
             let folder = store
@@ -384,7 +383,7 @@ impl AgentView {
         self.replace_error = None;
         cx.notify();
         let created = store.update(cx, |store, cx| match starting_folder {
-            Some(folder) => store.create_workspaces_thread_with_options(
+            Some(folder) => store.create_workspaces_thread(
                 folder,
                 agent_id,
                 workspace,
@@ -447,8 +446,7 @@ impl AgentView {
                             },
                             draft,
                         });
-                        // After the event: a workspace pane shows the new thread before this
-                        // one is deleted, which would close the pane.
+                        // After the event: the new thread shows before this one is deleted.
                         this.forget_unsent_text(cx);
                         let store = this.store.clone();
                         let old = this.thread_id;

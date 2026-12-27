@@ -7,12 +7,7 @@ use super::*;
 fn installed_agents_open_their_own_page_and_the_registry_lists_the_rest(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -117,12 +112,7 @@ fn installed_agents_open_their_own_page_and_the_registry_lists_the_rest(cx: &mut
 fn the_registry_builds_only_the_cards_in_view(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -176,12 +166,7 @@ fn custom_agents_are_added_and_configured_from_a_form(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -358,12 +343,7 @@ fn the_threads_tab_shows_a_projects_sessions_to_import_or_open(cx: &mut TestAppC
     let snapshot = store.snapshot();
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client
             .read(cx)
             .registry()

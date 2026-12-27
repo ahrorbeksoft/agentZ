@@ -44,8 +44,7 @@ fn the_machine_picker_lists_each_copy(cx: &mut TestAppContext) {
             ),
         ]
         .map(|(machine, label, snapshot)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             let projects = client.read(cx).projects().clone();
             projects.update(cx, |store, cx| store.set_snapshot(snapshot, cx));

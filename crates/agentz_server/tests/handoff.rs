@@ -1,21 +1,24 @@
 #![cfg(unix)]
 
 //! `Request::HandOff` against the real binary: the server that takes over runs the same
-//! terminal processes, with their screens, and the same agents, in the middle of their turns.
+//! terminal processes, with their screens, and the same agents, in the middle of their turns,
+//! and the shells of a server that still had Workspace mode.
 
 #![allow(
     clippy::disallowed_methods,
     reason = "starts the server as the app does, before anything else runs"
 )]
 
+use std::io::{Read as _, Write as _};
+use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_client::Connection;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::spaces::{PaneContent, PaneTerminal, SpaceRequest};
-use agentz_protocol::terminal::{TerminalInput, TerminalKey};
+use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
 use futures::StreamExt as _;
@@ -101,23 +104,7 @@ async fn hands_terminals_to_a_new_server() {
             .iter()
             .any(|capability| capability == CAPABILITY_HAND_OFF)
     );
-    let folder = data_dir.path().to_path_buf();
-    let location = match connection
-        .request(Request::Spaces(SpaceRequest::CreateSpace {
-            folder: folder.clone(),
-            project_id: None,
-            content: PaneContent::Terminal(PaneTerminal {
-                folder,
-                command: None,
-            }),
-        }))
-        .await
-        .expect("creates a space")
-    {
-        Response::SpacePane(location) => location,
-        response => panic!("unexpected response: {response:?}"),
-    };
-    let key = TerminalKey::Pane(location.pane);
+    let key = open_terminal(&connection, data_dir.path()).await;
     type_line(&connection, &key, "echo before-$$");
     let shell = wait_for_line(&connection, &key, "before-").await;
 
@@ -153,20 +140,235 @@ async fn hands_terminals_to_a_new_server() {
 }
 
 async fn open_terminal(connection: &Connection, folder: &Path) -> TerminalKey {
-    match connection
-        .request(Request::Spaces(SpaceRequest::CreateSpace {
-            folder: folder.to_path_buf(),
-            project_id: None,
-            content: PaneContent::Terminal(PaneTerminal {
-                folder: folder.to_path_buf(),
-                command: None,
-            }),
-        }))
+    let Response::ProjectAdded(project_id) = connection
+        .request(Request::AddProject {
+            path: folder.to_path_buf(),
+        })
         .await
-        .expect("creates a space")
+        .expect("adds a project")
+    else {
+        panic!("expected a project");
+    };
+    match connection
+        .request(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand { command: None },
+            workspace: Default::default(),
+        })
+        .await
+        .expect("creates a terminal thread")
     {
-        Response::SpacePane(location) => TerminalKey::Pane(location.pane),
+        Response::ThreadCreated(thread_id) => TerminalKey::Thread(thread_id),
         response => panic!("unexpected response: {response:?}"),
+    }
+}
+
+/// A shell on a terminal of its own, as the server before ran one in a workspace's pane.
+struct PaneShell {
+    pty: OwnedFd,
+    process: std::process::Child,
+}
+
+impl PaneShell {
+    fn start(folder: &Path) -> Self {
+        use std::os::unix::process::CommandExt as _;
+
+        let (mut pty, mut tty) = (-1, -1);
+        // SAFETY: fills in the two descriptors, and reads nothing else.
+        let opened = unsafe {
+            libc::openpty(
+                &mut pty,
+                &mut tty,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+        // SAFETY: just opened, and nothing else holds them.
+        let (pty, tty) = unsafe { (OwnedFd::from_raw_fd(pty), OwnedFd::from_raw_fd(tty)) };
+        let mut shell = std::process::Command::new("/bin/sh");
+        shell
+            .current_dir(folder)
+            .env("PS1", "$ ")
+            .stdin(tty.try_clone().expect("the terminal"))
+            .stdout(tty.try_clone().expect("the terminal"))
+            .stderr(tty);
+        // SAFETY: both calls are safe between a fork and an exec.
+        unsafe {
+            shell.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let process = shell.spawn().expect("a shell");
+        Self { pty, process }
+    }
+
+    fn type_line(&self, line: &str) {
+        let mut pty = std::fs::File::from(self.pty.try_clone().expect("the terminal"));
+        std::io::Write::write_all(&mut pty, format!("{line}\r").as_bytes()).expect("types");
+    }
+
+    /// As agentZ 0.8 hands over the terminal of the pane `pane`.
+    fn manifest(&self, pane: u64, folder: &Path) -> serde_json::Value {
+        serde_json::json!({
+            "key": {"Pane": pane},
+            "terminal": {
+                "spawn": {"program": null, "cwd": folder, "env": {}, "env_remove": []},
+                "size": {"columns": 80, "screen_lines": 24, "cell_width": 8, "cell_height": 16},
+                "title": null,
+                "palette": null,
+                "child_pid": self.process.id(),
+                "screen": format!("screen-of-{pane}\r\n"),
+            },
+            "output_byte_limit": null,
+            "released": false,
+            "folder": folder,
+        })
+    }
+}
+
+fn send_fd(connection: &UnixStream, fd: BorrowedFd<'_>) {
+    nix::sys::socket::sendmsg::<()>(
+        connection.as_raw_fd(),
+        &[std::io::IoSlice::new(&[0])],
+        &[nix::sys::socket::ControlMessage::ScmRights(&[
+            fd.as_raw_fd()
+        ])],
+        nix::sys::socket::MsgFlags::empty(),
+        None,
+    )
+    .expect("sends a descriptor");
+}
+
+/// The server before had Workspace mode: the shells in its panes, and the agent CLI in one of
+/// them, go on as the terminal threads of a server without it. This test is that server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspaces_shells_run_on_as_terminal_threads() {
+    let data_dir = tempfile::Builder::new()
+        .prefix("az")
+        .tempdir_in("/tmp")
+        .expect("temp dir");
+    let folder = data_dir.path().canonicalize().expect("canonical path");
+    let work = folder.join("work");
+    std::fs::create_dir(&work).expect("folder");
+    let codex = work.join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nwhile read line; do :; done\n").expect("script");
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("permissions");
+    let shell =
+        |pane: u64| serde_json::json!({"id": pane, "content": {"Terminal": {"folder": folder}}});
+    let spaces_file = data_dir.path().join("spaces.json");
+    std::fs::write(
+        &spaces_file,
+        serde_json::json!({"next_id": 9, "spaces": [{"id": 1, "folder": folder, "tabs": [
+            {"id": 2, "name": "Build", "root": {"Pane": 3}, "panes": [shell(3)]},
+            {"id": 4, "root": {"Pane": 5}, "panes": [shell(5)]},
+        ]}]})
+        .to_string(),
+    )
+    .expect("spaces.json");
+
+    let build = PaneShell::start(&work);
+    build.type_line("kept=yes");
+    let agent = PaneShell::start(&work);
+    agent.type_line("./codex");
+    // One in a pane opened as the file was last saved.
+    let unsaved = PaneShell::start(&work);
+    let socket = data_dir.path().join("server.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
+    let (connection, theirs) = UnixStream::pair().expect("a socket pair");
+    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
+        .args(["run", "--handoff"])
+        .env("AGENTZ_DATA_DIR", data_dir.path())
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
+        .stdin(OwnedFd::from(theirs))
+        .spawn()
+        .expect("starts");
+    let manifest = serde_json::json!({"terminals": [
+        build.manifest(3, &work),
+        agent.manifest(5, &work),
+        unsaved.manifest(7, &work),
+    ]})
+    .to_string();
+    let mut stream = &connection;
+    stream
+        .write_all(&(manifest.len() as u64).to_be_bytes())
+        .and_then(|()| stream.write_all(manifest.as_bytes()))
+        .expect("sends the manifest");
+    send_fd(&connection, listener.as_fd());
+    for shell in [&build, &agent, &unsaved] {
+        send_fd(&connection, shell.pty.as_fd());
+    }
+    let mut ready = [0u8];
+    connection
+        .set_read_timeout(Some(TIMEOUT))
+        .expect("a timeout");
+    stream.read_exact(&mut ready).expect("the server is ready");
+    // Until this server lets the shells go, the workspaces are its own.
+    assert!(spaces_file.exists());
+    stream.write_all(b"C").expect("commits");
+
+    let connection = connect(&socket).await.expect("connects");
+    let deadline = Instant::now() + TIMEOUT;
+    let projects = loop {
+        let Response::Session(session) = connection
+            .request(Request::SubscribeSession)
+            .await
+            .expect("subscribes")
+        else {
+            panic!("expected a session snapshot");
+        };
+        // An agent's found and a folder's read a moment after the start.
+        if session.projects.terminal_agents.len() == 1
+            && session.projects.terminal_folders.len() == 3
+            && !spaces_file.exists()
+        {
+            break session.projects;
+        }
+        assert!(Instant::now() < deadline, "{:?}", session.projects);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let threads: Vec<_> = projects
+        .threads
+        .iter()
+        .map(|thread| {
+            assert!(thread.terminal.is_some());
+            (thread.title.as_str(), thread.workspace.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        threads,
+        [
+            ("Build", Some(folder.as_path())),
+            ("work", Some(folder.as_path())),
+            ("work", Some(work.as_path())),
+        ]
+    );
+    for (_, seen) in &projects.terminal_folders {
+        assert_eq!(seen.path, work);
+    }
+    assert_eq!(
+        projects.terminal_agents,
+        [(projects.threads[1].id, "Codex".to_string())]
+    );
+    // The same shell, with its screen and what was set in it.
+    let key = TerminalKey::Thread(projects.threads[0].id);
+    assert!(screen(&connection, &key).await.contains("screen-of-3"));
+    type_line(&connection, &key, "echo same-$$-$kept");
+    assert_eq!(
+        wait_for_line(&connection, &key, "same-").await,
+        format!("{}-yes", build.process.id())
+    );
+
+    drop(connection.request(Request::Shutdown));
+    server.wait().expect("the server stops");
+    for mut shell in [build, agent, unsaved] {
+        shell.process.kill().ok();
+        shell.process.wait().ok();
     }
 }
 

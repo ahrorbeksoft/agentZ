@@ -16,12 +16,12 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
-use crate::layout_mode::LayoutMode;
 use crate::machines::{Machines, ThreadKey};
 use crate::panel_layouts::PanelLayouts;
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
 use crate::subthread_state::SubthreadState;
+use crate::tabbed_panel::PanelState;
 use crate::thread_entity::AgentThread;
 
 use super::header::render_crumb_slash;
@@ -397,13 +397,12 @@ impl AgentView {
         )
     }
 
-    /// The thread this one took the place of, in Full Screen: the parent it opened from. A
-    /// phone, a workspace pane and a tab have their own ways.
+    /// The thread this one took the place of, the side panel being closed: the parent it opened
+    /// from. A phone and a tab have their own ways.
     pub(super) fn full_screen_parent(&self, cx: &App) -> Option<ThreadKey> {
-        let is_in_place = !self.is_in_pane
-            && !self.is_panel_tab
+        let is_in_place = !self.is_panel_tab
             && !self.in_mobile_shell
-            && PanelLayouts::mode(cx) == LayoutMode::FullScreen;
+            && PanelLayouts::side_panel(cx) == PanelState::Closed;
         self.parent(cx).filter(|_| is_in_place)
     }
 

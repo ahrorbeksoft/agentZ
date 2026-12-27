@@ -7,7 +7,6 @@ use std::rc::Rc;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{AnyView, TestAppContext};
 use projects::ThreadId;
 
@@ -45,12 +44,7 @@ fn picking_a_model_in_a_draft_keeps_the_picker_drawn(cx: &mut TestAppContext) {
     let created = Rc::new(Cell::new(0));
     let (client, store) = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let created = created.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);

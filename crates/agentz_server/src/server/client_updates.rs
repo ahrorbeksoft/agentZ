@@ -32,7 +32,6 @@ impl Server {
             .retain(|thread_id| threads.contains_key(&thread_id));
         self.updates_waiting_for_commands
             .retain(|thread_id| threads.contains_key(&thread_id));
-        self.close_orphaned_panes();
         self.close_orphaned_terminals();
         self.move_threads();
         self.end_orphaned_subagents();
@@ -129,10 +128,6 @@ impl Server {
         }
 
         self.broadcast_projects();
-        if self.spaces.revision() != self.spaces_revision_sent {
-            self.spaces_revision_sent = self.spaces.revision();
-            self.broadcast(Event::Spaces(self.spaces.snapshot()));
-        }
         let registry_changed = std::mem::take(&mut self.registry_changed);
         if registry_changed {
             let registry = self.registry_snapshot();

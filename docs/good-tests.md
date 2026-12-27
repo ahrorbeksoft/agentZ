@@ -101,16 +101,10 @@ Tests that caught a real mistake in agentZ's own code between November 25 and De
 | `a_drag_ends_as_its_thread_leaves_the_list` | `src/sidebar/drag_tests.rs` | A drag stayed held after its thread left the list. |
 | `a_drag_whose_release_was_missed_ends` | `src/sidebar/drag_tests.rs` | Likely: A drag whose mouse release was missed never ended. |
 | `the_list_does_not_scroll_for_a_card_held_outside` | `src/sidebar/drag_tests.rs` | The sidebar list reacted to a dragged card held outside it. |
-| `a_narrow_panes_close_button_stays_in_it` | `src/spaces_view/tests/panes.rs` | Likely: A narrow pane's close button didn't stay inside the pane. |
-| `a_new_thread_in_a_pane_works_where_the_pane_is` | `src/spaces_view/tests/panes.rs` | Shortcuts written with the secondary modifier panicked at run time, as GPUI no longer understood them. |
-| `closing_asks_first_only_while_something_runs` | `src/spaces_view/tests/panes.rs` | Shortcuts written with the secondary modifier panicked at run time, as GPUI no longer understood them. |
-| `panes_are_laid_out_as_their_tree_says` | `src/spaces_view/tests/panes.rs` | Shortcuts written with the secondary modifier panicked at run time, as GPUI no longer understood them. |
-| `a_dragged_tab_slides_along_its_bar_and_stays_where_it_is_let_go` | `src/spaces_view/tests/tabs.rs` | Shortcuts written with the secondary modifier panicked at run time, as GPUI no longer understood them. |
-| `a_tab_held_at_the_end_of_a_full_bar_scrolls_it` | `src/spaces_view/tests/tabs.rs` | Shortcuts written with the secondary modifier panicked at run time, as GPUI no longer understood them. |
 | `a_row_dialog_fits_a_short_window` | `src/stats_view/tests.rs` | A row's details dialog in Stats didn't fit a short window or scroll. |
-| `a_tab_leaving_a_group_keeps_the_selected_one` | `src/tabbed_panel.rs` | Likely: Dragging out a tab from before the selected one selected its neighbor. |
-| `one_file_is_one_tab` | `src/tabbed_panel.rs` | Likely: A link to an already open file opened a second tab. |
-| `opening_a_tab_behind_a_zoomed_group_zooms_out` | `src/tabbed_panel.rs` | Likely: A tab opened behind a zoomed group stayed out of sight. |
+| `a_tab_leaving_a_group_keeps_the_selected_one` | `src/tabbed_panel/tests.rs` | Likely: Dragging out a tab from before the selected one selected its neighbor. |
+| `one_file_is_one_tab` | `src/tabbed_panel/tests.rs` | Likely: A link to an already open file opened a second tab. |
+| `opening_a_tab_behind_a_zoomed_group_zooms_out` | `src/tabbed_panel/tests.rs` | Likely: A tab opened behind a zoomed group stayed out of sight. |
 | `only_running_shells_come_back` | `src/terminal_drawer/tests.rs` | Likely: A closed shell came back in front of shells still running. |
 | `the_next_shell_takes_the_focus` | `src/terminal_drawer/tests.rs` | Likely: Closing a shell left focus on nothing, so shortcuts stopped until a click. |
 | `a_failed_hand_off_asks_at_once` | `src/updates/tests.rs` | Likely: The update dialog's rows overflowed their width, breaking the list of what an update reaches. |

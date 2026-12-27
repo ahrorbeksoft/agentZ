@@ -318,9 +318,8 @@ impl Server {
                     | Request::CreateTerminalThread { .. }
                     | Request::CreateWorkspacesThread { .. }
                     | Request::ProjectGit(_)
-                    | Request::RepositoryCheckouts(_)
+                    | Request::FolderGit(_)
                     | Request::FetchOrigin(_)
-                    | Request::CreateWorkspace { .. }
                     | Request::RemoveWorkspace { .. }
                     | Request::SyncWorkspace { .. }
                     | Request::BringBackWorkspace { .. }),
@@ -570,11 +569,6 @@ impl Server {
             Request::UnpinThread(thread_id) => {
                 self.existing_thread(thread_id)?;
                 self.projects.unpin_thread(thread_id);
-                Ok(Response::Ok)
-            }
-            Request::ShowChildren { thread_id, shows } => {
-                self.existing_thread(thread_id)?;
-                self.projects.show_children(thread_id, shows);
                 Ok(Response::Ok)
             }
             Request::SnoozeThread { thread_id, until } => {
@@ -1065,16 +1059,14 @@ impl Server {
             | Request::CreateTerminalThread { .. }
             | Request::CreateWorkspacesThread { .. }
             | Request::ProjectGit(_)
-            | Request::RepositoryCheckouts(_)
+            | Request::FolderGit(_)
             | Request::FetchOrigin(_)
-            | Request::CreateWorkspace { .. }
             | Request::RemoveWorkspace { .. }
             | Request::SyncWorkspace { .. }
             | Request::BringBackWorkspace { .. } => {
                 Err(anyhow!("workspace requests are handled separately"))
             }
             Request::BrowseDirectories { .. } => Err(anyhow!("browsing is handled separately")),
-            Request::Spaces(request) => self.space_request(request),
             Request::Artifact(request) => self
                 .artifact_request(request)
                 .map(Response::Artifact)

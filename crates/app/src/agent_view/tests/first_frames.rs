@@ -67,16 +67,10 @@ fn a_new_thread_starts_with_its_folders_repository(cx: &mut TestAppContext) {
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
         client.answer_for_test(|request| match request {
-            Request::RepositoryCheckouts(_) => Some(Response::RepositoryCheckouts(
-                agentz_protocol::workspace::RepositoryCheckouts {
-                    git: ProjectGit {
-                        is_repository: true,
-                        ..Default::default()
-                    },
-                    checkouts: Vec::new(),
-                    data_dir: String::new(),
-                },
-            )),
+            Request::FolderGit(_) => Some(Response::ProjectGit(ProjectGit {
+                is_repository: true,
+                ..Default::default()
+            })),
             _ => None,
         })
     });

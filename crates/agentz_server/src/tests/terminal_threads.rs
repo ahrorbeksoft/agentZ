@@ -486,3 +486,147 @@ async fn terminal_agents_turns_are_checkpointed() {
         vec![("README.md", FileChange::Modified, 1, 1)]
     );
 }
+
+/// An agent typed at a shell's prompt is found, and gone once the shell is back.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_started_from_a_shell_are_found() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let bin = tempfile::tempdir().expect("temp dir");
+    let codex = bin.path().join("codex");
+    #[cfg(unix)]
+    let (start, end) = {
+        std::fs::write(
+            &codex,
+            "#!/bin/sh\necho codex ready\nwhile read line; do :; done\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("permissions");
+        (format!("{}\n", codex.display()), "\x04")
+    };
+    // Typed at PowerShell's prompt, run by Python as `python <path>`, as an npm agent is by
+    // `node`; Enter is a carriage return there, and Ctrl+D no end of input.
+    #[cfg(windows)]
+    let (start, end) = {
+        std::fs::write(
+            &codex,
+            "import sys\nprint('codex ready', flush=True)\n\
+             for line in sys.stdin:\n    if line.strip() == 'exit':\n        break\n",
+        )
+        .expect("script");
+        (format!("python '{}'\r", codex.display()), "exit\r")
+    };
+
+    // On macOS the terminal's own process is `login`, which can't be inspected.
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand { command: None },
+            workspace: Default::default(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let key = TerminalKey::Thread(thread_id);
+    client.subscribe_terminal(key.clone()).await;
+    let agent = move |client: &TestClient| {
+        client
+            .projects
+            .iter()
+            .flat_map(|projects| projects.terminal_agents.clone())
+            .find(|(id, _)| *id == thread_id)
+            .map(|(_, agent)| agent)
+    };
+    client.type_into(&key, &start).await;
+    client.wait_for_screen(&key, "codex ready").await;
+    client.wait_until(|client| agent(client).is_some()).await;
+    assert_eq!(agent(&client).as_deref(), Some("Codex"));
+
+    // Back at the shell, the agent is gone.
+    client.type_into(&key, end).await;
+    client.wait_until(|client| agent(client).is_none()).await;
+}
+
+/// The folders terminal threads are in are read in git every 5 seconds: only while an app
+/// shows them, one read at a time, and each folder once however many threads are in it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn terminals_folders_are_read_once_and_only_while_shown() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = dunce::canonicalize(server.project_dir.path()).expect("canonical path");
+    git(&folder, &["init", "--quiet", "--initial-branch", "main"]).await;
+    // Not the project's own folder, which the server reads for more than its terminals.
+    let inner = folder.join("inner");
+    std::fs::create_dir(&inner).expect("folder");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(&folder).await;
+    for _ in 0..3 {
+        client
+            .ok(Request::CreateTerminalThread {
+                project_id,
+                command: TerminalCommand { command: None },
+                workspace: WorkspaceChoice::Existing(inner.clone()),
+            })
+            .await;
+    }
+    client
+        .wait_until(|client| {
+            client.projects.as_ref().is_some_and(|projects| {
+                projects
+                    .terminal_folders
+                    .iter()
+                    .filter(|(_, folder)| folder.branch.as_deref() == Some("main"))
+                    .count()
+                    == 3
+            })
+        })
+        .await;
+
+    // Asked for twice at once, as a client subscribing between two timers' ticks does.
+    let read = async || {
+        let is_reading = || {
+            server
+                .handle
+                .on_server(|server| server.is_reading_terminal_folders())
+        };
+        while is_reading().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let before = crate::git::commands_in(&inner);
+        server
+            .handle
+            .on_server(|server| {
+                server.refresh_terminal_folders();
+                server.refresh_terminal_folders();
+            })
+            .await;
+        while is_reading().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        crate::git::commands_in(&inner) - before
+    };
+    // Two commands a read. The server's own timer can fit one more read in.
+    let commands = read().await;
+    assert!([2, 4].contains(&commands), "{commands} git commands");
+
+    // Nobody shows them.
+    drop(client);
+    while server
+        .handle
+        .on_server(|server| server.has_session_subscribers())
+        .await
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(read().await, 0);
+}

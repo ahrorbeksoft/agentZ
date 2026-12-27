@@ -1,10 +1,10 @@
-//! Full Screen (`design/small-and-wide`, topics 1 and 13 to 17): a file, the changes or the
-//! terminals take the thread's place, one at a time, with the agent panel's column kept beside
-//! them for their own list, and ‹, Escape or the same key goes back. A thread opened from
-//! another takes its place too, as the active thread. There is no tabbed panel: what the rest
-//! of the shell does to the panel's tabs acts here on the one thing open, which `tabs_of` gives
-//! as a panel of a single tab. The thread it covers keeps its view, so its scroll position and
-//! draft are there on the way back. `render.rs` draws it.
+//! What has the thread's place while the side panel is closed (`design/small-and-wide`, topics
+//! 1 and 13 to 17; `design/december-26`, topic 2): a file, the changes or the terminals, one at
+//! a time, with the agent panel's column kept beside them for their own list, and ‹, Escape or
+//! the same key goes back. A thread opened from another takes its place too, as the active
+//! thread. What the rest of the shell does to the panel's tabs acts here on the one thing open,
+//! which `tabs_of` gives as a panel of a single tab. The thread it covers keeps its view, so
+//! its scroll position and draft are there on the way back. `render.rs` draws it.
 
 mod render;
 
@@ -17,10 +17,13 @@ use web_time::Instant;
 
 use super::{Shell, ThreadView};
 use crate::file_explorer::{FileExplorer, FileExplorerEvent};
-use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
-use crate::tabbed_panel::{PanelTab, PanelTabs, TabGroup};
+use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
+
+/// Escape in what has the thread's place goes back to the thread, unless a terminal, a search
+/// or a menu in it takes the key.
+pub const KEY_CONTEXT: &str = "FullPlace";
 
 /// How long what opens takes to fade in over what it replaces (topic 15 C).
 const FADE_DURATION: Duration = Duration::from_millis(180);
@@ -86,15 +89,13 @@ impl FullPlace {
 }
 
 impl Shell {
-    pub(super) fn is_full_screen_mode(&self, cx: &App) -> bool {
-        self.mode(cx) == LayoutMode::FullScreen
-    }
-
-    /// A thread's tabs as they are now: the one thing open in its place in Full Screen, else
-    /// those kept for its panel.
+    /// A thread's tabs as they are now: with the panel closed the one thing open in its place,
+    /// else those kept for its panel, with its own while that's full.
     pub(super) fn tabs_of(&self, thread: ThreadKey, cx: &App) -> PanelTabs {
-        if !self.is_full_screen_mode(cx) {
-            return PanelLayouts::tabs(thread, cx);
+        if self.panel_state(cx) != PanelState::Closed {
+            let mut tabs = PanelLayouts::tabs(thread, cx);
+            tabs.set_shows_own(self.is_panel_full(cx));
+            return tabs;
         }
         let mut tabs = PanelTabs::default();
         if let Some((host, tab)) = &self.full_place.open
@@ -105,23 +106,29 @@ impl Shell {
         tabs
     }
 
-    /// Changes a thread's tabs. In Full Screen the one it leaves selected is what's open.
+    /// Changes a thread's tabs. With the panel closed the one it leaves selected is what's open.
     pub(super) fn update_tabs_of<R>(
         &mut self,
         thread: ThreadKey,
         update: impl FnOnce(&mut PanelTabs) -> R,
         cx: &mut Context<Self>,
     ) -> R {
-        if !self.is_full_screen_mode(cx) {
-            return PanelLayouts::update_tabs(thread, update, cx);
+        if self.panel_state(cx) != PanelState::Closed {
+            let is_full = self.is_panel_full(cx);
+            return PanelLayouts::update_tabs(
+                thread,
+                |tabs| {
+                    tabs.set_shows_own(is_full);
+                    let result = update(tabs);
+                    tabs.set_shows_own(false);
+                    result
+                },
+                cx,
+            );
         }
         let mut tabs = self.tabs_of(thread, cx);
         let result = update(&mut tabs);
-        let open = tabs
-            .group(tabs.focused())
-            .and_then(TabGroup::selected_tab)
-            .filter(|_| tabs.is_open)
-            .cloned();
+        let open = tabs.selected_tab(tabs.focused()).cloned();
         let was_open = self
             .full_place
             .open
@@ -130,30 +137,31 @@ impl Shell {
             .map(|(_, tab)| tab);
         if open.as_ref() != was_open {
             // It covers the composer, so the keys go to it.
-            if open.is_some() {
-                self.focus_panel_tab = open.clone();
-            } else {
+            if open.is_none() {
                 self.full_place.is_column_floating = false;
+            } else if !self.is_phone {
+                self.focus_panel_tab = open.clone();
             }
             self.full_place.open = open.map(|tab| (thread, tab));
         }
         result
     }
 
-    /// What has the active thread's place, in Full Screen.
+    /// What has the active thread's place, with the panel closed.
     pub(super) fn thing_in_place(&self, cx: &App) -> Option<(ThreadKey, PanelTab)> {
-        let host = self.panel_thread(cx)?;
+        let host = self.active_thread?;
         self.full_place
             .open
             .clone()
             .filter(|(thread, _)| *thread == host && self.open_threads.contains_key(thread))
-            .filter(|_| self.is_full_screen_mode(cx))
+            .filter(|_| self.opens_in_place(cx))
     }
 
-    /// Back to the thread. Returns whether something had its place.
-    pub(super) fn leave_full_place(&mut self, cx: &mut Context<Self>) -> bool {
-        self.thing_in_place(cx).is_some()
-            && self.update_panel(|tabs| tabs.is_open = false, cx).is_some()
+    /// Back to the thread.
+    pub(super) fn leave_full_place(&mut self, cx: &mut Context<Self>) {
+        if self.thing_in_place(cx).is_some() {
+            self.update_panel(|tabs| *tabs = PanelTabs::default(), cx);
+        }
     }
 
     /// A thread was opened: nothing has its place, not even what had it before.
@@ -172,46 +180,7 @@ impl Shell {
         }
     }
 
-    /// Between Full Screen and Side, what's open stays open: in the thread's place, or as a tab
-    /// beside it.
-    pub(super) fn carry_open_thing(
-        &mut self,
-        to: LayoutMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(host) = self.active_thread else {
-            return;
-        };
-        match to {
-            LayoutMode::Side => {
-                if let Some((thread, tab)) = self.full_place.open.take() {
-                    PanelLayouts::update_tabs(thread, |tabs| tabs.open(tab), cx);
-                }
-            }
-            LayoutMode::FullScreen => {
-                let tabs = PanelLayouts::tabs(host, cx);
-                let open = tabs
-                    .group(tabs.focused())
-                    .and_then(TabGroup::selected_tab)
-                    .filter(|_| tabs.is_open)
-                    .cloned();
-                match open.as_ref().map(|tab| (tab, tab.thread_key())) {
-                    // Only one of its own has a way back to it.
-                    Some((_, Some(thread))) if self.parent_of(thread, cx) == Some(host) => {
-                        self.open_thread(thread, window, cx)
-                    }
-                    Some((_, Some(_))) | None => {}
-                    Some((tab, None)) => {
-                        self.full_place.open = Some((host, tab.clone()));
-                    }
-                }
-            }
-            LayoutMode::Workspace => {}
-        }
-    }
-
-    fn parent_of(&self, thread: ThreadKey, cx: &App) -> Option<ThreadKey> {
+    pub(super) fn parent_of(&self, thread: ThreadKey, cx: &App) -> Option<ThreadKey> {
         let stored = self.thread(thread, cx)?;
         match stored.parent() {
             Some(parent) => Some(ThreadKey {
@@ -244,8 +213,8 @@ impl Shell {
     /// opens the explorer beside a file to it.
     pub(super) fn prepare_full_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
-            .panel_thread(cx)
-            .filter(|thread| self.is_full_screen_mode(cx) && self.open_threads.contains_key(thread))
+            .active_thread
+            .filter(|thread| self.opens_in_place(cx) && self.open_threads.contains_key(thread))
             .map(|thread| match self.thing_in_place(cx) {
                 Some((host, tab)) => Shown::Thing(host, tab),
                 None => Shown::Thread(thread),
@@ -268,9 +237,6 @@ impl Shell {
                     },
                     from,
                 });
-            if let Some(Shown::Thread(_)) = &shown {
-                self.mark_active_thread_viewed(window, cx);
-            }
             if self.full_place.fade.is_none() {
                 // What isn't drawn anymore goes.
                 self.sync_panel(cx);
@@ -367,9 +333,7 @@ impl Shell {
                 FileExplorerEvent::Open(path) => {
                     this.open_file_in_panel(host.machine, path, None, window, cx)
                 }
-                FileExplorerEvent::Back => {
-                    this.leave_full_place(cx);
-                }
+                FileExplorerEvent::Back => this.leave_full_place(cx),
             },
         );
         self.full_place.explorer = Some((host, explorer.clone(), events));
@@ -378,4 +342,4 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

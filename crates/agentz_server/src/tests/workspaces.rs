@@ -313,87 +313,48 @@ async fn threads_work_in_worktrees_and_pastures() {
         .await;
     assert_eq!(again.value["code"], json!("already_in_workspace"));
 
-    // A worktree made with no thread, for a terminal, is one of the project's for later threads.
-    let Response::WorkspaceCreated(empty) = client
-        .ok(Request::CreateWorkspace {
-            folder: repository.to_path_buf(),
+    // A terminal's new worktree is made at once, and is one of the project's for later threads.
+    let new_worktree = || Request::CreateTerminalThread {
+        project_id,
+        command: TerminalCommand::default(),
+        workspace: WorkspaceChoice::New {
             kind: WorkspaceKind::Worktree,
             base: None,
             branch: Some("shell".into()),
+        },
+    };
+    let Response::ThreadCreated(terminal) = client.ok(new_worktree()).await else {
+        panic!("expected a thread");
+    };
+    let shell = client
+        .project_thread(terminal)
+        .and_then(|thread| thread.workspace.clone())
+        .expect("the terminal works in a worktree");
+    assert!(shell.ends_with("shell"), "{}", shell.display());
+    assert!(shell.join("README.md").exists());
+    let project = client
+        .projects
+        .as_ref()
+        .and_then(|projects| {
+            projects
+                .projects
+                .iter()
+                .find(|project| project.id == project_id)
         })
-        .await
-    else {
-        panic!("expected the workspace's folder");
+        .expect("the project");
+    assert!(project.workspaces.iter().any(|kept| kept.path == shell));
+    assert!(client.request(new_worktree()).await.is_err());
+    // Asked from inside a worktree, the repository's branches come with the worktree's own.
+    let Response::ProjectGit(from_inside) = client.ok(Request::FolderGit(shell)).await else {
+        panic!("expected the repository");
     };
-    assert!(empty.ends_with("shell"), "{}", empty.display());
-    assert!(empty.join("README.md").exists());
-    assert!(matches!(
-        client
-            .ok(Request::CreateTerminalThread {
-                project_id,
-                command: TerminalCommand::default(),
-                workspace: WorkspaceChoice::Existing(empty.clone()),
-            })
-            .await,
-        Response::ThreadCreated(_)
-    ));
+    assert_eq!(from_inside.branch.as_deref(), Some("shell"));
     assert!(
-        client
-            .request(Request::CreateWorkspace {
-                folder: repository.to_path_buf(),
-                kind: WorkspaceKind::Worktree,
-                base: None,
-                branch: Some("shell".into()),
-            })
-            .await
-            .is_err()
+        from_inside
+            .branches
+            .iter()
+            .any(|branch| branch.name == "main" && branch.is_checked_out)
     );
-    // Asked from inside a worktree, the checkouts are the repository's, with that branch.
-    let Response::RepositoryCheckouts(checkouts) =
-        client.ok(Request::RepositoryCheckouts(empty.clone())).await
-    else {
-        panic!("expected the repository's checkouts");
-    };
-    assert_eq!(checkouts.git.branch.as_deref(), Some("shell"));
-    assert_eq!(checkouts.checkouts[0].kind, None);
-    assert!(
-        checkouts.checkouts.iter().any(
-            |checkout| checkout.path == empty && checkout.kind == Some(WorkspaceKind::Worktree)
-        )
-    );
-
-    // A repository that's no project gets worktrees too, starting from its own branch.
-    let other = tempfile::tempdir().expect("a folder");
-    let other = dunce::canonicalize(other.path()).expect("a resolved path");
-    git(&other, &["init", "-q", "-b", "trunk"]).await;
-    git(&other, &["config", "user.name", "Test"]).await;
-    git(&other, &["config", "user.email", "test@example.com"]).await;
-    std::fs::write(other.join("README.md"), "other\n").expect("a file");
-    git(&other, &["add", "."]).await;
-    git(&other, &["commit", "-q", "-m", "first"]).await;
-    let Response::WorkspaceCreated(loose) = client
-        .ok(Request::CreateWorkspace {
-            folder: other.clone(),
-            kind: WorkspaceKind::Worktree,
-            base: None,
-            branch: Some("loose".into()),
-        })
-        .await
-    else {
-        panic!("expected the workspace's folder");
-    };
-    assert!(loose.join("README.md").exists());
-    let Response::RepositoryCheckouts(checkouts) =
-        client.ok(Request::RepositoryCheckouts(other.clone())).await
-    else {
-        panic!("expected the repository's checkouts");
-    };
-    let branches: Vec<_> = checkouts
-        .checkouts
-        .iter()
-        .map(|checkout| checkout.branch.as_deref())
-        .collect();
-    assert_eq!(branches, vec![Some("trunk"), Some("loose")]);
 
     if cfg!(target_os = "macos") {
         let Response::ThreadCreated(pasture_thread) = client

@@ -146,7 +146,7 @@ impl AgentView {
             let store = self.store.read(cx);
             store
                 .thread(self.thread_id)
-                .filter(|thread| !thread.in_workspaces() && !self.is_in_pane)
+                .filter(|thread| !thread.in_workspaces() && !self.is_panel_tab)
                 .and_then(|thread| store.project(thread.project_id))
                 .cloned()
         };

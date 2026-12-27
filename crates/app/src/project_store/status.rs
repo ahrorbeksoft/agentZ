@@ -38,12 +38,10 @@ impl ThreadStatus {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
     use projects::TurnFailure;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
     use crate::machines::MachineId;
@@ -56,12 +54,7 @@ mod tests {
     fn a_failed_thread_says_what_went_wrong(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let project_store = client.read_with(cx, |client, _| client.projects().clone());
         let attention = Rc::new(RefCell::new(Vec::new()));

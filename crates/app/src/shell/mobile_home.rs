@@ -55,7 +55,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The Agents list page's body: Welcome before there's a machine or a project, as the
+    /// The thread list page's body: Welcome before there's a machine or a project, as the
     /// desktop's main area shows then, else the sidebar, which draws the phone home itself.
     pub(super) fn render_mobile_home_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let machines = self.machines.read(cx);

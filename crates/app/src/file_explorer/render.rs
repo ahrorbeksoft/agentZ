@@ -1,7 +1,7 @@
-//! The explorer as the thread panel and Full Screen's column show it: its top line, with ‹ where
-//! nothing over it goes back, and the rows, Zed's project panel's (`project_panel.rs`: 24 px,
-//! `indent_size` 20, folder icons from the icon theme, no chevrons, faint indent guides, names in
-//! git's colors).
+//! The explorer as the thread panel and the column beside a file in the thread's place show it:
+//! its top line, with ‹ where nothing over it goes back, and the rows, Zed's project panel's
+//! (`project_panel.rs`: 24 px, `indent_size` 20, folder icons from the icon theme, no chevrons,
+//! faint indent guides, names in git's colors).
 
 use std::ops::Range;
 use std::path::Path;
@@ -11,7 +11,6 @@ use theme::GlobalTheme;
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::agent_view::TOOLBAR_HEIGHT;
-use crate::sidebar::search_field::{render_new_thread_button, render_search_field, search_toolbar};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
 
@@ -32,38 +31,12 @@ impl Render for FileExplorer {
             .on_action(cx.listener(Self::cancel))
             .size_full()
             .min_h_0()
-            .map(|explorer| match self.sidebar_row.clone() {
-                Some(row) => explorer
-                    .child(self.render_toolbar(window, cx))
-                    .child(row(window, cx)),
-                None => explorer.child(self.render_top_line(cx)),
-            })
+            .child(self.render_top_line(cx))
             .child(self.render_rows(window, cx))
     }
 }
 
 impl FileExplorer {
-    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        search_toolbar(cx)
-            .child(render_search_field(
-                "file-explorer-field",
-                &self.query,
-                window,
-                cx,
-            ))
-            .when(!self.query_text(cx).is_empty(), |toolbar| {
-                toolbar.child(
-                    IconButton::new("clear-file-search", IconName::Close)
-                        .icon_size(IconSize::Small)
-                        .tooltip(Tooltip::text("Clear Search"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.query.update(cx, |query, cx| query.set_text("", cx))
-                        })),
-                )
-            })
-            .child(render_new_thread_button(cx))
-    }
-
     /// The way back and the search, on one line with a rule under it.
     fn render_top_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()

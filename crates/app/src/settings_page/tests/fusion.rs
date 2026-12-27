@@ -74,12 +74,7 @@ fn the_fusion_pairing_row_picks_a_lead_and_a_sidekick(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -212,12 +207,7 @@ fn remembered_sidekicks_show_and_forget_while_sharing(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -283,12 +273,7 @@ fn the_models_tab_folds_pairings_and_their_switch_hides_all(cx: &mut TestAppCont
     };
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(

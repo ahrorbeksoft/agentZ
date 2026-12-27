@@ -1,7 +1,7 @@
 //! The machine's projects. `agentz_project_list` lists them, and the thread tools in
 //! [`PROJECT_TOOLS`] take `project` (an id, name or path) to list and start another project's
-//! threads; a thread id alone already reaches its thread in any project. Chats and threads
-//! started in workspaces' panes belong to no project, and stay out of reach.
+//! threads; a thread id alone already reaches its thread in any project. Chats and threads in
+//! no project stay out of reach.
 //!
 //! Adding a project, as the app's Add Project does: with `machine`, an agent that cloned a
 //! repository on another machine adds the clone there, and once the app combines it with the
@@ -219,7 +219,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_project_add",
             "title": "Add an agentZ project",
-            "description": "Add a folder as a project in agentZ, as the user's Add Project does, or find the project it already is. Use it after cloning a repository on another machine (in a Workspaces terminal from agentz_terminal_start), with machine: once the app combines the clone with this project, which it does for the same repository unless the user's project grouping keeps them apart, the tools that take machine work in it. There, combinedWithThisProject says whether it did. repository is the repository's remote as host/owner/name, or null outside git or without a remote.",
+            "description": "Add a folder as a project in agentZ, as the user's Add Project does, or find the project it already is. Use it after cloning a repository on another machine (in a terminal from agentz_terminal_start with folder), with machine: once the app combines the clone with this project, which it does for the same repository unless the user's project grouping keeps them apart, the tools that take machine work in it. There, combinedWithThisProject says whether it did. repository is the repository's remote as host/owner/name, or null outside git or without a remote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

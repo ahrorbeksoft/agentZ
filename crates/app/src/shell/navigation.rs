@@ -1,7 +1,7 @@
-//! What the main area shows: opening and starting threads (`modes.rs` has the layout modes),
-//! opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's places, and the sidebar and terminal drawer
-//! toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab and ⌃Tab), the keys shown while ⌘ is held, and
-//! Escape clearing the selected cards.
+//! What the main area shows: opening and starting threads (`side_panel.rs` has the side panel's
+//! state), opening and closing Settings over them (Usage and Stats are `sheets.rs`'), Go To's
+//! places, the sidebar and terminal toggles, and the sidebar's keys: ⌘1–⌘9, ⌘⇧[ and ⌘⇧] (⌃⇧Tab
+//! and ⌃Tab), the keys shown while ⌘ is held, and Escape clearing the selected cards.
 
 use agentz_protocol::agents::AgentId;
 use gpui::{App, Context, Focusable as _, ModifiersChangedEvent, Subscription, Window};
@@ -9,20 +9,18 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use super::attention::notification_tag;
-use super::{MainView, OpenThread, OverlayKind, Shell, ThreadView};
+use super::{OpenThread, OverlayKind, Shell, ThreadView};
 use crate::agent_view::{AgentView, AgentViewEvent};
 use crate::app_settings::AppSettingsStore;
 use crate::go_to_picker::Place;
 use crate::machines::{MachineId, ProjectKey, ThreadKey};
-use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::sidebar::{Direction, NextThread, OpenCard, PreviousThread};
-use crate::spaces_view::AfterOpen;
 use crate::tabbed_panel::PanelTab;
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::terminal_view;
 use crate::thread_entity::AgentThread;
-use crate::{OpenInEditor, OpenSettings, ToggleSidebar, ToggleTerminalDrawer};
+use crate::{BrowseFiles, OpenInEditor, OpenSettings, ToggleSidebar, ToggleTerminalDrawer};
 
 impl Shell {
     pub(super) fn open_agent_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,15 +92,14 @@ impl Shell {
     }
 
     /// Cmd-J with focus outside the thread view (the Changes panel, the sidebar): the open
-    /// thread's terminal. With focus inside, the thread view handles it first. A full screen
-    /// panel makes room for it, and a drawer that was open behind it shows rather than closes.
+    /// thread's terminals. With focus inside, the thread view handles it first.
     pub(super) fn toggle_terminal_drawer(
         &mut self,
         action: &ToggleTerminalDrawer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view(cx) != MainView::Agents || self.has_sheet() {
+        if self.has_sheet() {
             return;
         }
         let view = self
@@ -110,12 +107,8 @@ impl Shell {
             .and_then(|thread_id| self.open_threads.get(&thread_id))
             .map(|open_thread| open_thread.view.clone());
         if let Some(ThreadView::Agent(view)) = view {
-            let was_behind_panel =
-                view.read(cx).can_toggle_drawer(cx) && self.leave_panel_full_screen(cx);
             view.update(cx, |view, cx| {
-                if !(was_behind_panel && view.focus_open_drawer(window, cx)) {
-                    view.toggle_terminal_drawer(action, window, cx)
-                }
+                view.toggle_terminal_drawer(action, window, cx)
             });
         }
     }
@@ -127,7 +120,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view(cx) != MainView::Agents || self.has_sheet() {
+        if self.has_sheet() {
             return;
         }
         let view = self
@@ -136,6 +129,22 @@ impl Shell {
             .map(|open_thread| open_thread.view.clone());
         if let Some(ThreadView::Agent(view)) = view {
             view.update(cx, |view, cx| view.open_in_editor(action, window, cx));
+        }
+    }
+
+    /// ⌘⇧E: the open thread's Files, in its panel. What covers the thread goes.
+    pub(super) fn browse_files(
+        &mut self,
+        _: &BrowseFiles,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_sheet() {
+            return;
+        }
+        if let Some(view) = self.active_thread.and_then(|key| self.agent_view(key)) {
+            self.show_own_thread(cx);
+            view.update(cx, |view, cx| view.browse_files(window, cx));
         }
     }
 
@@ -156,7 +165,6 @@ impl Shell {
                 cx,
             )
         });
-        self.spaces_view.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -273,17 +281,16 @@ impl Shell {
     ) {
         // A task delegated to another machine opens there.
         let thread_id = self.machines.read(cx).working_thread(thread_id, cx);
-        if self.in_workspace(cx) {
-            self.open_in_workspace(thread_id, None, window, cx);
-            return;
-        }
         self.settings_page = None;
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
         self.mobile_showing_thread = true;
         self.tablet_drawer_open = false;
-        self.change_mode(PanelLayouts::threads_mode(cx), window, cx);
         self.clear_full_place();
+        if self.active_thread == Some(thread_id) {
+            // Asked for itself, it comes out from under its own tabs.
+            self.show_own_thread(cx);
+        }
         if !self.open_threads.contains_key(&thread_id) {
             let Some(open_thread) = self.start_thread(thread_id, false, window, cx) else {
                 return;
@@ -301,19 +308,12 @@ impl Shell {
         self.keep_recent_threads(thread_id, cx);
         self.active_project = self.project_of(thread_id, cx);
         self.pending_draft = None;
-        if self
-            ._starting_draft
-            .as_ref()
-            .is_some_and(|(for_pane, _)| !*for_pane)
-        {
-            self._starting_draft = None;
-        }
+        self._starting_draft = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.set_active_thread(Some(thread_id), cx)
         });
-        if let Some(open_thread) = self.open_threads.get(&thread_id) {
-            window.focus(&open_thread.view.focus_handle(cx), cx);
-        }
+        self.fill_panel(thread_id, cx);
+        self.focus_main(window, cx);
         self.mark_active_thread_viewed(window, cx);
         self.sync_panel(cx);
     }
@@ -339,19 +339,14 @@ impl Shell {
         if !window.is_window_active() || self.has_sheet() {
             return false;
         }
-        match self.view(cx) {
-            MainView::Agents => {
-                self.active_thread == Some(thread_id) && self.thing_in_place(cx).is_none()
-            }
-            MainView::Workspaces => self.spaces_view.read(cx).shows_thread(thread_id, cx),
-        }
+        self.active_thread == Some(thread_id) && !self.is_thread_covered(cx)
     }
 
     pub(super) fn mark_active_thread_viewed(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(thread_id) = self.active_thread else {
             return;
         };
-        if self.view(cx) == MainView::Agents && self.is_thread_visible(thread_id, window, cx) {
+        if self.is_thread_visible(thread_id, window, cx) {
             if let Some(store) = self.machines.read(cx).projects(thread_id.machine, cx) {
                 store.update(cx, |store, cx| store.mark_viewed(thread_id.thread, cx));
             }
@@ -429,16 +424,11 @@ impl Shell {
                 AgentViewEvent::OpenFile { path, line } => {
                     this.open_file_in_panel(key.machine, path, *line, window, cx)
                 }
-                AgentViewEvent::BackToThread => {
-                    this.leave_full_place(cx);
-                }
+                AgentViewEvent::BackToThread => this.leave_full_place(cx),
                 AgentViewEvent::ToggleTerminalTab => this.toggle_terminal_tab(cx),
                 AgentViewEvent::ShowTerminalTab => {
                     this.open_in_panel(PanelTab::Terminal, window, cx)
                 }
-                // Only a workspace pane's view asks for one in a pane.
-                AgentViewEvent::OpenTerminal(_) => {}
-                AgentViewEvent::TogglePanel => this.toggle_panel(cx),
                 AgentViewEvent::TerminalTabFullScreen => this.toggle_panel_full_screen(cx),
                 AgentViewEvent::TerminalTabClosed => {
                     this.close_terminal_tab_of(key, cx);
@@ -489,45 +479,31 @@ impl Shell {
         })
     }
 
-    /// Shows the place in its view and focuses it.
+    /// Shows the place and focuses it.
     pub(super) fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        if let Place::Thread(thread) = place {
-            self.open_thread(thread, window, cx);
-            return;
-        }
-        if let Place::Message {
-            thread,
-            entry,
-            query,
-        } = place
-        {
-            // Where the thread opens: a task delegated to another machine opens there.
-            let thread = self.machines.read(cx).working_thread(thread, cx);
-            if self.in_workspace(cx) {
-                let find = AfterOpen::Find { entry, query };
-                self.open_in_workspace(thread, Some(find), window, cx);
-                return;
+        match place {
+            Place::Thread(thread) => self.open_thread(thread, window, cx),
+            Place::Message {
+                thread,
+                entry,
+                query,
+            } => {
+                // Where the thread opens: a task delegated to another machine opens there.
+                let thread = self.machines.read(cx).working_thread(thread, cx);
+                self.open_thread(thread, window, cx);
+                self.show_own_thread(cx);
+                if self.active_thread == Some(thread)
+                    && let Some(OpenThread {
+                        view: ThreadView::Agent(view),
+                        ..
+                    }) = self.open_threads.get(&thread)
+                {
+                    view.update(cx, |view, cx| {
+                        view.find_at_message(query, entry, window, cx)
+                    });
+                }
             }
-            self.open_thread(thread, window, cx);
-            if self.active_thread == Some(thread)
-                && let Some(OpenThread {
-                    view: ThreadView::Agent(view),
-                    ..
-                }) = self.open_threads.get(&thread)
-            {
-                view.update(cx, |view, cx| {
-                    view.find_at_message(query, entry, window, cx)
-                });
-            }
-            return;
         }
-        self.set_view(MainView::Workspaces, window, cx);
-        self.spaces_view.update(cx, |view, cx| match place {
-            Place::Space(space) => view.activate_space(space, window, cx),
-            Place::Tab(tab) => view.activate_tab(tab, window, cx),
-            Place::Pane(pane) => view.focus_pane(pane, window, cx),
-            Place::Thread(_) | Place::Message { .. } => {}
-        });
     }
 
     /// Focus goes back to what the main area shows.
@@ -540,24 +516,19 @@ impl Shell {
             window.focus(&focus, cx);
             return;
         }
-        match self.view(cx) {
-            MainView::Agents => match self
-                .active_thread
-                .and_then(|thread_id| self.open_threads.get(&thread_id))
-            {
-                Some(open_thread) => {
-                    window.focus(&open_thread.view.focus_handle(cx), cx);
-                    // What covers it takes the focus once it's drawn.
-                    if let Some((_, tab)) = self.thing_in_place(cx) {
-                        self.focus_tab(&tab, window, cx);
-                        self.focus_panel_tab = Some(tab);
-                    }
+        match self
+            .active_thread
+            .and_then(|thread_id| self.open_threads.get(&thread_id))
+        {
+            Some(open_thread) => {
+                window.focus(&open_thread.view.focus_handle(cx), cx);
+                // What covers it takes the focus once it's drawn.
+                if let Some(tab) = self.tab_over_thread(cx) {
+                    self.focus_tab(&tab, window, cx);
+                    self.focus_panel_tab = Some(tab);
                 }
-                None => window.focus(&self.focus_handle, cx),
-            },
-            MainView::Workspaces => self
-                .spaces_view
-                .update(cx, |view, cx| view.focus_active(window, cx)),
+            }
+            None => window.focus(&self.focus_handle, cx),
         }
     }
 
@@ -604,7 +575,7 @@ impl Shell {
         }
     }
 
-    /// Holding ⌘ shows the cards' keys in the Threads view, unless a terminal has the keys:
+    /// Holding ⌘ shows the cards' keys, unless a sheet covers them or a terminal has the keys:
     /// holding a modifier is routine there (t3code's `shouldShowThreadJumpHintsForModifiers`).
     pub(super) fn modifiers_changed(
         &mut self,
@@ -616,19 +587,18 @@ impl Shell {
             .context_stack()
             .iter()
             .any(|context| context.contains(terminal_view::KEY_CONTEXT));
-        let can_show = self.view(cx) == MainView::Agents && !self.has_sheet() && !in_terminal;
+        let can_show = !self.has_sheet() && !in_terminal;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.modifiers_changed(event.modifiers, can_show, cx)
         });
     }
 
     /// Puts back what's held: a thread slides to where it was in the list, or its label fades
-    /// out of it, and tabs, panes and workspaces are where they were at once.
+    /// out of it, and tabs are where they were at once.
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.cancel_drag(cx));
         self.panel_tab_drag = None;
-        self.spaces_view.update(cx, |view, cx| view.cancel_drag(cx));
         cx.stop_active_drag(window);
         cx.notify();
     }

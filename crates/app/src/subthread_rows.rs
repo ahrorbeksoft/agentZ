@@ -95,7 +95,7 @@ pub(crate) fn render_agent_avatar(
         })
 }
 
-/// Whether a click asks for the thread's place rather than beside it, in the Side mode:
+/// Whether a click asks for the thread's place though the side panel is open beside it:
 /// ⌘-click (Ctrl-click off macOS) or a middle click, as t3code's `sideThreadOpenIntentOf`.
 pub(crate) fn wants_other_place(event: &ClickEvent, cx: &App) -> bool {
     event.is_middle_click() || event.modifiers().secondary(cx)

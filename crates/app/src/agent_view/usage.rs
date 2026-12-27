@@ -71,13 +71,8 @@ impl AgentView {
     }
 
     /// What's left of the window the usage setting picks, opening the thread's account's
-    /// windows: in Workspace mode's status line, and on a phone under the composer. Elsewhere
-    /// the thread's panel has it.
-    pub(super) fn render_usage_gauge(
-        &self,
-        is_in_words: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// windows, under the composer of a thread in a tab. Elsewhere the thread's panel has it.
+    pub(super) fn render_usage_gauge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let window = self.gauged_window(cx)?;
         let agent_id = self.agent_id.clone()?;
         let account = self.store.read(cx).thread(self.thread_id)?.account;
@@ -128,15 +123,7 @@ impl AgentView {
                                         )
                                         // The color is on the icon; the label is
                                         // neutral, as the composer's other controls'.
-                                        .child(control_label(
-                                            if is_in_words {
-                                                format!("{left}% left")
-                                            } else {
-                                                format!("{left}%")
-                                            },
-                                            true,
-                                            cx,
-                                        )),
+                                        .child(control_label(format!("{left}%"), true, cx)),
                                 ),
                             Tooltip::text(tooltip),
                         )

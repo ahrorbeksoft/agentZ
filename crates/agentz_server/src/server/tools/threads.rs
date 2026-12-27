@@ -29,7 +29,7 @@ const MAX_LIST_RESULT_BYTES: usize = 30_000;
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
         let caller_project = caller.project()?;
-        // A thread started in a workspace pane belongs to no project, and works in its folder.
+        // A thread may belong to no project, and works in its folder then.
         let (project_id, project_name, project_path) = match self.projects.project(caller_project) {
             Some(project) => (
                 Some(project.id.0),

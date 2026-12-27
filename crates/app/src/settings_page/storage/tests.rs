@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::storage::{
     AgentStorage, CheckoutStorage, CleanupEntry, CleanupOutcome, CleanupReport, CleanupRules,
     IdleCleanup, NodeStorage, ThreadStorage, WorkspaceCleanup,
@@ -107,12 +106,7 @@ fn storage_lists_the_biggest_first_and_deletes_after_asking(cx: &mut TestAppCont
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let project = serde_json::from_value(serde_json::json!({
             "id": 1,
             "path": "/work/agentz",
@@ -271,12 +265,7 @@ fn cleanup_rules_change_at_once_and_run_when_asked(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| {
@@ -378,12 +367,7 @@ fn build_output_is_cleaned_from_its_row_and_each_pasture(cx: &mut TestAppContext
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, _| {
             client.answer_for_test(move |request| {

@@ -351,12 +351,10 @@ impl Render for NewThreadModal {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
     use projects::{Project, ProjectId, ProjectsSnapshot};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::{NewThreadModal, NewThreadModalEvent};
     use crate::machines::{MachineId, ProjectKey};
@@ -380,12 +378,7 @@ mod tests {
     fn chat_comes_before_the_projects(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             let projects = client.read(cx).projects().clone();
             projects.update(cx, |store, cx| {

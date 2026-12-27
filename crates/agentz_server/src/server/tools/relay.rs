@@ -10,7 +10,7 @@
 //! server asks there how it's going while the app is open ([`Server::poll_remote_tasks`]), so
 //! the parent waits for it, hears of its end and cancels it as any task's.
 //!
-//! Workspace mode's terminals, commands and adding a project need no project, so they
+//! Terminals at a machine's folders, commands and adding a project need no project, so they
 //! reach every machine the app does: an agent can clone a repository there and add it, and
 //! once the app combines it with the caller's project, the rest of the tools work there too.
 
@@ -61,9 +61,9 @@ pub(super) const RELAYED_TOOLS: [&str; 22] = [
     "agentz_artifact_read",
 ];
 
-/// The relayed tools that also work on a machine without the caller's project: the
-/// workspaces' terminals, commands, adding a project, reading an artifact, and the
-/// accounts' usage. The project's checkout goes along when there is one, for its terminals and
+/// The relayed tools that also work on a machine without the caller's project: terminals at
+/// the machine's folders, commands, adding a project, reading an artifact, and the accounts'
+/// usage. The project's checkout goes along when there is one, for its terminals and
 /// as commands' folder.
 pub(super) const MACHINE_TOOLS: [&str; 9] = [
     "agentz_usage",
@@ -457,8 +457,8 @@ impl Server {
             return Err(failure(
                 "capability_denied",
                 format!(
-                    "This project isn't on {}. Clone its repository there in a Workspaces \
-                     terminal (agentz_terminal_start with machine and folder) and add it with \
+                    "This project isn't on {}. Clone its repository there in a terminal \
+                     (agentz_terminal_start with machine and folder) and add it with \
                      agentz_project_add first.",
                     known.name
                 ),
@@ -1049,9 +1049,9 @@ impl Server {
             "Tools that take machine run on that machine's checkout of this project. Pass machine \
              to orchestrator_capabilities for its agents. Run one-off commands there with \
              agentz_command_run. The terminal tools, agentz_command_run and \
-             agentz_project_add also work on a machine without this project: open a Workspaces \
-             terminal there with agentz_terminal_start (machine and folder), clone the \
-             repository, then add the clone with agentz_project_add, and the app combines it \
+             agentz_project_add also work on a machine without this project: open a terminal \
+             there with agentz_terminal_start (machine and folder), clone the repository, then \
+             add the clone with agentz_project_add, and the app combines it \
              with this project."
         );
     }

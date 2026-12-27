@@ -36,9 +36,6 @@ impl Shell {
         if let Some((modal, _)) = &self.add_project_modal {
             return Some(shown(modal.clone(), PhoneDialog::FullSheet, false));
         }
-        if let Some((modal, _)) = &self.worktree_modal {
-            return Some(shown(modal.clone(), PhoneDialog::FullSheet, false));
-        }
         if let Some((modal, _)) = &self.machine_modal {
             return Some(shown(modal.clone(), PhoneDialog::FullSheet, true));
         }
@@ -60,7 +57,7 @@ impl Shell {
         let overlay = self.overlay.as_ref()?;
         let (phone, is_centered) = match overlay.kind {
             OverlayKind::UserAccount => (PhoneDialog::BottomSheet, false),
-            OverlayKind::SaveLayout | OverlayKind::CustomSnooze => (PhoneDialog::BottomSheet, true),
+            OverlayKind::CustomSnooze => (PhoneDialog::BottomSheet, true),
             OverlayKind::GitHubSkills => (PhoneDialog::BottomSheet, false),
             OverlayKind::ProjectIcon | OverlayKind::UpdateDialog => (PhoneDialog::Card, true),
             OverlayKind::ProjectIconFile

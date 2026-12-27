@@ -717,7 +717,6 @@ impl Render for AddProjectModal {
 mod tests {
     use super::{AddProjectModal, completed_path, restarted_path};
     use agentz_protocol::DirectoryEntry;
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::TestAppContext;
     use std::path::PathBuf;
 
@@ -743,9 +742,7 @@ mod tests {
             crate::init_for_test(cx);
             let clients = [(MachineId::Local, "This Mac"), (remote, "devbox")]
                 .into_iter()
-                .map(|(machine, label)| {
-                    ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx)
-                })
+                .map(|(machine, label)| ServerClient::new_for_test(machine, label.into(), cx))
                 .collect();
             crate::machines::init_for_test(clients, cx);
         });

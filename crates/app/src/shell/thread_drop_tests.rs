@@ -3,31 +3,24 @@
 //! without pinning, archiving or moving it in the list. The open thread is offered no place
 //! of its own, and a drag that ends without the sidebar hearing it leaves nothing held.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::{PromptPart, Request};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use projects::ThreadId;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::draft_tests::{active_thread, demo_snapshot, install_mock_agent};
-use super::panel_tests::{open, open_shell};
+use super::panel_tests::{open_beside, open_shell, set_panel};
 use super::*;
 use crate::server_client::ServerClient;
-use crate::tabbed_panel::PanelTab;
+use crate::tabbed_panel::{PanelState, PanelTab};
 
 #[gpui::test]
 fn a_thread_dropped_on_the_composer_is_mentioned(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let store = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
@@ -125,11 +118,11 @@ fn center(selector: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
 }
 
 /// The shell with demo's threads 5, open, and 6 on a machine that reads as connected, so the
-/// conversation has its composer.
+/// conversation has its composer. The side panel is open, with nothing in it.
 fn open_five(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     let (shell, cx) = open_shell(cx);
     cx.update(|_, cx| Machines::local(cx).update(cx, |client, cx| client.set_online_for_test(cx)));
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     (shell, cx)
 }
 
@@ -263,9 +256,8 @@ fn a_panel_by_the_sidebars_edge_takes_the_thread(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
     shell.update_in(cx, |shell, window, cx| {
         shell.open_in_panel(PanelTab::Changes, window, cx);
-        shell.update_panel(|tabs| tabs.is_full_screen = true, cx);
     });
-    cx.run_until_parked();
+    set_panel(&shell, PanelState::FullScreen, cx);
     let start = center("thread-card-6", cx);
     hold_card("thread-card-6", start, cx);
     let archived = center("archived-shelf-toggle", cx);
@@ -460,7 +452,7 @@ fn room_opens_where_the_thread_will_be(cx: &mut TestAppContext) {
         assert!(room.size.width >= px(360.));
         assert_eq!(room.right(), px(width));
         assert!(cx.debug_bounds("side-drop").is_none());
-        assert!(cx.debug_bounds("held-thread-does-Open in Side").is_some());
+        assert!(cx.debug_bounds("held-thread-does-Open in Panel").is_some());
         let label = cx.debug_bounds("held-thread-label").expect("the label");
         assert!(label.right() <= px(width - 8.));
         let narrowed = cx.debug_bounds("composer").expect("the composer");
@@ -559,4 +551,59 @@ fn an_open_panel_is_the_right_side(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     }
+}
+
+/// Full screen, the panel takes a thread as it does beside the thread, and the thread's own
+/// message box, while its tab shows, still takes a mention. Another tab over it covers the box.
+#[gpui::test]
+fn a_full_screen_panel_takes_a_thread_around_the_message_box(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    resize(1440., cx);
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::Changes, window, cx)
+    });
+    set_panel(&shell, PanelState::FullScreen, cx);
+    let panel = center("tabbed-panel", cx);
+    hold_card("thread-card-6", panel, cx);
+    assert!(cx.debug_bounds("side-landing").is_some());
+    assert!(cx.debug_bounds("composer-drop").is_none());
+    let_go(panel, cx);
+    assert!(cx.debug_bounds("panel-tab-local-6").is_some());
+
+    shell.update(cx, |shell, cx| shell.show_own_thread(cx));
+    cx.run_until_parked();
+    let composer = center("composer", cx);
+    hold_card("thread-card-6", composer, cx);
+    assert!(cx.debug_bounds("panel-thread-drop").is_some());
+    assert!(cx.debug_bounds("side-landing").is_none());
+    assert!(cx.debug_bounds("composer-drop-highlight").is_some());
+    let_go(composer, cx);
+    assert!(prompt(&shell, 5, cx).contains(&PromptPart::Thread(ThreadId(6))));
+}
+
+/// Closed, the panel opens for nothing that's dropped: only the message box takes a thread, and
+/// none does while something has the thread's place.
+#[gpui::test]
+fn a_closed_panel_takes_no_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    resize(1440., cx);
+    set_panel(&shell, PanelState::Closed, cx);
+    let composer = center("composer", cx);
+    let edge = point(px(1436.), px(400.));
+    hold_card("thread-card-6", edge, cx);
+    settle(cx);
+    assert!(cx.debug_bounds("composer-drop").is_some());
+    assert!(cx.debug_bounds("side-drop").is_none());
+    assert!(cx.debug_bounds("side-room").is_none());
+    let_go(edge, cx);
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_in_panel(PanelTab::Changes, window, cx)
+    });
+    settle(cx);
+    hold_card("thread-card-6", composer, cx);
+    assert!(cx.debug_bounds("composer-drop").is_none());
+    let_go(composer, cx);
+    assert_eq!(prompt(&shell, 5, cx), []);
 }

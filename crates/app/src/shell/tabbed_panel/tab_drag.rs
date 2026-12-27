@@ -1,15 +1,16 @@
-//! Dragging a tab of the tabbed panel (`design/panels`, topics 8 A and 11 A): over its own bar
-//! it slides among the others, as a workspace tab does; over another group's bar it goes in
-//! among its tabs, and over a group's area to the edge it's nearest, as a new group there.
+//! Dragging a tab of the side panel (`design/panels`, topics 8 A and 11 A;
+//! `design/december-26`, topic 17), the thread's own too while that's one: over its own bar it
+//! slides among the others; over another group's bar it goes in among its tabs, and over a
+//! group's area to the edge it's nearest, as a new group there, or into its bar in the middle.
 
 use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
 use ui::prelude::*;
 
 use super::super::Shell;
 use crate::slide_drag::SlideDrag;
-use crate::spaces_view::pane_drop_edge;
 use crate::tab_line::TAB_LINE_HEIGHT;
 use crate::tabbed_panel::TabDrop;
+use crate::tabbed_panel::layout::NavDirection;
 
 /// A tab being dragged. The shell draws it (`PanelTabDrag`), so nothing is drawn at the
 /// pointer.
@@ -51,6 +52,23 @@ impl PanelTabDrag {
     }
 }
 
+/// The side of a group's area `position` is nearest, or none in its middle: herdr's thirds.
+fn drop_edge(area: Bounds<Pixels>, position: Point<Pixels>) -> Option<NavDirection> {
+    let x = (position.x - area.left()) / area.size.width;
+    let y = (position.y - area.top()) / area.size.height;
+    if y < 1. / 3. {
+        Some(NavDirection::Up)
+    } else if y >= 2. / 3. {
+        Some(NavDirection::Down)
+    } else if x < 1. / 3. {
+        Some(NavDirection::Left)
+    } else if x >= 2. / 3. {
+        Some(NavDirection::Right)
+    } else {
+        None
+    }
+}
+
 impl Shell {
     pub(super) fn start_panel_tab_drag(
         &mut self,
@@ -62,15 +80,15 @@ impl Shell {
         let Some(scroll) = self.panel_bars.get(&dragged.group).map(|bar| &bar.scroll) else {
             return;
         };
-        let count = self
+        let order = self
             .panel_tabs(cx)
-            .and_then(|(_, tabs)| Some(tabs.group(dragged.group)?.tabs.len()))
+            .map(|(_, tabs)| tabs.drawn_tabs(dragged.group))
             .unwrap_or_default();
-        let order: Vec<usize> = (0..count).collect();
         // The bar last drew the tabs in this order.
         let widths = order
             .iter()
-            .filter_map(|index| Some((*index, scroll.bounds_for_item(*index)?.size.width)))
+            .enumerate()
+            .filter_map(|(place, index)| Some((*index, scroll.bounds_for_item(place)?.size.width)))
             .collect();
         self.panel_tab_drag = Some(PanelTabDrag {
             group: dragged.group,
@@ -93,10 +111,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let position = event.event.position;
-        let tab_count = self
+        let drawn = self
             .panel_tabs(cx)
-            .and_then(|(_, tabs)| Some(tabs.group(group)?.tabs.len()))
+            .map(|(_, tabs)| tabs.drawn_tabs(group))
             .unwrap_or_default();
+        // Past the last one drawn: with the thread's own tab after it, that one stays there.
+        let end = drawn.last().map_or(0, |last| last + 1);
         let bar = self.panel_bars.get(&group).map(|bar| bar.scroll.clone());
         let Some(drag) = self.panel_tab_drag.as_mut() else {
             return;
@@ -126,16 +146,13 @@ impl Shell {
                 }
             } else {
                 // Before the first tab whose middle is past the pointer.
-                let index = bar
-                    .map(|bar| {
-                        (0..tab_count)
-                            .take_while(|index| {
-                                bar.bounds_for_item(*index)
-                                    .is_some_and(|tab| tab.center().x + bar.offset().x < position.x)
-                            })
-                            .count()
+                let next = bar.and_then(|bar| {
+                    (0..drawn.len()).find(|place| {
+                        bar.bounds_for_item(*place)
+                            .is_some_and(|tab| tab.center().x + bar.offset().x >= position.x)
                     })
-                    .unwrap_or(tab_count);
+                });
+                let index = next.map_or(end, |place| drawn[place]);
                 drag.in_bar = false;
                 drag.target = Some((group, TabDrop::Bar(index)));
             }
@@ -145,11 +162,11 @@ impl Shell {
                 gpui::point(event.bounds.left(), bar_bottom),
                 event.bounds.bottom_right(),
             );
-            let alone = drag.group == group && tab_count < 2;
-            drag.target = match pane_drop_edge(area, position) {
+            let alone = drag.group == group && drawn.len() < 2;
+            drag.target = match drop_edge(area, position) {
                 Some(edge) if !alone => Some((group, TabDrop::Edge(edge))),
                 // Its middle takes it into the group's bar.
-                None if drag.group != group => Some((group, TabDrop::Bar(tab_count))),
+                None if drag.group != group => Some((group, TabDrop::Bar(end))),
                 _ => None,
             };
         }
@@ -171,11 +188,15 @@ impl Shell {
             else {
                 return;
             };
-            if place == drag.index {
+            // Dropped where it was, it isn't moved.
+            if drag.slide.order.is_sorted() {
                 return;
             }
-            // `move_tab` counts a later place before the tab leaves it.
-            let at = if place > drag.index { place + 1 } else { place };
+            // Before the tab it's now in front of, or after the last one.
+            let at = match drag.slide.order.get(place + 1) {
+                Some(next) => *next,
+                None => drag.slide.order.iter().max().map_or(0, |last| last + 1),
+            };
             (drag.group, TabDrop::Bar(at))
         } else {
             match drag.target {

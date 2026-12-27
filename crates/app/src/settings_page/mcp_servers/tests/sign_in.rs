@@ -53,12 +53,7 @@ fn set_up(servers: Vec<McpServer>, cx: &mut TestAppContext) -> (Setup, &mut Visu
         crate::init_for_test(cx);
         super::super::super::init(cx);
         crate::mcp_sign_in::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, cx| {
             client.answer_for_test(move |request| {

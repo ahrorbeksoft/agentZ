@@ -52,12 +52,7 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -311,12 +306,7 @@ fn accounts_use_shared_settings_unless_they_set_their_own(cx: &mut TestAppContex
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -538,12 +528,7 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
     };
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
@@ -688,12 +673,7 @@ fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(

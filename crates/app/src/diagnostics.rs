@@ -367,7 +367,6 @@ fn write_latency_distribution(report: &mut String, heading: &str, histogram: &Hi
 
 #[cfg(test)]
 mod tests {
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::profiler::hang::{HangTrigger, MEASUREMENT_VERSION};
     use gpui::{TestAppContext, VisualTestContext};
 
@@ -390,12 +389,7 @@ mod tests {
     fn the_frame_time_overlay_draws_only_when_the_window_does(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
-            let client = ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            );
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
             crate::machines::init_for_test(vec![client], cx);
             crate::sidebar::init(cx);
         });

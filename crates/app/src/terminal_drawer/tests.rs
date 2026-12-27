@@ -1,4 +1,3 @@
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
@@ -16,12 +15,7 @@ fn open_with<'a>(
 ) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         list(&client, listed, cx);
         client.update(cx, |client, _| client.answer_for_test(numbers_from(2)));
         client

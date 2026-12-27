@@ -1,5 +1,5 @@
 //! Cmd-Shift-P: Zed's command palette. It lists the actions that apply where it was opened,
-//! named as Zed names them ("workspaces: split right") with their keys, and runs the one
+//! named as Zed names them ("agentz: toggle sidebar") with their keys, and runs the one
 //! chosen there.
 
 use gpui::{
@@ -301,7 +301,7 @@ fn normalize_action_query(input: &str) -> String {
     result
 }
 
-/// Zed's: `workspaces::SplitRight` reads "workspaces: split right", keeping acronyms whole.
+/// Zed's: `agentz::GoTo` reads "agentz: go to", keeping acronyms whole.
 fn humanize_action_name(name: &str) -> String {
     let chars = name.chars().collect::<Vec<_>>();
     let capacity = name.len() + chars.iter().filter(|char| char.is_uppercase()).count();
@@ -370,9 +370,9 @@ mod tests {
 
     #[test]
     fn a_query_lights_up_where_it_appears_whole() {
-        let name = "workspaces: split right";
-        assert_eq!(match_name("split", name), Some(vec![12, 13, 14, 15, 16]));
-        assert_eq!(match_name("wsr", name), Some(vec![0, 4, 18]));
+        let name = "layout: full screen";
+        assert_eq!(match_name("full", name), Some(vec![8, 9, 10, 11]));
+        assert_eq!(match_name("lfs", name), Some(vec![0, 8, 13]));
         assert_eq!(match_name("diff", name), None);
     }
 
@@ -397,8 +397,8 @@ mod tests {
     #[test]
     fn action_names_read_as_zed_reads_them() {
         assert_eq!(
-            humanize_action_name("workspaces::SplitRight"),
-            "workspaces: split right"
+            humanize_action_name("agentz::ToggleSidePanel"),
+            "agentz: toggle side panel"
         );
         assert_eq!(
             humanize_action_name("agentz::ToggleProjectSwitcher"),
@@ -416,8 +416,8 @@ mod tests {
     fn queries_match_either_way_of_naming() {
         assert_eq!(normalize_action_query("split  right"), "split right");
         assert_eq!(
-            normalize_action_query("workspaces::splitright"),
-            "workspaces:splitright"
+            normalize_action_query("layout::fullscreen"),
+            "layout:fullscreen"
         );
         assert_eq!(normalize_action_query("new_thread"), "new thread");
     }

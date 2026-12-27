@@ -272,12 +272,10 @@ pub fn automatic_monogram(name: &str) -> (String, &'static str) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use agentz_protocol::spaces::SpacesSnapshot;
     use gpui::{Entity, TestAppContext};
     use projects::{ProjectsSnapshot, RepositoryIdentity};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use super::*;
     use crate::server_client::ServerClient;
@@ -312,7 +310,7 @@ mod tests {
         machine: MachineId,
         cx: &mut App,
     ) -> (Entity<ServerClient>, Rc<RefCell<Vec<Request>>>) {
-        let client = ServerClient::new_for_test(machine, "".into(), SpacesSnapshot::default(), cx);
+        let client = ServerClient::new_for_test(machine, "".into(), cx);
         let requests = Rc::new(RefCell::new(Vec::new()));
         client.update(cx, |client, _| {
             let requests = requests.clone();

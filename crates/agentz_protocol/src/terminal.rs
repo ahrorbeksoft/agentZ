@@ -5,8 +5,6 @@
 use projects::ThreadId;
 use serde::{Deserialize, Serialize};
 
-use crate::layout::PaneId;
-
 pub use projects::TerminalCommand;
 
 /// Which terminal: they're named by what they belong to, so a client can open a thread's
@@ -24,8 +22,6 @@ pub enum TerminalKey {
         thread_id: ThreadId,
         terminal_id: String,
     },
-    /// A terminal pane in Workspace mode.
-    Pane(PaneId),
     /// Where an agent connection's terminal login runs ([`crate::Request::TerminalLogin`]).
     Login(crate::ConnectionId),
     /// Where an account's long-lived login for its other machines is made (Claude's
@@ -55,16 +51,14 @@ impl TerminalKey {
         }
     }
 
-    /// The thread it belongs to; a pane's belongs to none.
+    /// The thread it belongs to, if any.
     pub fn thread_id(&self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread_id) | Self::Drawer(thread_id) => Some(*thread_id),
             Self::DrawerTerminal { thread_id, .. } => Some(*thread_id),
             Self::Agent { thread_id, .. } => Some(*thread_id),
             Self::Login(crate::ConnectionId::Thread(thread_id)) => Some(*thread_id),
-            Self::Pane(_)
-            | Self::Login(crate::ConnectionId::LoginSession(_))
-            | Self::LongLivedLogin { .. } => None,
+            Self::Login(crate::ConnectionId::LoginSession(_)) | Self::LongLivedLogin { .. } => None,
         }
     }
 }

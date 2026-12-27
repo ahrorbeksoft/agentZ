@@ -2,8 +2,8 @@
 //! (`panel-widths.json`, `design/panels` topics 3 to 5 and 9): the sidebar's one width, and the
 //! thread panel's and the tabbed panel's widths either per thread (the default) or one each for
 //! every thread, as Settings › Appearance › Panel widths says. Both kinds are kept, so switching
-//! loses neither. A thread's tabs, and whether its panel is open, are always its own. The
-//! layout mode (`layout_mode`) is kept here too, one for the app.
+//! loses neither. A thread's tabs are always its own, and whether the panel is open is the
+//! whole app's (`design/december-26`, topic 4 A).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,8 @@ use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, PanelWidths};
-use crate::layout_mode::LayoutMode;
 use crate::machines::ThreadKey;
-use crate::tabbed_panel::PanelTabs;
+use crate::tabbed_panel::{PanelState, PanelTabs};
 
 /// The sidebar's width until it's dragged.
 pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(290.);
@@ -88,10 +87,7 @@ impl ThreadLayout {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
-    mode: LayoutMode,
-    /// The last of the modes that show threads, which what goes to a thread goes back to.
-    #[serde(default)]
-    threads_mode: LayoutMode,
+    side_panel: PanelState,
     #[serde(default)]
     sidebar: Option<f32>,
     /// The widths every thread shows with Panel widths' "The same for every thread".
@@ -167,30 +163,17 @@ impl PanelLayouts {
         cx.global::<GlobalPanelLayouts>().0.clone()
     }
 
-    /// How the main area is laid out.
-    pub fn mode(cx: &App) -> LayoutMode {
-        Self::global(cx).read(cx).saved.mode
+    /// How the side panel is, for every thread.
+    pub fn side_panel(cx: &App) -> PanelState {
+        Self::global(cx).read(cx).saved.side_panel
     }
 
-    /// The mode threads show in: the one now, or the last before Workspace.
-    pub fn threads_mode(cx: &App) -> LayoutMode {
-        let saved = &Self::global(cx).read(cx).saved;
-        if saved.mode.shows_threads() {
-            saved.mode
-        } else {
-            saved.threads_mode
-        }
-    }
-
-    pub fn set_mode(mode: LayoutMode, cx: &mut App) {
+    pub fn set_side_panel(state: PanelState, cx: &mut App) {
         Self::global(cx).update(cx, |layouts, cx| {
-            if layouts.saved.mode == mode {
+            if layouts.saved.side_panel == state {
                 return;
             }
-            layouts.saved.mode = mode;
-            if mode.shows_threads() {
-                layouts.saved.threads_mode = mode;
-            }
+            layouts.saved.side_panel = state;
             layouts.changed(cx);
         });
     }
@@ -280,6 +263,16 @@ impl PanelLayouts {
         })
     }
 
+    /// Lets go of what a deleted thread's panels were like: a new thread opened with the panel
+    /// open has tabs at once, and most drafts are never sent.
+    pub fn forget(key: ThreadKey, cx: &mut App) {
+        Self::global(cx).update(cx, |layouts, cx| {
+            if layouts.saved.threads.remove(&thread_slug(key)).is_some() {
+                layouts.changed(cx);
+            }
+        });
+    }
+
     fn thread(&mut self, key: ThreadKey) -> &mut ThreadLayout {
         self.saved.threads.entry(thread_slug(key)).or_default()
     }
@@ -318,6 +311,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
+    use crate::tabbed_panel::PanelTab;
 
     /// A width dragged just before the app quits is there the next time.
     #[gpui::test]
@@ -336,5 +330,26 @@ mod tests {
         let saved: Saved =
             serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("the widths");
         assert_eq!(saved.sidebar, Some(340.));
+    }
+
+    /// The file as agentZ left it before the side panel was the app's own keeps every width
+    /// and tab, and the panel starts closed.
+    #[test]
+    fn a_file_from_before_still_loads() {
+        let saved: Saved = serde_json::from_str(
+            r#"{"mode": "workspace", "threads_mode": "full_screen", "sidebar": 340.0,
+                "shared": {"tabbed": 700.0},
+                "threads": {"local/5": {"widths": {"agent": 300.0}, "tabs": {
+                    "root": {"Pane": 1}, "focus": 1, "is_open": true, "is_full_screen": true,
+                    "groups": [[1, {"tabs": [{"kind": "gone"}, {"kind": "changes"}],
+                        "selected": 1}]]}}}}"#,
+        )
+        .expect("the file");
+        assert_eq!(saved.side_panel, PanelState::Closed);
+        assert_eq!(saved.sidebar, Some(340.));
+        assert_eq!(saved.shared.tabbed, Some(700.));
+        let thread = &saved.threads["local/5"];
+        assert_eq!(thread.widths.agent, Some(300.));
+        assert_eq!(thread.tabs.shown_tabs(), [&PanelTab::Changes]);
     }
 }

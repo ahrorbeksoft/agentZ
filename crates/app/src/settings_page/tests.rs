@@ -17,7 +17,6 @@ use agentz_protocol::agents::{
 };
 use agentz_protocol::artifacts::{DesignDefaults, DesignSizes, VariantsAs};
 use agentz_protocol::models::ModelPreferences;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::thread::{ConnectionStatus, ThreadState, ThreadView};
 use agentz_protocol::title_generation::{TitleGeneration, TitleProvider};
 use agentz_protocol::{AgentSettingsChange, ConnectionId, Request, Response};
@@ -262,18 +261,8 @@ pub(super) fn machines_with_copies(
 ) -> (Entity<ServerClient>, Entity<ServerClient>) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let local = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
-        let devbox = ServerClient::new_for_test(
-            MachineId::Remote(1),
-            "Devbox 1".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let devbox = ServerClient::new_for_test(MachineId::Remote(1), "Devbox 1".into(), cx);
         for (client, projects) in [
             (
                 &local,

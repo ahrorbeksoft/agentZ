@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_thread::AgentSnapshot;
-use agentz_protocol::terminal::TerminalKey;
 use anyhow::{Context as _, Result, anyhow, bail};
 use nix::sys::socket::{ControlMessage, ControlMessageOwned, MsgFlags, recvmsg, sendmsg};
 use projects::ThreadId;
 use serde::{Deserialize, Serialize};
 
 use crate::terminals::TerminalHandoff;
+use crate::workspace_shells::SavedTerminalKey;
 
 const READY: u8 = b'R';
 /// Ready, having taken over the agents too. A server from before agents were handed off answers
@@ -56,6 +56,20 @@ pub(crate) struct Manifest {
     pub follow_ups: Vec<(ThreadId, Vec<crate::server::FollowUp>)>,
 }
 
+impl Manifest {
+    /// Workspace mode's shells, from a server that still had it: each pane, and the folder its
+    /// shell was last seen in.
+    pub(crate) fn workspace_panes(&self) -> Vec<(u64, Option<PathBuf>)> {
+        self.terminals
+            .iter()
+            .filter_map(|terminal| match &terminal.key {
+                SavedTerminalKey::Pane { pane } => Some((*pane, terminal.folder.clone())),
+                SavedTerminalKey::Terminal(_) => None,
+            })
+            .collect()
+    }
+}
+
 /// A thread whose agent the new server goes on talking to.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct HandedOffThread {
@@ -78,7 +92,7 @@ pub(crate) struct AgentPipes {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct HandedOffTerminal {
-    pub key: TerminalKey,
+    pub key: SavedTerminalKey,
     pub terminal: TerminalHandoff,
     #[serde(default)]
     pub output_byte_limit: Option<usize>,

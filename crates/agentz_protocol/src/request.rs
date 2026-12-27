@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use agent_client_protocol::v1::schema as acp;
 use projects::{
     PlannedWorkspace, ProjectIcon, ProjectId, ProjectScope, ThreadOrder, ThreadSection,
-    UnsentMention, WorkspaceKind,
+    UnsentMention,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,6 @@ use crate::mcp_servers::McpServer;
 use crate::mcp_sign_in::McpSignInRequest;
 use crate::message_search::MessageSearch;
 use crate::skills::{RepoRequest, SkillFile};
-use crate::spaces::SpaceRequest;
 use crate::storage::{CleanupRules, StorageCache};
 use crate::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use crate::usage_stats::{ModelPrice, UsageStatsQuery};
@@ -134,8 +133,8 @@ pub enum Request {
         /// The model and effort picked for its first session.
         config_options: projects::ConfigValueChoices,
     },
-    /// A thread started in a workspace pane ([`ProjectId::WORKSPACES`]), from `folder`, any
-    /// folder. [`WorkspaceChoice::Checkout`] works in `folder` itself; a new worktree or pasture
+    /// A thread in no project ([`ProjectId::WORKSPACES`]), started from `folder`, any
+    /// folder: a draft of one with another agent or checkout. [`WorkspaceChoice::Checkout`] works in `folder` itself; a new worktree or pasture
     /// is made from the repository `folder` is in, and an existing one is any folder.
     /// [`Response::ThreadCreated`], once that's made.
     CreateWorkspacesThread {
@@ -204,9 +203,9 @@ pub enum Request {
     CloseTerminal(TerminalKey),
     /// The project's branches and whether pastures work there: [`Response::ProjectGit`].
     ProjectGit(ProjectId),
-    /// The repository a folder is in, and its checkouts: [`Response::RepositoryCheckouts`].
-    /// Any repository, a project or not.
-    RepositoryCheckouts(PathBuf),
+    /// The repository a folder is in, a project or not: [`Response::ProjectGit`], with
+    /// `branch` what the folder has checked out. An error outside git.
+    FolderGit(PathBuf),
     /// `git fetch origin` in the repository `folder` is in, then its branches as
     /// [`Response::ProjectGit`], with `branch` what `folder` has checked out.
     FetchOrigin(PathBuf),
@@ -223,19 +222,6 @@ pub enum Request {
     /// Gives up on the thread's new worktree or pasture: its first message goes to the agent
     /// in the folder it's in.
     UseLocal(ThreadId),
-    /// A worktree or pasture of the repository `folder` is in, on a new branch, with no thread
-    /// in it yet: [`Response::WorkspaceCreated`] with its folder. A project's is recorded as one
-    /// of its workspaces.
-    CreateWorkspace {
-        folder: PathBuf,
-        kind: WorkspaceKind,
-        /// What the branch starts from: what `folder` has checked out by default.
-        #[serde(default)]
-        base: Option<String>,
-        /// `agentz/<short id>` by default.
-        #[serde(default)]
-        branch: Option<String>,
-    },
     /// Deletes a project's worktree or pasture, or any linked worktree, from disk, keeping its
     /// branch: [`Response::WorkspaceRemoval`]. Refused while a running thread works there.
     RemoveWorkspace {
@@ -277,11 +263,6 @@ pub enum Request {
         order_key: Option<String>,
     },
     UnpinThread(ThreadId),
-    /// [`projects::ProjectStore::show_children`].
-    ShowChildren {
-        thread_id: ThreadId,
-        shows: bool,
-    },
     /// [`projects::ProjectStore::snooze_thread`]: the thread leaves the list until `until`.
     SnoozeThread {
         thread_id: ThreadId,
@@ -1027,10 +1008,6 @@ pub enum Request {
         relay_id: u64,
         result: ToolResult,
     },
-
-    /// Workspace mode's spaces, tabs and panes. Changes reach session subscribers as
-    /// [`Event::Spaces`].
-    Spaces(SpaceRequest),
 
     /// One of the machine's artifacts, for the pages the app's own machine serves:
     /// [`Response::Artifact`].

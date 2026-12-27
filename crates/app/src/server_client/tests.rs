@@ -1,48 +1,13 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use agentz_client::ssh::RemotePlatform;
 use agentz_protocol::artifacts::ArtifactId;
-use agentz_protocol::layout::Node;
-use agentz_protocol::spaces::{
-    Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, Space, SpaceId, Tab, TabId,
-};
 use futures::AsyncReadExt as _;
 use gpui::TestAppContext;
 use http_client::AsyncBody;
 
 use super::server_binary::download_remote_server;
 use super::*;
-
-fn spaces(state: Option<PaneAgentState>) -> SpacesSnapshot {
-    SpacesSnapshot {
-        spaces: vec![Space {
-            id: SpaceId(1),
-            name: None,
-            folder: PathBuf::from("/tmp/demo"),
-            project_id: None,
-            tabs: vec![Tab {
-                id: TabId(2),
-                name: None,
-                root: Node::Pane(PaneId(3)),
-                panes: vec![Pane {
-                    content: PaneContent::Terminal(PaneTerminal {
-                        folder: PathBuf::from("/tmp/demo"),
-                        command: None,
-                    }),
-                    agent: state.map(|state| PaneAgent {
-                        registry_agent: None,
-                        name: "Codex".to_string(),
-                        state,
-                    }),
-                    ..Pane::new(PaneId(3), PaneContent::Empty)
-                }],
-            }],
-            git: None,
-            current: None,
-        }],
-    }
-}
 
 /// A published app downloads another machine's server from its release once, checked
 /// against the release's checksums, and drops older releases' servers.
@@ -136,7 +101,7 @@ fn downloads_other_machines_servers_from_the_release() {
 fn waking_retries_and_checks_machines_over_ssh(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "devbox".into(), spaces(None), cx)
+        ServerClient::new_for_test(MachineId::Local, "devbox".into(), cx)
     });
     let (retry_now, mut retry_requested) = oneshot::channel();
     let (check_connection, mut check_requests) = mpsc::unbounded();
@@ -161,7 +126,7 @@ fn waking_retries_and_checks_machines_over_ssh(cx: &mut TestAppContext) {
 fn a_network_change_probes_checks_and_retries(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), spaces(None), cx)
+        ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), cx)
     });
     let mut probe_requests = client.update(cx, |client, _| {
         client.set_transport_for_test(Transport::Ssh("devbox".into()));
@@ -177,83 +142,6 @@ fn a_network_change_probes_checks_and_retries(cx: &mut TestAppContext) {
     assert_eq!(probe_requests.try_recv().ok(), Some(false));
     assert_eq!(check_requests.try_recv(), Ok(()));
     assert_eq!(retry_requested.try_recv(), Ok(Some(Retry::Woke)));
-}
-
-#[gpui::test]
-fn a_pane_agent_that_finishes_is_unseen_until_shown(cx: &mut TestAppContext) {
-    let client = cx.update(|cx| {
-        crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
-    });
-    let status = |cx: &mut TestAppContext| {
-        client.read_with(cx, |client, _| {
-            let (_, _, pane) = client.spaces().pane(PaneId(3)).expect("the pane");
-            client.pane_agent_status(pane)
-        })
-    };
-    let set = |state, cx: &mut TestAppContext| {
-        client.update(cx, |client, cx| client.set_spaces(spaces(Some(state)), cx))
-    };
-
-    // Idle from the start isn't a finish.
-    set(PaneAgentState::Idle, cx);
-    assert_eq!(status(cx), None);
-    set(PaneAgentState::Working, cx);
-    assert_eq!(status(cx), Some(ThreadStatus::Working));
-    set(PaneAgentState::Blocked, cx);
-    assert_eq!(status(cx), Some(ThreadStatus::PendingApproval));
-    set(PaneAgentState::Working, cx);
-    set(PaneAgentState::Idle, cx);
-    assert_eq!(status(cx), Some(ThreadStatus::Completed));
-
-    client.update(cx, |client, cx| client.mark_pane_seen(PaneId(3), cx));
-    assert_eq!(status(cx), None);
-}
-
-#[gpui::test]
-fn a_pane_agent_asks_for_attention_as_it_finishes_or_gets_blocked(cx: &mut TestAppContext) {
-    let client = cx.update(|cx| {
-        crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
-    });
-    let attention = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
-        let attention = attention.clone();
-        cx.subscribe(&client, move |_, event: &ServerClientEvent, _| {
-            if let ServerClientEvent::PaneNeedsAttention(pane, status) = event {
-                attention.borrow_mut().push((*pane, *status));
-            }
-        })
-        .detach();
-    });
-    let set = |state, cx: &mut TestAppContext| {
-        client.update(cx, |client, cx| client.set_spaces(spaces(Some(state)), cx))
-    };
-
-    set(PaneAgentState::Idle, cx);
-    set(PaneAgentState::Working, cx);
-    set(PaneAgentState::Blocked, cx);
-    set(PaneAgentState::Working, cx);
-    set(PaneAgentState::Idle, cx);
-    // An agent at its prompt from the start finished nothing.
-    set(PaneAgentState::Unknown, cx);
-    set(PaneAgentState::Idle, cx);
-    assert_eq!(
-        *attention.borrow(),
-        vec![
-            (PaneId(3), ThreadStatus::PendingApproval),
-            (PaneId(3), ThreadStatus::Completed),
-        ]
-    );
-
-    // A pane the client hasn't seen before is no news, blocked or not: so are the spaces
-    // that arrive on connecting.
-    attention.borrow_mut().clear();
-    client.update(cx, |client, cx| {
-        client.set_spaces(SpacesSnapshot::default(), cx);
-        client.set_spaces(spaces(Some(PaneAgentState::Blocked)), cx);
-    });
-    assert!(attention.borrow().is_empty());
 }
 
 #[gpui::test]
@@ -285,12 +173,7 @@ fn only_a_publish_while_connected_is_news(cx: &mut TestAppContext) {
     };
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        )
+        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
     });
     let published = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     cx.update(|cx| {
@@ -349,7 +232,7 @@ fn a_thread_takes_what_the_first_flight_fetched_for_it(cx: &mut TestAppContext) 
 
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
+        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
     });
     let open = ConnectionId::Thread(ThreadId(3));
     let unclaimed = ConnectionId::Thread(ThreadId(4));
@@ -430,7 +313,7 @@ fn a_prefetched_thread_arrives_as_a_window(cx: &mut TestAppContext) {
 
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), spaces(None), cx)
+        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
     });
     let connection = ConnectionId::Thread(ThreadId(3));
     let view = ThreadView {

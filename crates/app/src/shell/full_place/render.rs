@@ -1,5 +1,5 @@
-//! Drawing the thread's area, and in Full Screen what has the thread's place there: the header
-//! a subthread has (the project, the thread, which goes back, and what's open), its contents,
+//! Drawing the thread's area, and what has the thread's place there while the side panel is
+//! closed: the header a subthread has (the project, the thread, which goes back, and what's open), its contents,
 //! and the column with the way back over its own list, as wide as the thread's panel. While
 //! something fades in, what it replaces is drawn under it.
 
@@ -8,14 +8,13 @@ use ui::{Tooltip, prelude::*};
 
 use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
-use super::Shown;
+use super::{KEY_CONTEXT, Shown};
 use crate::agent_view::header::{
     MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_crumb_slash, render_home_crumb,
     render_thread_crumb,
 };
 use crate::agent_view::{RESIZE_EDGE_SIZE, TOOLBAR_HEIGHT};
 use crate::back_line::render_back_line;
-use crate::layout_mode::FULL_PLACE_KEY_CONTEXT;
 use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::subthread_rows::render_agent_avatar;
@@ -34,8 +33,7 @@ struct Name {
 }
 
 impl Shell {
-    /// The thread's area, `width` wide: the active thread, or in Full Screen what has its
-    /// place.
+    /// The thread's area, `width` wide: the active thread, or what has its place.
     pub(in crate::shell) fn render_thread_area(
         &mut self,
         width: Pixels,
@@ -130,7 +128,7 @@ impl Shell {
                 .file_viewer_of(host, tab)
                 .map(|viewer| viewer.clone().into_any_element()),
             // A thread takes the place as itself.
-            PanelTab::Thread { .. } => None,
+            PanelTab::Own | PanelTab::Thread { .. } => None,
         };
         let focus = self
             .panel_group_focus
@@ -143,7 +141,7 @@ impl Shell {
             .size_full()
             .bg(colors.editor_background)
             .when(is_open, |this| {
-                this.key_context(FULL_PLACE_KEY_CONTEXT)
+                this.key_context(KEY_CONTEXT)
                     .track_focus(&self.panel_focus)
                     .on_action(cx.listener(Self::escape_full_place))
             })
@@ -231,15 +229,14 @@ impl Shell {
                 .agent_view(host)
                 .and_then(|view| view.read(cx).terminal_drawer())
                 .map(|drawer| drawer.update(cx, |drawer, cx| drawer.render_list(cx))),
-            PanelTab::Thread { .. } => None,
+            PanelTab::Own | PanelTab::Thread { .. } => None,
         };
         v_flex()
             .debug_selector(|| "full-place-column".into())
             .pt_1()
             .child(
-                render_back_line(host, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.leave_full_place(cx);
-                })),
+                render_back_line(host, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.leave_full_place(cx))),
             )
             .child(div().flex_1().min_h_0().w_full().children(list))
     }
@@ -354,7 +351,7 @@ impl Shell {
                 .agent_view(host)
                 .and_then(|view| view.read(cx).terminal_drawer())
                 .map(|drawer| drawer.update(cx, |drawer, cx| drawer.render_menu(cx))),
-            PanelTab::Changes | PanelTab::Thread { .. } => None,
+            PanelTab::Own | PanelTab::Changes | PanelTab::Thread { .. } => None,
         };
         let is_floating = self.full_place.is_column_floating;
         let focus = self.panel_focus.clone();
@@ -378,9 +375,7 @@ impl Shell {
                     .tooltip(move |_, cx| {
                         Tooltip::for_action_in("Back to Thread", &menu::Cancel, &focus, cx)
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.leave_full_place(cx);
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.leave_full_place(cx))),
             )
             .child(render_crumb_slash())
             .child(
@@ -415,7 +410,9 @@ impl Shell {
                             .tooltip(Tooltip::text(match tab {
                                 PanelTab::Changes => "Changed Files",
                                 PanelTab::Terminal => "Terminals",
-                                PanelTab::File { .. } | PanelTab::Thread { .. } => "Files",
+                                PanelTab::Own | PanelTab::File { .. } | PanelTab::Thread { .. } => {
+                                    "Files"
+                                }
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.full_place.is_column_floating = !is_floating;

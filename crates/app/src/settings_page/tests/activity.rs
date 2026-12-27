@@ -30,12 +30,7 @@ fn activity(id: u64, at_secs: u64, summary: &str, place: Option<SettingsPlace>) 
 fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.set_hostname_for_test("test-host");
@@ -120,12 +115,7 @@ fn a_change_that_asks_can_be_always_allowed(cx: &mut TestAppContext) {
     let sent: Rc<RefCell<Vec<Vec<String>>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let sent = sent.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);

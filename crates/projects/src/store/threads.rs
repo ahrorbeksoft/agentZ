@@ -60,7 +60,6 @@ impl ProjectStore {
             unsent_text: None,
             unsent_mentions: Vec::new(),
             next_agent: None,
-            shows_children: None,
         });
         self.changed();
         Some(id)
@@ -415,17 +414,6 @@ impl ProjectStore {
         {
             thread.pinned_at = None;
             thread.pin_order_key = None;
-            self.changed();
-        }
-    }
-
-    /// Folds or unfolds the thread's subthreads and chats in the sidebar
-    /// ([`Thread::shows_children`]).
-    pub fn show_children(&mut self, id: ThreadId, shows: bool) {
-        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
-            && thread.shows_children != Some(shows)
-        {
-            thread.shows_children = Some(shows);
             self.changed();
         }
     }

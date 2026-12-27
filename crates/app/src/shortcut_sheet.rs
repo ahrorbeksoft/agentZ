@@ -1,7 +1,7 @@
 //! The shortcut sheet, herdr's keybind help: Cmd-/ lists the shortcuts of what's focused (a
-//! terminal, its find bar, a thread's message editor, a sidebar's search), then the Workspaces
-//! view's and the app's, filtered by command or key as you type. Each key is the one that
-//! would run from where the sheet was opened, so a key another binding takes there is left out.
+//! terminal, its find bar, a thread's message editor, a sidebar's search), then the app's,
+//! filtered by command or key as you type. Each key is the one that would run from where the
+//! sheet was opened, so a key another binding takes there is left out.
 
 use std::rc::Rc;
 
@@ -20,11 +20,6 @@ use crate::agent_view::{
     ToggleRegex, ToggleWholeWord,
 };
 use crate::dialog_layout::{DialogFrame, dialog_surface};
-use crate::layout_mode;
-use crate::spaces_view::{
-    self, ActivatePaneDown, ActivatePaneLeft, ActivatePaneRight, ActivatePaneUp, ActivateTab,
-    ClosePane, NewTab, NewWorkspace, NextTab, PreviousTab, SplitDown, SplitRight, ToggleZoom,
-};
 use crate::terminal_thread_view::{self, CloseTerminal};
 use crate::terminal_view::{
     self, Clear, DismissFind, Find, ScrollLineDown, ScrollLineUp, ScrollPageDown, ScrollPageUp,
@@ -32,8 +27,8 @@ use crate::terminal_view::{
 };
 use crate::{
     BrowseFiles, GoTo, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit, ShowShortcuts,
-    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidebar, ToggleTerminalDrawer,
-    shell, sidebar, text_size,
+    ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar,
+    ToggleTerminalDrawer, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -46,7 +41,7 @@ pub fn init(cx: &mut App) {
 /// A row: what it does, and its keys.
 struct Shortcut {
     label: &'static str,
-    /// The binding, or a range's first and last, as Tab 1–9's.
+    /// The binding, or a range's first and last, as Thread 1–9's.
     bindings: Vec<KeyBinding>,
     /// The keys as typed (`cmd-d`) and as spelled out (`Command-D`), lowercased, to filter by.
     key_text: String,
@@ -202,61 +197,30 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
             ],
         ));
     }
-    let in_workspaces = has(spaces_view::KEY_CONTEXT);
-    if in_workspaces {
-        groups.push((
-            "Workspaces",
-            vec![
-                entry("New Workspace…", &NewWorkspace),
-                entry("New Tab", &NewTab),
-                entry("Next Tab", &NextTab),
-                entry("Previous Tab", &PreviousTab),
-                (
-                    "Tab 1–9",
-                    vec![Box::new(ActivateTab(1)), Box::new(ActivateTab(9))],
-                ),
-                entry("Split Right", &SplitRight),
-                entry("Split Down", &SplitDown),
-                entry("Close Pane", &ClosePane),
-                entry("Zoom In or Out", &ToggleZoom),
-                entry("Focus Pane Left", &ActivatePaneLeft),
-                entry("Focus Pane Right", &ActivatePaneRight),
-                entry("Focus Pane Up", &ActivatePaneUp),
-                entry("Focus Pane Down", &ActivatePaneDown),
-                entry("Browse Files", &BrowseFiles),
-            ],
-        ));
-    }
     if has(shell::KEY_CONTEXT) {
         let mut general = vec![
             entry("New Thread…", &NewThread),
             entry("Open Folder…", &OpenFolder),
             entry("Switch Project…", &ToggleProjectSwitcher),
             entry("Toggle Sidebar", &ToggleSidebar),
-            entry("Full Screen", &layout_mode::FullScreen),
-            entry("Side", &layout_mode::Side),
-            entry("Workspace", &layout_mode::Workspace),
+            entry("Toggle Side Panel", &ToggleSidePanel),
             entry("Reset Layout", &crate::ResetLayout),
-        ];
-        // The open thread's panels and the cards' keys, which are its tabs' in Workspace mode.
-        if !in_workspaces {
-            general.push(entry("Toggle Changes", &ToggleDiff));
-            general.push(entry("Toggle Terminal", &ToggleTerminalDrawer));
-            general.push(entry("Open in Editor", &OpenInEditor));
-            general.push((
+            // The open thread's panels, and the sidebar's cards.
+            entry("Toggle Changes", &ToggleDiff),
+            entry("Toggle Terminal", &ToggleTerminalDrawer),
+            entry("Browse Files", &BrowseFiles),
+            entry("Open in Editor", &OpenInEditor),
+            (
                 "Thread 1–9",
                 vec![
                     Box::new(sidebar::OpenCard(1)),
                     Box::new(sidebar::OpenCard(9)),
                 ],
-            ));
-            general.push(entry("Previous Thread", &sidebar::PreviousThread));
-            general.push(entry("Next Thread", &sidebar::NextThread));
-            general.push(entry(
-                "Undo Archive, Snooze or Unpin",
-                &sidebar::UndoThreadAction,
-            ));
-        }
+            ),
+            entry("Previous Thread", &sidebar::PreviousThread),
+            entry("Next Thread", &sidebar::NextThread),
+            entry("Undo Archive, Snooze or Unpin", &sidebar::UndoThreadAction),
+        ];
         general.extend([
             entry("Command Palette", &ToggleCommandPalette),
             entry("Go To…", &GoTo),
@@ -487,22 +451,18 @@ mod tests {
             init(cx);
             agent_view::init(cx);
         });
-        let in_terminal = stack(&["Shell", "Workspaces", "Terminal"]);
+        let in_terminal = stack(&["Shell", "TerminalThread", "Terminal"]);
         let (sheet, cx) =
             cx.add_window_view(|window, cx| ShortcutSheet::new(in_terminal, window, cx));
         cx.run_until_parked();
-        assert_eq!(titles(&sheet, cx), ["Terminal", "Workspaces", "General"]);
+        assert_eq!(titles(&sheet, cx), ["Terminal", "General"]);
         assert!(cx.debug_bounds("shortcut-Find").is_some());
-        // Cmd-D splits here; the Threads view's Cmd-D for changes doesn't apply.
-        let all = labels(&sheet, cx);
-        assert!(all.contains(&"Split Right"));
-        assert!(!all.contains(&"Toggle Changes"));
-        assert!(!all.contains(&"Toggle Terminal"));
+        assert!(!labels(&sheet, cx).contains(&"Send Message"));
 
         // By command, ignoring case.
-        cx.simulate_input("SPLIT");
-        assert_eq!(titles(&sheet, cx), ["Workspaces"]);
-        assert_eq!(labels(&sheet, cx), ["Split Right", "Split Down"]);
+        cx.simulate_input("SCROLL TO");
+        assert_eq!(titles(&sheet, cx), ["Terminal"]);
+        assert_eq!(labels(&sheet, cx), ["Scroll to Top", "Scroll to Bottom"]);
 
         // By key, as typed or spelled out.
         sheet.update(cx, |sheet, cx| {
@@ -511,18 +471,13 @@ mod tests {
             })
         });
         assert_eq!(labels(&sheet, cx), ["Find"]);
-        // On Linux, Ctrl-Shift-E would match Ctrl-Shift-Enter too.
-        let (spelled_out, label) = if cfg!(target_os = "macos") {
-            ("command-shift-d", "Split Down")
-        } else {
-            ("ctrl-shift-o", "Split Right")
-        };
+        let spelled_out = crate::platform_keys("command-shift-e", "ctrl-shift-e");
         sheet.update(cx, |sheet, cx| {
             sheet
                 .search
                 .update(cx, |search, cx| search.set_text(spelled_out, cx))
         });
-        assert_eq!(labels(&sheet, cx), [label]);
+        assert!(labels(&sheet, cx).contains(&"Browse Files"));
         sheet.update(cx, |sheet, cx| {
             sheet
                 .search
@@ -534,7 +489,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_thread_in_the_agents_view_gets_its_own_shortcuts(cx: &mut TestAppContext) {
+    fn a_thread_gets_its_own_shortcuts(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
             init(cx);
@@ -564,7 +519,6 @@ mod tests {
         assert!(all.contains(&"Next Message"));
         assert!(all.contains(&"Find in Thread"));
         assert!(all.contains(&"Toggle Changes"));
-        assert!(!all.contains(&"Split Right"));
 
         // In the find bar, its own keys.
         let in_find = stack(&["Shell", "AgentThread", "AgentThreadFind", "TextInput"]);

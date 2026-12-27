@@ -175,7 +175,6 @@ impl ServerClient {
         self.set_skills(session.skills, cx);
         self.set_instructions(session.instructions, session.instructions_warnings, cx);
         self.set_mcp_servers(session.mcp_servers, cx);
-        self.set_spaces(session.spaces, cx);
         self.set_machine_icon_state(session.machine_icon, cx);
         self.set_https_exit(session.https_exit, cx);
         self.set_title_generation(session.title_generation, cx);
@@ -212,7 +211,6 @@ impl ServerClient {
                     | Event::Skills(_)
                     | Event::Instructions { .. }
                     | Event::McpServers(_)
-                    | Event::Spaces(_)
                     | Event::MachineIcon(_)
                     | Event::HttpsExit(_)
                     | Event::TitleGeneration(_)
@@ -257,7 +255,6 @@ impl ServerClient {
                 self.set_instructions(settings, warnings, cx)
             }
             Event::McpServers(mcp_servers) => self.set_mcp_servers(mcp_servers, cx),
-            Event::Spaces(spaces) => self.set_spaces(spaces, cx),
             Event::MachineIcon(icon) => self.set_machine_icon_state(icon, cx),
             Event::HttpsExit(on) => self.set_https_exit(on, cx),
             Event::ModelPreferences(preferences) => {

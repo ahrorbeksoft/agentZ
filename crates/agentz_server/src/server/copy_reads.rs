@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use projects::{CopyStatus, ProjectId};
 
 use super::Server;
-use crate::spaces::{NO_LOCKS, parse_ahead_behind, sum_numstat};
+use crate::folder_git::{NO_LOCKS, parse_ahead_behind, sum_numstat};
 
 impl Server {
     pub(super) fn refresh_copy_statuses(&mut self) {

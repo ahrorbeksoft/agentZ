@@ -1,11 +1,9 @@
 //! Settings as a sheet over the window: what opens it, what closes it (×, Escape, a click on
 //! the dimmed app), and the focus it gives back.
 
-use std::time::Duration;
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
+use std::time::Duration;
 
 use super::*;
 use crate::server_client::ServerClient;
@@ -16,12 +14,7 @@ pub(super) fn shell_with_a_terminal(
 ) -> (Entity<Shell>, &mut VisualTestContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let terminal: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 6,
             "project_id": 1,

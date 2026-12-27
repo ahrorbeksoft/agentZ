@@ -67,7 +67,6 @@ use agentz_protocol::agents::InstallState;
 use agentz_protocol::artifacts::{Artifact, ArtifactId, ArtifactKind};
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::models::ModelPreferences;
-use agentz_protocol::spaces::SpacesSnapshot;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, FileDiff, HandoffSource, LostHistory, ModeSwitch,
     PlanItem, QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall, TurnOutcome,
@@ -178,12 +177,7 @@ fn open_in(
 ) -> (Entity<AgentView>, &mut VisualTestContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         let projects = client.read(cx).projects().clone();
         projects.update(cx, |store, cx| store.set_snapshot(snapshot, cx));
@@ -647,8 +641,7 @@ fn two_machines(cx: &mut TestAppContext) -> (Entity<ServerClient>, Entity<Server
             (MachineId::Remote(1), "Devbox 1", devbox),
         ]
         .map(|(machine, label, snapshot)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             let projects = client.read(cx).projects().clone();
             projects.update(cx, |store, cx| store.set_snapshot(snapshot, cx));

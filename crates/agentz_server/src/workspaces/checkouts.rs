@@ -1,14 +1,11 @@
-//! The repository a folder is in and its checkouts: git's worktrees and the pastures recorded
-//! on its project, and what a new workspace of it can start from.
+//! The repository a folder is in and its checkouts, and what a new workspace of it can start
+//! from.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use agentz_protocol::workspace::{
-    Checkout, GitBranch, PastureSupport, ProjectGit, RepositoryCheckouts,
-};
+use agentz_protocol::workspace::{GitBranch, PastureSupport, ProjectGit};
 use anyhow::Result;
-use projects::{Workspace, WorkspaceKind};
 
 use super::branches::{current_branch, local_branches, origin_branches, origin_default_branch};
 use super::pastures::pasture_support;
@@ -58,13 +55,8 @@ pub(crate) async fn repository_and_base(
     Ok((repo, base))
 }
 
-/// The repository `folder` is in, with what `folder` has checked out, and its checkouts:
-/// git's worktrees, then the pastures recorded on a project at its main checkout.
-pub(crate) async fn repository_checkouts(
-    folder: &Path,
-    data_dir: &Path,
-    project_workspaces: &[(PathBuf, Vec<Workspace>)],
-) -> Result<RepositoryCheckouts> {
+/// The repository `folder` is in, with what `folder` has checked out.
+pub(crate) async fn repository_git(folder: &Path, data_dir: &Path) -> Result<ProjectGit> {
     anyhow::ensure!(
         is_repository(folder).await,
         "{} isn't in a git repository",
@@ -73,61 +65,25 @@ pub(crate) async fn repository_checkouts(
     let root = main_checkout(folder).await?;
     let mut git = project_git(&root, data_dir).await;
     git.branch = current_branch(folder).await.ok().flatten();
-    let mut checkouts = worktrees(&root).await?;
-    let pastures = project_workspaces
-        .iter()
-        .filter(|(path, _)| *path == root)
-        .flat_map(|(_, workspaces)| workspaces)
-        .filter(|workspace| workspace.kind == WorkspaceKind::Pasture && workspace.path.exists());
-    for pasture in pastures {
-        let branch = current_branch(&pasture.path).await.ok().flatten();
-        checkouts.push(Checkout {
-            path: pasture.path.clone(),
-            branch: branch.or_else(|| pasture.branch.clone()),
-            kind: Some(WorkspaceKind::Pasture),
-        });
-    }
-    Ok(RepositoryCheckouts {
-        git,
-        checkouts,
-        data_dir: String::new(),
-    })
+    Ok(git)
 }
 
-/// The repository's checkouts as `git worktree list` has them, the main one first. Bare and
-/// prunable (deleted) ones are left out.
-pub(crate) async fn worktrees(repo: &Path) -> Result<Vec<Checkout>> {
+/// The branches the repository's checkouts have, as `git worktree list` says.
+async fn checked_out_branches(repo: &Path) -> Result<HashSet<String>> {
     let output = git(repo, &["worktree", "list", "--porcelain"], &[]).await?;
-    Ok(parse_worktree_list(&output))
+    Ok(parse_worktree_branches(&output))
 }
 
-/// herdr's `parse_worktree_list_porcelain`.
-pub(super) fn parse_worktree_list(output: &str) -> Vec<Checkout> {
-    let mut checkouts = Vec::new();
-    for (index, entry) in output.split("\n\n").enumerate() {
-        let mut path = None;
-        let mut branch = None;
-        let mut is_skipped = false;
-        for line in entry.lines() {
-            if let Some(value) = line.strip_prefix("worktree ") {
-                path = Some(PathBuf::from(value));
-            } else if let Some(value) = line.strip_prefix("branch ") {
-                branch = Some(
-                    value
-                        .strip_prefix("refs/heads/")
-                        .unwrap_or(value)
-                        .to_string(),
-                );
-            } else if line == "bare" || line.starts_with("prunable") {
-                is_skipped = true;
-            }
-        }
-        if let Some(path) = path.filter(|_| !is_skipped) {
-            let kind = (index > 0).then_some(WorkspaceKind::Worktree);
-            checkouts.push(Checkout { path, branch, kind });
-        }
-    }
-    checkouts
+/// herdr's `parse_worktree_list_porcelain`, for the branches. A checkout that was deleted
+/// (prunable) has none.
+pub(super) fn parse_worktree_branches(output: &str) -> HashSet<String> {
+    output
+        .split("\n\n")
+        .filter(|entry| !entry.lines().any(|line| line.starts_with("prunable")))
+        .filter_map(|entry| entry.lines().find_map(|line| line.strip_prefix("branch ")))
+        .map(|branch| branch.strip_prefix("refs/heads/").unwrap_or(branch))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The project's branches and how a pasture of it would be made.
@@ -138,12 +94,7 @@ pub(crate) async fn project_git(repo: &Path, data_dir: &Path) -> ProjectGit {
     let branch = current_branch(repo).await.ok().flatten();
     let local = local_branches(repo).await.unwrap_or_default();
     let remote = origin_branches(repo).await.unwrap_or_default();
-    let checked_out: HashSet<String> = worktrees(repo)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|checkout| checkout.branch)
-        .collect();
+    let checked_out = checked_out_branches(repo).await.unwrap_or_default();
     let has_origin = git(repo, &["remote", "get-url", "origin"], &[])
         .await
         .is_ok();

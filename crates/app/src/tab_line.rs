@@ -1,7 +1,8 @@
 //! A line of boxed tabs with a few buttons at its end (`design/small-and-wide`, topic 5 B):
-//! the tabbed panel's bar, and the workspace's, at its top and in its panes.
+//! the tabbed panel's bar.
 //!
-//! Every tab has its icon, its state's mark at the icon's corner, its title and a ×. In a bar
+//! Every tab has its icon, its state's mark at the icon's corner, its title and a × (but the
+//! one of the panel's own thread). In a bar
 //! too narrow for them all the longest titles give way first, down to as wide as the next one,
 //! so a short title is cut only once every other is as short. The icon and the × always fit;
 //! narrower than that, the bar scrolls (`FollowedTab` keeps the selected one in view).
@@ -29,8 +30,6 @@ const ICON_SIZE: Pixels = px(14.);
 /// A subthread's mark, which has the icon's place.
 const MARK_SIZE: Pixels = px(22.);
 const CLOSE_SIZE: Pixels = px(16.);
-/// The field a tab is renamed in.
-const RENAME_WIDTH: Pixels = px(140.);
 /// A tab's right border.
 const BORDER: Pixels = px(1.);
 /// A tab with none of its title left: its icon, and beside it the × it has on hover.
@@ -55,10 +54,6 @@ pub(crate) struct LineTab {
     /// How a subthread stands: its icon has that mark, in place of the state's.
     subthread: Option<SubthreadState>,
     title: SharedString,
-    /// How many panes a workspace's tab has beside the one it's named after.
-    others: usize,
-    /// The field its name is typed in, in place of its title.
-    rename: Option<AnyElement>,
     is_selected: bool,
     /// How far from its place it's drawn, while it slides over for a dragged one.
     offset: Pixels,
@@ -86,8 +81,6 @@ impl LineTab {
             state: None,
             subthread: None,
             title: title.into(),
-            others: 0,
-            rename: None,
             is_selected: false,
             offset: px(0.),
             is_held: false,
@@ -104,17 +97,6 @@ impl LineTab {
 
     pub(crate) fn subthread(mut self, state: Option<SubthreadState>) -> Self {
         self.subthread = state;
-        self
-    }
-
-    /// Says "+2" after its title, for a tab that holds more than what it's named after.
-    pub(crate) fn others(mut self, others: usize) -> Self {
-        self.others = others;
-        self
-    }
-
-    pub(crate) fn rename(mut self, field: Option<AnyElement>) -> Self {
-        self.rename = field;
         self
     }
 
@@ -195,10 +177,6 @@ fn title_size() -> Rems {
     rems_from_px(13_f32)
 }
 
-fn others_size() -> Rems {
-    rems_from_px(12_f32)
-}
-
 impl RenderOnce for LineTab {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
@@ -208,7 +186,9 @@ impl RenderOnce for LineTab {
         } else {
             (colors.tab_inactive_background, colors.text_muted)
         };
-        let end = if self.is_selected && !is_raised {
+        // The thread's own tab has no ×.
+        let shows_close = self.is_selected && !is_raised && self.on_close.is_some();
+        let end = if shows_close {
             GAP + CLOSE_SIZE + CLOSE_PADDING
         } else {
             SIDE_PADDING
@@ -218,36 +198,15 @@ impl RenderOnce for LineTab {
         } else {
             ICON_SIZE
         };
-        let others = (self.others > 0 && self.rename.is_none())
-            .then(|| SharedString::from(format!("+{}", self.others)));
-        let others_width = others.as_ref().map_or(px(0.), |others| {
-            GAP + title_width(others, others_size(), window).ceil() + px(1.)
-        });
-        let title_whole = if self.rename.is_some() {
-            RENAME_WIDTH
-        } else {
-            title_width(&self.title, title_size(), window)
-        };
         // Rounded up, with a pixel over: a title laid out in just its width can lose its end
         // to rounding.
-        let whole = SIDE_PADDING
-            + icon_size
-            + GAP
-            + title_whole.ceil()
-            + px(1.)
-            + others_width
-            + end
-            + BORDER;
-        let min_width = if self.rename.is_some() {
-            whole
+        let title_whole = title_width(&self.title, title_size(), window);
+        let whole = SIDE_PADDING + icon_size + GAP + title_whole.ceil() + px(1.) + end + BORDER;
+        let min_width = if shows_close {
+            MIN_SELECTED_WIDTH
         } else {
-            let min_width = if self.is_selected {
-                MIN_SELECTED_WIDTH
-            } else {
-                MIN_TAB_WIDTH
-            };
-            min_width + others_width + (icon_size - ICON_SIZE)
-        };
+            MIN_TAB_WIDTH
+        } + (icon_size - ICON_SIZE);
         let group = SharedString::from(format!("{}-tab", self.name));
         let name = self.name;
         let close = self.on_close.filter(|_| !is_raised).map(|on_close| {
@@ -336,20 +295,9 @@ impl RenderOnce for LineTab {
                     .flex_1()
                     .min_w_0()
                     .text_size(title_size())
-                    .map(|title| match self.rename {
-                        Some(field) => title.child(field),
-                        None => title.truncate().child(self.title),
-                    }),
+                    .truncate()
+                    .child(self.title),
             )
-            .children(others.map(|others| {
-                let name = name.clone();
-                div()
-                    .debug_selector(move || format!("{name}-others"))
-                    .flex_none()
-                    .text_size(others_size())
-                    .text_color(colors.text_placeholder)
-                    .child(others)
-            }))
             .children(close);
         let body = match self.menu {
             Some(menu) => right_click_menu((self.id, "menu"))
@@ -387,7 +335,6 @@ impl RenderOnce for LineTab {
 pub(crate) struct TabLine {
     id: ElementId,
     scroll: ScrollHandle,
-    start: Option<AnyElement>,
     tabs: Vec<LineTab>,
     end: Option<AnyElement>,
 }
@@ -398,16 +345,9 @@ impl TabLine {
         Self {
             id: id.into(),
             scroll: scroll.clone(),
-            start: None,
             tabs,
             end: None,
         }
-    }
-
-    /// What's before its tabs, and stays there as they scroll.
-    pub(crate) fn start(mut self, start: Option<AnyElement>) -> Self {
-        self.start = start;
-        self
     }
 
     pub(crate) fn end(mut self, buttons: impl IntoElement) -> Self {
@@ -434,15 +374,6 @@ impl RenderOnce for TabLine {
                     .border_b_1()
                     .border_color(colors.border),
             )
-            .children(self.start.map(|start| {
-                h_flex()
-                    .relative()
-                    .flex_none()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(colors.border)
-                    .child(start)
-            }))
             .child(
                 h_flex()
                     .id("tabs")

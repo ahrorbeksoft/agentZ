@@ -25,7 +25,6 @@ pub mod editors;
 mod framing;
 pub mod https_exit;
 pub mod instructions;
-pub mod layout;
 pub mod mac_permissions;
 mod machine;
 pub mod machine_load;
@@ -40,7 +39,6 @@ mod request;
 pub mod server_status;
 pub mod setup;
 pub mod skills;
-pub mod spaces;
 pub mod storage;
 pub mod terminal;
 pub mod terminal_keys;
@@ -92,9 +90,6 @@ pub const CAPABILITY_BROWSE_DIRECTORIES: &str = "browse_directories";
 /// [`ServerWelcome::capabilities`]: agents can reach the app's other machines through it
 /// ([`Request::SetPeers`], [`Event::RelayToolCall`]).
 pub const CAPABILITY_RELAY: &str = "relay";
-/// [`ServerWelcome::capabilities`]: the server keeps Workspace mode's spaces
-/// ([`Request::Spaces`], [`SessionSnapshot::spaces`]) and runs their pane terminals.
-pub const CAPABILITY_SPACES: &str = "spaces";
 /// [`ServerWelcome::capabilities`]: the server detects its machine's kind and keeps the icon
 /// chosen for it ([`SessionSnapshot::machine_icon`], [`Request::SetMachineIcon`]).
 pub const CAPABILITY_MACHINE_ICON: &str = "machine_icon";

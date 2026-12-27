@@ -143,7 +143,7 @@ impl AgentView {
     }
 
     /// Whether the cascade's rail offers the Terminal tile (design/skills-sharing topic
-    /// 4 A): only on a project draft — a chat's or a workspaces pane's draft, or a sent
+    /// 4 A): only on a project draft — a chat's or a draft in no project, or a sent
     /// thread, can't become a terminal.
     pub(super) fn picker_offers_terminal(&self, picker: PickerFor, cx: &App) -> bool {
         picker == PickerFor::NewThread

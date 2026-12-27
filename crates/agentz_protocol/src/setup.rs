@@ -58,7 +58,7 @@ pub const ASKING_TOOLS: [&str; 25] = [
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
 /// — so the `agentz_settings_get`/`_set` schemas can name them. Never `machines` (SSH
 /// targets) or `shared` (raw shared values, which [`SharedCall`] covers).
-pub const APP_SETTING_KEYS: [&str; 33] = [
+pub const APP_SETTING_KEYS: [&str; 31] = [
     "theme_mode",
     "light_theme",
     "dark_theme",
@@ -82,9 +82,7 @@ pub const APP_SETTING_KEYS: [&str; 33] = [
     "chats",
     "artifact_auto_open",
     "usage_window",
-    "saved_layouts",
     "is_sidebar_hidden",
-    "tabs_in_panes",
     "last_editor",
     "favorite_models",
     "usage_filters",
@@ -336,7 +334,7 @@ impl SettingsPlace {
 }
 
 /// Where in Settings the catalog tool `tool` changes something, called with `arguments`;
-/// `None` for reads and for what has no page there (a thread's own state, spaces).
+/// `None` for reads and for what has no page there (a thread's own state).
 pub fn settings_place(
     tool: &str,
     arguments: &serde_json::Map<String, Value>,
@@ -388,7 +386,7 @@ pub fn settings_place(
 fn setting_key_place(key: &str) -> SettingsPlace {
     match key {
         "theme_mode" | "light_theme" | "dark_theme" | "accent_color" | "text_size"
-        | "reduce_motion" | "tabs_in_panes" => SettingsPlace::Appearance,
+        | "reduce_motion" => SettingsPlace::Appearance,
         "sound_volume"
         | "play_sound_when_finished"
         | "play_sound_when_input_needed"

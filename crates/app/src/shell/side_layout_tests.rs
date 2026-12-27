@@ -1,17 +1,17 @@
-//! Tests of the Side mode's widths (`design/small-and-wide`, topics 24 and 25): on a laptop
+//! Tests of the widths beside the side panel (`design/small-and-wide`, topics 24 and 25): on a laptop
 //! the thread panel is a card while something is open beside the thread, on a wide window the
 //! tabbed panel widens with it, and what's opened is a tab until it's split off.
 
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::ThreadId;
 
-use super::panel_tests::{drag, open, open_shell, width};
+use super::panel_tests::{drag, open, open_beside, open_shell, width};
 use super::tabbed_panel_tests::choose_in_tab_menu;
 use super::*;
-use crate::ToggleDiff;
 use crate::app_settings::ThreadPanelStyle;
 use crate::panel_layouts::DEFAULT_SIDEBAR_WIDTH;
 use crate::tabbed_panel::PanelTab;
+use crate::{ToggleDiff, ToggleSidePanel};
 
 fn resize(width: f32, cx: &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(width), px(900.)));
@@ -29,8 +29,9 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn toggle_changes(cx: &mut VisualTestContext) {
-    cx.dispatch_action(ToggleDiff);
+/// The side panel's icon, which opens it at the thread's changes and closes it.
+fn toggle_panel(cx: &mut VisualTestContext) {
+    cx.dispatch_action(ToggleSidePanel);
     cx.run_until_parked();
 }
 
@@ -45,7 +46,7 @@ fn on_a_laptop_the_thread_panel_is_a_card_while_something_is_open(cx: &mut TestA
     let docked = bounds("thread-inspector", cx);
     assert_eq!(docked.right(), px(1440.));
 
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert_eq!(width("sidebar", cx), Some(DEFAULT_SIDEBAR_WIDTH));
     assert_eq!(width("tabbed-panel", cx), Some(px(1440. - 290. - 560.)));
     assert!(cx.debug_bounds("thread-inspector").is_none());
@@ -65,9 +66,9 @@ fn on_a_laptop_the_thread_panel_is_a_card_while_something_is_open(cx: &mut TestA
 
     // Left open as a card, it isn't one the next time.
     click("thread-header-details", cx);
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert_eq!(bounds("thread-inspector", cx), docked);
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
 }
 
@@ -80,7 +81,7 @@ fn the_sidebar_stays_still_in_a_narrow_window(cx: &mut TestAppContext) {
     for (window, sidebar) in [(1000., 220.), (1060., 260.), (1200., 290.)] {
         resize(window, cx);
         assert_eq!(width("sidebar", cx), Some(px(sidebar)), "at {window}");
-        toggle_changes(cx);
+        toggle_panel(cx);
         assert_eq!(width("sidebar", cx), Some(px(sidebar)), "open at {window}");
         assert!(cx.debug_bounds("tabbed-panel").is_some());
         shell.update_in(cx, |shell, window, cx| {
@@ -92,7 +93,7 @@ fn the_sidebar_stays_still_in_a_narrow_window(cx: &mut TestAppContext) {
             };
             assert_eq!(open.fit().sidebar, closed.fit().sidebar);
         });
-        toggle_changes(cx);
+        toggle_panel(cx);
         assert_eq!(
             width("sidebar", cx),
             Some(px(sidebar)),
@@ -108,12 +109,14 @@ fn the_sidebar_stays_still_in_a_narrow_window(cx: &mut TestAppContext) {
 fn a_held_threads_room_undocks_the_thread_panel(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     resize(1600., cx);
-    open(&shell, 5, cx);
-    toggle_changes(cx);
+    open_beside(&shell, 5, cx);
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
     drag("tabbed-panel-resize-edge", 350., cx);
     let narrow = bounds("tabbed-panel", cx).size.width;
     assert!(narrow < px(1600. - 290. - 560. - 280.), "{narrow:?}");
-    toggle_changes(cx);
+    cx.dispatch_action(ToggleDiff);
+    cx.run_until_parked();
     assert!(cx.debug_bounds("thread-inspector").is_some());
 
     let card = bounds("thread-card-6", cx).center();
@@ -147,10 +150,10 @@ fn the_button_brings_a_hidden_thread_panel_as_a_card(cx: &mut TestAppContext) {
     open(&shell, 5, cx);
     click("thread-header-details", cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
-    toggle_changes(cx);
+    toggle_panel(cx);
     click("thread-header-details", cx);
     assert!(cx.debug_bounds("thread-inspector").is_some());
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
 }
 
@@ -161,7 +164,7 @@ fn dragging_on_a_laptop_docks_nothing(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     resize(1600., cx);
     open(&shell, 5, cx);
-    toggle_changes(cx);
+    toggle_panel(cx);
     drag("tabbed-panel-resize-edge", 500., cx);
     assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
     assert!(cx.debug_bounds("thread-inspector").is_none());
@@ -176,7 +179,7 @@ fn dragging_on_a_laptop_docks_nothing(cx: &mut TestAppContext) {
 fn a_wide_window_gives_the_panel_its_room(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open(&shell, 5, cx);
-    toggle_changes(cx);
+    toggle_panel(cx);
     for (window, panel) in [
         (1640., 510.),
         (1920., 676.),
@@ -215,12 +218,12 @@ fn a_card_makes_way_too(cx: &mut TestAppContext) {
         })
     });
     open(&shell, 5, cx);
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert!(cx.debug_bounds("thread-inspector").is_some());
     resize(1440., cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
     assert_eq!(width("tabbed-panel", cx), Some(px(590.)));
-    toggle_changes(cx);
+    toggle_panel(cx);
     assert!(cx.debug_bounds("thread-inspector").is_some());
 }
 
@@ -230,7 +233,7 @@ fn a_card_makes_way_too(cx: &mut TestAppContext) {
 fn what_opens_is_a_tab_until_its_split_off(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     resize(3440., cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     let open_tab = |tab: PanelTab, cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| shell.open_in_panel(tab, window, cx));
         cx.run_until_parked();

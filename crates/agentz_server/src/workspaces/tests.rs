@@ -2,10 +2,10 @@
 //! with the helpers that make repositories; pastures', branches', and those of what removing
 //! loses and leaves are under `tests/`.
 
-use agentz_protocol::workspace::{Checkout, WorkspaceRemoval};
+use agentz_protocol::workspace::WorkspaceRemoval;
 
 use super::branches::local_branches;
-use super::checkouts::parse_worktree_list;
+use super::checkouts::parse_worktree_branches;
 use super::*;
 
 mod branches;
@@ -54,26 +54,9 @@ HEAD 123
 branch refs/heads/gone
 prunable gitdir file points to non-existent location
 ";
-    assert_eq!(
-        parse_worktree_list(output),
-        vec![
-            Checkout {
-                path: PathBuf::from("/repo/main"),
-                branch: Some("main".into()),
-                kind: None,
-            },
-            Checkout {
-                path: PathBuf::from("/repo/issue"),
-                branch: Some("agentz/issue".into()),
-                kind: Some(WorkspaceKind::Worktree),
-            },
-            Checkout {
-                path: PathBuf::from("/repo/detached"),
-                branch: None,
-                kind: Some(WorkspaceKind::Worktree),
-            },
-        ]
-    );
+    let branches = parse_worktree_branches(output);
+    let expected = ["main", "agentz/issue"].map(str::to_string);
+    assert_eq!(branches, expected.into_iter().collect());
 }
 
 #[tokio::test]

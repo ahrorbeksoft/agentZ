@@ -27,18 +27,8 @@ fn machines(
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()
     });
-    let local = ServerClient::new_for_test(
-        MachineId::Local,
-        "This Mac".into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
-    let devbox = ServerClient::new_for_test(
-        MachineId::Remote(1),
-        "devbox1".into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
+    let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+    let devbox = ServerClient::new_for_test(MachineId::Remote(1), "devbox1".into(), cx);
     let registry = local.read(cx).registry().clone();
     registry.update(cx, |registry, cx| {
         registry.set_snapshot(

@@ -43,12 +43,7 @@ pub(super) fn machine(
     answer: impl Fn(&Request) -> Option<Response> + 'static,
     cx: &mut App,
 ) -> Entity<ServerClient> {
-    let client = ServerClient::new_for_test(
-        machine,
-        label.to_string().into(),
-        SpacesSnapshot::default(),
-        cx,
-    );
+    let client = ServerClient::new_for_test(machine, label.to_string().into(), cx);
     let registry = client.read(cx).registry().clone();
     registry.update(cx, |registry, cx| {
         registry.set_snapshot(

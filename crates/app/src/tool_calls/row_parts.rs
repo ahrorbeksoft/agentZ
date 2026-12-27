@@ -215,7 +215,8 @@ pub(super) fn workspace_kind(kind: &str) -> String {
 }
 
 /// A terminal as `agentz_terminal_list` and `agentz_terminal_start` describe it: what runs in
-/// it, or its thread or pane, then how it's doing and its folder.
+/// it, or its thread (or the workspace it was in, in a conversation from when there were
+/// some), then how it's doing and its folder.
 pub(super) fn terminal_line(terminal: &Value) -> Option<OwnPart> {
     let name = match text_in(terminal.get("command")) {
         Some(command) => Span::code(command),

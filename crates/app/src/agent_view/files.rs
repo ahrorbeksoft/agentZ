@@ -49,6 +49,20 @@ impl AgentView {
         )
     }
 
+    /// Shows the panel, beside the conversation or over it, as the files. A chat has no folder,
+    /// and a thread in a tab no panel.
+    pub(crate) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_own_panel() || self.is_chat(cx) {
+            return;
+        }
+        if self.is_inspector_inline() {
+            self.is_inspector_open = true;
+        } else {
+            self.is_inspector_floating = true;
+        }
+        self.show_files(window, cx);
+    }
+
     /// Gives the panel to the explorer, listing the folder again, with its field focused.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let explorer = self.fresh_file_explorer(window, cx);
@@ -58,7 +72,7 @@ impl AgentView {
     }
 
     /// The thread's explorer, made the first time it's asked for and listing the folder again
-    /// after that: for the panel here, or the shell's column beside a file in Full Screen.
+    /// after that: for the panel here, or the shell's column beside a file in the thread's place.
     pub(crate) fn fresh_file_explorer(
         &mut self,
         window: &mut Window,
@@ -84,7 +98,7 @@ impl AgentView {
                     path: path.clone(),
                     line: None,
                 }),
-                // Beside a file in Full Screen, the way back is to the thread.
+                // Beside a file in the thread's place, the way back is to the thread.
                 FileExplorerEvent::Back if this.file_explorer.is_beside_file => {
                     cx.emit(AgentViewEvent::BackToThread)
                 }

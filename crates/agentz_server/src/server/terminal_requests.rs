@@ -18,6 +18,8 @@ use super::{ClientId, Input, Server, send_to};
 use crate::agent_resume::AgentSessions;
 use crate::detect::{self, AgentState, AgentTracker};
 use crate::terminals::{Terminal, TerminalSize, TerminalSpawn, frame_changes};
+#[cfg(unix)]
+use crate::workspace_shells::SavedTerminalKey;
 
 mod agent_detection;
 mod agent_resume;
@@ -25,6 +27,7 @@ mod agent_terminals;
 mod drawer_terminals;
 mod folders;
 
+pub(super) use agent_detection::folder_title;
 use agent_resume::AgentWatch;
 use folders::CheckpointJob;
 pub(super) use folders::home_relative;
@@ -48,7 +51,7 @@ pub(super) struct RunningTerminal {
     released: bool,
     /// Counts the screen's changes, so agent detection only rereads a changed screen.
     content: u64,
-    /// For a pane's or terminal thread's terminal: the agent CLI running in it and its state.
+    /// For a terminal thread's terminal: the agent CLI running in it and its state.
     /// A thread's drawer isn't watched.
     tracker: Option<AgentTracker>,
     /// For a terminal thread: the process group last in front, to look up what runs there
@@ -59,10 +62,9 @@ pub(super) struct RunningTerminal {
     /// Until when output is the program redrawing for a resize or a focus change, which
     /// isn't activity.
     redraw_until: Option<Instant>,
-    /// For a terminal thread or workspace pane: the folder last seen in front. It names a
-    /// shell, and a workspace follows the folders of its tabs.
+    /// For a terminal thread: the folder last seen in front, which names a shell.
     pub(super) folder: Option<PathBuf>,
-    /// For a pane's or terminal thread's terminal: its agent, to learn the session it runs.
+    /// For a terminal thread's terminal: its agent, to learn the session it runs.
     agent_watch: AgentWatch,
 }
 
@@ -87,7 +89,7 @@ pub(super) struct Terminals {
     /// Takes terminal threads' checkpoints one after another, so a turn's end follows its
     /// start. Started with the first.
     checkpoint_queue: Option<mpsc::UnboundedSender<CheckpointJob>>,
-    /// The session each pane's and terminal thread's agent CLI runs, to resume it after a
+    /// The session each terminal thread's agent CLI runs, to resume it after a
     /// restart ([`crate::agent_resume`]).
     pub(super) sessions: AgentSessions,
     /// The terminals to start again with their agents, after the server before ended.
@@ -197,7 +199,7 @@ impl Server {
         Ok(())
     }
 
-    /// What a thread's terminal or drawer, or a pane's terminal, runs.
+    /// What a thread's terminal or drawer runs.
     fn terminal_spawn(&self, key: &TerminalKey) -> Result<TerminalSpawn> {
         let thread_id = match key {
             TerminalKey::Thread(thread_id)
@@ -216,7 +218,6 @@ impl Server {
                     "a long-lived login's terminal starts when the account first syncs"
                 ));
             }
-            TerminalKey::Pane(pane) => return self.pane_terminal_spawn(*pane),
         };
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         let terminal = match key {
@@ -358,10 +359,6 @@ impl Server {
                 self.publish_terminal_agent(thread_id, None, AgentState::Unknown);
                 Some(AgentTracker::default())
             }
-            TerminalKey::Pane(pane) => {
-                self.spaces.set_pane_agent(pane, None);
-                Some(AgentTracker::default())
-            }
             TerminalKey::Drawer(_)
             | TerminalKey::DrawerTerminal { .. }
             | TerminalKey::Agent { .. }
@@ -416,7 +413,11 @@ impl Server {
     pub(super) fn pause_terminals(
         &mut self,
         handed_threads: &collections::HashSet<projects::ThreadId>,
-    ) -> Vec<(crate::handoff::HandedOffTerminal, std::os::fd::OwnedFd)> {
+    ) -> Vec<(
+        TerminalKey,
+        crate::handoff::HandedOffTerminal,
+        std::os::fd::OwnedFd,
+    )> {
         let mut paused = Vec::new();
         for (key, running) in &mut self.terminals.running {
             // A login is quick to start again, and the new server wouldn't know its method.
@@ -439,8 +440,9 @@ impl Server {
             };
             match running.terminal.pause() {
                 Ok(terminal) => paused.push((
+                    key.clone(),
                     crate::handoff::HandedOffTerminal {
-                        key: key.clone(),
+                        key: SavedTerminalKey::Terminal(key.clone()),
                         terminal,
                         output_byte_limit: running.output_byte_limit,
                         released: running.released,
@@ -474,17 +476,28 @@ impl Server {
         }
     }
 
-    /// Takes over the terminals the server before handed over.
+    /// Takes over the terminals the server before handed over. Workspace mode's shells are the
+    /// threads' in `shells` now, by their panes.
     #[cfg(unix)]
     pub(super) fn adopt_terminals(
         &mut self,
         terminals: Vec<crate::handoff::HandedOffTerminal>,
+        shells: &collections::HashMap<u64, ThreadId>,
         palette: Option<Vec<[u8; 3]>>,
         ptys: Vec<std::os::fd::OwnedFd>,
     ) {
         self.terminals.palette = palette;
         for (handed, pty) in terminals.into_iter().zip(ptys) {
-            let key = handed.key;
+            let key = match handed.key {
+                SavedTerminalKey::Terminal(key) => key,
+                SavedTerminalKey::Pane { pane } => match shells.get(&pane) {
+                    Some(thread_id) => TerminalKey::Thread(*thread_id),
+                    None => {
+                        log::error!("no thread was made for the shell in pane {pane}");
+                        continue;
+                    }
+                },
+            };
             let serial = self.terminals.next_serial;
             self.terminals.next_serial += 1;
             let terminal =
@@ -496,7 +509,7 @@ impl Server {
                     }
                 };
             let tracker = match key {
-                TerminalKey::Thread(_) | TerminalKey::Pane(_) => Some(AgentTracker::default()),
+                TerminalKey::Thread(_) => Some(AgentTracker::default()),
                 TerminalKey::Drawer(_)
                 | TerminalKey::DrawerTerminal { .. }
                 | TerminalKey::Agent { .. }
@@ -515,10 +528,14 @@ impl Server {
                     foreground_group: None,
                     activity_recorded_at: None,
                     redraw_until: None,
-                    folder: handed.folder,
+                    folder: handed.folder.clone(),
                     agent_watch: AgentWatch::default(),
                 },
             );
+            // Agent detection looks a folder up only as the shell moves to another.
+            if let (TerminalKey::Thread(thread_id), Some(folder)) = (&key, handed.folder) {
+                self.refresh_terminal_folder(*thread_id, folder);
+            }
             self.drawer_terminal_started(&key);
             self.terminal_changed(key);
         }
@@ -526,7 +543,7 @@ impl Server {
     }
 
     pub(super) fn close_terminal(&mut self, key: &TerminalKey) {
-        // Closed by the user, or with its pane or thread: its agent isn't coming back.
+        // Closed by the user, or with its thread: its agent isn't coming back.
         self.terminals.sessions.forget(key);
         self.terminals
             .pending_resumes
@@ -540,7 +557,6 @@ impl Server {
                 self.projects.set_terminal_command(*thread_id, None);
                 self.projects.set_terminal_folder(*thread_id, None);
             }
-            TerminalKey::Pane(pane) => self.spaces.set_pane_agent(*pane, None),
             TerminalKey::Drawer(_) | TerminalKey::DrawerTerminal { .. } => {
                 self.drawer_terminal_ended(key)
             }
@@ -593,10 +609,6 @@ impl Server {
                 }
                 _ => None,
             };
-            let pane_exited = match key {
-                TerminalKey::Pane(pane) => running.terminal.exit().is_some().then_some(pane),
-                _ => None,
-            };
             let ended_drawer_terminal = (key.drawer_terminal().is_some()
                 && running.terminal.exit().is_some())
             .then(|| key.clone());
@@ -622,11 +634,8 @@ impl Server {
                 self.projects.record_thread_activity(thread_id);
             }
             self.terminal_changed(key);
-            // herdr closes a pane when its process ends.
-            if let Some(pane) = pane_exited {
-                self.close_space_pane(pane);
-            }
-            // As a pane does, whichever clients show it: it's listed only while it runs.
+            // Whichever clients show it: it's listed only while it runs, as herdr closes a pane
+            // when its process ends.
             if let Some(key) = ended_drawer_terminal {
                 self.close_terminal(&key);
             }
@@ -671,14 +680,13 @@ impl Server {
         })
     }
 
-    /// Closes the terminals of threads and panes that are gone.
+    /// Closes the terminals of threads that are gone.
     pub(super) fn close_orphaned_terminals(&mut self) {
         let orphaned: Vec<TerminalKey> = self
             .terminals
             .running
             .keys()
             .filter(|key| match key {
-                TerminalKey::Pane(pane) => self.spaces.pane(*pane).is_none(),
                 TerminalKey::Login(ConnectionId::LoginSession(login_session_id)) => {
                     !self.login_sessions.contains_key(login_session_id)
                 }

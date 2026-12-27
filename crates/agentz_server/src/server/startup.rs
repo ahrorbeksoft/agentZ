@@ -32,7 +32,6 @@ use crate::machine_kind;
 use crate::mcp_servers;
 use crate::pages::{self};
 use crate::repositories::RepositoryChecks;
-use crate::spaces::SpaceStore;
 use crate::transcripts;
 
 use super::{
@@ -91,7 +90,6 @@ impl Server {
             data_dir.join("node"),
         );
         registry.refresh_if_stale();
-        let spaces = SpaceStore::load(Some(data_dir.join("spaces.json")));
         let agent_sessions = AgentSessions::load(data_dir.join("terminal-agents.json"));
         let mut queues = queue_requests::Queues::load(data_dir.join("queues.json"));
         queues.retain(|thread_id| projects.thread(thread_id).is_some());
@@ -232,7 +230,7 @@ impl Server {
             reading_favicons: false,
             favicons_asked_again: false,
             reading_copy_statuses: false,
-            reading_spaces_git: false,
+            reading_terminal_folders: false,
             storage: Storage {
                 cleanup: WorkspaceCleanup {
                     rules: cleanup_file.rules.clone(),
@@ -275,8 +273,7 @@ impl Server {
             next_login_session_id: 1,
             login_check_generations: HashMap::default(),
             terminals: Terminals::new(agent_sessions),
-            spaces_revision_sent: spaces.revision(),
-            spaces,
+            kept_shells: None,
             machine_icon_sent: machine_icon.clone(),
             https_exit_sent: false,
             machine_icon,
@@ -356,12 +353,17 @@ impl Server {
                 route_listener: _,
                 agent_pipes,
             } = handed_over;
-            server.adopt_terminals(manifest.terminals, manifest.palette, ptys);
+            let panes = manifest.workspace_panes();
+            let shells = server.keep_workspace_shells(panes);
+            server.adopt_terminals(manifest.terminals, &shells, manifest.palette, ptys);
             server.adopt_agents(manifest.agents, agent_pipes);
             manifest.follow_ups
         });
         #[cfg(not(unix))]
         let handed_follow_ups = None;
+        if handed_follow_ups.is_none() {
+            server.keep_workspace_shells(Vec::new());
+        }
         // After a handoff, once the server before has let go of its agents (`main`'s
         // takeover); at once otherwise.
         let after_takeover = handed_follow_ups.is_some();
@@ -384,7 +386,8 @@ impl Server {
                 .unbounded_send(Input::Run(Box::new(Server::continue_after_restart)))
                 .log_err();
         }
-        server.restore_spaces();
+        server.queue_agent_resumes();
+        server.start_next_agent_resume();
         let opened_by = Instant::now() + OPEN_GRACE;
         for thread in server.projects.threads() {
             if thread.is_draft {
@@ -437,6 +440,7 @@ impl Server {
                 let refresh = Input::Run(Box::new(|server: &mut Server| {
                     server.refresh_git_heads();
                     server.refresh_copy_statuses();
+                    server.refresh_terminal_folders();
                 }));
                 if inputs.unbounded_send(refresh).is_err() {
                     break;

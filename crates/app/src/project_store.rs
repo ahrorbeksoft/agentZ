@@ -10,9 +10,7 @@ use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
 use agentz_protocol::skills::ProjectSkill;
 use agentz_protocol::terminal::TerminalCommand;
-use agentz_protocol::workspace::{
-    ProjectGit, RepositoryCheckouts, WorkspaceChoice, WorkspaceRemoval,
-};
+use agentz_protocol::workspace::{ProjectGit, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
@@ -426,29 +424,10 @@ impl ProjectStore {
         )
     }
 
-    /// A thread started in a workspace pane, working in `folder` or in a new worktree or
-    /// pasture of its repository. Resolves once it's in this copy.
+    /// A thread in no project, working in `folder` or in a new worktree or pasture of its
+    /// repository, with the model and effort its first session starts with. Resolves once it's
+    /// in this copy.
     pub fn create_workspaces_thread(
-        &mut self,
-        folder: PathBuf,
-        agent_id: AgentId,
-        workspace: WorkspaceChoice,
-        account: AccountChoice,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<ThreadId>> {
-        self.create_workspaces_thread_with_options(
-            folder,
-            agent_id,
-            workspace,
-            account,
-            Vec::new(),
-            cx,
-        )
-    }
-
-    /// [`Self::create_workspaces_thread`], with the model and effort its first session starts
-    /// with.
-    pub fn create_workspaces_thread_with_options(
         &mut self,
         folder: PathBuf,
         agent_id: AgentId,
@@ -636,16 +615,12 @@ impl ProjectStore {
         )
     }
 
-    /// The repository `folder` is in, a project or not, and its checkouts.
-    pub fn repository_checkouts(
-        &self,
-        folder: PathBuf,
-        cx: &App,
-    ) -> Task<Result<RepositoryCheckouts>> {
+    /// The repository `folder` is in, a project or not, with what `folder` has checked out.
+    pub fn folder_git(&self, folder: PathBuf, cx: &App) -> Task<Result<ProjectGit>> {
         self.request(
-            Request::RepositoryCheckouts(folder),
+            Request::FolderGit(folder),
             |response| match response {
-                Response::RepositoryCheckouts(checkouts) => Some(checkouts),
+                Response::ProjectGit(git) => Some(git),
                 _ => None,
             },
             cx,
@@ -677,31 +652,6 @@ impl ProjectStore {
         self.request(
             Request::PlanWorkspace { thread_id, plan },
             |response| matches!(response, Response::Ok).then_some(()),
-            cx,
-        )
-    }
-
-    /// Makes a worktree or pasture of the repository `folder` is in, from what `folder` has
-    /// checked out, with no thread in it. Resolves to its folder.
-    pub fn create_workspace(
-        &self,
-        folder: PathBuf,
-        kind: WorkspaceKind,
-        base: Option<String>,
-        branch: Option<String>,
-        cx: &App,
-    ) -> Task<Result<PathBuf>> {
-        self.request(
-            Request::CreateWorkspace {
-                folder,
-                kind,
-                base,
-                branch,
-            },
-            |response| match response {
-                Response::WorkspaceCreated(folder) => Some(folder),
-                _ => None,
-            },
             cx,
         )
     }
@@ -802,19 +752,6 @@ impl ProjectStore {
             Request::PinThread {
                 thread_id: id,
                 order_key,
-            },
-            cx,
-        )
-    }
-
-    /// Folds or unfolds the thread's lines in Workspace mode's sidebar.
-    pub fn show_children(&mut self, id: ThreadId, shows: bool, cx: &mut Context<Self>) {
-        self.store.show_children(id, shows);
-        cx.notify();
-        self.send(
-            Request::ShowChildren {
-                thread_id: id,
-                shows,
             },
             cx,
         )
@@ -1015,11 +952,9 @@ fn message_response(response: Response) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
     use std::cell::RefCell;
     use std::rc::Rc;
-
-    use agentz_protocol::spaces::SpacesSnapshot;
-    use gpui::TestAppContext;
 
     use super::*;
 
@@ -1027,12 +962,7 @@ mod tests {
     fn a_thread_waiting_for_input_asks_for_attention(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let project_store = client.read_with(cx, |client, _| client.projects().clone());
         let attention = Rc::new(RefCell::new(Vec::new()));
@@ -1083,12 +1013,7 @@ mod tests {
     fn a_waiting_thread_asks_for_attention_once_done(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let project_store = client.read_with(cx, |client, _| client.projects().clone());
         let attention = Rc::new(RefCell::new(Vec::new()));
@@ -1140,12 +1065,7 @@ mod tests {
     fn subthreads_ask_for_no_attention(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(
-                MachineId::Local,
-                "This Mac".into(),
-                SpacesSnapshot::default(),
-                cx,
-            )
+            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
         });
         let project_store = client.read_with(cx, |client, _| client.projects().clone());
         let attention = Rc::new(RefCell::new(Vec::new()));

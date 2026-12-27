@@ -1,7 +1,7 @@
 //! Files as tabs of the panel (`design/panels`, topics 6 E and 15): a file picked in the
 //! explorer or a link to one opens in a viewer there, kept while its thread is open and has the
 //! tab, so coming back finds it where it was, and the lines a viewer sends go to that thread's
-//! composer. In Full Screen the one open has the thread's place instead (`full_place.rs`).
+//! composer. With the panel closed the one open has the thread's place (`full_place.rs`).
 
 use std::path::Path;
 
@@ -25,7 +25,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let host = self
-            .panel_thread(cx)
+            .active_thread
             .filter(|_| !crate::responsive::has_phone_chrome(window));
         let Some(host) = host else {
             crate::machine_files::open_and_log(machine, path, cx);
@@ -55,7 +55,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<FileViewer>> {
-        let place = (self.panel_thread(cx)?, tab.clone());
+        let place = (self.active_thread?, tab.clone());
         if let Some((viewer, _)) = self.panel_files.get(&place) {
             return Some(viewer.clone());
         }
@@ -73,7 +73,7 @@ impl Shell {
             |this, _, event: &FileViewerEvent, window, cx| match event {
                 FileViewerEvent::AddToPrompt { path, lines, text } => {
                     if let Some(view) = this.active_agent_view() {
-                        this.leave_panel_full_screen(cx);
+                        this.show_own_thread(cx);
                         view.update(cx, |view, cx| {
                             view.mention_lines(path, lines.clone(), text, window, cx)
                         });
@@ -89,12 +89,8 @@ impl Shell {
     }
 
     /// The viewer of a file tab of the active thread's, once made.
-    pub(in crate::shell) fn panel_file(
-        &self,
-        tab: &PanelTab,
-        cx: &App,
-    ) -> Option<&Entity<FileViewer>> {
-        self.file_viewer_of(self.panel_thread(cx)?, tab)
+    pub(in crate::shell) fn panel_file(&self, tab: &PanelTab) -> Option<&Entity<FileViewer>> {
+        self.file_viewer_of(self.active_thread?, tab)
     }
 
     pub(in crate::shell) fn file_viewer_of(
@@ -110,7 +106,7 @@ impl Shell {
     /// Drops the viewers whose tab closed or whose thread isn't open anymore. Returns whether
     /// one of the active thread's went.
     pub(super) fn sync_panel_files(&mut self, cx: &App) -> bool {
-        let active = self.panel_thread(cx);
+        let active = self.active_thread;
         let open_threads = &self.open_threads;
         let mut dropped_active = false;
         self.panel_files.retain(|(host, tab), _| {
@@ -125,8 +121,8 @@ impl Shell {
 
     /// Tells the viewers which of them the active thread's panel draws.
     pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
-        let active = self.panel_thread(cx);
-        let is_in_place = self.is_full_screen_mode(cx);
+        let active = self.active_thread;
+        let is_in_place = self.opens_in_place(cx);
         for ((host, tab), (viewer, _)) in &self.panel_files {
             let is_shown = active == Some(*host) && shown.contains(tab);
             viewer.update(cx, |viewer, cx| {

@@ -42,12 +42,7 @@ fn a_paused_account_says_so_and_its_enabled_switch_turns_it_on(cx: &mut TestAppC
     let _client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(

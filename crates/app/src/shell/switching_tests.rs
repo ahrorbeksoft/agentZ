@@ -1,6 +1,6 @@
-//! The sidebar's keys as the shell runs them: ⌘1–⌘9, ⌘⇧[ / ⌘⇧] and ⌃⇧Tab / ⌃Tab open cards in
-//! the Agents view and leave Workspace mode's tabs alone (and ⌃Tab a terminal's), holding
-//! ⌘ shows the cards' keys, and Escape clears selected cards before anything else takes it.
+//! The sidebar's keys as the shell runs them: ⌘1–⌘9, ⌘⇧[ / ⌘⇧] and ⌃⇧Tab / ⌃Tab open cards
+//! (and leave a terminal its ⌃Tab), holding ⌘ shows the cards' keys, and Escape clears
+//! selected cards before anything else takes it.
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use crate::sidebar::JUMP_HINT_DELAY;
 
 /// The cards are 6 (api, the latest), 5 and 7 (demo); launching opens draft 9.
 #[gpui::test]
-fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContext) {
+fn number_keys_and_brackets_open_cards(cx: &mut TestAppContext) {
     let (store, _) = init_for_drafts(cx);
     cx.update(install_mock_agent);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
@@ -37,14 +37,6 @@ fn number_keys_and_brackets_open_cards_in_the_agents_view(cx: &mut TestAppContex
     assert_eq!(active_thread(&shell, cx), Some(6));
     // A key with no card does nothing.
     cx.simulate_keystrokes(secondary!("9"));
-    assert_eq!(active_thread(&shell, cx), Some(6));
-
-    // Workspaces keeps the keys for its tabs.
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
-    });
-    cx.simulate_keystrokes(secondary!("3"));
-    assert!(shell.read_with(cx, |shell, cx| shell.view(cx) == MainView::Workspaces));
     assert_eq!(active_thread(&shell, cx), Some(6));
 }
 
@@ -95,9 +87,9 @@ fn ctrl_tab_steps_through_the_cards_and_goes_round(cx: &mut TestAppContext) {
     });
 }
 
-/// Holding ⌘ in the Threads view shows the cards' keys after 200 ms; not in Workspaces.
+/// Holding ⌘ shows the cards' keys after 200 ms; not under a sheet, where they do nothing.
 #[gpui::test]
-fn holding_cmd_in_the_agents_view_shows_the_cards_keys(cx: &mut TestAppContext) {
+fn holding_cmd_shows_the_cards_keys(cx: &mut TestAppContext) {
     let (store, _) = init_for_drafts(cx);
     cx.update(install_mock_agent);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
@@ -118,7 +110,7 @@ fn holding_cmd_in_the_agents_view_shows_the_cards_keys(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("jump-hint-1").is_none());
 
     shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Workspaces, window, cx)
+        shell.open_settings(&OpenSettings, window, cx)
     });
     cx.simulate_modifiers_change(secondary);
     cx.executor().advance_clock(Duration::from_secs(1));

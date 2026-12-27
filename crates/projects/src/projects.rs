@@ -43,9 +43,10 @@ use serde::{Deserialize, Serialize};
 pub struct ProjectId(pub u64);
 
 impl ProjectId {
-    /// Where threads started in a workspace pane belong: no project of the user's, so they're
-    /// listed in the sidebar's Workspaces section rather than among the project's threads.
-    /// Each works in its [`Thread::workspace`], any folder on its machine.
+    /// Where threads in no project of the user's belong, each working in its
+    /// [`Thread::workspace`], any folder on its machine: terminals opened outside every project,
+    /// and the agents' threads once started in Workspace mode, which is gone. Those are listed
+    /// in the sidebar's Workspaces section.
     pub const WORKSPACES: ProjectId = ProjectId(u64::MAX);
     /// Where chats belong (t3code's threads with no project): conversations outside every
     /// project, listed among the sidebar's threads. Each works in a folder of its own in the

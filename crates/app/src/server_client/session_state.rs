@@ -1,6 +1,6 @@
 //! The app's copies of what the server keeps for the machine: agents' settings and
-//! accounts, skills, MCP servers, thread titles, storage, artifacts and the Workspaces
-//! view's spaces, and the threads and terminals open on it.
+//! accounts, skills, MCP servers, thread titles, storage and artifacts, and the
+//! threads and terminals open on it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -9,11 +9,9 @@ use agentz_protocol::accounts::{AccountId, AgentAccount, AgentAccounts, SharedAc
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{ArtifactId, Artifacts, PageTheme};
 use agentz_protocol::instructions::Instructions;
-use agentz_protocol::layout::PaneId;
 use agentz_protocol::mcp_servers::McpServer;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::skills::Skill;
-use agentz_protocol::spaces::{Pane, PaneAgentState, PaneContent, SpacesSnapshot};
 use agentz_protocol::storage::{CleanupRules, Storage, StorageCache};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
@@ -25,11 +23,10 @@ use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use crate::project_store::ThreadStatus;
 use crate::terminal_entity::Terminal;
 use crate::thread_entity::AgentThread;
 
-use super::{ServerClient, ServerClientEvent};
+use super::ServerClient;
 
 impl ServerClient {
     pub fn agent_settings(&self, agent_id: &str) -> AgentSettings {
@@ -567,73 +564,6 @@ impl ServerClient {
         self.send(Request::SetMachineIcon(choice), cx);
     }
 
-    pub fn spaces(&self) -> &SpacesSnapshot {
-        &self.spaces
-    }
-
-    pub(super) fn set_spaces(&mut self, spaces: SpacesSnapshot, cx: &mut Context<Self>) {
-        if spaces == self.spaces {
-            return;
-        }
-        let previous: BTreeMap<PaneId, Option<PaneAgentState>> = panes(&self.spaces)
-            .map(|pane| (pane.id, pane_agent_state(pane)))
-            .collect();
-        let mut live = BTreeSet::new();
-        for pane in panes(&spaces) {
-            live.insert(pane.id);
-            // Only a pane seen before can change, so the first spaces after connecting are
-            // no news.
-            let Some(&was) = previous.get(&pane.id) else {
-                continue;
-            };
-            let state = pane_agent_state(pane);
-            match state {
-                Some(PaneAgentState::Idle) if was == Some(PaneAgentState::Working) => {
-                    self.unseen_panes.insert(pane.id);
-                    cx.emit(ServerClientEvent::PaneNeedsAttention(
-                        pane.id,
-                        ThreadStatus::Completed,
-                    ));
-                }
-                Some(PaneAgentState::Idle) => {}
-                _ => {
-                    self.unseen_panes.remove(&pane.id);
-                }
-            }
-            // herdr's request sound: every time it becomes blocked.
-            if state == Some(PaneAgentState::Blocked) && was != state {
-                cx.emit(ServerClientEvent::PaneNeedsAttention(
-                    pane.id,
-                    ThreadStatus::PendingApproval,
-                ));
-            }
-        }
-        self.unseen_panes.retain(|pane| live.contains(pane));
-        self.spaces = spaces;
-        cx.notify();
-    }
-
-    /// A terminal pane's agent's state, as a thread's: blocked, working, or finished and not yet
-    /// shown.
-    pub fn pane_agent_status(&self, pane: &Pane) -> Option<ThreadStatus> {
-        match pane_agent_state(pane)? {
-            PaneAgentState::Blocked => Some(ThreadStatus::PendingApproval),
-            PaneAgentState::Working => Some(ThreadStatus::Working),
-            PaneAgentState::Idle => self
-                .unseen_panes
-                .contains(&pane.id)
-                .then_some(ThreadStatus::Completed),
-            PaneAgentState::Unknown => None,
-        }
-    }
-
-    /// A view showed the pane, so its agent's finish has been seen.
-    pub fn mark_pane_seen(&mut self, pane: PaneId, cx: &mut Context<Self>) {
-        if self.unseen_panes.remove(&pane) {
-            cx.notify();
-        }
-    }
-
     /// The thread's copy, if a view still holds it.
     pub(crate) fn thread(&self, connection: ConnectionId) -> Option<Entity<AgentThread>> {
         self.threads.get(&connection)?.upgrade()
@@ -722,26 +652,4 @@ fn agent_settings_changes(
         }
     }
     changes
-}
-
-pub(super) fn panes(spaces: &SpacesSnapshot) -> impl Iterator<Item = &Pane> {
-    spaces
-        .spaces
-        .iter()
-        .flat_map(|space| &space.tabs)
-        .flat_map(|tab| &tab.panes)
-}
-
-/// The state of the agent CLI a terminal pane runs, if any.
-fn pane_agent_state(pane: &Pane) -> Option<PaneAgentState> {
-    match &pane.content {
-        PaneContent::Terminal(_) => Some(pane.agent.as_ref()?.state),
-        PaneContent::Thread(_)
-        | PaneContent::RemoteThread(_)
-        | PaneContent::File(_)
-        | PaneContent::Changes(_)
-        | PaneContent::DrawerTerminal(_)
-        | PaneContent::Empty
-        | PaneContent::Unknown(_) => None,
-    }
 }

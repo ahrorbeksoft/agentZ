@@ -2,10 +2,8 @@
 //! shown machines' threads, everywhere the list and search look, and when it hides every
 //! thread, a line saying so with Show All Machines.
 
-use std::time::Duration;
-
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use std::time::Duration;
 
 use super::Sidebar;
 use super::view_tests::{settle, show, thread};
@@ -28,8 +26,7 @@ fn two_machines(
             (MachineId::Remote(1), "Devbox"),
         ]
         .map(|(machine, label)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             client.update(cx, |client, cx| client.set_online_for_test(cx));
             client
         });

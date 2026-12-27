@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, SecretRequest, SecretStatus, ThreadState, ThreadView as Conversation,
 };
@@ -14,7 +15,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use projects::{ProjectsSnapshot, ThreadId};
 
 use super::draft_tests::{demo_snapshot, init_for_drafts, install_mock_agent};
-use super::modal_tests::demo_project;
+use super::modal_tests::{demo_project, init_places};
 use super::*;
 use crate::server_client::ServerClient;
 use crate::thread_entity::AgentThread;
@@ -312,4 +313,46 @@ fn a_draft_made_again_with_another_agent_shows_no_loading(cx: &mut TestAppContex
     let replacement = view(&shell, 10, cx);
     let text = replacement.read_with(cx, |view, cx| view.composer_text_for_test(cx));
     assert_eq!(text, "fix the header");
+}
+
+/// A terminal thread left for another streams no frames until it's opened again.
+#[gpui::test]
+fn a_terminal_thread_not_shown_stops_streaming(cx: &mut TestAppContext) {
+    init_places(cx);
+    let client = cx.update(|cx| Machines::local(cx));
+    client.update(cx, |client, cx| {
+        let terminal = |id: u64| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "project_id": 1,
+                "title": "demo shell",
+                "terminal": {},
+            }))
+            .expect("a terminal thread")
+        };
+        client.projects().clone().update(cx, |store, cx| {
+            let mut snapshot = store.snapshot();
+            snapshot.threads.extend([terminal(6), terminal(7)]);
+            store.set_snapshot(snapshot, cx)
+        });
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let mut streaming_with_open = |thread: u64| {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_thread(local_thread(thread), window, cx)
+        });
+        cx.run_until_parked();
+        [6, 7].map(|thread| {
+            client
+                .read_with(cx, |client, _| {
+                    client.terminal(&TerminalKey::Thread(ThreadId(thread)))
+                })
+                .is_some_and(|terminal| {
+                    terminal.read_with(cx, |terminal, _| terminal.is_streaming())
+                })
+        })
+    };
+    assert_eq!(streaming_with_open(6), [true, false]);
+    assert_eq!(streaming_with_open(7), [false, true]);
+    assert_eq!(streaming_with_open(6), [true, false]);
 }

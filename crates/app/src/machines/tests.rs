@@ -15,7 +15,6 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
     use std::rc::Rc;
 
     use agentz_protocol::mcp_servers::{McpServer, McpTransport};
-    use agentz_protocol::spaces::SpacesSnapshot;
     use agentz_protocol::storage::{CleanupRules, Storage};
     use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
     use agentz_protocol::{Request, Response};
@@ -55,8 +54,7 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
         ]
         .into_iter()
         .map(|(machine, label)| {
-            let client =
-                ServerClient::new_for_test(machine, label.into(), SpacesSnapshot::default(), cx);
+            let client = ServerClient::new_for_test(machine, label.into(), cx);
             let requests = requests.clone();
             client.update(cx, |client, _| {
                 client.answer_for_test(move |request| {
@@ -433,18 +431,12 @@ fn folders_without_a_remote_stand_alone() {
 fn the_page_theme_is_sent_once_until_it_changes(cx: &mut gpui::TestAppContext) {
     use agentz_protocol::Request;
     use agentz_protocol::artifacts::PageTheme;
-    use agentz_protocol::spaces::SpacesSnapshot;
 
     use crate::server_client::ServerClient;
 
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         super::init_for_test(vec![client.clone()], cx);
         client
@@ -492,24 +484,13 @@ fn the_page_theme_is_sent_once_until_it_changes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui::TestAppContext) {
     use agentz_protocol::Request;
-    use agentz_protocol::spaces::SpacesSnapshot;
 
     use crate::server_client::ServerClient;
 
     let (local, remote) = cx.update(|cx| {
         crate::init_for_test(cx);
-        let local = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
-        let remote = ServerClient::new_for_test(
-            MachineId::Remote(1),
-            "Devbox 1".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let remote = ServerClient::new_for_test(MachineId::Remote(1), "Devbox 1".into(), cx);
         local.update(cx, |client, cx| {
             client.set_prompt_suggestions_for_test(true, cx);
             client.set_online_for_test(cx);

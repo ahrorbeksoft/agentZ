@@ -12,7 +12,6 @@ use agentz_protocol::skills::{
     FoundKind, FoundSkill, RepoRequest, RepoSkill, RepoSkills, SkillSource, SkillUpdate,
     SkippedSkill,
 };
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::{Focusable, TestAppContext};
 
 use super::super::Section;
@@ -59,12 +58,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         let mut mock_listing = listing(
             "mock",
@@ -453,12 +447,7 @@ fn importing_skills_from_the_agents(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
         let mut mock_listing = listing(
             "mock",
@@ -577,12 +566,7 @@ fn github_skill_adds_the_checked_ones(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         let repo_skills = repo_skills.clone();
         client.update(cx, |client, cx| {
@@ -679,12 +663,7 @@ fn github_skill_update_replaces_it(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         client.update(cx, |client, cx| {
             client.answer_for_test(move |request| {
@@ -780,12 +759,7 @@ fn github_skill_add_sends_the_repository_as_typed(cx: &mut TestAppContext) {
     cx.update(|cx| {
         crate::init_for_test(cx);
         super::super::init(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let requests = requests.clone();
         let repo_skills = repo_skills.clone();
         client.update(cx, |client, cx| {

@@ -1,17 +1,14 @@
-//! Threads and panes that need the user: the count waiting in the title bar, and the sound and
-//! system notification when one starts waiting while its window isn't looked at, as herdr's
-//! attention states do.
+//! Threads that need the user: the sound and system notification when one starts waiting while
+//! its window isn't looked at, as herdr's attention states do.
 
 use gpui::{App, Context, SystemNotification, Window};
 use ui::prelude::*;
 
-use super::{MainView, Shell};
+use super::Shell;
 use crate::app_settings::AppSettingsStore;
 use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::sidebar::AWAITING_INPUT_COLOR;
 use crate::sound;
-use crate::spaces_view::PaneKey;
 
 impl Shell {
     /// The threads waiting on the user, which the browser tab's icon counts.
@@ -91,80 +88,6 @@ impl Shell {
         });
         window.request_attention();
     }
-
-    /// A workspace pane's agent CLI finished or got blocked: herdr's sound and toast, as a
-    /// thread's.
-    pub(super) fn notify_pane_attention(
-        &self,
-        key: PaneKey,
-        status: ThreadStatus,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let is_visible = window.is_window_active()
-            && !self.has_sheet()
-            && self.view(cx) == MainView::Workspaces
-            && self.spaces_view.read(cx).shows_pane(key, cx);
-        sound::play_for_status(status, is_visible, window.is_window_active(), cx);
-        if !should_notify(status, window, cx) {
-            return;
-        }
-        let machines = self.machines.read(cx);
-        let Some(client) = machines.client(key.machine, cx) else {
-            return;
-        };
-        let client = client.read(cx);
-        let Some((space, tab, pane)) = client.spaces().pane(key.pane) else {
-            return;
-        };
-        let Some(agent) = &pane.agent else {
-            return;
-        };
-        let caption = match status {
-            ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => "Needs attention",
-            ThreadStatus::Failed(failure) => failure.words(),
-            ThreadStatus::Working | ThreadStatus::Waiting | ThreadStatus::Completed => "Finished",
-        };
-        let mut body = format!(
-            "{} › {} · {caption}",
-            space.label(),
-            self.spaces_view.read(cx).tab_title(key.machine, tab, cx)
-        );
-        if key.machine != MachineId::Local {
-            body = format!("{} · {body}", machines.label(key.machine, cx));
-        }
-        cx.show_system_notification(SystemNotification {
-            tag: key.notification_tag(),
-            title: agent.name.clone().into(),
-            body: body.into(),
-            actions: Vec::new(),
-        });
-        window.request_attention();
-    }
-}
-
-/// A count in the most urgent waiting state's color, for the view switch.
-pub(super) fn render_waiting_badge(count: usize, status: ThreadStatus, cx: &App) -> Div {
-    let color = match status {
-        ThreadStatus::PendingApproval => cx.theme().status().warning,
-        _ => AWAITING_INPUT_COLOR.color(cx),
-    };
-    div()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px_1()
-        .rounded_full()
-        .bg(color)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            Label::new(count.to_string())
-                .size(LabelSize::XSmall)
-                .line_height_style(LineHeightStyle::UiLabel)
-                .weight(gpui::FontWeight::BOLD)
-                .color(Color::Custom(cx.theme().colors().editor_background)),
-        )
 }
 
 /// Whether an agent's news gets a macOS notification: only while another app is in front, so

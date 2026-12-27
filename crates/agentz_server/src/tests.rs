@@ -15,13 +15,7 @@ use agentz_protocol::accounts::{
 };
 use agentz_protocol::agents::{AgentId, AgentSessions, CustomAgentChange};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange, RestoreAvailability, ThreadDiff};
-use agentz_protocol::layout::{Direction, NavDirection, Node};
 use agentz_protocol::models::ModelPreferences;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use agentz_protocol::spaces::{LayoutNode, PaneAgentState};
-use agentz_protocol::spaces::{
-    PaneContent, PaneLocation, PanePlace, PaneTerminal, SpaceRequest, SpacesSnapshot,
-};
 use agentz_protocol::terminal::{
     TerminalCommand, TerminalFrame, TerminalInput, TerminalKey, TerminalPoint,
     TerminalSelectionKind, TerminalSelectionUpdate,
@@ -97,7 +91,6 @@ mod secret_requests;
 mod server;
 mod sessions;
 mod skills_found;
-mod spaces;
 mod storage;
 mod subagents;
 mod synced_exits;
@@ -126,6 +119,8 @@ mod updates;
 mod updates_with_app;
 mod usage;
 mod usage_stats;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod workspace_shells;
 mod workspaces;
 
 /// How long a test waits for what should happen: what a failing test takes to say so, not

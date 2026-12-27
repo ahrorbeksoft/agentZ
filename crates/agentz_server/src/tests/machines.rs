@@ -538,25 +538,25 @@ async fn agents_set_up_a_project_on_another_machine() {
     assert!(result.is_error);
     assert_eq!(result.value["code"], json!("capability_denied"));
 
-    // A Workspaces terminal there needs no project: the agent makes the repository in it.
+    // A terminal at a folder there needs no project: the agent makes the repository in it.
     let there_folder = there.project_dir.path();
-    let pane = caller
+    let terminal = caller
         .tool(
             orchestrator,
             "agentz_terminal_start",
             json!({"machine": "devbox", "folder": there_folder}),
         )
         .await;
-    assert_eq!(pane["kind"], json!("pane"));
-    assert_eq!(pane["machine"], json!("devbox"));
-    let pane_id = pane["paneId"].clone();
+    assert_eq!(terminal["kind"], json!("terminal_thread"));
+    assert_eq!(terminal["machine"], json!("devbox"));
+    let terminal_id = terminal["threadId"].clone();
     caller
         .tool(
             orchestrator,
             "agentz_terminal_send",
             json!({
                 "machine": "devbox",
-                "paneId": pane_id,
+                "threadId": terminal_id,
                 "text": format!(
                     "for d in repo fork; do git init -q $d && git -C $d remote add origin {REMOTE}; \
                      done; mkdir notes; echo made-$((40+2))"
@@ -569,7 +569,7 @@ async fn agents_set_up_a_project_on_another_machine() {
         .tool(
             orchestrator,
             "agentz_terminal_wait",
-            json!({"machine": "devbox", "paneId": pane_id, "match": "made-42"}),
+            json!({"machine": "devbox", "threadId": terminal_id, "match": "made-42"}),
         )
         .await;
     assert_eq!(waited["matched"], json!(true));
@@ -606,7 +606,7 @@ async fn agents_set_up_a_project_on_another_machine() {
             .as_array()
             .expect("terminals")
             .iter()
-            .any(|terminal| terminal["paneId"] == pane_id)
+            .any(|terminal| terminal["threadId"] == terminal_id)
     );
 
     // Added there, the clone is combined with this project, and the thread tools reach it.

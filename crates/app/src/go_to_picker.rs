@@ -1,6 +1,5 @@
-//! Cmd-P: go to a workspace, a tab or a pane, or a thread in Threads, as herdr's Go To picker
-//! does. The view on screen's places come first; typing filters them by name or by where
-//! they are, and searches what the threads said (`messages`), listed under them.
+//! Cmd-P: go to a thread, as herdr's Go To picker does. Typing filters them by name or by
+//! where they are, and searches what the threads said (`messages`), listed under them.
 
 mod messages;
 
@@ -19,10 +18,8 @@ use ui::{
 
 use crate::controls::AgentIcon;
 use crate::dialog_layout::{DialogFrame, dialog_surface};
-use crate::machines::{Machines, ProjectKey, ThreadKey};
-use crate::project_info::render_project_icon;
+use crate::machines::{Machines, ThreadKey};
 use crate::sidebar::thread_agent_icon;
-use crate::spaces_view::{PaneKey, SpaceKey, TabKey};
 use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
 
 const KEY_CONTEXT: &str = "GoToPicker";
@@ -38,9 +35,6 @@ pub fn init(cx: &mut App) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
-    Space(SpaceKey),
-    Tab(TabKey),
-    Pane(PaneKey),
     Thread(ThreadKey),
     /// A thread at one of its messages, with Find on the query that found it.
     Message {
@@ -51,24 +45,17 @@ pub enum Place {
 }
 
 #[derive(Clone)]
-pub enum PlaceIcon {
-    /// Colored already: a thread's agent icon can be on its account's color.
-    Icon(AgentIcon),
-    /// The project's own icon, as its rows show it.
-    Project(ProjectKey),
-}
-
-#[derive(Clone)]
 pub struct PlaceEntry {
     pub place: Place,
-    pub icon: PlaceIcon,
+    /// Colored already: a thread's agent icon can be on its account's color.
+    pub icon: AgentIcon,
     pub label: SharedString,
     /// Where it is, beside its name.
     pub detail: SharedString,
     pub section: SharedString,
 }
 
-/// The Threads view's threads, as its sidebar lists them, then the chats among them.
+/// The threads, as the sidebar lists them, then the chats among them.
 pub fn thread_places(cx: &App) -> Vec<PlaceEntry> {
     let machines = Machines::global(cx);
     let machines = machines.read(cx);
@@ -88,7 +75,7 @@ pub fn thread_places(cx: &App) -> Vec<PlaceEntry> {
                 machine,
                 thread: thread.id,
             }),
-            icon: PlaceIcon::Icon(thread_agent_icon(machine, &thread, Color::Muted, cx)),
+            icon: thread_agent_icon(machine, &thread, Color::Muted, cx),
             label: thread.title.into(),
             detail,
             section: "Chats".into(),
@@ -115,7 +102,7 @@ pub fn thread_places(cx: &App) -> Vec<PlaceEntry> {
                     machine,
                     thread: thread.id,
                 }),
-                icon: PlaceIcon::Icon(thread_agent_icon(machine, &thread, Color::Muted, cx)),
+                icon: thread_agent_icon(machine, &thread, Color::Muted, cx),
                 label: thread.title.into(),
                 detail,
                 section: "Threads".into(),
@@ -157,7 +144,7 @@ impl GoToPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| TextInput::new("Go to a workspace, tab, pane or thread…", cx));
+        let search = cx.new(|cx| TextInput::new("Go to a thread…", cx));
         let subscription = cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
             this.selected_index = 0;
             this.update_matches(cx);
@@ -267,25 +254,6 @@ impl GoToPicker {
         window.defer(cx, move |window, cx| on_choose(place, window, cx));
     }
 
-    fn render_icon(icon: &PlaceIcon, cx: &App) -> AnyElement {
-        match icon {
-            PlaceIcon::Icon(icon) => icon.clone().size(IconSize::Small).into_any_element(),
-            PlaceIcon::Project(key) => {
-                let project = Machines::global(cx)
-                    .read(cx)
-                    .projects(key.machine, cx)
-                    .and_then(|store| store.read(cx).project(key.project).cloned());
-                match project {
-                    Some(project) => render_project_icon(key.machine, &project, px(16.), cx),
-                    None => Icon::new(IconName::Folder)
-                        .size(IconSize::Small)
-                        .color(Color::Muted)
-                        .into_any_element(),
-                }
-            }
-        }
-    }
-
     fn render_match(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (place, positions) = self.matches.get(index)?;
         let entry = &self.places[*place];
@@ -295,7 +263,7 @@ impl GoToPicker {
                 .inset(true)
                 .spacing(ListItemSpacing::Sparse)
                 .toggle_state(index == self.selected_index)
-                .start_slot(Self::render_icon(&entry.icon, cx))
+                .start_slot(entry.icon.clone().size(IconSize::Small))
                 .child(
                     h_flex()
                         .debug_selector(|| format!("go-to-{}", entry.label))

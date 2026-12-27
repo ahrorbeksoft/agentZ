@@ -1,16 +1,14 @@
-//! Agent CLIs in terminals, as herdr detects them: which agent a pane's or terminal thread's
-//! terminal runs, and what its screen says it's doing.
+//! Agent CLIs in terminals, as herdr detects them: which agent a terminal thread's terminal
+//! runs, and what its screen says it's doing.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use agent_thread::TurnPoint;
-use agentz_protocol::spaces::SpaceFolder;
 use agentz_protocol::terminal::TerminalKey;
 use projects::ThreadId;
 
 use super::agent_resume::WatchAction;
-use super::home_relative;
 use crate::detect::process::ForegroundProcess;
 use crate::detect::{self, Agent, AgentState, AgentTracker, DetectionInput, ProcessObservation};
 use crate::server::{Input, Server};
@@ -31,8 +29,8 @@ impl Server {
         });
     }
 
-    /// Reads which agent each pane's or terminal thread's terminal runs and what its screen
-    /// says, as herdr's detection loop does.
+    /// Reads which agent each terminal thread's terminal runs and what its screen says, as
+    /// herdr's detection loop does.
     fn detect_terminal_agents(&mut self) {
         self.terminals.detection_scheduled = false;
         let now = Instant::now();
@@ -42,8 +40,6 @@ impl Server {
         let mut foregrounds: Vec<(TerminalKey, Option<ForegroundProcess>)> = Vec::new();
         // Terminal threads whose foreground moved to another folder.
         let mut folders = Vec::new();
-        // Workspace panes whose foreground moved to another folder.
-        let mut moved_panes = Vec::new();
         // Terminals whose agents' sessions to look up, and those whose agents exited.
         let mut session_lookups = Vec::new();
         let mut agents_exited = Vec::new();
@@ -76,7 +72,7 @@ impl Server {
                 if let Some(state) = tracker.exited() {
                     published.push((key.clone(), None, state));
                 }
-                if let TerminalKey::Thread(_) | TerminalKey::Pane(_) = key
+                if let TerminalKey::Thread(_) = key
                     && running.foreground_group.take().is_some()
                 {
                     foregrounds.push((key.clone(), None));
@@ -85,7 +81,7 @@ impl Server {
             }
             let mut update = None;
             let process_group_id = running.terminal.foreground_process_group_id();
-            if let TerminalKey::Thread(_) | TerminalKey::Pane(_) = key
+            if let TerminalKey::Thread(_) = key
                 && process_group_id != running.foreground_group
             {
                 running.foreground_group = process_group_id;
@@ -99,13 +95,6 @@ impl Server {
             {
                 running.folder = Some(folder.clone());
                 folders.push((*thread_id, folder));
-            }
-            if let TerminalKey::Pane(pane) = key
-                && let Some(folder) = process_group_id.and_then(detect::process::process_cwd)
-                && running.folder.as_ref() != Some(&folder)
-            {
-                running.folder = Some(folder.clone());
-                moved_panes.push((*pane, folder));
             }
             if tracker.should_probe(now, process_group_id) {
                 let leader = process_group_id.and_then(detect::process::group_leader);
@@ -176,11 +165,6 @@ impl Server {
                         self.projects.set_drawer_command(thread_id, number, program);
                     }
                 }
-                TerminalKey::Pane(pane) => self.spaces.set_pane_program(
-                    pane,
-                    program,
-                    leader.as_ref().and_then(command_line),
-                ),
                 TerminalKey::Agent { .. }
                 | TerminalKey::Login(_)
                 | TerminalKey::LongLivedLogin { .. } => {}
@@ -199,16 +183,6 @@ impl Server {
                     .rename_thread(thread_id, folder_title(&folder));
             }
         }
-        for (pane, folder) in moved_panes {
-            self.spaces.set_pane_folder(
-                pane,
-                Some(SpaceFolder {
-                    display_path: home_relative(&folder),
-                    path: folder,
-                }),
-            );
-            self.refresh_space_of_pane(pane);
-        }
         for key in agents_exited {
             self.terminals.sessions.forget(&key);
         }
@@ -220,7 +194,6 @@ impl Server {
                 TerminalKey::Thread(thread_id) => {
                     self.publish_terminal_agent(thread_id, agent, state)
                 }
-                TerminalKey::Pane(pane) => self.publish_pane_agent(pane, agent, state),
                 TerminalKey::Drawer(_)
                 | TerminalKey::DrawerTerminal { .. }
                 | TerminalKey::Agent { .. }
@@ -275,17 +248,25 @@ impl Server {
         }
     }
 
-    /// Whether a terminal thread's agent CLI is working, or waiting for an answer, now.
-    fn is_terminal_agent_working(&self, thread_id: ThreadId) -> bool {
+    /// What a terminal thread's agent CLI is doing now, if one runs there.
+    pub(in crate::server) fn terminal_agent_state(
+        &self,
+        thread_id: ThreadId,
+    ) -> Option<AgentState> {
         self.terminals
             .running
             .get(&TerminalKey::Thread(thread_id))
             .and_then(|running| running.tracker.as_ref()?.state())
+    }
+
+    /// Whether a terminal thread's agent CLI is working, or waiting for an answer, now.
+    fn is_terminal_agent_working(&self, thread_id: ThreadId) -> bool {
+        self.terminal_agent_state(thread_id)
             .is_some_and(|state| matches!(state, AgentState::Working | AgentState::Blocked))
     }
 
     /// Whether a command an agent started still runs (until the agent lets it go), or an agent
-    /// CLI in a terminal thread or pane works rather than waiting on the user.
+    /// CLI in a terminal thread works rather than waiting on the user.
     pub(in crate::server) fn terminal_agents_work(&self) -> bool {
         self.terminals
             .running
@@ -302,7 +283,7 @@ impl Server {
 }
 
 /// A shell's name for its folder: `~` for home, else the folder's own name.
-fn folder_title(folder: &Path) -> String {
+pub(in crate::server) fn folder_title(folder: &Path) -> String {
     if folder == util::paths::home_dir().as_path() {
         return "~".to_string();
     }
@@ -317,47 +298,4 @@ fn foreground_program(group: Option<u32>) -> Option<ForegroundProcess> {
     group
         .and_then(detect::process::group_leader)
         .filter(|leader| !detect::is_shell(leader))
-}
-
-/// A program's command line, to run it again: its arguments, quoted for the shell, after
-/// the first as it is. That one may be a title the program gave itself, as npm's Node sets
-/// `process.title` to "npm run dev", which clears the arguments after it.
-fn command_line(leader: &ForegroundProcess) -> Option<String> {
-    let mut words = leader.argv.iter().flatten().filter(|word| !word.is_empty());
-    let mut line = words.next()?.clone();
-    for word in words {
-        line.push(' ');
-        match util::shell::ShellKind::Posix.try_quote(word) {
-            Some(quoted) => line.push_str(&quoted),
-            None => line.push_str(word),
-        }
-    }
-    Some(line)
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::detect::process::ForegroundProcess;
-
-    use super::command_line;
-
-    #[test]
-    fn a_command_line_runs_what_the_arguments_say() {
-        let line = |argv: &[&str]| {
-            command_line(&ForegroundProcess::new(
-                "node".into(),
-                argv.iter().map(|word| word.to_string()).collect(),
-            ))
-        };
-        assert_eq!(
-            line(&["python3", "-m", "http.server", "a b", "it's"]).as_deref(),
-            Some("python3 -m http.server 'a b' \"it's\"")
-        );
-        // Node's `process.title` overwrites the arguments' memory.
-        assert_eq!(
-            line(&["npm run dev", "", ""]).as_deref(),
-            Some("npm run dev")
-        );
-        assert_eq!(line(&[]), None);
-    }
 }

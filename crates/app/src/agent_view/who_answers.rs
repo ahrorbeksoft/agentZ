@@ -196,7 +196,7 @@ impl AgentView {
                                     .log_err();
                             }) as crate::model_picker::ManageModels;
                         // Terminals replace a project draft only: not a sent thread's, a
-                        // chat's or a workspaces pane's pick (topic 4 A).
+                        // chat's or one's in no project (topic 4 A).
                         let offers_terminal = view
                             .upgrade()
                             .is_some_and(|view| view.read(cx).picker_offers_terminal(picker, cx));

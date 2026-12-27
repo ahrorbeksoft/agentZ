@@ -22,8 +22,8 @@ enum SaverMessage<T> {
     Save(T),
     /// Write without waiting for [`SAVE_DEBOUNCE`], without blocking the caller.
     SaveNow(T),
-    /// Write what's pending now, then answer.
-    Flush(mpsc::Sender<()>),
+    /// Write what's pending now, then answer whether the state last asked for is on disk.
+    Flush(mpsc::Sender<bool>),
     /// Stop without writing what's pending.
     Discard,
 }
@@ -35,6 +35,13 @@ impl<T: Serialize + Send + 'static> Saver<T> {
             .name(thread_name.into())
             .spawn(move || {
                 let mut pending: Option<T> = None;
+                let mut is_written = true;
+                let mut write = |pending: &mut Option<T>| {
+                    if let Some(state) = pending.take() {
+                        is_written = write_state(&state_path, &state).log_err().is_some();
+                    }
+                    is_written
+                };
                 loop {
                     let message = if pending.is_some() {
                         receiver.recv_timeout(SAVE_DEBOUNCE)
@@ -55,35 +62,23 @@ impl<T: Serialize + Send + 'static> Saver<T> {
                                         pending = Some(newer);
                                     }
                                     Ok(SaverMessage::Flush(done)) => {
-                                        if let Some(state) = pending.take() {
-                                            write_state(&state_path, &state).log_err();
-                                        }
-                                        done.send(()).ok();
+                                        done.send(write(&mut pending)).ok();
                                     }
                                     Ok(SaverMessage::Discard) => return,
                                     Err(_) => break,
                                 }
                             }
-                            if let Some(state) = pending.take() {
-                                write_state(&state_path, &state).log_err();
-                            }
+                            write(&mut pending);
                         }
                         Ok(SaverMessage::Flush(done)) => {
-                            if let Some(state) = pending.take() {
-                                write_state(&state_path, &state).log_err();
-                            }
-                            done.send(()).ok();
+                            done.send(write(&mut pending)).ok();
                         }
                         Ok(SaverMessage::Discard) => return,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Some(state) = pending.take() {
-                                write_state(&state_path, &state).log_err();
-                            }
+                            write(&mut pending);
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            if let Some(state) = pending.take() {
-                                write_state(&state_path, &state).log_err();
-                            }
+                            write(&mut pending);
                             return;
                         }
                     }
@@ -110,15 +105,15 @@ impl<T: Serialize + Send + 'static> Saver<T> {
         }
     }
 
-    /// Writes the pending state now, and returns once it's written.
-    pub fn flush(&self) {
+    /// Writes the pending state now, and returns once it's written: whether it, or the one
+    /// written last with none pending, reached the disk.
+    pub fn flush(&self) -> bool {
         let Some(sender) = &self.sender else {
-            return;
+            return false;
         };
         let (done, written) = mpsc::channel();
-        if sender.send(SaverMessage::Flush(done)).log_err().is_some() {
-            written.recv().log_err();
-        }
+        sender.send(SaverMessage::Flush(done)).log_err().is_some()
+            && written.recv().log_err().unwrap_or_default()
     }
 
     /// Stops saving, dropping what's pending: another process owns the file now.

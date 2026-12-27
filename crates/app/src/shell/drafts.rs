@@ -1,5 +1,5 @@
 //! New threads and drafts: New Thread and New Chat, the project a draft opens in, reusing the
-//! open draft, and the draft that opens once the Threads view has no thread to show (t3code's
+//! open draft, and the draft that opens once there's no thread to show (t3code's
 //! index route).
 
 use std::path::PathBuf;
@@ -16,7 +16,6 @@ use util::ResultExt as _;
 use super::{DraftLanding, Shell, ThreadView};
 use crate::machines::{MachineId, Machines, ProjectKey, Scope, ThreadKey};
 use crate::new_thread_modal::{NewThreadModal, NewThreadModalEvent};
-use crate::spaces_view::{PaneItem, PaneKey};
 use crate::{NewChat, NewThread, OpenFolder};
 
 impl Shell {
@@ -172,29 +171,18 @@ impl Shell {
                 .project(project.project)
                 .is_none_or(|project| project.path != *folder)
         });
-        let spaces_view = self.spaces_view.read(cx);
-        let in_panes = spaces_view.agent_views().map(|(_, key, view)| (key, view));
-        let on_their_own =
-            self.open_threads
-                .iter()
-                .filter_map(|(key, open_thread)| match &open_thread.view {
-                    ThreadView::Agent(view) => Some((*key, view)),
-                    ThreadView::Terminal(_) => None,
-                });
-        // An empty pane takes a draft of its own: one elsewhere would take the focus there.
-        let is_pane_empty =
-            self.in_workspace(cx) && spaces_view.focused_item(cx) == Some(PaneItem::Empty);
-        let mut drafts = in_panes.chain(on_their_own).filter(|_| !is_pane_empty);
-        let untouched = drafts.find_map(|(key, view)| {
+        let untouched = self.open_threads.iter().find_map(|(key, open_thread)| {
+            let ThreadView::Agent(view) = &open_thread.view else {
+                return None;
+            };
             let thread = store.read(cx).thread(key.thread)?;
             (key.machine == project.machine
                 && thread.project_id == project.project
                 && thread.workspace == workspace
                 && thread.terminal.is_none()
                 && view.read(cx).is_untouched_draft(cx))
-            .then_some(key)
+            .then_some(*key)
         });
-        drop(drafts);
         // After a browser reload `open_threads` is empty, while the previous untouched draft is
         // still on the server; reuse it instead of creating a new draft on every refresh.
         #[cfg(target_family = "wasm")]
@@ -236,21 +224,20 @@ impl Shell {
                 cx,
             )
         });
-        self.show_draft_when_made(project.machine, created, None, window, cx);
+        self.show_draft_when_made(project.machine, created, window, cx);
     }
 
-    /// Opens the pending draft once the Threads view shows no thread and one can start: the
+    /// Opens the pending draft once there's no thread open and one can start: the
     /// session has arrived, there's a project, and its machine has an agent. Until then it
     /// waits, so the first project, or the first agent installed, opens it.
     pub(super) fn open_pending_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(landing) = self.pending_draft else {
             return;
         };
-        if !self.shows_agents(cx) || self.active_thread.is_some() || self._starting_draft.is_some()
-        {
+        if self.has_sheet() || self.active_thread.is_some() || self._starting_draft.is_some() {
             return;
         }
-        // On the phone the Agents list is itself the landing: no blank draft opens over it
+        // On the phone the thread list is itself the landing: no blank draft opens over it
         // (each visit to `/` would start another empty thread, which the server then reaps).
         if crate::responsive::has_phone_chrome(window) {
             return;
@@ -300,7 +287,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_thread != Some(thread) || !self.shows_agents(cx) {
+        if self.active_thread != Some(thread) || self.has_sheet() {
             return;
         }
         // On the phone the archived thread closes and the list shows; a draft pushed over it
@@ -317,81 +304,24 @@ impl Shell {
         }
     }
 
-    /// New Thread… in a pane: a draft of a workspace's thread working in `folder`, shown in the
-    /// pane, with the agent used last.
-    pub(super) fn start_pane_draft(
-        &mut self,
-        pane: PaneKey,
-        folder: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(store) = self.machines.read(cx).projects(pane.machine, cx) else {
-            return;
-        };
-        let Some(agent_id) = self.default_agent(pane.machine, cx) else {
-            self.open_agent_settings(window, cx);
-            return;
-        };
-        if self._starting_draft.is_some() {
-            return;
-        }
-        let created = store.update(cx, |store, cx| {
-            store.create_workspaces_thread(
-                folder,
-                agent_id,
-                WorkspaceChoice::Checkout,
-                AccountChoice::Default,
-                cx,
-            )
-        });
-        self.show_draft_when_made(pane.machine, created, Some(pane), window, cx);
-    }
-
     fn show_draft_when_made(
         &mut self,
         machine: MachineId,
         created: Task<Result<ThreadId>>,
-        pane: Option<PaneKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let for_pane = pane.is_some();
-        self._starting_draft = Some((
-            for_pane,
-            cx.spawn_in(window, async move |this, cx| {
-                let created = created.await;
-                this.update_in(cx, |this, window, cx| {
-                    this._starting_draft = None;
-                    match created {
-                        Ok(thread) => {
-                            let draft = ThreadKey { machine, thread };
-                            this.show_new_thread(draft, pane, window, cx);
-                        }
-                        Err(error) => log::error!("couldn't start a thread: {error:#}"),
-                    }
-                })
-                .log_err();
-            }),
-        ));
-    }
-
-    /// Shows a thread just started: in the pane it was asked for from, or on its own.
-    fn show_new_thread(
-        &mut self,
-        thread: ThreadKey,
-        pane: Option<PaneKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match pane {
-            Some(pane) if pane.machine == thread.machine => {
-                self.spaces_view.update(cx, |view, cx| {
-                    view.show_item_in_pane(pane, &PaneItem::Thread(thread), window, cx)
-                })
-            }
-            _ => self.open_thread(thread, window, cx),
-        }
+        self._starting_draft = Some(cx.spawn_in(window, async move |this, cx| {
+            let created = created.await;
+            this.update_in(cx, |this, window, cx| {
+                this._starting_draft = None;
+                match created {
+                    Ok(thread) => this.open_thread(ThreadKey { machine, thread }, window, cx),
+                    Err(error) => log::error!("couldn't start a thread: {error:#}"),
+                }
+            })
+            .log_err();
+        }));
     }
 
     /// The agent a new draft starts with: that of the machine's newest thread, as t3code

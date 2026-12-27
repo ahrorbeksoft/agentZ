@@ -11,11 +11,11 @@ use base64::Engine as _;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, size};
 use projects::ThreadId;
 
-use super::panel_tests::{open, open_shell};
+use super::panel_tests::{open, open_beside, open_shell, set_panel};
 use super::*;
-use crate::ToggleDiff;
-use crate::tabbed_panel::PanelTab;
+use crate::tabbed_panel::{PanelState, PanelTab};
 use crate::terminal_drawer::TerminalDrawerEvent;
+use crate::{ToggleDiff, ToggleSidePanel};
 
 fn key(thread: u64) -> ThreadKey {
     ThreadKey {
@@ -85,7 +85,7 @@ fn thread_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
 fn a_file_is_where_it_was_left(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     shell.update_in(cx, |shell, window, cx| {
         let path = std::path::Path::new("/tmp/demo/pay.ts");
         shell.open_file_in_panel(MachineId::Local, path, Some(150), window, cx)
@@ -94,13 +94,13 @@ fn a_file_is_where_it_was_left(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("file-line-150").is_some());
 
     for _ in 0..2 {
-        shell.update(cx, |shell, cx| shell.toggle_panel(cx));
+        cx.dispatch_action(ToggleSidePanel);
         cx.run_until_parked();
     }
     assert!(cx.debug_bounds("file-line-150").is_some(), "shown again");
 
     open(&shell, 6, cx);
-    assert!(cx.debug_bounds("tabbed-panel").is_none());
+    assert!(cx.debug_bounds("file-line-150").is_none());
     open(&shell, 5, cx);
     assert!(cx.debug_bounds("file-line-150").is_some(), "back in 5");
 
@@ -109,11 +109,12 @@ fn a_file_is_where_it_was_left(cx: &mut TestAppContext) {
     assert!(shell.read_with(cx, |shell, _| shell.panel_files.is_empty()));
 }
 
-/// Changes comes back at its scope, and doesn't load while its thread is hidden.
+/// Changes comes back at its scope, and doesn't load while its thread is hidden. It goes with
+/// the thread's view.
 #[gpui::test]
 fn changes_are_as_they_were_left(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
     let panel = shell
@@ -142,12 +143,22 @@ fn changes_are_as_they_were_left(cx: &mut TestAppContext) {
     assert_eq!(shown, Some(panel));
     assert!(loads(cx) > before, "shown again, it loads");
 
-    // A closed tab starts afresh.
+    // Closed too, until its thread's view goes.
     shell.update(cx, |shell, cx| {
         shell.update_panel(|tabs| tabs.remove(&PanelTab::Changes), cx);
     });
     cx.run_until_parked();
-    assert!(shell.read_with(cx, |shell, _| shell.hidden_diff_panels.is_empty()));
+    let is_kept = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| {
+            shell.hidden_diff_panels.contains_key(&key(5))
+        })
+    };
+    assert!(is_kept(cx));
+    shell.update(cx, |shell, cx| {
+        shell.open_threads.remove(&key(5));
+        shell.sync_panel(cx);
+    });
+    assert!(!is_kept(cx));
 }
 
 /// The bar scrolls to a tab opened, or selected, past its end.
@@ -155,8 +166,8 @@ fn changes_are_as_they_were_left(cx: &mut TestAppContext) {
 fn the_selected_tab_is_in_view(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
-    for index in 0..12 {
+    open_beside(&shell, 5, cx);
+    for index in 0..16 {
         open_tab(
             &shell,
             file(&format!("/tmp/demo/a_long_name_{index}.ts")),
@@ -168,10 +179,10 @@ fn the_selected_tab_is_in_view(cx: &mut TestAppContext) {
         let bar = shell.read_with(cx, |shell, _| shell.panel_bars[&1].scroll.bounds());
         tab.left() >= bar.left() - px(1.) && tab.right() <= bar.right() + px(1.)
     };
-    assert!(in_view("panel-tab-file-/tmp/demo/a_long_name_11.ts", cx));
+    assert!(in_view("panel-tab-file-/tmp/demo/a_long_name_15.ts", cx));
     open_tab(&shell, file("/tmp/demo/a_long_name_0.ts"), cx);
     assert!(in_view("panel-tab-file-/tmp/demo/a_long_name_0.ts", cx));
-    assert!(!in_view("panel-tab-file-/tmp/demo/a_long_name_11.ts", cx));
+    assert!(!in_view("panel-tab-file-/tmp/demo/a_long_name_15.ts", cx));
 }
 
 /// A focused tab that closes beside others gives focus back to the thread, where the app's
@@ -184,7 +195,7 @@ fn focus_leaves_a_closed_tab(cx: &mut TestAppContext) {
         (PanelTab::Terminal, "panel-tab-terminal"),
         (PanelTab::Changes, "panel-tab-changes"),
     ] {
-        open(&shell, 5, cx);
+        open_beside(&shell, 5, cx);
         open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
         open_tab(&shell, tab, cx);
         assert!(!thread_has_focus(&shell, cx));
@@ -200,7 +211,7 @@ fn focus_leaves_a_closed_tab(cx: &mut TestAppContext) {
 fn the_tab_that_takes_a_tabs_place_takes_its_focus(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
@@ -212,12 +223,12 @@ fn the_tab_that_takes_a_tabs_place_takes_its_focus(cx: &mut TestAppContext) {
         )
     });
     assert!(has_focus && shows);
-    cx.dispatch_action(ToggleDiff);
+    // The icon hides both, and shows them again with the focus where it is.
+    cx.dispatch_action(ToggleSidePanel);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("tabbed-panel").is_none(), "⌘D closes it");
-
+    assert!(cx.debug_bounds("tabbed-panel").is_none());
     assert!(thread_has_focus(&shell, cx));
-    cx.dispatch_action(ToggleDiff);
+    cx.dispatch_action(ToggleSidePanel);
     cx.run_until_parked();
     assert!(cx.debug_bounds("tabbed-panel").is_some());
     assert!(thread_has_focus(&shell, cx));
@@ -228,18 +239,18 @@ fn the_tab_that_takes_a_tabs_place_takes_its_focus(cx: &mut TestAppContext) {
 fn focus_stays_in_another_group(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
     open_tab(&shell, file("/tmp/demo/login.ts"), cx);
     shell.update(cx, |shell, cx| {
-        shell.split_panel_tab(1, 1, agentz_protocol::layout::Direction::Vertical, cx)
+        shell.split_panel_tab(1, 1, crate::tabbed_panel::layout::Direction::Vertical, cx)
     });
     open_tab(&shell, PanelTab::Changes, cx);
     open_tab(&shell, file("/tmp/demo/pay.ts"), cx);
     let has_focus = |cx: &mut VisualTestContext| {
         shell.update_in(cx, |shell, window, cx| {
             shell
-                .panel_file(&file("/tmp/demo/pay.ts"), cx)
+                .panel_file(&file("/tmp/demo/pay.ts"))
                 .is_some_and(|viewer| viewer.focus_handle(cx).is_focused(window))
         })
     };
@@ -255,7 +266,7 @@ fn focus_stays_in_another_group(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hidden_threads_last_shell_closes_its_own_tab(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     open_tab(&shell, PanelTab::Terminal, cx);
     let drawer = shell
         .read_with(cx, |shell, cx| shell.terminal_drawer(cx))
@@ -279,7 +290,7 @@ fn a_hidden_threads_last_shell_closes_its_own_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_terminals_button_follows_the_panels_full_screen(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
     open_tab(&shell, PanelTab::Terminal, cx);
     for expected in [true, false] {
         shell.update(cx, |shell, cx| shell.toggle_panel_full_screen(cx));
@@ -293,69 +304,78 @@ fn the_terminals_button_follows_the_panels_full_screen(cx: &mut TestAppContext) 
     }
 }
 
-/// ⌘J and Add to Prompt focus the thread's terminal and composer, so a full screen panel, which
-/// hides them, makes room.
+/// Add to Prompt focuses the thread's composer and ⌘⇧E its files, so in a full screen panel the
+/// thread's own tab comes to the front. ⌘J's terminals are a tab there.
 #[gpui::test]
 fn what_takes_the_focus_is_not_behind_the_panel(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     answer_files(&shell, cx);
     // Wide enough for the panel beside the thread.
     cx.simulate_resize(size(px(1600.), px(900.)));
-    open(&shell, 5, cx);
+    open_beside(&shell, 5, cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
     let pay = file("/tmp/demo/pay.ts");
-    let show_full_screen = |cx: &mut VisualTestContext| {
-        open_tab(&shell, pay.clone(), cx);
-        shell.update(cx, |shell, cx| shell.toggle_panel_full_screen(cx));
-        cx.run_until_parked();
-    };
-    let is_full_screen = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| PanelLayouts::tabs(key(5), cx).is_full_screen)
-    };
-    let view = shell
-        .read_with(cx, |shell, _| shell.active_agent_view())
-        .expect("5's view");
-    let drawer_has_focus = |cx: &mut VisualTestContext| {
-        view.update_in(cx, |view, window, cx| {
-            let focused = window.focused(cx);
-            view.focus_open_drawer(window, cx) && window.focused(cx) == focused
+    let shown = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            let (_, tabs) = shell.side_panel(cx).expect("the panel");
+            tabs.shown_tabs().into_iter().cloned().collect::<Vec<_>>()
         })
     };
 
-    show_full_screen(cx);
+    open_tab(&shell, pay.clone(), cx);
+    assert_eq!(shown(cx), [pay.clone()]);
     cx.dispatch_action(crate::ToggleTerminalDrawer);
     cx.run_until_parked();
-    assert!(!is_full_screen(cx), "the drawer can be seen");
-    assert!(drawer_has_focus(cx));
+    assert_eq!(shown(cx), [PanelTab::Terminal]);
+    let terminal_has_focus = shell.update_in(cx, |shell, window, cx| {
+        let drawer = shell.terminal_drawer(cx).expect("the terminals");
+        drawer.focus_handle(cx).is_focused(window)
+    });
+    assert!(terminal_has_focus);
 
-    // One that was open already shows.
-    show_full_screen(cx);
-    cx.dispatch_action(crate::ToggleTerminalDrawer);
-    cx.run_until_parked();
-    assert!(!is_full_screen(cx));
-    assert!(drawer_has_focus(cx));
-
-    show_full_screen(cx);
+    open_tab(&shell, pay.clone(), cx);
     let line = cx.debug_bounds("file-line-3").expect("a line");
     cx.simulate_click(line.center(), Modifiers::none());
     cx.simulate_keystrokes(crate::platform_keys("cmd-l", "ctrl-l"));
     cx.run_until_parked();
-    assert!(!is_full_screen(cx), "the composer can be seen");
-    assert!(!drawer_has_focus(cx));
+    assert_eq!(shown(cx), [PanelTab::Own]);
+    assert!(thread_has_focus(&shell, cx));
+
+    open_tab(&shell, pay, cx);
+    cx.dispatch_action(crate::BrowseFiles);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [PanelTab::Own]);
+    assert!(cx.debug_bounds("file-explorer").is_some());
+    let search_has_focus = shell.update_in(cx, |shell, window, cx| {
+        let view = shell.active_agent_view().expect("5's view");
+        let explorer = view.read(cx).file_explorer().expect("the explorer");
+        explorer.focus_handle(cx).contains_focused(window, cx)
+    });
+    assert!(search_has_focus);
 }
 
-/// `exit` in the last shell under the thread closes the drawer and gives the thread the focus,
-/// where the app's shortcuts work.
+/// `exit` in the last of the thread's shells closes their tab, or gives the thread its place
+/// back, and gives the thread the focus, where the app's shortcuts work.
 #[gpui::test]
 fn focus_leaves_an_ended_drawer(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open(&shell, 5, cx);
-    cx.dispatch_action(crate::ToggleTerminalDrawer);
-    cx.run_until_parked();
-    assert!(!thread_has_focus(&shell, cx));
-    let view = shell
-        .read_with(cx, |shell, _| shell.active_agent_view())
-        .expect("5's view");
-    view.update(cx, |view, cx| view.end_drawer_for_test(cx));
-    cx.run_until_parked();
-    assert!(thread_has_focus(&shell, cx));
+    for state in [PanelState::Closed, PanelState::Open] {
+        set_panel(&shell, state, cx);
+        // The thread's composer isn't drawn without its agent.
+        shell.update_in(cx, |shell, window, cx| {
+            window.focus(&shell.focus_handle, cx)
+        });
+        cx.dispatch_action(crate::ToggleTerminalDrawer);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("drawer-terminal").is_some());
+        assert!(!thread_has_focus(&shell, cx));
+        let view = shell
+            .read_with(cx, |shell, _| shell.active_agent_view())
+            .expect("5's view");
+        view.update(cx, |view, cx| view.end_drawer_for_test(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("drawer-terminal").is_none());
+        assert!(thread_has_focus(&shell, cx), "{state:?}");
+    }
 }

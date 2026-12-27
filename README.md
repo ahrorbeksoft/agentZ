@@ -81,21 +81,20 @@ goes before you send, and the two threads link to each other.
 - **Chats** are threads outside every project, for questions that aren't about one, with the
   same agents and accounts.
 
-### Workspaces and terminals
+### Terminals
 
-- **Workspace mode.** Workspaces rooted at a folder, with tabs of split panes holding
-  shells, agent CLIs (Claude Code, Codex, Devin, Antigravity, OpenCode and more), agent
-  threads, files and changes. Drag threads in from the sidebar. agentZ sees when an agent CLI
-  is working, done or waiting for you, and tells you. Save a tab's layout with its commands
-  and open it in any workspace. Worktrees group under their repository.
-- **Real terminals** in workspaces, as threads of their own, in each thread's terminal
+- **Real terminals** as threads of their own, in each thread's terminal
   drawer, and live in agents' tool calls, with scrollback, find and the mouse.
+- **Agent CLIs** (Claude Code, Codex, Devin, Antigravity, OpenCode and more) in them: agentZ
+  sees when one is working, done or waiting for you, and tells you.
+- **Beside a thread**, a panel holds its changes, files, terminals and other threads in tabs
+  and split groups. Drag threads in from the sidebar.
 
 ### Machines
 
 - **Remote machines over SSH.** Add a Mac or a Linux machine in Settings › Machines: agentZ
-  installs its server there and keeps it updated. Its projects, threads, terminals and
-  workspaces show beside this computer's.
+  installs its server there and keeps it updated. Its projects, threads and terminals show
+  beside this computer's.
 - **One project on several machines.** Checkouts of the same repository combine into one
   project, and New Thread shows how each copy stands in git (branch, ahead and behind,
   uncommitted files) before you pick one. Agents can delegate tasks to another machine's copy.
@@ -128,7 +127,7 @@ permission than the thread that calls it.
 - **Storage** shows what agentZ keeps on each machine (threads, chats, worktrees and pastures,
   agents) and deletes what you pick.
 - **The keyboard** reaches everything: the command palette (Cmd-Shift-P), Go To (Cmd-P) for
-  every thread, workspace, tab and pane, and the shortcuts sheet (Cmd-/). On Linux, Ctrl stands
+  every thread, and the shortcuts sheet (Cmd-/). On Linux, Ctrl stands
   for Cmd.
 - **Themes**: four dark and two light surfaces and five accent colors.
 

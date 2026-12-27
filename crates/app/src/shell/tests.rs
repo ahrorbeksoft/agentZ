@@ -1,8 +1,6 @@
 //! The shell's tests of attention and of the views navigation keeps open: notification tags,
 //! the sounds and notifications a thread makes as the settings say, and a dictating thread.
 
-use agentz_protocol::layout::Node;
-use agentz_protocol::spaces::SpacesSnapshot;
 use gpui::TestAppContext;
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
@@ -12,7 +10,6 @@ use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
 use crate::server_client::ServerClient;
 use crate::sound;
-use crate::spaces_view::{self, PaneKey};
 
 #[test]
 fn notification_tags_round_trip() {
@@ -25,80 +22,28 @@ fn notification_tags_round_trip() {
             thread_from_notification_tag(&notification_tag(thread)),
             Some(thread)
         );
-        let pane = PaneKey {
-            machine,
-            pane: agentz_protocol::layout::PaneId(7),
-        };
-        assert_eq!(
-            PaneKey::from_notification_tag(&pane.notification_tag()),
-            Some(pane)
-        );
-        assert_eq!(thread_from_notification_tag(&pane.notification_tag()), None);
     }
     assert_eq!(thread_from_notification_tag("thread-7"), None);
 }
 
 #[gpui::test]
 fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
-    use agentz_protocol::layout::PaneId;
-    use agentz_protocol::spaces::{
-        Pane, PaneAgent, PaneAgentState, PaneContent, PaneTerminal, Space, SpaceId, Tab, TabId,
-    };
     use gpui::{SystemNotificationResponse, VisualTestContext};
     use sound::Sound;
-    use spaces_view::TabKey;
 
-    // Codex alone in the workspace's first tab, Claude in its second.
-    let spaces = |codex: PaneAgentState, claude: PaneAgentState| {
-        let tab = |tab: u64, pane_id: u64, name: &str, state: PaneAgentState| {
-            let mut pane = Pane::new(
-                PaneId(pane_id),
-                PaneContent::Terminal(PaneTerminal {
-                    folder: "/tmp/demo".into(),
-                    command: None,
-                }),
-            );
-            pane.agent = Some(PaneAgent {
-                registry_agent: None,
-                name: name.to_string(),
-                state,
-            });
-            Tab {
-                id: TabId(tab),
-                name: None,
-                root: Node::Pane(PaneId(pane_id)),
-                panes: vec![pane],
-            }
-        };
-        SpacesSnapshot {
-            spaces: vec![Space {
-                id: SpaceId(1),
-                name: None,
-                folder: "/tmp/demo".into(),
-                project_id: None,
-                tabs: vec![tab(2, 3, "Codex", codex), tab(6, 7, "Claude", claude)],
-                git: None,
-                current: None,
-            }],
-        }
-    };
-    use PaneAgentState::{Blocked, Idle, Working};
-    let client = cx.update(|cx| {
+    cx.update(|cx| {
         crate::init_for_test(cx);
         cx.set_app_identity("dev.agentz.test", "agentZ");
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            spaces(Working, Working),
-            cx,
-        );
-        let thread: projects::Thread = serde_json::from_value(serde_json::json!({
-            "id": 5,
-            "project_id": 1,
-            "title": "Fix the login",
-            "agent_id": "mock",
-        }))
-        .expect("a thread");
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let thread = |id: u64, title: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "project_id": 1,
+                "title": title,
+                "agent_id": "mock",
+            }))
+            .expect("a thread")
+        };
         client.read(cx).projects().clone().update(cx, |store, cx| {
             store.set_snapshot(
                 ProjectsSnapshot {
@@ -112,32 +57,38 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
                         workspaces: Vec::new(),
                         repository: None,
                     }],
-                    threads: vec![thread],
+                    threads: vec![thread(5, "Fix the login"), thread(6, "Write the docs")],
                     ..Default::default()
                 },
                 cx,
             )
         });
-        crate::machines::init_for_test(vec![client.clone()], cx);
+        crate::machines::init_for_test(vec![client], cx);
         crate::sidebar::init(cx);
-        client
     });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    // The first is in sight and the second isn't.
+    let [in_sight, out_of_sight] = [5, 6].map(|id| ThreadKey {
+        machine: MachineId::Local,
+        thread: ThreadId(id),
+    });
     shell.update_in(cx, |shell, window, cx| {
         window.activate_window();
-        let tab = TabKey {
-            machine: MachineId::Local,
-            tab: TabId(2),
-        };
-        shell.go_to(Place::Tab(tab), window, cx);
+        shell.open_thread(in_sight, window, cx);
     });
     cx.run_until_parked();
-    let set = |codex, claude, cx: &mut VisualTestContext| {
-        client.update(cx, |client, cx| {
-            client.set_spaces_for_test(spaces(codex, claude), cx)
+    let sounds = |news: &[(ThreadKey, ThreadStatus)], cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            for (thread, status) in news {
+                shell.notify_attention(*thread, *status, window, cx);
+            }
         });
-        cx.run_until_parked();
         cx.update(|_, cx| sound::take_played_for_test(cx))
+    };
+    let set = |change: fn(&mut crate::app_settings::AppSettings), cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            AppSettingsStore::global(cx).update(cx, |store, cx| store.update(change, cx))
+        })
     };
     let shown = |cx: &mut VisualTestContext| {
         cx.shown_system_notifications()
@@ -146,131 +97,108 @@ fn agents_sound_and_notify_as_the_settings_say(cx: &mut TestAppContext) {
             .map(|(tag, title, body)| (tag, title, body.to_string()))
             .collect::<Vec<_>>()
     };
+    let notification =
+        |tag: &str, title: &str, body: &str| (tag.to_string(), title.to_string(), body.to_string());
+    use ThreadStatus::{AwaitingInput, Completed, PendingApproval, Waiting};
+    let both_finish = [(in_sight, Completed), (out_of_sight, Completed)];
 
-    // With agentZ in front, the finished sound plays only for the agent out of sight, the
+    // With agentZ in front, the finished sound plays only for the thread out of sight, the
     // input sound for both, and nothing is notified.
-    assert_eq!(set(Idle, Working, cx), []);
-    assert_eq!(set(Idle, Idle, cx), [Sound::Finished]);
+    assert_eq!(sounds(&both_finish, cx), [Sound::Finished]);
     assert_eq!(
-        set(Blocked, Blocked, cx),
+        sounds(
+            &[(in_sight, AwaitingInput), (out_of_sight, PendingApproval)],
+            cx
+        ),
         [Sound::NeedsInput, Sound::NeedsInput]
     );
     assert!(shown(cx).is_empty());
 
     // When in another app, the finished sound stays quiet for both while agentZ is in
     // front.
-    cx.update(|_, cx| {
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings.play_sound_when_finished =
-                        crate::app_settings::PlaySound::WhenInAnotherApp
-                },
-                cx,
-            )
-        })
-    });
-    assert_eq!(set(Working, Working, cx), []);
-    assert_eq!(set(Idle, Idle, cx), []);
+    set(
+        |settings| {
+            settings.play_sound_when_finished = crate::app_settings::PlaySound::WhenInAnotherApp
+        },
+        cx,
+    );
+    assert_eq!(sounds(&both_finish, cx), []);
 
     // With another app in front, nothing is in sight, and each gets a notification.
     cx.deactivate_window();
-    assert_eq!(set(Working, Working, cx), []);
-    assert_eq!(set(Idle, Blocked, cx), [Sound::Finished, Sound::NeedsInput]);
-    let thread = ThreadKey {
-        machine: MachineId::Local,
-        thread: ThreadId(5),
-    };
-    shell.update_in(cx, |shell, window, cx| {
-        shell.notify_attention(thread, ThreadStatus::Completed, window, cx)
-    });
     assert_eq!(
-        cx.update(|_, cx| sound::take_played_for_test(cx)),
-        [Sound::Finished]
+        sounds(&[(in_sight, Completed), (out_of_sight, AwaitingInput)], cx),
+        [Sound::Finished, Sound::NeedsInput]
     );
-    let notification =
-        |tag: &str, title: &str, body: &str| (tag.to_string(), title.to_string(), body.to_string());
     assert_eq!(
         shown(cx),
         [
-            notification("pane-local-3", "Codex", "demo › Codex · Finished"),
-            notification("pane-local-7", "Claude", "demo › Claude · Needs attention"),
             notification("thread-local-5", "Fix the login", "demo · Finished"),
+            notification(
+                "thread-local-6",
+                "Write the docs",
+                "demo · Waiting for your input"
+            ),
         ]
     );
 
     // Turned off, notifications stop, and sounds don't.
-    cx.update(|_, cx| {
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.notify_when_unfocused = false, cx)
-        })
-    });
-    assert_eq!(set(Working, Working, cx), []);
-    assert_eq!(set(Idle, Idle, cx), [Sound::Finished, Sound::Finished]);
-    assert_eq!(shown(cx).len(), 3);
+    set(|settings| settings.notify_when_unfocused = false, cx);
+    assert_eq!(sounds(&both_finish, cx), [Sound::Finished, Sound::Finished]);
+    assert_eq!(shown(cx).len(), 2);
 
     // Only when a thread needs you: finished turns make no sound and no notification, and
     // approvals, questions and failed turns still do both.
-    cx.update(|_, cx| {
-        AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |settings| {
-                    settings.notify_when_unfocused = true;
-                    settings.notify_only_when_needed = true;
-                },
-                cx,
-            )
-        })
-    });
-    assert_eq!(set(Working, Working, cx), []);
-    assert_eq!(set(Idle, Blocked, cx), [Sound::NeedsInput]);
-    for status in [
-        ThreadStatus::Completed,
-        ThreadStatus::Waiting,
-        ThreadStatus::Failed(projects::TurnFailure::ConnectionLost),
-        ThreadStatus::PendingApproval,
-    ] {
-        shell.update_in(cx, |shell, window, cx| {
-            shell.notify_attention(thread, status, window, cx)
-        });
-    }
-    assert_eq!(
-        cx.update(|_, cx| sound::take_played_for_test(cx)),
-        [Sound::NeedsInput, Sound::NeedsInput]
+    set(
+        |settings| {
+            settings.notify_when_unfocused = true;
+            settings.notify_only_when_needed = true;
+        },
+        cx,
     );
-    let shown_now = shown(cx);
     assert_eq!(
-        shown_now[3..],
+        sounds(
+            &[
+                (in_sight, Completed),
+                (in_sight, Waiting),
+                (
+                    in_sight,
+                    ThreadStatus::Failed(projects::TurnFailure::ConnectionLost)
+                ),
+                (in_sight, PendingApproval),
+                (out_of_sight, AwaitingInput),
+            ],
+            cx
+        ),
+        [Sound::NeedsInput, Sound::NeedsInput, Sound::NeedsInput]
+    );
+    assert_eq!(
+        shown(cx)[2..],
         [
-            notification("pane-local-7", "Claude", "demo › Claude · Needs attention"),
             notification("thread-local-5", "Fix the login", "demo · Connection lost"),
             notification(
                 "thread-local-5",
                 "Fix the login",
                 "demo · Waiting for tool confirmation"
             ),
+            notification(
+                "thread-local-6",
+                "Write the docs",
+                "demo · Waiting for your input"
+            ),
         ]
     );
 
-    // Clicking a pane's notification shows the pane.
-    shell.update_in(cx, |shell, window, cx| {
-        shell.set_view(MainView::Agents, window, cx)
-    });
+    // Clicking a thread's notification opens it.
     cx.simulate_system_notification_response(SystemNotificationResponse {
-        tag: "pane-local-7".into(),
+        tag: "thread-local-6".into(),
         action_id: None,
     });
     cx.run_until_parked();
-    shell.read_with(cx, |shell, cx| {
-        assert!(shell.view(cx) == MainView::Workspaces);
-        assert_eq!(
-            shell.spaces_view.read(cx).focused_pane(cx),
-            Some(PaneKey {
-                machine: MachineId::Local,
-                pane: PaneId(7),
-            })
-        );
-    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active_thread),
+        Some(out_of_sight)
+    );
 }
 
 /// Dictation outlives leaving its thread: the shell keeps the thread's one view open until the
@@ -285,12 +213,7 @@ fn a_dictation_keeps_its_thread_open(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::init_for_test(cx);
-        let client = ServerClient::new_for_test(
-            MachineId::Local,
-            "This Mac".into(),
-            SpacesSnapshot::default(),
-            cx,
-        );
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         client.update(cx, |client, cx| client.set_online_for_test(cx));
         let thread = |id: u64, title: &str| {
             serde_json::from_value(serde_json::json!({

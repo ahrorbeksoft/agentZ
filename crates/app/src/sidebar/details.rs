@@ -1,5 +1,5 @@
 //! The details popover a thread's row shows after a hover (t3code's row tooltip): the title,
-//! project, branch and model. The thread inspector and Workspace mode draw the same card.
+//! project, branch and model. The thread inspector draws the same card.
 
 use std::path::Path;
 

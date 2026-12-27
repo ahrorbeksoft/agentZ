@@ -432,7 +432,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         let any_machine = json!({
             "type": "string",
             "maxLength": 256,
-            "description": "Another machine, by its name in orchestrator_capabilities' otherMachines, with this project or not. Thread, pane and workspace ids are per machine, so pass it again for that machine's. Omit for this machine.",
+            "description": "Another machine, by its name in orchestrator_capabilities' otherMachines, with this project or not. Thread ids are per machine, so pass it again for that machine's. Omit for this machine.",
         });
         for tool in tools {
             let name = tool["name"].as_str().unwrap_or_default().to_string();

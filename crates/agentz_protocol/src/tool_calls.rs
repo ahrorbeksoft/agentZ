@@ -50,8 +50,8 @@ pub struct PeerCheckout {
 pub struct RelayToolCall {
     pub relay_id: u64,
     pub machine: String,
-    /// `None` when the project isn't there, for the tools that work without one: the
-    /// workspaces' terminals and adding a project.
+    /// `None` when the project isn't there, for the tools that work without one: terminals at
+    /// the machine's folders and adding a project.
     pub path: Option<PathBuf>,
     /// From a chat, which reads every project's threads there ([`ToolCaller::RelayedChat`]).
     #[serde(default)]

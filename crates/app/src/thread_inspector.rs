@@ -10,7 +10,6 @@ mod lineage_tree;
 mod push;
 pub(crate) mod rows;
 mod servers;
-pub(crate) mod status_line;
 
 use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
@@ -97,8 +96,8 @@ pub enum ThreadInspectorEvent {
     /// Show a thread of the lineage full screen: the parent, or a subthread of another branch
     /// of the tree.
     OpenThread(ThreadId),
-    /// Open one of this thread's subthreads or subchats where the layout mode opens them, or
-    /// with `other_place` (⌘-click) in the thread's place.
+    /// Open one of this thread's subthreads or subchats where the shell opens things,
+    /// or with `other_place` (⌘-click) in the thread's place.
     OpenSubthread { thread: ThreadId, other_place: bool },
     /// The subthread's Stop.
     StopSubthread(ThreadId),
@@ -144,8 +143,6 @@ pub struct ThreadInspector {
     busy: Option<Task<()>>,
     /// Commit & Push's push, after its commit, until it's done or stopped.
     pushing: Option<push::Pushing>,
-    /// Where the status line drew the branch.
-    status_branch_bounds: status_line::BranchBounds,
     creating_subchat: Option<Task<()>>,
     subchat_error: Option<SharedString>,
     /// The servers whose Stop is on its way, by process.
@@ -199,7 +196,6 @@ impl ThreadInspector {
             outcome: None,
             busy: None,
             pushing: None,
-            status_branch_bounds: Default::default(),
             creating_subchat: None,
             subchat_error: None,
             stopping_servers: HashSet::default(),

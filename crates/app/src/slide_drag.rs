@@ -1,5 +1,5 @@
-//! Items sliding along a bar or a list while one is dragged, as a workspace's tabs and
-//! the Threads sidebar's threads do, and the easing the sidebar's cards also take when
+//! Items sliding along a bar or a list while one is dragged, as the tabbed panel's tabs and
+//! the sidebar's threads do, and the easing the sidebar's cards also take when
 //! they move by themselves (`sidebar/card_motion.rs`).
 
 use std::hash::Hash;

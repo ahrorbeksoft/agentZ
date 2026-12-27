@@ -887,7 +887,7 @@ pub(super) fn next_copy(
         .find(|copy| exists(*copy))
 }
 
-pub(crate) async fn remove_workspace(
+async fn remove_workspace(
     store: &Entity<ProjectStore>,
     path: PathBuf,
     force: bool,
