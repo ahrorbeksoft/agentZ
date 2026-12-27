@@ -2048,8 +2048,10 @@ clean-up is on (the user's word of December 26, 2026; `DictationSession::send_af
 whatever "When I finish" says, which is for the other ways to stop: the mic, the shortcut and
 letting a held key go. So the composer has Send while it dictates, enabled though it's still
 empty, in a working thread too (`takes_send`, `agent_view/send_button.rs`). With nothing heard
-only what was typed goes, if anything; a dictation that fails sends nothing; and Escape until
-the last words are in cancels both (during clean-up, it keeps the words as heard, unsent).
+only what was typed goes, if anything, as when Send comes before the microphone is on (the Mac's
+helper then ends without a word, `heard_nothing`); a dictation that fails sends nothing; and
+Escape until the last words are in cancels both (during clean-up, it keeps the words as heard,
+unsent).
 
 - **Recording** (`dictation.rs` is the source's events, `dictation/helper.rs` the Mac's,
   `dictation/microphone.rs` Linux's and Windows', `dictation/web.rs` the browser's). On macOS, the helper (`crates/app/native/dictation/`,

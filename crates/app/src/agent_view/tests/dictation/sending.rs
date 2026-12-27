@@ -221,3 +221,39 @@ fn escape_after_send_cancels_the_dictation_and_the_message(cx: &mut TestAppConte
     assert!(messages(&view, cx).is_empty());
     assert_eq!(composer_text(&view, cx), "Fix the login.");
 }
+
+/// Send before the microphone is on: the Mac's helper then ends without a word, which is a
+/// dictation that heard nothing, not one that failed, so what was typed goes.
+#[gpui::test]
+fn send_before_the_microphone_is_on_sends_what_was_typed(cx: &mut TestAppContext) {
+    let _microphone = dictation::microphone_test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (view, _, cx) = open_dictating(directory.path(), "Fix the login", cx);
+    let helper = directory.path().join("starting");
+    std::fs::write(
+        &helper,
+        r#"#!/bin/sh
+echo '{"event":"languages","languages":["en-US"]}'
+read command
+"#,
+    )
+    .expect("writing the fake helper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755))
+            .expect("making it executable");
+    }
+    cx.update(|_, cx| dictation::set_support_for_test(Support::Available, Some(helper), cx));
+
+    view.update(cx, |view, cx| assert!(view.start_dictation(cx)));
+    cx.run_until_parked();
+    assert_eq!(phase(cx), DictationPhase::Preparing);
+    click("send-message", cx);
+    run_until(&view, cx, "ended", |_, cx| {
+        !DictationSession::global(cx).read(cx).is_active()
+    });
+    assert_eq!(messages(&view, cx), [PromptPart::text("Fix the login")]);
+}

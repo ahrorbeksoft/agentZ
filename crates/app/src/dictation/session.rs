@@ -466,6 +466,14 @@ impl DictationSession {
                     self.levels.remove(0);
                 }
             }
+            // Stopped before the microphone was on, the Mac's helper ends without a word
+            // (`Listen.swift`'s `Stop`).
+            SourceEvent::Error {
+                code: ErrorCode::StartFailed,
+                ..
+            } if self.phase == DictationPhase::Finishing && self.listening_since.is_none() => {
+                self.heard_nothing(cx);
+            }
             SourceEvent::Error { code, message } => {
                 self.restore_dictated(cx);
                 dictation::note_permission_error(code, cx);
@@ -494,17 +502,7 @@ impl DictationSession {
                 let (committed, tentative) = vocabulary.apply_parts(&committed, &tentative);
                 self.hear(&committed, &tentative, cx);
             }
-            speech::Update::Done { text, .. } if text.trim().is_empty() => {
-                let send = self.active.as_ref().is_some_and(|active| active.send);
-                let view = self.target_view();
-                self.restore_dictated(cx);
-                self.fail(ErrorCode::NoSpeech, "No speech was heard.", cx);
-                // Send was pressed: what was typed still goes, and an empty composer sends
-                // nothing.
-                if send && let Some(view) = view {
-                    view.update(cx, |view, cx| view.send_message(cx));
-                }
-            }
+            speech::Update::Done { text, .. } if text.trim().is_empty() => self.heard_nothing(cx),
             speech::Update::Done { text, language } => {
                 self.language = Some(language.clone());
                 let text = vocabulary.apply(&text);
@@ -531,6 +529,18 @@ impl DictationSession {
             }
         }
         cx.notify();
+    }
+
+    /// The dictation ended with no words: those it guessed come out again. Where Send was
+    /// pressed, what was typed still goes, and an empty composer sends nothing.
+    fn heard_nothing(&mut self, cx: &mut Context<Self>) {
+        let send = self.active.as_ref().is_some_and(|active| active.send);
+        let view = self.target_view();
+        self.restore_dictated(cx);
+        self.fail(ErrorCode::NoSpeech, "No speech was heard.", cx);
+        if send && let Some(view) = view {
+            view.update(cx, |view, cx| view.send_message(cx));
+        }
     }
 
     /// The final words are in: they're cleaned up when clean-up is on and there are enough of
