@@ -5548,8 +5548,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   everywhere, the conversation, the agent panel's list and the card beside its rows, the tabs
   and Workspace mode's panes and sidebar (`SubthreadMark`): the agent's logo with a blue dot at
   its corner while the subthread works, and a small sign there when it needs the user or has
-  ended (!, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
-  `SubthreadState::of` decides it: needing the user is a permission, a question or a secret of
+  ended (!, ?, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
+  `SubthreadState::of` decides it: needing the user is a permission (!), a question or a secret (?) of
   its own. A failed one's word says what went wrong (Failed turns).
 - **What subthreads need** (`agent_view/subthread_requests.rs`): whatever a subthread at any
   depth needs from the user is asked at the end of the thread's conversation, after the

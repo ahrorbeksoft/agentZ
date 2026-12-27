@@ -179,16 +179,7 @@ impl ThreadInspector {
         if running.is_empty() && previous.is_empty() {
             return None;
         }
-        let count_of = |state| {
-            running
-                .iter()
-                .filter(|placed| placed.state == state)
-                .count()
-        };
-        let counts = [
-            (count_of(SubthreadState::NeedsYou), SubthreadState::NeedsYou),
-            (count_of(SubthreadState::Working), SubthreadState::Working),
-        ];
+        let states: Vec<_> = running.iter().map(|placed| placed.state).collect();
         let has_running = !running.is_empty();
         Some(
             v_flex()
@@ -197,7 +188,7 @@ impl ThreadInspector {
                         h_flex()
                             .pr(rows::ROW_PADDING)
                             .child(div().flex_1().child(lineage_heading("Running")))
-                            .child(render_state_counts(&counts)),
+                            .child(render_state_counts(&states)),
                     )
                 })
                 .children(self.render_tree_group(LineageGroup::Running, running, cx))
@@ -337,7 +328,7 @@ impl ThreadInspector {
         let hides_waiting = self.folded_subthreads.contains(&id)
             && placed[index + 1..=index + descendants]
                 .iter()
-                .any(|below| below.state == SubthreadState::NeedsYou);
+                .any(|below| below.state.needs_user());
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
         let ran = state_time(state, thread);

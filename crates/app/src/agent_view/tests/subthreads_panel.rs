@@ -239,6 +239,23 @@ fn a_subthread_at_work_again_is_working(cx: &mut TestAppContext) {
     });
 }
 
+/// One that asks to be allowed a step and one that asks a question have each its status's mark,
+/// as a thread's tab has, and count together as needing the user.
+#[gpui::test]
+fn a_subthreads_mark_says_what_it_needs(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[10, 11]);
+    snapshot.blocked_threads.push(ThreadId(10));
+    snapshot.awaiting_input_threads.push(ThreadId(11));
+    let (_view, cx) = open_parent(snapshot, cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(800.)));
+    cx.run_until_parked();
+    let approval = top("subthread-mark-PendingApproval", cx);
+    let question = top("subthread-mark-AwaitingInput", cx);
+    let rows = row_tops(&[10, 11], cx);
+    assert!(rows[0] < approval && approval < rows[1] && rows[1] < question);
+    assert!(cx.debug_bounds("subthread-count-2-NeedsYou").is_some());
+}
+
 /// A subthread open full screen lists its parent, then only its own subthreads: not itself,
 /// its ancestors or siblings, or the top-level thread's other children.
 #[gpui::test]

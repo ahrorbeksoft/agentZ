@@ -15,7 +15,6 @@ use crate::elicitation_card::{ElicitationCard, sync_elicitation_cards};
 use crate::secret_card::{SecretCard, sync_secret_cards};
 use crate::setup_card::{SetupCardView, sync_setup_cards};
 use crate::subthread_rows::wants_other_place;
-use crate::subthread_state::SubthreadState;
 use crate::thread_entity::AgentThread;
 use crate::tool_calls::{ToolCallKind, commands};
 
@@ -106,11 +105,9 @@ impl AgentView {
             .thread_and_subthreads(self.thread_id)
             .into_iter()
             .skip(1)
+            // As the thread's own status counts them ([`ProjectStore::thread_status`]).
             .filter(|thread_id| {
-                store
-                    .thread(*thread_id)
-                    .and_then(|thread| SubthreadState::of(store, thread))
-                    == Some(SubthreadState::NeedsYou)
+                store.is_thread_blocked(*thread_id) || store.is_thread_awaiting_input(*thread_id)
             })
             .collect();
         let followed = self.asking_subthreads.len();
