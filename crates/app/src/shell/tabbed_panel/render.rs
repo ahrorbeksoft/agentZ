@@ -100,8 +100,10 @@ impl Shell {
                 }
             })
             .h_full()
-            .border_l_1()
-            .border_color(colors.border)
+            // In the thread's place the sidebar's edge is its own.
+            .when(!placement.is_full_screen, |this| {
+                this.border_l_1().border_color(colors.border)
+            })
             .bg(colors.editor_background)
             .child(body)
             // The left edge drags to resize, as Zed's docks do (hidden on touch).
@@ -606,9 +608,11 @@ impl Shell {
             .raised(width)
     }
 
-    /// A group's buttons: what the thread's header had while its own tab shows there, +, the one
-    /// that makes it large, and with several groups Close. Large is the whole panel over the
-    /// thread; where it already is, for want of room beside it, one group over the others.
+    /// A group's buttons: what the thread's header had while its own tab shows there, +, with
+    /// several groups Close, and at the end the one that makes it large. Its way back is then
+    /// in the same place, though the thread joined as another group: Close there would take the
+    /// tabs of a second click. Large is the whole panel over the thread; where it already is,
+    /// for want of room beside it, one group over the others.
     fn render_bar_buttons(
         &self,
         id: u64,
@@ -643,6 +647,21 @@ impl Shell {
             .gap_0p5()
             .children(own_view.map(|view| view.render_tab_tools(cx)))
             .child(self.render_new_tab_menu(id, cx))
+            .when(can_close, |buttons| {
+                buttons.child(
+                    div()
+                        .debug_selector(move || format!("panel-close-{id}"))
+                        .child(
+                            IconButton::new(element_id("close"), IconName::Close)
+                                .icon_size(IconSize::Small)
+                                .icon_color(Color::Muted)
+                                .tooltip(Tooltip::text("Close Group"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_panel_group(id, cx)
+                                })),
+                        ),
+                )
+            })
             .children(large.map(|(icon, title)| {
                 div()
                     .debug_selector(move || format!("panel-full-screen-{id}"))
@@ -660,21 +679,6 @@ impl Shell {
                             })),
                     )
             }))
-            .when(can_close, |buttons| {
-                buttons.child(
-                    div()
-                        .debug_selector(move || format!("panel-close-{id}"))
-                        .child(
-                            IconButton::new(element_id("close"), IconName::Close)
-                                .icon_size(IconSize::Small)
-                                .icon_color(Color::Muted)
-                                .tooltip(Tooltip::text("Close Group"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.close_panel_group(id, cx)
-                                })),
-                        ),
-                )
-            })
     }
 
     /// The bar's +: a menu of what opens as a tab.
@@ -705,7 +709,7 @@ impl Shell {
                                 let this = this.clone();
                                 move |window: &mut Window, cx: &mut App| {
                                     this.update(cx, |this, cx| {
-                                        this.focus_panel_group(id, cx);
+                                        this.go_to_panel_group(id, cx);
                                         this.open_in_panel(PanelTab::Changes, window, cx)
                                     })
                                     .ok();
@@ -715,7 +719,7 @@ impl Shell {
                                 let this = this.clone();
                                 move |_: &mut Window, cx: &mut App| {
                                     this.update(cx, |this, cx| {
-                                        this.focus_panel_group(id, cx);
+                                        this.go_to_panel_group(id, cx);
                                         if let Some(host) = host {
                                             this.open_terminal(host, None, cx);
                                         }
@@ -727,7 +731,7 @@ impl Shell {
                                 let this = this.clone();
                                 move |_: &mut Window, cx: &mut App| {
                                     this.update(cx, |this, cx| {
-                                        this.focus_panel_group(id, cx);
+                                        this.go_to_panel_group(id, cx);
                                         this.new_subchat_in_panel(cx)
                                     })
                                     .ok();

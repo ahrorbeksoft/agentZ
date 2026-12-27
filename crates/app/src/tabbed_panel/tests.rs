@@ -52,17 +52,16 @@ fn what_a_thread_starts_with_is_only_for_nothing_opened() {
     let mut panel = PanelTabs::default();
     panel.fill(PanelTab::Changes);
     assert!(panel.shows(&PanelTab::Changes));
-    panel.open(thread(2));
-    panel.close_tab(1, 0);
-    panel.fill(PanelTab::Changes);
-    assert_eq!(tabs_of(&panel, 1), [thread(2)]);
-
-    // Where the thread is a tab too it's the one in front.
-    let mut panel = PanelTabs::default();
+    // Nobody asked for them: where the thread is a tab too it's the one in front.
     panel.set_shows_own(true);
-    panel.fill(PanelTab::Changes);
     assert_eq!(tabs_of(&panel, 1), [PanelTab::Own, PanelTab::Changes]);
     assert!(panel.shows(&PanelTab::Own));
+    panel.set_shows_own(false);
+    panel.open(thread(2));
+    panel.remove(&PanelTab::Changes);
+    panel.fill(PanelTab::Changes);
+    assert_eq!(tabs_of(&panel, 1), [PanelTab::Own, thread(2)]);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
 }
 
 #[test]
@@ -244,16 +243,24 @@ fn the_threads_tab_keeps_its_place_beside_the_thread() {
     assert!(panel.shows(&thread(3)));
 }
 
-/// What was in front beside the thread stays there as the thread joins, though the thread was
-/// in front when its tab was last drawn.
+/// What was in front beside the thread stays there as the thread joins, and shows beside it
+/// again though the thread was in front meanwhile.
 #[test]
 fn full_screen_again_keeps_what_shows_in_front() {
     let mut panel = full_screen();
     panel.open(PanelTab::Own);
     panel.set_shows_own(false);
-    assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
     panel.keep_selected();
     panel.set_shows_own(true);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
+
+    // Dragged in front along its line, and with the other closed there's the next one.
+    assert!(panel.move_tab(1, 0, 1, TabDrop::Bar(3)));
+    assert!(panel.shows(&PanelTab::Own));
+    panel.set_shows_own(false);
+    assert_eq!(panel.shown_tabs(), [&thread(2)]);
+    panel.remove(&thread(2));
     assert_eq!(panel.shown_tabs(), [&PanelTab::Changes]);
 }
 

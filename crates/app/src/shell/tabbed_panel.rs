@@ -306,6 +306,7 @@ impl Shell {
         if let Some((machine, path, line)) = self.pending_file_open.take() {
             self.open_file_in_panel(machine, &path, line, window, cx);
         }
+        self.follow_panel_focus(window, cx);
         let panel = self.shown_panel(cx);
         // Each group's bar keeps its handle, where a dragged tab finds its tabs.
         let groups = panel
@@ -395,6 +396,33 @@ impl Shell {
         }
     }
 
+    /// The group with the keys is the focused one, also where they moved without a press in
+    /// it, as another group's tab closes. A press on a bar, which is nothing to type in, gives
+    /// them to what its group shows.
+    fn follow_panel_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.focus_panel_tab.is_some()
+            || !self.left_panel_tabs.is_empty()
+            || self.panel_tab_drag.is_some()
+        {
+            return;
+        }
+        let Some((host, tabs)) = self.shown_panel(cx) else {
+            return;
+        };
+        if self.panel_focus.is_focused(window) {
+            self.focus_panel_tab = tabs.selected_tab(tabs.focused()).cloned();
+            return;
+        }
+        let focused = tabs.visible_groups().into_iter().find(|id| {
+            self.panel_group_focus
+                .get(id)
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+        });
+        if let Some(id) = focused.filter(|id| *id != tabs.focused()) {
+            self.update_tabs_of(host, |tabs| tabs.focus_group(id), cx);
+        }
+    }
+
     /// Focuses what `tab` shows, once it has a view.
     pub(super) fn focus_tab(&self, tab: &PanelTab, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match tab {
@@ -459,6 +487,27 @@ impl Shell {
         self.update_panel(|tabs| tabs.close_group(group), cx);
     }
 
+    /// Moves a tab of the open thread's panel, which has the keys where it lands.
+    fn move_panel_tab(
+        &mut self,
+        group: u64,
+        index: usize,
+        move_tab: impl FnOnce(&mut PanelTabs) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let moved = self.update_panel(
+            |tabs| {
+                let tab = tabs.group(group)?.tabs.get(index)?.clone();
+                move_tab(tabs).then_some(tab)
+            },
+            cx,
+        );
+        if let Some(tab) = moved.flatten() {
+            self.note_terminal_shown(Some(&tab));
+            self.focus_panel_tab = Some(tab);
+        }
+    }
+
     /// Split Right or Split Down in a tab's menu: the tab moves to a new group beside.
     pub(super) fn split_panel_tab(
         &mut self,
@@ -467,11 +516,19 @@ impl Shell {
         direction: Direction,
         cx: &mut Context<Self>,
     ) {
-        self.update_panel(|tabs| tabs.split(group, index, direction), cx);
+        self.move_panel_tab(group, index, |tabs| tabs.split(group, index, direction), cx);
     }
 
     pub(super) fn toggle_panel_zoom(&mut self, group: u64, cx: &mut Context<Self>) {
-        self.update_panel(|tabs| tabs.toggle_zoom(group), cx);
+        self.focus_panel_tab = self
+            .update_panel(
+                |tabs| {
+                    tabs.toggle_zoom(group);
+                    tabs.selected_tab(group).cloned()
+                },
+                cx,
+            )
+            .flatten();
     }
 
     pub(super) fn focus_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
@@ -482,6 +539,15 @@ impl Shell {
             self.note_terminal_shown(tabs.selected_tab(group));
             cx.notify();
         }
+    }
+
+    /// A group's + opens in it, though the keys were in another group, which its menu gives
+    /// them back to.
+    pub(super) fn go_to_panel_group(&mut self, group: u64, cx: &mut Context<Self>) {
+        self.focus_panel_group(group, cx);
+        self.focus_panel_tab = self
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| tabs.selected_tab(group).cloned());
     }
 
     /// The + menu's New Subchat: a subchat of the thread, which opens where subchats open.

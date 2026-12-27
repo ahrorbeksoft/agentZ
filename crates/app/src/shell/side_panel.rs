@@ -151,11 +151,15 @@ impl Shell {
                 if let Some(tab) = &in_place {
                     this.update_tabs_of(thread, |tabs| tabs.open(tab.clone()), cx);
                 } else if covered.is_none() && this.has_changes(thread, cx) {
+                    let is_full = this.is_panel_full(cx);
                     this.update_tabs_of(
                         thread,
                         |tabs| {
-                            if tabs.is_empty() {
+                            // Over the thread's place too, the icon shows the panel.
+                            if is_full && tabs.is_empty() {
                                 tabs.open(PanelTab::Changes);
+                            } else {
+                                tabs.fill(PanelTab::Changes);
                             }
                         },
                         cx,

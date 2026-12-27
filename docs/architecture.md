@@ -2187,12 +2187,14 @@ thread, or closing its last tab (`shell/side_panel.rs`).
   goes: its tab has its name, with the title's menu in the tab's own (`AgentView::title_items`),
   Rename opens where the header was, and what else the header had is at the end of its group's
   tabs while its tab shows, Details first of all (`render_tab_tools`; a terminal thread's
-  Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`). It's the same
+  Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`), and shows
+  beside the thread again though the thread was in front meanwhile. It's the same
   view in both places, so its draft, its place, a dictation and the focus go along. A panel that's
   open where it has no room beside the thread fills its place the same way
   (`Shell::is_panel_full`), without the button.
 - **Another thread** finds the panel as it is, with its own tabs (`PanelLayouts::tabs`): one with
-  nothing opened yet has its changes (`Shell::fill_panel`), behind the thread itself full screen.
+  nothing opened yet has its changes (`Shell::fill_panel`), behind the thread itself full screen,
+  also where it was given them beside it.
   With every tab closed the thread is alone, with its header, until something is opened. What's
   covered by another tab counts as out of sight (`Shell::is_thread_covered`): its finishing is
   unread until its tab is picked, and what takes the focus in the thread (Add to Prompt, ⌘⇧E, a
@@ -2289,11 +2291,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   that the bar scrolls, with the selected one in view, whole, and
   staying there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
   a phone's strip of terminals; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
-  Its buttons follow: + (Changes, New Terminal, New Subchat), the one that makes it large (Full Screen while there's room beside the thread,
-  else Zoom with several groups, and the way back from either), and with several groups Close (the
-  group with its tabs, but the thread's own). A tab's right-click menu has Split Right and
+  Its buttons follow: + (Changes, New Terminal, New Subchat), with several groups Close (the
+  group with its tabs, but the thread's own), and at the end the one that makes it large (Full
+  Screen while there's room beside the thread, else Zoom with several groups), whose way back is
+  in the same place though the thread joined as another group. A tab's right-click menu has Split Right and
   Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. Dividers drag; the focused group has the
-  accent outline. A tab opened behind a zoomed
+  accent outline, and is the one with the keys (`Shell::follow_panel_focus`): a press on its line
+  of tabs gives them to what it shows, and so do a drop, a split and Zoom. A tab opened behind a zoomed
   group zooms out, and a focused tab gives its focus to the thread as it closes, or to the tab
   that shows in its place.
 - **Dragging a tab** (`tab_drag.rs`; `design/december-26`, topic 17), any of them, the thread's

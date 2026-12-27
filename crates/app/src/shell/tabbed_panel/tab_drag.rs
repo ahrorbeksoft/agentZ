@@ -204,6 +204,11 @@ impl Shell {
                 None => return,
             }
         };
-        self.update_panel(|tabs| tabs.move_tab(drag.group, drag.index, to, drop), cx);
+        self.move_panel_tab(
+            drag.group,
+            drag.index,
+            |tabs| tabs.move_tab(drag.group, drag.index, to, drop),
+            cx,
+        );
     }
 }

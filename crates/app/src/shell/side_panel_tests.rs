@@ -65,6 +65,15 @@ fn thread_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
+fn file_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    let viewer = shell
+        .read_with(cx, |shell, _| shell.panel_file(&pay()).cloned())
+        .expect("the file's viewer");
+    viewer.update_in(cx, |viewer, window, cx| {
+        viewer.focus_handle(cx).contains_focused(window, cx)
+    })
+}
+
 /// Adds threads to those [`open_five`] has.
 fn add_threads(threads: impl IntoIterator<Item = serde_json::Value>, cx: &mut VisualTestContext) {
     let store = cx.update(|_, cx| Machines::local(cx).read(cx).projects().clone());
@@ -77,6 +86,15 @@ fn add_threads(threads: impl IntoIterator<Item = serde_json::Value>, cx: &mut Vi
         store.set_snapshot(snapshot, cx);
     });
     cx.run_until_parked();
+}
+
+/// What waits for the next frames, as a menu taking the focus does.
+fn next_frames(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
 }
 
 /// Holds the element and moves it to `to`, as a drag does.
@@ -293,6 +311,10 @@ fn another_thread_has_its_own_tabs_in_the_same_panel(cx: &mut TestAppContext) {
     assert_eq!(drawn_tabs(&shell, cx), [[pay()]]);
 
     set_panel(&shell, PanelState::FullScreen, cx);
+    // One given its changes beside it is no more behind them than one gone to only now.
+    open(&shell, 6, cx);
+    assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
+    assert_eq!(shown_tabs(&shell, cx), [PanelTab::Own]);
     open(&shell, 8, cx);
     assert_eq!(state(&shell, cx), PanelState::FullScreen);
     assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Own, PanelTab::Changes]]);
@@ -387,11 +409,15 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     assert_eq!(drawn_tabs(&shell, cx), split);
     assert!(is_shown("agent-conversation", cx));
     assert_eq!(view(&shell, cx), thread);
-    assert!(is_shown("panel-close-1", cx));
     assert!(!is_shown("panel-close-2", cx), "the thread doesn't close");
+    let close = bounds("panel-close-1", cx);
+    assert!(close.right() <= bounds("panel-full-screen-1", cx).left());
 
     // Beside the thread there's only the other group; the next time both are back.
-    click("panel-full-screen-1", cx);
+    let way_back = bounds("panel-full-screen-2", cx).center();
+    click("panel-full-screen-2", cx);
+    let full_screen = bounds("panel-full-screen-1", cx).center();
+    assert!((way_back - full_screen).magnitude() < 2., "a second click");
     assert_eq!(
         drawn_tabs(&shell, cx),
         [vec![pay(), PanelTab::Changes]],
@@ -426,6 +452,81 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     set_panel(&shell, PanelState::FullScreen, cx);
     assert_eq!(drawn_tabs(&shell, cx), [order]);
     assert_eq!(view(&shell, cx), thread);
+}
+
+/// A dropped tab has the keys, and a press on the line of tabs gives them to what shows under
+/// it, rather than to the panel, where typing goes nowhere.
+#[gpui::test]
+fn a_dropped_tab_has_the_keys(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    click(PAY_TAB, cx);
+    assert!(!thread_has_focus(&shell, cx));
+
+    let group = bounds("panel-group-1", cx);
+    let right = point(group.right() - px(20.), group.center().y);
+    drag(bounds("panel-tab-own", cx).center(), right, cx);
+    let_go(right, cx);
+    settle(cx);
+    assert!(thread_has_focus(&shell, cx));
+
+    // Let go where it was, the other group's tab has them.
+    let file = bounds(PAY_TAB, cx).center();
+    drag(file, point(px(20.), px(500.)), cx);
+    let_go(point(px(20.), px(500.)), cx);
+    settle(cx);
+    assert!(file_has_focus(&shell, cx));
+    let blank = bounds("panel-group-2", cx);
+    let blank = point(blank.center().x, blank.top() + px(18.));
+    cx.simulate_click(blank, Modifiers::none());
+    cx.run_until_parked();
+    settle(cx);
+    assert!(thread_has_focus(&shell, cx));
+}
+
+/// The group outlined as the focused one is the one with the keys, also as a tab of another
+/// closes, by a press there.
+#[gpui::test]
+fn the_group_with_the_keys_is_outlined(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    set_panel(&shell, PanelState::FullScreen, cx);
+    open_file(&shell, PAY, cx);
+    press(ToggleDiff, cx);
+    shell.update(cx, |shell, cx| {
+        shell.split_panel_tab(1, 0, crate::tabbed_panel::layout::Direction::Horizontal, cx)
+    });
+    cx.run_until_parked();
+    settle(cx);
+    let split = [vec![pay(), PanelTab::Changes], vec![PanelTab::Own]];
+    assert_eq!(drawn_tabs(&shell, cx), split);
+    assert!(thread_has_focus(&shell, cx), "split off, it has the keys");
+    let focused = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, cx| {
+            shell.panel_tabs(cx).map(|(_, tabs)| tabs.focused())
+        })
+    };
+    assert_eq!(focused(cx), Some(2));
+
+    click("panel-tab-changes-close", cx);
+    assert!(thread_has_focus(&shell, cx));
+    assert_eq!(focused(cx), Some(2));
+
+    // The last of a group's tabs, which had the keys, gives them back to the thread.
+    press(ToggleDiff, cx);
+    shell.update(cx, |shell, cx| shell.close_panel_group(2, cx));
+    click(PAY_TAB, cx);
+    assert!(file_has_focus(&shell, cx));
+    assert_eq!(focused(cx), Some(1));
+    click(&*format!("{PAY_TAB}-close").leak(), cx);
+    assert!(thread_has_focus(&shell, cx));
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell
+            .panel_tabs(cx)
+            .and_then(|(_, tabs)| tabs.selected_tab(tabs.focused()).cloned())),
+        Some(PanelTab::Own)
+    );
 }
 
 /// A thread has one view: a tab of another's panel, its own place and hidden, each has what's
@@ -575,19 +676,21 @@ fn the_threads_tab_has_its_titles_menu(cx: &mut TestAppContext) {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
+        next_frames(cx);
     };
     open_menu(cx);
     assert!(is_shown("MENU_ITEM-Archive", cx));
     assert!(!is_shown("MENU_ITEM-Close Tab", cx));
+    // Outside the thread's view, where its header's menu had its Escape.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_shown("MENU_ITEM-Archive", cx));
+    open_menu(cx);
     click("MENU_ITEM-Rename", cx);
     let rename = bounds("header-rename", cx);
     assert!(rename.top() > bounds("panel-tab-own", cx).bottom());
     // The field takes the focus after the menu gives it back.
-    for _ in 0..4 {
-        cx.executor().advance_clock(Duration::from_millis(16));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
-    }
+    next_frames(cx);
     cx.simulate_input("Port the picker");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
